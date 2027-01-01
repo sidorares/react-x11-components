@@ -10,8 +10,15 @@
  */
 
 import type { AnyNode, ChildNode, Element } from 'domhandler';
-import { isElement, tagOf } from './dom.js';
-import { isMultiple, selectedOptions } from './form.js';
+import type { HtmlChange } from './dom.js';
+import { isElement, shadowRootOf, tagOf } from './dom.js';
+import {
+  isMultiple,
+  optionChecked,
+  optionElements,
+  selectedOptions,
+  setSelectedness,
+} from './form.js';
 
 /** Whether a `<selectedcontent>` has been made anywhere in this process: until
  *  one is, nothing an insertion, a removal or a pick does looks for them. */
@@ -46,10 +53,8 @@ export function selectedContentSelect(el: Element): Element | null {
   return select;
 }
 
-/** A select's enabled descendant `<selectedcontent>`s, in tree order: none
- *  for one that takes many options. */
+/** A select's enabled descendant `<selectedcontent>`s, in tree order. */
 export function selectedContentsOf(select: Element): Element[] {
-  if (isMultiple(select)) return [];
   const found: Element[] = [];
   const walk = (parent: Element): void => {
     for (const kid of parent.children) {
@@ -73,12 +78,14 @@ export function selectedContentsOf(select: Element): Element[] {
  *  into a selectedcontent", step 3): what would run or load again. */
 const NOT_COPIED = new Set(['script', 'frame', 'iframe', 'embed', 'object']);
 
-/** Take out of copied nodes what a selectedcontent holds no copy of. */
+/** Take out of copied nodes, and of the shadow trees in them, what a
+ *  selectedcontent holds no copy of. */
 export function dropUncopied(nodes: ChildNode[]): ChildNode[] {
   const keep = nodes.filter((n) => !(isElement(n) && NOT_COPIED.has(tagOf(n))));
   const walk = (parent: AnyNode): void => {
-    if (!isElement(parent)) return;
-    parent.children = parent.children.filter((kid, i, all) => {
+    const holder = parent as { children?: ChildNode[] };
+    if (!holder.children) return;
+    holder.children = holder.children.filter((kid, i, all) => {
       const gone = isElement(kid) && NOT_COPIED.has(tagOf(kid));
       if (!gone) return true;
       const prev = all[i - 1];
@@ -88,7 +95,9 @@ export function dropUncopied(nodes: ChildNode[]): ChildNode[] {
       kid.parent = null;
       return false;
     });
-    for (const kid of parent.children) walk(kid);
+    for (const kid of holder.children) walk(kid);
+    const root = isElement(parent) ? shadowRootOf(parent) : null;
+    if (root) walk(root as unknown as AnyNode);
   };
   for (const node of keep) walk(node);
   for (let i = 0; i < keep.length; i += 1) {
@@ -98,22 +107,81 @@ export function dropUncopied(nodes: ChildNode[]): ChildNode[] {
   return keep;
 }
 
+/** How a caller copies: a node with all it holds, or an option alone, and
+ *  how it puts what was copied in a selectedcontent, or tells that a copy's
+ *  selectedness changed. */
+export interface SelectedContentWays {
+  copy(node: ChildNode, deep: boolean): ChildNode;
+  replace(selectedcontent: Element, nodes: ChildNode[]): void;
+  told(changes: HtmlChange[]): void;
+}
+
+/** The option each copy of one in a selectedcontent was made from (HTML
+ *  4.10.10, "source option"). */
+const SOURCES = new WeakMap<Element, Element>();
+
 /**
- * Update a select's selectedcontent elements (HTML 4.10.17): each enabled
- * one replaced by a copy of what the selected option holds, or emptied
- * where none is selected. `replace` puts the copy in, and `copy` makes it.
+ * Update a select's selectedcontent elements (HTML 4.10.17, "update a
+ * select's descendant selectedcontent elements"): each enabled one replaced
+ * by a copy of what the selected option holds, or emptied where none is
+ * selected. One that takes many keeps the copies it has, and only their
+ * selectedness is brought up to date.
  */
 export function updateSelectedContents(
   select: Element,
-  copy: (option: Element) => ChildNode[],
-  replace: (selectedcontent: Element, nodes: ChildNode[]) => void,
+  ways: SelectedContentWays,
 ): void {
   const targets = selectedContentsOf(select);
+  if (isMultiple(select)) {
+    for (const target of targets) {
+      for (const kid of target.children) {
+        const source = isElement(kid) ? SOURCES.get(kid) : undefined;
+        if (!source) continue;
+        const changes = setSelectedness(
+          kid as Element,
+          optionChecked(source),
+          false,
+        );
+        if (changes.length) ways.told(changes);
+      }
+    }
+    return;
+  }
   const option = selectedOptions(select)[0] ?? null;
   SHOWN.set(select, option);
-  if (!targets.length) return;
   for (const target of targets) {
-    replace(target, option ? dropUncopied(copy(option)) : []);
+    ways.replace(
+      target,
+      option
+        ? dropUncopied(option.children.map((kid) => ways.copy(kid, true)))
+        : [],
+    );
+  }
+}
+
+/** Each of a select's options copied into its selectedcontent elements,
+ *  selected or not (HTML 4.10.17, "clone a select's options into its
+ *  descendant selectedcontent elements"): what one that takes many shows,
+ *  the user agent's sheet drawing the selected alone. */
+export function cloneSelectedOptions(
+  select: Element,
+  ways: SelectedContentWays,
+): void {
+  SHOWN.delete(select);
+  for (const target of selectedContentsOf(select)) {
+    ways.replace(
+      target,
+      optionElements(select).map((option) => {
+        const copy = ways.copy(option, false) as Element;
+        setSelectedness(copy, optionChecked(option), false);
+        SOURCES.set(copy, option);
+        copy.children = dropUncopied(
+          option.children.map((kid) => ways.copy(kid, true)),
+        );
+        for (const kid of copy.children) kid.parent = copy;
+        return copy;
+      }),
+    );
   }
 }
 
@@ -130,38 +198,25 @@ export function selectionMoved(select: Element): boolean {
   return (selectedOptions(select)[0] ?? null) !== SHOWN.get(select);
 }
 
-/** The selects an inserted or removed subtree touches the selectedcontent
- *  of: the select it is in, where it is or holds an option or a
- *  selectedcontent, and each select it holds that has one. */
-export function selectsTouched(
-  node: AnyNode,
-  parent: AnyNode | null,
-): Element[] {
-  if (!made || !isElement(node)) return [];
-  const touched: Element[] = [];
-  let holdsOption = false;
-  let holdsContent = false;
-  const walk = (el: Element): void => {
-    const tag = tagOf(el);
-    if (tag === 'option') holdsOption = true;
-    else if (tag === 'selectedcontent') holdsContent = true;
-    if (tag === 'select') {
-      touched.push(el);
-      return;
-    }
-    if (tag === 'option') return;
-    for (const kid of el.children) if (isElement(kid)) walk(kid);
+/** What a subtree put in or taken out holds that a select around it goes
+ *  by: its options, and its selectedcontent elements, none of them in a
+ *  select, an option or a selectedcontent the subtree has itself, whose
+ *  own they are wherever it is. */
+export function selectParts(nodes: readonly AnyNode[]): {
+  options: Element[];
+  contents: Element[];
+} {
+  const options: Element[] = [];
+  const contents: Element[] = [];
+  const walk = (node: AnyNode): void => {
+    if (!isElement(node)) return;
+    const tag = tagOf(node);
+    if (tag === 'option') options.push(node);
+    else if (tag === 'selectedcontent') contents.push(node);
+    else if (tag !== 'select') for (const kid of node.children) walk(kid);
   };
-  walk(node);
-  if (holdsOption || holdsContent) {
-    for (let at = parent; at && isElement(at); at = at.parent) {
-      if (tagOf(at) === 'select') {
-        touched.unshift(at);
-        break;
-      }
-    }
-  }
-  return touched;
+  for (const node of nodes) walk(node);
+  return { options, contents };
 }
 
 /** Whether an element is, or holds, a `<selectedcontent>`. */

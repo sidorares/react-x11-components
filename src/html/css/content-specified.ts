@@ -4,6 +4,7 @@
 // WebKit write it back. The cascade reads `content` itself (`content.ts`)
 // and is not asked, since it drops forms the property takes, the
 // alternative text after a `/` among them.
+import { counterStyleName } from './counter-styles.js';
 import { readString } from './grammars.js';
 import { splitValue } from './values.js';
 
@@ -101,7 +102,8 @@ export function symbolsText(word: string, takes: Takes): string | null {
 function counterStyleText(word: string, takes: Takes): string | null {
   if (/^symbols\(/i.test(word)) return symbolsText(word, takes);
   if (!IDENT.test(word) || RESERVED.test(word)) return null;
-  return word.toLowerCase() === 'decimal' ? '' : word;
+  const name = counterStyleName(word);
+  return name === 'decimal' ? '' : name;
 }
 
 /** `counter()` and `counters()`; null where the call is malformed,

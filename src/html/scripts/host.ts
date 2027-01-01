@@ -434,10 +434,12 @@ import { serializeHtml } from './serialize.js';
 import type { HtmlSerializer } from './serialize.js';
 import {
   anySelectedContent,
+  cloneSelectedOptions,
   holdsSelectedContent,
+  selectParts,
   selectedContentMade,
+  selectedContentSelect,
   selectionMoved,
-  selectsTouched,
   updateSelectedContents,
 } from '../selectedcontent.js';
 import { RenderBlocking } from './render-blocking.js';
@@ -455,6 +457,8 @@ import {
   speculationTags,
 } from './speculation-rules.js';
 import type { SpeculationRuleSet } from './speculation-rules.js';
+import { ContainerTiming } from './container-timing.js';
+import { containerRootsOf } from '../paint-timing.js';
 import type { AgentCluster } from './agent-cluster.js';
 import {
   ENTRY_TIMES,
@@ -1405,6 +1409,9 @@ export interface HandleInternals {
   /** What is selected in the document, as it is drawn: what a copy of it
    *  puts on the clipboard. */
   selectedText(): string;
+  /** Whether the document's parser has the element open: its end tag not
+   *  met yet. */
+  parserOpen?(element: Element): boolean;
   /** `document.write` from the script the parse waits at, into the input
    *  stream after it (`HtmlViewNode.parserWrite`): false where the parse
    *  waits at no such script. */
@@ -6300,7 +6307,6 @@ export class DomHost {
   /** A task of the page's ended: the documents of the frames it took out
    *  of the document unload (`_framesLeft`), and what it changed is drawn. */
   settled(): void {
-    if (this._selectedPending.size) this._selectedFlush();
     if (this._framesGone) this._framesLeft();
     this.flush();
   }
@@ -6630,6 +6636,15 @@ export class DomHost {
     // the user's first input or scroll ends Largest Contentful Paint (Largest
     // Contentful Paint 1, 3.3): what paints after it is no candidate
     if (this._lcpOn && LCP_ENDS.has(event.type)) this._lcpOn = false;
+    if (this._containers && LCP_ENDS.has(event.type)) {
+      this._containers.acted(
+        elementsIn(
+          this.document,
+          (el) => el.attribs.containertiming !== undefined,
+          false,
+        ),
+      );
+    }
     if (this._shiftsAt !== null && endsInInput(event)) {
       this._inputAt = performance.now();
     }
@@ -9010,6 +9025,7 @@ export class DomHost {
     if (this._handle.layoutPending?.()) return false;
     for (const c of this._lcpWalk()) {
       if (c.timed && this._elementOwed(c)) return true;
+      if (c.timed && this._containerOwed(c)) return true;
       if (!this._lcpOn || c.size <= this._lcpLargest) continue;
       if (!this._lcpSeen.get(c.el)?.has(c.url)) return true;
     }
@@ -9054,7 +9070,46 @@ export class DomHost {
   /** Whether a timed candidate has an entry to come: once an image and
    *  once its text, and none in a shadow tree. */
   private _elementOwed(c: PaintedContent): boolean {
-    return !this._elementsTold.get(c.el)?.has(c.url) && inLightTree(c.el);
+    return (
+      c.el.attribs.elementtiming !== undefined &&
+      !this._elementsTold.get(c.el)?.has(c.url) &&
+      inLightTree(c.el)
+    );
+  }
+
+  /** Container Timing's containers, null until the document shows one or its
+   *  page observes them. It asks the walk Element Timing does. */
+  private _containers: ContainerTiming | null = null;
+
+  private _foundAt(c: PaintedContent): number {
+    return this._lcpFound.get(c.el)?.get(c.url) ?? performance.now();
+  }
+
+  private _containerOwed(c: PaintedContent): boolean {
+    if (!containerRootsOf(c.el).length || !inLightTree(c.el)) return false;
+    this._containers ??= new ContainerTiming();
+    return this._containers.owed(c, this._foundAt(c));
+  }
+
+  /** The containers this frame painted more of, each as `[root id, whether
+   *  its first, size, x, y, width, height, largest element's id]`. */
+  private _containersTake(): unknown[] | null {
+    if (!this._timesElements) return null;
+    const timed = this._lcpWalk().filter((c) => c.timed && inLightTree(c.el));
+    if (!this._containers) {
+      if (!timed.some((c) => containerRootsOf(c.el).length)) return null;
+      this._containers = new ContainerTiming();
+    }
+    const made = this._containers.take(timed, (c) => this._foundAt(c));
+    return made.length
+      ? made.map((one) => [
+          this.idOf(one.root),
+          one.first,
+          one.size,
+          ...one.bounds,
+          this.idOf(one.largest),
+        ])
+      : null;
   }
 
   /** Layout Instability 1: null until the page observes `layout-shift`, and
@@ -11670,12 +11725,6 @@ export class DomHost {
     c: Primitive,
     d: Primitive,
   ): Primitive {
-    // the selectedcontent updates a removal queued are done by the time the
-    // page asks anything again (`_selectedPending`), but for what the facade
-    // asks as the removal itself returns
-    if (this._selectedPending.size && op !== 'ceTake' && op !== 'faceStates') {
-      this._selectedFlush();
-    }
     // a WebTransport session's or stream's (`transports.ts`)
     if (op.charCodeAt(0) === 119 && op.charCodeAt(1) === 116) {
       return this._transports().op(op, a, b, c);
@@ -17825,10 +17874,14 @@ export class DomHost {
       function (op, a, b, c, d) {
         const taken = this._lcpTake();
         const elements = this._elementsTake();
-        return taken || elements ? JSON.stringify([taken, elements]) : null;
+        const containers = this._containersTake();
+        return taken || elements || containers
+          ? JSON.stringify([taken, elements, containers])
+          : null;
       },
     ],
-    // a page observes Element Timing: its elements are looked for from now
+    // a page observes Element Timing or Container Timing: its elements are
+    // looked for from now
     [
       'timeElements',
       function (op, a, b, c, d) {
@@ -18674,8 +18727,17 @@ export class DomHost {
           this._handle.showSelection?.(select);
         }
         this._toldSelectedness(changes);
-        // the same selectedness set again shows nothing new
-        if (changes.length) this._selectedChanged(this._element(a));
+        // the same selectedness set again copies the option again (HTML
+        // 4.10.10, the setter's last step)
+        this._selectedChanged(this._element(a));
+        return null;
+      },
+    ],
+    // the microtask an update of its selectedcontent elements was queued in
+    [
+      'selectedPerform',
+      function (op, a, b, c, d) {
+        this._selectedPerform(this._element(a));
         return null;
       },
     ],
@@ -21942,6 +22004,11 @@ export class DomHost {
   ): void {
     if (type === 'characterData') this._styleBlockChanged(target.parent);
     if (type === 'attributes') {
+      if (name === 'containertiming' && target instanceof Element) {
+        this._timesElements = true;
+        this._containers ??= new ContainerTiming();
+        this._containers.named(target, performance.now());
+      }
       // and as the attribute is set on one in the document
       if (
         name === 'style' &&
@@ -22102,6 +22169,21 @@ export class DomHost {
           this._handle.showSelection?.(select);
         }
       }
+      // one that took many keeps the first of those it had selected
+      if (
+        name === 'multiple' &&
+        oldValue !== null &&
+        target instanceof Element &&
+        target.name === 'select' &&
+        !isMultiple(target)
+      ) {
+        const marked = optionElements(target).filter(
+          (o) => o.attribs.selected !== undefined,
+        );
+        for (const option of marked.slice(1)) {
+          this._toldSelectedness(setSelectedness(option, false, false));
+        }
+      }
       if (
         anySelectedContent() &&
         target instanceof Element &&
@@ -22111,7 +22193,15 @@ export class DomHost {
             (target.name === 'option' || target.name === 'optgroup')))
       ) {
         const select = target.name === 'select' ? target : selectOf(target);
-        if (select && selectionMoved(select)) this._selectedUpdate(select);
+        // `multiple` come or gone changes what they hold, whatever is
+        // selected: every option, or the selected one
+        const has = target.attribs.multiple !== undefined;
+        if (name === 'multiple' && has !== (oldValue !== null)) {
+          if (has) this._selectedCloneAll(target);
+          else this._selectedUpdate(target);
+        } else if (select && this._selectedStale(select)) {
+          this._selectedUpdate(select);
+        }
       }
       if (
         isImage(target) &&
@@ -22316,89 +22406,177 @@ export class DomHost {
     this._changed(el, 'attributes', 'open', old);
   }
 
-  /** The selects a removal queued an update of the selectedcontent
-   *  elements of (HTML 4.10.17, "queue an update of a select's descendant
-   *  selectedcontent elements"): done before the page's next op, or at the
-   *  end of its task, which stands in for the microtask. */
+  /** The selects with an update of their selectedcontent elements pending
+   *  (HTML 4.10.7, "pending selectedcontent update"), which a microtask of
+   *  the page's makes unless something does before it. */
   private readonly _selectedPending = new Set<Element>();
   /** Set while selectedcontent elements are updated, whose own changes
    *  update nothing. */
   private _selectedUpdating = false;
 
-  private _selectedFlush(): void {
-    const selects = [...this._selectedPending];
-    this._selectedPending.clear();
-    for (const select of selects) this._selectedUpdate(select);
+  /** Whether the parser has a select open, which copies the options of one
+   *  that takes many once it has them all. */
+  private _selectOpen(select: Element): boolean {
+    return (
+      parseOf(this.document)?.isOpen(select) ??
+      this._handle.parserOpen?.(select) ??
+      false
+    );
+  }
+
+  /** HTML 4.10.7, "queue an update of a select's descendant selectedcontent
+   *  elements". */
+  private _selectedQueue(select: Element): void {
+    if (this._selectedPending.has(select) || !holdsSelectedContent(select)) {
+      return;
+    }
+    if (isMultiple(select) && this._selectOpen(select)) return;
+    this._selectedPending.add(select);
+    if (this.entries) {
+      this.entries.call('__selectedQueue', [this.idOf(select)]);
+    } else this._selectedPerform(select);
+  }
+
+  /** HTML 4.10.7, "perform a select's pending selectedcontent update". */
+  private _selectedPerform(select: Element): void {
+    if (!this._selectedPending.has(select)) return;
+    if (isMultiple(select)) this._selectedCloneAll(select);
+    else this._selectedUpdate(select);
   }
 
   /** A select's selectedcontent elements made to hold copies of what its
-   *  selected option holds, as one record each (HTML 4.10.17, "update a
-   *  select's descendant selectedcontent elements"). */
+   *  selected option holds, as one record each, or the copies one that
+   *  takes many holds given their options' selectedness (HTML 4.10.17,
+   *  "update a select's descendant selectedcontent elements"). */
   private _selectedUpdate(select: Element): void {
-    this._selectedPending.delete(select);
     if (!anySelectedContent() || this._selectedUpdating) return;
+    if (!isMultiple(select)) this._selectedPending.delete(select);
+    this._selectedCopy(select, updateSelectedContents);
+  }
+
+  /** HTML 4.10.17, "clone a select's options into its descendant
+   *  selectedcontent elements". */
+  private _selectedCloneAll(select: Element): void {
+    this._selectedPending.delete(select);
+    if (this._selectedUpdating || this._selectOpen(select)) return;
+    this._selectedCopy(select, cloneSelectedOptions);
+  }
+
+  private _selectedCopy(
+    select: Element,
+    update: typeof updateSelectedContents,
+  ): void {
     this._selectedUpdating = true;
     try {
-      updateSelectedContents(
-        select,
-        (option) =>
-          option.children.map((kid) => {
-            const copy = this._clone(kid, true);
-            if (this._custom) this._customMade(copy);
-            return copy;
-          }),
-        (target, nodes) => {
+      update(select, {
+        copy: (node, deep) => {
+          const copy = this._clone(node, deep);
+          // a copy keeps its original's custom element registry, which the
+          // page's realm holds, null or a scoped one
+          if (parsedNullRegistries() || this._scoped) {
+            this.entries?.call('__pinCopies', [
+              this.idOf(node),
+              this.idOf(copy),
+              deep,
+            ]);
+          }
+          return copy;
+        },
+        told: (changes) => this._toldSelectedness(changes),
+        replace: (target, nodes) => {
           if (!nodes.length && !target.children.length) return;
+          // what a selectedcontent leaves out is gone by here, and no custom
+          // element in it is made
+          if (this._custom) for (const node of nodes) this._customMade(node);
           this._replaceAll(target, nodes);
         },
-      );
+      });
     } finally {
       this._selectedUpdating = false;
     }
   }
 
-  /** What a tree change does to selectedcontent elements: what was put in
-   *  updates them now (the insertion and post-connection steps), what was
-   *  taken out queues an update (the removing steps). */
+  /** What a move takes from where it was, which decides nothing until it is
+   *  where it goes: moved within a select, or with it, nothing it shows
+   *  changed. */
+  private _selectedMoved: { parent: ParentNode } | null = null;
+
+  /**
+   * What a tree change does to selectedcontent elements (the insertion,
+   * removing and moving steps of HTML 4.10.10 and 4.10.17): each queues an
+   * update of the select it changed, and an insertion's is made by the
+   * post-connection steps of what it brought, in tree order with a script's
+   * (`_connected`, whatwg/html#12096).
+   */
   private _selectedTouched(
     parent: ParentNode,
     added: readonly AnyNode[],
     removed: readonly AnyNode[],
   ): void {
     if (this._selectedUpdating) return;
-    for (const node of removed) {
-      for (const select of selectsTouched(node, parent)) {
-        this._selectedPending.add(select);
+    if (removed.length) {
+      if (this._moving) this._selectedMoved = { parent };
+      else {
+        const { options } = selectParts(removed);
+        const select = options.length ? selectAround(parent) : null;
+        if (select && this._selectedStale(select)) this._selectedQueue(select);
       }
     }
-    // what was put in at once updates each select once: where it brought a
-    // selectedcontent, or changed which option is selected, and only in a
-    // select in a document (the insertion steps' "if not connected")
-    const selects = new Set<Element>();
-    const contents = new Set<Element>();
-    for (const node of added) {
-      for (const select of selectsTouched(node, parent)) selects.add(select);
-      if (node instanceof Element && holdsSelectedContent(node)) {
-        for (const select of selectsTouched(node, parent)) contents.add(select);
+    if (!added.length) return;
+    const { options, contents } = selectParts(added);
+    if (this._moving) {
+      const from = this._selectedMoved?.parent ?? null;
+      this._selectedMoved = null;
+      if (options.length) {
+        const was = from && selectAround(from);
+        const now = selectAround(parent);
+        if (was === now) {
+          if (now && isMultiple(now)) this._selectedQueue(now);
+        } else {
+          for (const select of [was, now]) {
+            if (select && this._selectedStale(select)) {
+              this._selectedQueue(select);
+            }
+          }
+        }
       }
+      if (contents.length) {
+        const was = from && contentSelectAround(from);
+        const now = selectedContentSelect(contents[0]);
+        if (now && now !== was) this._selectedQueue(now);
+      }
+      return;
     }
-    for (const select of selects) {
-      if (!this._inDocument(select)) continue;
-      if (contents.has(select) || selectionMoved(select)) {
-        // in an insert, at the post-connection steps of what brought it —
-        // the selectedcontent put in, else the option — which run in tree
-        // order with a script's (HTML 4.10.17 and 4.10.10, whatwg/html#12096)
-        const trigger = this._selectedAtSteps
-          ? stepOfSelect(added, select, contents.has(select))
-          : null;
-        if (trigger) this._selectedAtSteps!.set(trigger, select);
-        else this._selectedUpdate(select);
-      }
+    // an option not connected updates nothing (4.10.10, its insertion steps)
+    if (!this._inDocument(parent)) return;
+    if (options.length) {
+      const select = selectAround(parent);
+      if (select && this._selectedStale(select)) this._selectedQueue(select);
+    }
+    // those of a select put in with it among them
+    for (const content of DomUtils.findAll(
+      (el) => el.name === 'selectedcontent',
+      [...added],
+    )) {
+      const select = selectedContentSelect(content);
+      if (select) this._selectedQueue(select);
     }
   }
-  /** In an insert, the selects to update and the element at whose
-   *  post-connection steps each is (`_connected`), null outside one. */
-  private _selectedAtSteps: Map<Element, Element> | null = null;
+  /** Whether what a select's selectedcontent elements hold is another than
+   *  they were last given, an option having come or gone: one that takes
+   *  many holds them all. */
+  private _selectedStale(select: Element): boolean {
+    return isMultiple(select) || selectionMoved(select);
+  }
+
+  /** The post-connection steps of an option and of a selectedcontent, which
+   *  make the update pending as they run, whatever queued it. */
+  private _selectedSteps(el: Element): void {
+    const option = el.name === 'option';
+    const select = option ? selectOf(el) : selectedContentSelect(el);
+    if (select && !(option && isMultiple(select)))
+      this._selectedPerform(select);
+  }
 
   /**
    * An option put into a select's list of options with its selectedness
@@ -22449,7 +22627,7 @@ export class DomHost {
         if (selectednessSettles(at)) this._handle.showSelection?.(at);
         return;
       }
-      if (at.name === 'datalist') return;
+      if (at.name === 'datalist' || at.name === 'selectedcontent') return;
     }
   }
 
@@ -22472,7 +22650,6 @@ export class DomHost {
       else DomUtils.appendChild(parent, node);
     }
     this._ranges.inserted(parent, index, nodes.length);
-    this._selectedAtSteps = new Map();
     this._childList(parent, nodes, [], previous, before);
     this._connected(nodes, parent);
   }
@@ -22584,7 +22761,6 @@ export class DomHost {
       DomUtils.appendChild(parent, node);
     }
     this._ranges.inserted(parent, 0, nodes.length);
-    this._selectedAtSteps = new Map();
     if (removed.length || nodes.length) {
       this._childList(parent, nodes, removed, null, null);
     }
@@ -22668,6 +22844,7 @@ export class DomHost {
     if (this._moving) markMove(change);
     this._tell(parent, change);
     if (removed.length) {
+      if (this._containers?.any) this._containers.removed(removed);
       if (!this._moving) this._focusRemoved(removed);
       if (!this._moving && this._captureOf) this._captureOut(removed);
       this._pointerLost(parent, removed);
@@ -27751,16 +27928,11 @@ export class DomHost {
     if (this._animationsHeld > 0) this._tellAnimations(nodes);
     // a move runs no insertion steps: a script is not prepared, a frame
     // keeps its document, and what blocked rendering still does
-    const atSteps = this._selectedAtSteps;
-    this._selectedAtSteps = null;
-    if (this._moving) {
-      for (const select of atSteps?.values() ?? [])
-        this._selectedUpdate(select);
-      return;
-    }
+    if (this._moving) return;
+    const selects = anySelectedContent();
     const found = DomUtils.findAll(
       (el) =>
-        !!atSteps?.has(el) ||
+        (selects && (el.name === 'option' || el.name === 'selectedcontent')) ||
         el.name === 'script' ||
         el.name === 'link' ||
         el.name === 'style' ||
@@ -27773,7 +27945,11 @@ export class DomHost {
     // what does (HTML 3.1.6), whatever its preparing does next
     if (found.length) {
       this._renderBlocking.connected(
-        atSteps?.size ? found.filter((el) => !atSteps.has(el)) : found,
+        selects
+          ? found.filter(
+              (el) => el.name !== 'option' && el.name !== 'selectedcontent',
+            )
+          : found,
       );
     }
     // a titled sheet added names the preferred set where none is yet, in
@@ -27813,11 +27989,9 @@ export class DomHost {
     }
     try {
       for (const el of steps) {
-        const select = atSteps?.get(el);
-        if (select) {
-          atSteps!.delete(el);
-          this._selectedUpdate(select);
-          if (el.name !== 'script' && el.name !== 'style') continue;
+        if (el.name === 'option' || el.name === 'selectedcontent') {
+          this._selectedSteps(el);
+          continue;
         }
         if (el.name === 'style') {
           this._contextlessStyle(el);
@@ -27884,9 +28058,6 @@ export class DomHost {
       }
     } finally {
       for (const el of found) this._framesPending.delete(el);
-      // what no step reached, a select in a shadow tree among it
-      for (const select of atSteps?.values() ?? [])
-        this._selectedUpdate(select);
     }
   }
 
@@ -35501,22 +35672,23 @@ function inUsedFallback(el: Element): boolean {
   return false;
 }
 
-/** The element of what an insert put in at whose post-connection steps a
- *  select's selectedcontent elements are updated: the first selectedcontent
- *  put in, where one was, else the first option. */
-function stepOfSelect(
-  added: readonly AnyNode[],
-  select: Element,
-  content: boolean,
-): Element | null {
-  const name = content ? 'selectedcontent' : 'option';
-  return (
-    DomUtils.findOne(
-      (el) => el.name === name && el !== select,
-      added.filter((n): n is Element => n instanceof Element),
-      true,
-    ) ??
-    added.find((n): n is Element => n instanceof Element && n.name === name) ??
-    null
-  );
+/** The select whose list an option straight in `parent` is in. */
+function selectAround(parent: AnyNode): Element | null {
+  if (!(parent instanceof Element) || parent.name === 'option') return null;
+  return parent.name === 'select' ? parent : selectOf(parent);
+}
+
+/** The select a selectedcontent straight in `parent` updates from. */
+function contentSelectAround(parent: AnyNode): Element | null {
+  if (
+    !(parent instanceof Element) ||
+    parent.name === 'option' ||
+    parent.name === 'selectedcontent'
+  ) {
+    return null;
+  }
+  const around = selectedContentSelect(parent);
+  if (parent.name !== 'select') return around;
+  // one in a select in another is disabled
+  return around ? null : parent;
 }
