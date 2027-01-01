@@ -220,6 +220,32 @@ test('an open socket sends and hears text and binary, as a Blob or an ArrayBuffe
   assert.equal(await p.until('drained|'), '0');
 });
 
+test('a message finds bufferedAmount without what had left before it', async () => {
+  // WPT's bufferedAmount-getting, over wss:
+  const sockets = new FakeSockets();
+  const p = await page(
+    LOG +
+      'var ws = new WebSocket("wss://ws.test/");' +
+      'ws.onopen = function () { ws.send("one"); ws.send("four"); log("sent"); };' +
+      'ws.onmessage = function (e) { log(e.data, ws.bufferedAmount); };',
+    { webSocket: sockets },
+  );
+  await waitFor(() => sockets.connections.length > 0, 'a connection');
+  const c = sockets.connections[0]!;
+  await act(async () => c.open());
+  await p.until('sent');
+  await act(async () => {
+    c.buffered = 4;
+    c.events.message('first');
+  });
+  assert.equal(await p.until('first|'), '4');
+  await act(async () => {
+    c.drain();
+    c.events.message('second');
+  });
+  assert.equal(await p.until('second|'), '0');
+});
+
 test('close() checks its code and reason, and starts the closing handshake, whose answer is a clean close', async () => {
   const sockets = new FakeSockets((c) => setTimeout(() => c.open(), 0));
   const p = await page(
