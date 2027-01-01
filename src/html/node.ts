@@ -292,6 +292,7 @@ import type { SvgUnits } from './css/svg-properties.js';
 import { hasVar } from './css/vars.js';
 import type { UsedBox } from './computed.js';
 import { compositionsOf } from './css/cascade.js';
+import type { SelectionStyle } from './css/cascade.js';
 import {
   Cascade,
   CHANGES_BELOW,
@@ -15051,7 +15052,8 @@ export class HtmlViewNode extends Node {
       const ms = typeof rate === 'number' && rate > 0 ? rate : CARET_BLINK_MS;
       const blink = (): void => {
         this._caretTimer = caretClock.arm(blink, ms);
-        this._caretOn = !this._caretOn;
+        // and never where its `caret-animation` is the page's
+        this._caretOn = !this._caretOn || this._caretManual();
         this._repaintCaret();
       };
       this._caretTimer = caretClock.arm(blink, ms);
@@ -15170,8 +15172,14 @@ export class HtmlViewNode extends Node {
    * where the boxes around it cut what they hold. Null where it is drawn
    * nowhere, or in a colour that shows nothing. Of the document as it was
    * last laid out.
+   *
+   * A block caret (`caret-shape: block`) is the character after it, lit as a
+   * highlight lights it (`_litRanges`), and half the text's colour at
+   * `caret-color: auto`, so that the character is read through it; an
+   * underscore is under that character. With none to cover, at a line's end
+   * or before an image, either is as wide as a `0`.
    */
-  private _caretPlace(): { rect: Rect; color: string } | null {
+  private _caretPlace(): CaretPlace | null {
     const point = this._caretPoint;
     if (!point) return null;
     const tree = this._tree;
@@ -15179,7 +15187,11 @@ export class HtmlViewNode extends Node {
     if (!tree || !el) return null;
     const style = this._styleOf(el);
     if (!style) return null;
-    const color = inkColor(style.caretColor ?? 'currentColor', style.color);
+    const shape = style.passiveInherited['caret-shape'] ?? 'auto';
+    const asBlock = shape === 'block';
+    const wide = asBlock || shape === 'underscore';
+    let color = inkColor(style.caretColor ?? 'currentColor', style.color);
+    if (asBlock && style.caretColor === null) color = fadeColor(color, 0.5);
     if (isTransparent(color)) return null;
     // the nearest box of the element or of one around it, and the block
     // whose lines hold its text
@@ -15196,6 +15208,7 @@ export class HtmlViewNode extends Node {
     if (!block) return null;
     const shift = this._fixedShift();
     const s = this._scale;
+    const width = wide ? this._zeroWidth(style) : CARET_WIDTH * s;
     let found: { x: number; y: number; height: number } | null = null;
     if (block.subtreeTextEnd > block.subtreeTextStart) {
       // before a `<br>`, the caret is on the line the break ends, where
@@ -15211,6 +15224,25 @@ export class HtmlViewNode extends Node {
       // where the block is in a box fixed to the viewport, the shift its
       // line is drawn at is its own and not a child's
       const fixed = drawnAtViewport(block);
+      const next = wide ? this._afterCaret(tree, block, units) : null;
+      if (next) {
+        const { bands, end } = next;
+        const text = style.caretTextColor;
+        return {
+          rect: asBlock ? around(bands) : underscoreOf(around(bands), block, s),
+          color,
+          ...(asBlock && {
+            lit: {
+              start: units,
+              end,
+              style: {
+                color: text === null ? null : inkColor(text, style.color),
+                background: color,
+              },
+            },
+          }),
+        };
+      }
       found = caretAt(block, units, fixed ? null : shift);
       if (found && fixed && shift) {
         found = { ...found, x: found.x + shift.x, y: found.y + shift.y };
@@ -15239,7 +15271,7 @@ export class HtmlViewNode extends Node {
       // at the right edge, inside it, as Blink keeps an empty block's
       // caret within its content box (WPT's
       // css-ui/caret-shape-underscore-empty-001, `direction: rtl`)
-      const inside = x === right ? Math.max(left, right - CARET_WIDTH * s) : x;
+      const inside = x === right ? Math.max(left, right - width) : x;
       const at = throughTransforms(
         {
           x: inside,
@@ -15259,9 +15291,10 @@ export class HtmlViewNode extends Node {
     let rect: Rect = {
       x: found.x,
       y: found.y,
-      width: CARET_WIDTH * s,
+      width,
       height: found.height,
     };
+    if (shape === 'underscore') rect = underscoreOf(rect, block, s);
     // what the boxes around it cut it to, as they cut the line it is on
     const cut = contentClipFor(block, rect, s);
     if (cut) {
@@ -15283,6 +15316,60 @@ export class HtmlViewNode extends Node {
     };
   }
 
+  /** The character a block caret is over: where it ends in the document's
+   *  text, and its bands in the window. Null with none on the caret's line:
+   *  the block's end, a line feed, an image. */
+  private _afterCaret(
+    tree: BoxTree,
+    block: Box,
+    units: number,
+  ): { end: number; bands: Rect[] } | null {
+    if (units >= block.subtreeTextEnd) return null;
+    const ahead = tree.text.slice(
+      units,
+      Math.min(units + 32, block.subtreeTextEnd),
+    );
+    const [first] = new Intl.Segmenter().segment(ahead);
+    if (!first || /^[\n\uFFFC]/.test(first.segment)) return null;
+    const end = units + first.segment.length;
+    const bands: Rect[] = [];
+    const { x, y } = this.abs;
+    const shift = this._fixedShift();
+    collectBands(tree.root, units, end, x, y, bands, true, shift);
+    return bands.length ? { end, bands } : null;
+  }
+
+  /** How wide a `0` is in a style's font, in device pixels. */
+  private _zeroWidth(style: ComputedStyle): number {
+    const fonts = this._fonts();
+    const face = {
+      family: style.fontFamily,
+      size: style.textSize,
+      weight: style.fontWeight,
+      style: style.fontStyle,
+      stretch: style.fontStretch,
+    };
+    return (fonts && zeroWidthOf(fonts, face)) ?? style.textSize / 2;
+  }
+
+  /** Whether the caret holds still: `caret-animation: manual`, which leaves
+   *  its blink to the page. */
+  private _caretManual(): boolean {
+    const el = this._caretPoint && caretElement(this._caretPoint);
+    const style = el && this._styleOf(el);
+    return style?.passiveInherited['caret-animation'] === 'manual';
+  }
+
+  /** A block caret over a character, while it shows: the last highlight to
+   *  paint (`_litRanges`). */
+  private _caretLit(): NonNullable<PaintOptions['highlights']>[number] | null {
+    if (!this._caretOn || !this._caretPoint || !this._caretShown()) return null;
+    const lit = this._caretPlace()?.lit;
+    if (!lit) return null;
+    const { start, end, style } = lit;
+    return { selection: { start, end }, styler: () => style };
+  }
+
   /** The caret, over the document as it was painted (`_paintContent`). */
   private _paintCaret(ctx: Context2D): void {
     if (!this._caretShown()) {
@@ -15291,7 +15378,8 @@ export class HtmlViewNode extends Node {
     }
     const place = this._caretPlace();
     this._caretDrawn = place?.rect ?? null;
-    if (!place || !this._caretOn) return;
+    // a block caret over a character was painted with its text
+    if (!place || !this._caretOn || place.lit) return;
     ctx.fillStyle = place.color;
     ctx.fillRect(
       place.rect.x,
@@ -15313,6 +15401,13 @@ export class HtmlViewNode extends Node {
     // in (`_dropSprites`)
     this._relitFrom(was);
     this.invalidate();
+  }
+
+  /** The highlights to paint, a block caret over them all. */
+  private _litWithCaret(): PaintOptions['highlights'] {
+    const lit = this._litRanges();
+    const caret = this._caretLit();
+    return caret ? [...(lit ?? []), caret] : lit;
   }
 
   /** The custom highlights to paint, the lowest priority first and in the
@@ -35070,7 +35165,7 @@ export class HtmlViewNode extends Node {
       svgSelection: this._pageRange ? this._svgSelected : null,
       drawingText: this._drawingText,
       recolour: this._recolour,
-      highlights: this._litRanges(),
+      highlights: this._litWithCaret(),
       litReplaced: this._litReplaced(),
       scrollbarHidden: this._barsHidden,
       classicBars: !!this._tree?.classicBars,
@@ -41048,6 +41143,27 @@ export const caretClock = {
  *  draws its at, so the two agree on one screen. */
 const CARET_WIDTH = 1.5;
 
+/** Where an editing host's caret is drawn (`HtmlViewNode._caretPlace`). */
+interface CaretPlace {
+  /** In window pixels: what it covers, and a blink repaints. */
+  rect: Rect;
+  color: string;
+  /** A block caret's character, and what lights it. */
+  lit?: { start: number; end: number; style: SelectionStyle };
+}
+
+/** An underscore caret along the line-under side of what it is under: the
+ *  bottom, and a side where a frame's turn takes that side there. */
+function underscoreOf(over: Rect, block: Box, scale: number): Rect {
+  const thick = CARET_WIDTH * scale;
+  const turns = framed.any ? quarterTurnsOf(block) & 3 : 0;
+  if (turns === 1) return { ...over, width: thick };
+  if (turns === 3) {
+    return { ...over, x: over.x + over.width - thick, width: thick };
+  }
+  return { ...over, y: over.y + over.height - thick, height: thick };
+}
+
 /**
  * The clock the wheel rests on before a snap container snaps
  * (`_snapUserScroll`), as `hoverClock` is a held hover's: through
@@ -41136,6 +41252,7 @@ const PAINT_ONLY = new Set([
   'outlineColor',
   // drawn only where an editing host's caret is (`_paintCaret`)
   'caretColor',
+  'caretTextColor',
   // what `getComputedStyle` reads a colour field in, which draws nothing
   ...COLOR_SOURCE_FIELDS,
   // and the images and families as written, whose drawing is the fields

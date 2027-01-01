@@ -410,12 +410,14 @@ function imageOrientation(word: string): string | null {
   return lower === 'from-image' || lower === 'none' ? lower : null;
 }
 
-/** `caret-color` (CSS UI 4, 6.2.2): `auto` or one colour, which the
- *  cascade judges. The two-value form CSS UI 4 adds is taken by no engine,
- *  and is refused here as all of them refuse it. */
+/** `caret-color` (CSS UI 4, 6.2.2): `auto` or a colour, and after a colour
+ *  that of the character under a block caret or `auto`, which the cascade
+ *  judges. */
 function caretColor(word: string): null | undefined {
   const words = splitValue(word);
-  return words.length === 1 && !/^[+-]?[\d.]/.test(words[0]) ? undefined : null;
+  if (words.some((w) => /^[+-]?[\d.]/.test(w))) return null;
+  if (words.length === 2) return /^auto$/i.test(words[0]) ? null : undefined;
+  return words.length === 1 ? undefined : null;
 }
 
 /** `scroll-marker-group` (CSS Overflow 5, 3.1.3): `none`, or `before` or
