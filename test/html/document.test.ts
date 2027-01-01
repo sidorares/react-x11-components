@@ -3083,7 +3083,7 @@ test("a <template for> patches the markers of what holds it, in its target's lan
 });
 
 (SCRIPTS_CONTAINED ? test : test.skip)(
-  "what a <template for> holds goes where its markers are as it is parsed: its scripts run there, it follows a target a script moves, and observers hear each step in one batch",
+  'what a <template for> holds goes where its markers are as it is parsed: its scripts run there, it follows a target a script moves, and observers hear each step in one batch',
   async () => {
     // WPT's template-for-move-while-appending and -mutation-records
     const page = await scriptedPage(
