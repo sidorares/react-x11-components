@@ -3481,3 +3481,33 @@ test('a border image goes over to another at the half-way point, and no gradient
   assert.equal(at(0.75).source, wide.source);
   assert.equal(at(0.75).sourceText, wide.sourceText);
 });
+
+test("a side's corners are set together, by the writing mode where the side is logical", async () => {
+  // WPT css-borders/corner-shape/corner-block-start-writing-modes
+  const { node } = await render(
+    '<style>div{border-radius:1px}' +
+      '#a{corner-top:bevel 10px 20px / 5px}' +
+      '#b{writing-mode:vertical-rl;corner-block-start:scoop 10px 20px}' +
+      '#c{direction:rtl;border-inline-start-radius:10px 20px}' +
+      '#d{--r:notch 9px;corner:var(--r)}' +
+      '#e{corner:bevel 9px;corner:inherit}</style>' +
+      '<div id="a"></div><div id="b"></div><div id="c"></div><div id="d"></div>' +
+      '<div id="e"></div>',
+  );
+  const el = view(node);
+  const read = (id: string): Record<string, string> =>
+    el.computedStyle(findById(el.document, id)!)!;
+  const notch = 'superellipse(-infinity)';
+  assert.equal(
+    read('a')['border-radius'],
+    '10px 20px 1px 1px / 5px 5px 1px 1px',
+  );
+  assert.equal(read('a')['corner-top'], 'superellipse(0) 10px 20px / 5px');
+  assert.equal(read('b')['border-radius'], '1px 10px 20px 1px');
+  assert.equal(read('b')['corner-right-shape'], 'superellipse(-1)');
+  assert.equal(read('b')['corner-start-start-shape'], 'superellipse(-1)');
+  assert.equal(read('c')['border-radius'], '1px 10px 20px 1px');
+  assert.equal(read('c')['border-right-radius'], '10px 20px');
+  assert.equal(read('d')['corner'], `${notch} 9px`);
+  assert.equal(read('e')['corner'], '0px');
+});

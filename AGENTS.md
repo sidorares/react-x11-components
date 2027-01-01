@@ -4373,7 +4373,9 @@ clip path's own shapes laid side by side are (`clipSourceOf`); one that holds
 more than its attributes say is a drawing, black where it shows, composited as
 a mask is (`cutAsMask`). A hit test asks `inClip` of either. **Anything new
 `clipSourceOf` cannot say of a clip path makes `clipIsDrawn` answer true**, or
-the box is cut by less than it holds.
+the box is cut by less than it holds. And the canvas is in the root element's
+group, so **anything that takes an opaque canvas to cover the ground asks
+`rootWhole`**, which a root faded or cut by a clip path is not.
 
 **What a selector reads that is in no tree moves `treeGeneration` as
 well**, or a `:has()` keeps what it answered of it. The states a page's
@@ -7638,7 +7640,11 @@ closes a way out a DOM binding opens by accident:
   navigable until its own turn comes (`_framesPending`, which
   `holdsNavigable` and a window's `length` ask), and a referrer `<meta>`
   sets the document's policy at its turn, so a script put in before either
-  does not see it. A `<source>` starts its media
+  does not see it.
+  A script waits for its turn too (`scriptsPending`): one put in before it
+  that reads a style has the document looked at, and the runner took the
+  later ones for its own, to run once the page's script was over.
+  A `<source>` starts its media
   element's resource selection before the op (`bringsSource`). A tree op
   is a `[CEReactions]` method: what the host notes of custom elements while
   it runs goes in its element queue, run as it returns (`opReactions`), so
@@ -15580,6 +15586,13 @@ from a declaration takes `lengthIn(ctx)`**, and `lengthIn(CHECK)` where
 (`easingSpecified`), and `start` stays apart from `jump-start` in
 `StepPosition`, since each reads back as itself.
 
+**A size between a length and a keyword runs by `keywordSizes`, and adds by
+`addedSize`** (`css/interpolate.ts`), each taking both ends as a share of the
+keyword's size and a length. What they make keeps what it was made of
+(`SizeOf.of`), which is only how it reads (`madeSizeText`): layout goes by
+`size` and `plus`, or `calc`. **Anything new that makes a `SizeOf` of two goes
+through `madeSize`**, or a page reads the sum where Blink reads the ends.
+
 **A `calc-size()` reads as it was written and is laid out from numbers**
 (`css/calc-size.ts`). A style keeps each size's keyword and length as it
 would for any size, and beside them a `SizeOf` (`widthSize`, `minWidthSize`,
@@ -15831,7 +15844,16 @@ as a descriptor, and as a property it takes no page size, so a block read as a
 style rule's drops `size: a4`. An insert the sheet's `insertRule` hands to the
 host checks its rule first (`oneRule`) only for the at-rules it names, `@page`
 and the page-margin rules among them: **an at-rule `droppedRule` refuses joins
-that list**, or `insertRule` takes what `cssRules` will not list.
+that list**, or `insertRule` takes what `cssRules` will not list. What an
+`@page` holds is its page-margin rules alone, which `keptRules` drops anywhere:
+so **what lists an `@page`'s rules asks the rule's `_texts`**, and what writes
+its text again hands `pageText` those with the declarations, or a page that
+sets `style.margin` loses them.
+
+**An `@property` with no block runs to its `;`, whatever braces its value
+holds** (`PROPERTY_STATEMENT`): a colon in the prelude says so, in the
+cascade's `readAtRule` and in `cssRulesOf` alike, which have to agree on where
+a rule ends.
 
 **A style map holds what was set, and its block what that comes to**
 (`StylePropertyMap._held`, CSS Typed OM 1, 4.1.2): a block writes `opacity:

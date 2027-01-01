@@ -435,7 +435,11 @@ document's preferred style sheet set (CSSOM 6.2), and one titled otherwise
 styles nothing, as in every browser, though a `<link>` of it is asked for
 and told its `load`.
 A sheet with no title is in every set, and a titled `rel="alternate
-stylesheet"` in none until a script enables it.
+stylesheet"` in none until a script enables it, or a
+`<meta http-equiv="default-style">` names its title, which makes its set the
+preferred one.
+A `<link>`'s `sheet` is null, and it is in no `styleSheets`, until its sheet
+is in.
 
 A stylesheet may be handed over as bytes instead, with the charset the
 protocol named if it named one: `{ kind: 'stylesheet', bytes, charset }`.
@@ -2550,8 +2554,11 @@ them, and to another peer the host can reach.
   property shows a frame late, the picture before standing until then.
   Its context writes down what is drawn, which the page's canvas code draws
   again, so gradients, filters and shadows are a `<canvas>`'s.
-  What a property reads back is what was set, and `getTransform`,
-  `isPointInPath` and `isPointInStroke` are not there.
+  What a property reads back is what was set, `getTransform` answers the
+  painter's own, and `isPointInPath` and `isPointInStroke` are not there.
+  It draws an inline box too, a `::before`'s or a `::first-letter`'s as much,
+  by that box's styles.
+  What it draws after an `await` is not drawn.
   An image `drawImage` is handed from the style map is drawn where the page
   could read it, and otherwise not.
 - **A canvas's text is drawn in the document's fonts**: `fillText`,
@@ -3757,7 +3764,9 @@ again where the page plays it. It tells `animationstart`,
 `AnimationEvent` on the clock's timeline and on a scroll's alike — on a
 scroll's, its elapsed time is of a timeline a hundred seconds long, as in
 Blink, and the end of its scroller's scroll is in the active phase of one
-that ends there. What a style does to one the page holds is its own at once, where the
+that ends there.
+An element that is `display: none` runs the animations that set `display`, which may show it, and no others; and an animation or a transition whose time is up as its element stops being displayed has ended, and is not cancelled.
+What a style does to one the page holds is its own at once, where the
 page asks it anything (CSS Animations 2, 4.2): new, it is play-pending
 until the paint that first shows it, with no start time; an
 `animation-play-state` that pauses it or plays it again makes it
@@ -10012,6 +10021,10 @@ notch through the corner's inner point.
 It takes one to four values as `border-radius` does, and there are the four
 corners' longhands, the sides' — `corner-top-shape` and its kin, one or two
 values — and the logical corners', `corner-start-end-shape` and its kin.
+A side's two radii are set together by `border-top-radius` and its kin, and a
+corner's radius with its shape by `corner-top-left`, a side's by `corner-top`
+and all four by `corner`, each under its logical names as well: `corner-top:
+bevel 10px 20px / 5px`. A radius left out is 0, and a shape `round`.
 `getComputedStyle` reads each corner's as a `superellipse()`, and a side's as
 one or two, `border-shape` leaving them as they were.
 It draws nothing on a corner with no radius.
@@ -10180,8 +10193,12 @@ drawn on, so a slanted edge is antialiased as a browser draws it and one along
 the box's edge is not; one whose vertices are all on a line leaves nothing.
 The `evenodd` rule is the X11 and Wayland contexts'; macOS and Windows clip by
 `nonzero`, which only a polygon that crosses itself can tell apart.
-`round`, which Chrome alone reads in a polygon, is not read, as Firefox and
-Safari read none.
+`polygon(round 8px, …)` rounds its corners, each by no more than half of
+either side it is between, in a `shape-outside`, an `offset-path` and a
+`border-shape` as well.
+`half-border-box` names the box half way through the borders.
+One on the root element cuts the canvas with it, the page's background and
+all.
 The element is a stacking context, painted whole among the positioned boxes as
 one under full opacity is, and its scrollable overflow is what it was, as a
 browser has it: a box hidden by a path alone still makes the page as long as
@@ -10196,6 +10213,10 @@ Where that is not all it holds — text, a `<use>`, a clip path of its own or on
 one of its shapes, a shape the rules size or hide — it is drawn, and cuts the
 box as a mask does, and so is one of another document, `url(clips.svg#id)`,
 once that is in and where the page may read it.
+Until that is in, and until every image of a `mask` is, nothing of the element
+is shown, as in Chrome.
+A `<clipPath>`'s own `transform` is in user units whatever its contents are
+in.
 A press, a move and `elementFromPoint` go by what it shows either way.
 A `url()` naming nothing that is a `<clipPath>` cuts nothing, and an inline
 box that is not atomic is not cut.
@@ -10361,9 +10382,9 @@ What is not as it is there: a calculation with `anchor-size()`, `infinity` or
 `NaN` in it, a function of `size` no length comes of (`sqrt(size)`), a ratio
 of lengths (`size * (1px / 1px)`) and `clamp(none, size, 10px)` are refused;
 `size + 1em + 2px` reads `18px + size`, where Blink adds only what came before
-`size` and reads `16px + 2px + size`; and one running in an animation reads
-the sum it has come to, where Blink reads the two ends mixed, a calculation
-with a function in it going over half way.
+`size` and reads `16px + 2px + size`.
+One running in an animation reads the two ends mixed, as in Blink, but for a
+basis that is a `calc-size()` itself, which is written into the calculation.
 
 **Intrinsic sizes:**
 
@@ -10895,8 +10916,13 @@ usually set on `:root`, a `width` or a `height`, a minimum or a maximum, or a
 logical size, runs between a length and a keyword — `height: 0` to `auto` —
 through a `calc-size()` of the keyword, both ends written as one
 (`calc-size(auto, size * 0)` to `calc-size(auto, size)`), and in `@keyframes`
-as well; two keywords still go over at once, and so does a keyword a frame
-adds onto, since nothing adds a length to one.
+as well; two keywords still go over at once.
+A `calc-size()` runs to or from a length or its own keyword whatever
+`interpolate-size` says, a function of `size` in it included, but not between
+a keyword and a percentage basis.
+A length a frame adds onto a keyword, where the two would run, is that much
+past the keyword's size.
+`interpolate-size` itself does not animate.
 A page that seeks an animation of a size and reads it in the same task reads
 where it went: the box is laid out again first.
 One under way that is turned back the way it came runs back as far as it had
@@ -12994,6 +13020,8 @@ it, it is its `initial-value`, which `initial` gives it too; one with
 `inherits: false` starts again at its initial value on every element that sets
 it to nothing of its own; and one a `var()` makes invalid where it is computed
 is as though `unset`.
+A statement registers one too, `@property --gap <length>: 10px;` or
+`@property --kind type(a | b);`, which inherits and reads back as a block.
 One under an `@media` block registers only where the block holds, and a
 resize that turns the block over registers again.
 Each descriptor may be left out: `syntax` is then `*`, as it is where it is
@@ -13297,6 +13325,7 @@ range of an end.
 `color-mix()` mixes in any of the spaces above, premultiplied, so a colour
 mixed with `transparent` keeps its hue: Tailwind 4's `bg-blue-500/50` is
 written that way; with no space named it mixes in `oklab`.
+It takes any number of colours (CSS Color 5, 3.1): `color-mix(in srgb, red, lime, blue)` is a third of each, and one alone is that colour in the space.
 A percentage may be a math function that comes to one, clamped to 0% to 100%:
 `calc(var(--focus) * 100%)`.
 Two weights that come to nothing mix the colours evenly, seen through whole:
@@ -13964,8 +13993,9 @@ border, background and outline, the colour and font it is drawn in — as any
 block holds them, a shorthand as its longhands.
 `page-orientation` is a descriptor and no property: an element's style and a
 style rule take no value of it but a keyword every property takes.
-A page-margin rule, `@top-left` and its kin, is in no list of rules, in an
-`@page` or anywhere else, and `insertRule` refuses one.
+A page-margin rule, `@top-left` and its kin, is a `CSSMarginRule` in its `@page`'s
+`cssRules`, with a `style` of its own, and `insertRule` refuses one anywhere
+else and anything else there. No page is laid out, so it is drawn nowhere.
 
 `@import` goes through the resource seam, its media queries kept as the
 conditions of what it imports, and a `<link>`'s or a `<style>`'s `media`

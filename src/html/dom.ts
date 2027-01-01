@@ -4077,8 +4077,7 @@ function sheetSetTitle(el: Element): string {
 export function notePreferredSet(el: Element): void {
   const title = sheetSetTitle(el);
   if (!title) return;
-  let root: AnyNode = el;
-  while (root.parent) root = root.parent;
+  const root = rootOf(el);
   if (!(root instanceof DomDocument) || PREFERRED_TITLES.has(root)) return;
   // in tree order, with a stack, since a document may be deep
   let before = '';
@@ -4097,6 +4096,33 @@ export function preferredSetOf(root: object): string | undefined {
   return PREFERRED_TITLES.get(root);
 }
 
+/** The documents whose preferred set a `<meta http-equiv=default-style>`
+ *  named, which brings an alternate sheet of that title into force. */
+const CHOSEN_SETS = new WeakMap<object, string>();
+
+/** A `<meta http-equiv=default-style>` put in a document names its
+ *  preferred set (HTML 4.2.5.3, the default style state): whether it did. */
+export function noteDefaultStyle(el: Element): boolean {
+  const title = attr(el, 'content');
+  if (!title || !namesDefaultStyle(el)) return false;
+  const root = rootOf(el);
+  if (!(root instanceof DomDocument)) return false;
+  PREFERRED_TITLES.set(root, title);
+  CHOSEN_SETS.set(root, title);
+  return true;
+}
+
+/** Whether a `<meta>` is in the default style state. */
+function namesDefaultStyle(el: Element): boolean {
+  return attr(el, 'http-equiv')?.trim().toLowerCase() === 'default-style';
+}
+
+function rootOf(node: AnyNode): AnyNode {
+  let root = node;
+  while (root.parent) root = root.parent;
+  return root;
+}
+
 /** Whether a `<style>`'s `type` says CSS: none, the empty string, or
  *  `text/css` in any case, exactly (HTML 4.2.6, "update a style block"). */
 export function styleIsCss(el: Element): boolean {
@@ -4107,8 +4133,9 @@ export function styleIsCss(el: Element): boolean {
 /** Whether a `<link rel=stylesheet>`'s sheet styles its document (HTML
  *  4.2.4, 4.6.7): not while it is `disabled`, which it is not even asked
  *  for under, and an alternate one with a title only once a script
- *  enabled it, since only the preferred set is in force (`inPreferredSet`,
- *  in node.ts) and no alternate one is ever chosen. Nor where its
+ *  enabled it or a `<meta http-equiv=default-style>` chose its set, since
+ *  only the preferred set is in force (`inPreferredSet`, in node.ts). Nor
+ *  where its
  *  `type` names a styling language that is not CSS, which is not fetched
  *  at all (HTML 4.6.7.13, "fetch and process the linked resource"): one
  *  whose essence is `text/css`, or that is empty, is CSS. */
@@ -4125,7 +4152,8 @@ export function linkApplies(
   if (
     rel.includes('alternate') &&
     (attr(el, 'title') ?? '') !== '' &&
-    !ENABLED_LINKS.has(el)
+    !ENABLED_LINKS.has(el) &&
+    CHOSEN_SETS.get(rootOf(el)) !== attr(el, 'title')
   ) {
     return 'fetch';
   }
@@ -4384,7 +4412,8 @@ function changesFacts(changes: readonly HtmlChange[]): boolean {
       if (
         tag === 'meta' &&
         (change.attributeName.toLowerCase() === 'name' ||
-          namesScheme(change.target))
+          namesScheme(change.target) ||
+          namesDefaultStyle(change.target))
       ) {
         return true;
       }
@@ -4428,7 +4457,9 @@ function holdsFacts(node: AnyNode): boolean {
       return true;
     }
     if (tag === 'use' && useDocumentUrl(el)) return true;
-    if (tag === 'meta' && namesScheme(el)) return true;
+    if (tag === 'meta' && (namesScheme(el) || namesDefaultStyle(el))) {
+      return true;
+    }
     for (const child of el.children) if (isElement(child)) stack.push(child);
   }
   return false;
@@ -8554,7 +8585,10 @@ class DocumentParser extends Parser {
     const fostered = cbs.place;
     cbs.place = null;
     if (fostered) (cbs as Handler).fostered(fostered.parent);
-    if (name === 'meta') notePragmaLanguage(this._current() as Element);
+    if (name === 'meta') {
+      notePragmaLanguage(this._current() as Element);
+      noteDefaultStyle(this._current() as Element);
+    }
     if (positioned(name, attribs)) this._place();
     if (this._duplicated) {
       DUPLICATED.add(this._current());

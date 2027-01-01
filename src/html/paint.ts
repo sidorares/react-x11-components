@@ -113,6 +113,7 @@ import {
 } from './css/style.js';
 import { LARGEST } from './css/calc.js';
 import { gradientInInk, lineAngle, stopOffsets } from './css/style.js';
+import { paintImages, paintOf } from './css/paint-image.js';
 import { PaintedImage } from './painted.js';
 export { lineAngle, stopOffsets };
 import { svgTransformMatrix } from './css/shape-animations.js';
@@ -126,6 +127,7 @@ import {
   DRAWN,
   dashPolygons,
   distinctPoints,
+  polygonAt,
   shapeRoundedRect,
   insetRoundedPoints,
 } from './css/basic-shape.js';
@@ -682,6 +684,8 @@ export interface PaintOptions {
   /** Whether an image a paint asked for came to nothing: a drawing's mask
    *  layer of it is left out (`MaskImagePainter.failed`). */
   imageFailed?(url: string): boolean;
+  /** Whether an image is asked for and has neither come nor failed. */
+  imageWaits?(url: string): boolean;
   /** In a picture a page can read (`canvas-content.ts`): whether an image is
    *  in and is not the page's, which has a filter that shows it dropped. */
   imageRefused?(url: string): boolean;
@@ -1980,7 +1984,7 @@ export function paintDocument(
       ? !!options.groundCanvas
       : (scheme !== groundScheme(tree, options.embedderScheme) ||
           options.groundCanvas) &&
-        !(coloursCanvas(canvas) && rootOpacity(tree) === 1)
+        !(coloursCanvas(canvas) && rootWhole(tree))
   ) {
     // A document is drawn on the window's own ground, the palette's, as an
     // embedded one is on a transparent canvas. Where its root's colour
@@ -2040,7 +2044,12 @@ export function paintDocument(
     );
   const paintRoot = (on: PaintContext, at: PaintOptions): void => {
     if (canvas && !options.noCanvas && !filtered) {
-      paintCanvas(on, canvas, tree, { ...at, backdrop }, rootOpacity(tree));
+      // cut as the root element's group is
+      const cut = pathClips(top) ? pushOwnClips(on, top, at) : 0;
+      if (cut >= 0) {
+        paintCanvas(on, canvas, tree, { ...at, backdrop }, rootOpacity(tree));
+      }
+      for (let i = 0; i < cut; i += 1) on.restore();
     }
     // but for a backdrop, which is the page under a box its image holds
     if (rootCaptured && !options.backdrop) return;
@@ -2066,7 +2075,7 @@ export function paintDocument(
   // the window draws, and none is made.
   const area =
     !held &&
-    !(coloursCanvas(canvas) && rootOpacity(tree) === 1) &&
+    !(coloursCanvas(canvas) && rootWhole(tree)) &&
     blendsAtRoot(ctx, tree.root)
       ? canvasArea(tree, options)
       : null;
@@ -2333,6 +2342,12 @@ function rootOpacity(tree: BoxTree): number {
   return topBox(tree.root).style.opacity;
 }
 
+/** Whether the root element's group shows all of the canvas at full
+ *  strength: neither faded nor cut by a `clip-path`. */
+function rootWhole(tree: BoxTree): boolean {
+  return rootOpacity(tree) === 1 && !pathClips(topBox(tree.root));
+}
+
 /** Whether a canvas background paints the whole canvas in an opaque
  *  colour (`paintCanvas`), which nothing under it shows through. */
 function coloursCanvas(canvas: CanvasBackground | null): boolean {
@@ -2358,7 +2373,7 @@ export function opaqueCanvas(
 ): boolean {
   return (
     rootScheme(tree) !== groundScheme(tree, embedder) ||
-    (coloursCanvas(canvasBackground(tree)) && rootOpacity(tree) === 1)
+    (coloursCanvas(canvasBackground(tree)) && rootWhole(tree))
   );
 }
 
@@ -8163,6 +8178,20 @@ function pushOwnClips(
   options: PaintOptions,
 ): number {
   const style = box.style;
+  // nothing is shown while the document its `<clipPath>` is in is on its way
+  const doc = style.clipPath?.url?.doc;
+  if (
+    doc &&
+    pathClips(box) &&
+    !externalClipOf(box, options) &&
+    // asked for just now, or before
+    options.askImage &&
+    options.imageFailed &&
+    !options.imageFailed(doc) &&
+    !options.backgroundImageFor?.(doc, box)
+  ) {
+    return -1;
+  }
   const clip = box.outOfFlow && style.clip ? clipOf(box, options) : null;
   if (clip && !(clip.w > 0 && clip.h > 0)) return -1;
   const path =
@@ -8748,6 +8777,19 @@ function paintMasked(
   );
 }
 
+/** Whether a mask layer's image has yet to come. One that names an element
+ *  of the document is there or is not. */
+function maskWaits(
+  box: Box,
+  layer: ComputedStyle,
+  options: PaintOptions,
+): boolean {
+  const url = urlOf(layer.backgroundImage);
+  if (url === null || url.startsWith('#') || !options.imageWaits) return false;
+  const images = maskLayerOptions(box, layer, options).backgroundImageFor;
+  return !images?.(url, painting) && options.imageWaits(url);
+}
+
 /** Where a mask's layers are laid down: a box whose geometry places them,
  *  cut to a rectangle of the document's where it is one piece of more. */
 interface MaskArea {
@@ -8781,6 +8823,9 @@ function paintMaskedAs(
     return url !== null && !!images?.(url, painting);
   });
   if (!drawable && layers.length) return true;
+  // nor is any of it shown while an image of its mask is on its way, as
+  // Chrome has it: what the others alone show is no step on the way
+  if (layers.some((layer) => maskWaits(box, layer, options))) return true;
   if (!options.surface || !ctx.drawImage) return false;
   // a layer that clips nothing reaches as far as the box and what it
   // holds draw, so the group does too
@@ -9913,8 +9958,8 @@ function roundedFrame(
   };
 }
 
-/** How far in from a box's border box the box a `border-shape` is laid
- *  down in is: top, right, bottom and left, out where it is the margin
+/** How far in from a box's border box the box a `border-shape` or a
+ *  `clip-path` is laid down in is: top, right, bottom and left, out where it is the margin
  *  box, and half the borders for the half-border box. */
 function shapeInsets(
   box: Box,
@@ -14357,10 +14402,7 @@ function clipPathOf(box: Box, options: ClipSpace): PathClip {
   const path = box.style.clipPath!;
   // the box it is measured in, in from the border box — or out from it
   const within = path.box;
-  const [it, ir, ib, il] =
-    within === 'margin-box'
-      ? [-box.marginTop, -box.marginRight, -box.marginBottom, -box.marginLeft]
-      : edgeInsets(box, within);
+  const [it, ir, ib, il] = shapeInsets(box, within);
   const width = Math.max(0, box.width - il - ir);
   const height = Math.max(0, frameHeight(box) - it - ib);
   // how far in from that box's edges the rectangle's are
@@ -14616,16 +14658,15 @@ function polygonClip(
   const y0 = Math.round(boxY);
   const width = Math.round(boxX + boxWidth) - x0;
   const height = Math.round(boxY + boxHeight) - y0;
-  const points = path.points!;
-  const polygon: number[] = [];
+  // its corners' chords as near their arcs as the context sets its own
+  const polygon = polygonAt(path.points!, path.round, width, height, 0.01);
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
-  for (let i = 0; i + 1 < points.length; i += 2) {
-    const px = x0 + resolve(points[i], width);
-    const py = y0 + resolve(points[i + 1], height);
-    polygon.push(px, py);
+  for (let i = 0; i + 1 < polygon.length; i += 2) {
+    const px = (polygon[i] += x0);
+    const py = (polygon[i + 1] += y0);
     minX = Math.min(minX, px);
     minY = Math.min(minY, py);
     maxX = Math.max(maxX, px);
@@ -14819,9 +14860,10 @@ function clipSourceOf(
   const unit = bounding ? 1000 : url.scale;
   const polys: number[][] = [];
   let rule: FillRule | null = null;
-  // the `<clipPath>`'s own transform, and each shape's within it, in its
-  // user units (CSS Masking 1, 8.2): a polygon of a hundred units scaled by
-  // `scale(0.01)` into a box's fractions was a hundred boxes wide
+  // the `<clipPath>`'s own transform, over what it holds and in user units
+  // whatever its contents are in (CSS Masking 1, 8.2): a polygon of a hundred
+  // units scaled by `scale(0.01)` into a box's fractions was a hundred boxes
+  // wide
   const own = clipTransformOf(source);
   for (const child of source.children) {
     if (!(child as Element).attribs) continue;
@@ -14834,26 +14876,29 @@ function clipSourceOf(
       ? 'evenodd'
       : 'nonzero';
     const shape = svgTransformMatrix(el.attribs.transform ?? '');
-    const m = own && shape ? multiply(own, shape) : (own ?? shape);
     for (const poly of read) {
-      if (m) {
-        for (let i = 0; i + 1 < poly.length; i += 2) {
-          const x = poly[i];
-          const y = poly[i + 1];
-          poly[i] = m[0] * x + m[2] * y + m[4] * unit;
-          poly[i + 1] = m[1] * x + m[3] * y + m[5] * unit;
-        }
-      }
+      if (shape) transformPoints(poly, shape, unit);
       if (bounding) {
         for (let i = 0; i + 1 < poly.length; i += 2) {
           poly[i] = (poly[i] / unit) * w;
           poly[i + 1] = (poly[i + 1] / unit) * h;
         }
       }
+      if (own) transformPoints(poly, own, url.scale);
       polys.push(poly);
     }
   }
   return { polys, rule: rule ?? 'nonzero' };
+}
+
+/** Points moved by a matrix of the user units there are `unit` to. */
+function transformPoints(poly: number[], m: Matrix, unit: number): void {
+  for (let i = 0; i + 1 < poly.length; i += 2) {
+    const x = poly[i];
+    const y = poly[i + 1];
+    poly[i] = m[0] * x + m[2] * y + m[4] * unit;
+    poly[i + 1] = m[1] * x + m[3] * y + m[5] * unit;
+  }
 }
 
 /** A `<clipPath>`'s shape as path data in its user units; null for an
@@ -29425,7 +29470,20 @@ function paintInlineFragment(
       // the outer shadows under the background, the inset ones over it and
       // under the border, as a block's (CSS Backgrounds 3, 7.1)
       if (shadows) paintFragmentShadows(ctx, fragment, caster, options, false);
-      paintLayers(ctx, fragment, options, frameImages(ctx, fragment, options));
+      // a painter's picture is the inline box's, whose styles it reads, and
+      // not the block's its lines are in
+      const was = painting;
+      if (paintImages.seen && drawsPaint(style)) painting = box;
+      try {
+        paintLayers(
+          ctx,
+          fragment,
+          options,
+          frameImages(ctx, fragment, options),
+        );
+      } finally {
+        painting = was;
+      }
       if (shadows) paintFragmentShadows(ctx, fragment, caster, options, true);
       paintBorders(ctx, fragment, options);
       if (faded) ctx.restore();
@@ -29552,6 +29610,21 @@ function paintFragmentShadows(
   ctx.clip();
   paintShadows(ctx, caster, options, inset);
   ctx.restore();
+}
+
+/** Whether a style draws a `paint()` image, whose painter may read any of
+ *  its properties. */
+export function drawsPaint(style: ComputedStyle): boolean {
+  const draws = (image: Parameters<typeof urlOf>[0]): boolean => {
+    const url = urlOf(image);
+    return url !== null && paintOf(url) !== null;
+  };
+  return (
+    draws(style.backgroundImage) ||
+    !!style.backgroundImages?.some(draws) ||
+    draws(style.borderImage.source) ||
+    style.mask.images.some(draws)
+  );
 }
 
 /** Whether an inline box places background images or gradients, which

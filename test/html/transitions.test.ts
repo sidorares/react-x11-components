@@ -288,6 +288,48 @@ test('under interpolate-size: allow-keywords a limit runs between a length and a
   assert.ok(height() > 0 && height() < 100, `on the way back: ${height()}`);
 });
 
+test('a calc-size() runs from a keyword, a length and a function of it whatever interpolate-size says, but not from a percentage of its own', async (t) => {
+  const { sizeText } = await import('../../src/html/computed.js');
+  // content 100 tall; each from the first size to the second
+  const rows: [string, string, number][] = [
+    ['auto', 'calc-size(auto, size * 2)', 150],
+    ['0', 'calc-size(max-content, size)', 50],
+    ['calc-size(any, 20px)', 'calc-size(fit-content, size)', 60],
+    ['calc-size(auto, min(size, 40px))', 'calc-size(auto, size)', 70],
+    // no basis of both: it goes at once
+    ['min-content', 'calc-size(max-content, size * 2)', 200],
+    ['auto', 'calc-size(50%, size)', 150],
+  ];
+  const doc = await holding(
+    t,
+    '<style>#w{height:300px}.c{height:100px}' +
+      rows
+        .map(
+          ([from, to], i) =>
+            `#r${i}{height:${from};transition:height 160ms linear}` +
+            `#w:hover #r${i}{height:${to}}`,
+        )
+        .join('') +
+      '</style><div id="w">' +
+      rows.map((_, i) => `<div id="r${i}"><p class="c"></p></div>`).join('') +
+      '</div>',
+  );
+  doc.hover('w');
+  await doc.at(80);
+  const heights = rows.map((_, i) => boxOf(doc.el, `r${i}`).height);
+  rows.forEach(([from, to, half], i) => {
+    assert.ok(
+      Math.abs(heights[i] - half) <= 2,
+      `${from} to ${to}: ${heights[i]}, not ${half}`,
+    );
+  });
+  const first = doc.style('r0');
+  assert.strictEqual(
+    sizeText(first.height, first.heightKeyword, first.heightSize, 1),
+    'calc-size(auto, (0.5 * size) + size)',
+  );
+});
+
 test('allow-discrete runs a value that does not interpolate, content-visibility shown all the while', async (t) => {
   const doc = await holding(
     t,

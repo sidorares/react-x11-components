@@ -611,24 +611,33 @@ function cornerOf(value: string): [string, string] | null {
   if (v.some((w) => w === null)) return null;
   return [v[0]!, v[1] ?? v[0]!];
 }
-const cornerText = ([h, v]: readonly string[]): string =>
+export const cornerText = ([h, v]: readonly string[]): string =>
   h === v ? h : `${h} ${v}`;
 /** `border-radius`: up to four across, then `/` and up to four down. */
 function radiiOf(value: string): [string[], string[]] | null {
+  const read = radiiIn(value, 4);
+  const four = ([a, b = a, c = a, d = b]: string[]) => [a, b, c, d];
+  return read && [four(read[0]), four(read[1])];
+}
+
+/** The radii across and down of a value of up to `most` corners, each as
+ *  many as it says; null where it is none. */
+export function radiiIn(
+  value: string,
+  most: number,
+): [string[], string[]] | null {
   const words = splitValue(value.trim()).filter(Boolean);
   const slash = words.indexOf('/');
   if (slash >= 0 && words.indexOf('/', slash + 1) >= 0) return null;
   const across = slash < 0 ? words : words.slice(0, slash);
   const down = slash < 0 ? across : words.slice(slash + 1);
-  const four = (part: string[]): string[] | null => {
-    if (!part.length || part.length > 4) return null;
+  const read = (part: string[]): string[] | null => {
+    if (!part.length || part.length > most) return null;
     const v = part.map((w) => lengthSpecified(w, true));
-    if (v.some((w) => w === null)) return null;
-    const [a, b = a, c = a, d = b] = v as string[];
-    return [a, b, c, d];
+    return v.some((w) => w === null) ? null : (v as string[]);
   };
-  const h = four(across);
-  const v = four(down);
+  const h = read(across);
+  const v = read(down);
   return h && v ? [h, v] : null;
 }
 

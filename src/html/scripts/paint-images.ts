@@ -26,6 +26,7 @@ export interface PaintImageDeps {
     alpha: boolean,
   ): { context: unknown; pixels(): string };
   Path2D: unknown;
+  CanvasFilter: unknown;
   Matrix: unknown;
   /** An image for a url, made to be drawn. */
   image(url: string, loaded: () => void): unknown;
@@ -76,6 +77,7 @@ export function installPaintImages(deps: PaintImageDeps) {
       if ('r' in v) return objects[v.r];
       if ('n' in v) return Number(v.n);
       if ('v' in v) return imageOf(v.v);
+      if ('f' in v) return new (deps.CanvasFilter as Any)(arg(v.f));
       const o: Any = {};
       for (const key of Object.keys(v.o)) o[key] = arg(v.o[key]);
       return o;
