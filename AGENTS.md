@@ -14285,6 +14285,21 @@ a drawing do. Every frame in `test/html/animations.test.ts` is held to a
 build and to a surface made for that paint alone: a frame and a build can
 both be wrong the same way, and only the second check sees it.
 
+**An SVG image an element hands parameters is a drawing of its own over the
+one document** (CSS Linked Parameters 1; `SvgDrawing.withParameters`,
+`_linkedImage` in `node.ts`, `linked-image.ts`).
+They are environment variables while the image's own sheets and attributes are
+styled (`withLinked`, in `_ownPaint`), so two elements with one image draw
+theirs apart, and a raster kept of one is never the other's.
+A `url()`'s `param()`s and a `<feImage>`'s `link-parameters` go in the URL's
+fragment directive (`withLinkParams`), which is all that reaches what draws
+them: so **anything new that draws an image an element shows asks
+`imageFor` or `backgroundImageFor` for it**, and never the store, and anything
+new that reads an image URL's fragment takes its directive off first, as
+`fragmentOf` in `resources.ts` does.
+`css/link-params.ts` only parses, and imports nothing that computes: the
+passive properties read it, and what computes a value reads them.
+
 **An SVG image is kept as a raster by its drawing and its size, not by a
 box.** A background, a list marker or an `<img>` that is an SVG is copied
 from a raster of the drawing at that size (`drawSvg`), made the second
