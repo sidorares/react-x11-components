@@ -830,7 +830,10 @@ function parseClipPath(
       // a reference is the whole value, with no box beside it, and one into
       // another document names a `<clipPath>` there
       if (box || splitValue(v).length > 1) return undefined;
-      const m = /^url\(\s*(["']?)([^"')\s#]*)#([^"')\s]+)\1\s*\)$/i.exec(part);
+      // an address in quotes may have parentheses in it
+      const m =
+        /^url\(\s*(["'])([^"'#]*)#([^"']+)\1\s*\)$/i.exec(part) ??
+        /^url\(\s*()([^"')\s#]*)#([^"')\s]+)\s*\)$/i.exec(part);
       if (!m) return null;
       return {
         box: 'border-box',

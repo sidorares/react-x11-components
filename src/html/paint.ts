@@ -14615,7 +14615,8 @@ function polygonClip(
   const y0 = Math.round(boxY);
   const width = Math.round(boxX + boxWidth) - x0;
   const height = Math.round(boxY + boxHeight) - y0;
-  const polygon = polygonAt(path.points!, path.round, width, height);
+  // its corners' chords as near their arcs as the context sets its own
+  const polygon = polygonAt(path.points!, path.round, width, height, 0.01);
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
