@@ -42,6 +42,7 @@ import type { installEme } from './eme.js';
 import type { installMediaCapabilities } from './media-capabilities.js';
 import type { installBackgroundApis } from './background.js';
 import type { installObservable } from './observable.js';
+import type { installBoxQuads } from './box-quads.js';
 import type { installNavigatorApis } from './navigator-apis.js';
 import type { installMachineApis } from './machine-apis.js';
 import type { installShapedText } from './shaped-text.js';
@@ -165,6 +166,7 @@ export function installDom(
   backgroundApi: typeof installBackgroundApis,
   privateTokensApi: typeof installPrivateTokens,
   observableApi: typeof installObservable,
+  boxQuadsApi: typeof installBoxQuads,
   webnnApi: typeof installWebNN,
   webnnOps: typeof webnnOperations,
   namedAccess: boolean,
@@ -411,6 +413,7 @@ export function installDom(
       op !== 'fieldText' &&
       op !== 'optionText' &&
       op !== 'styleBlock' &&
+      op !== 'linkSheet' &&
       op !== 'fontFaces' &&
       op !== 'fontsWatch' &&
       op !== 'fontDescriptor' &&
@@ -674,6 +677,7 @@ export function installDom(
     'canvasColor',
     'supports',
     'rect',
+    'boxSpace',
     'rects',
     'svg',
     'svgLength',
@@ -745,6 +749,7 @@ export function installDom(
     'fontDescriptor',
     'fontMatch',
     'sheets',
+    'linkSheet',
     'importedCss',
     'renderBlocked',
     'renderUnblock',
@@ -4804,6 +4809,17 @@ export function installDom(
   };
   /** The geometry interfaces, which are made after these. */
   const geom = (): Any => GEOMETRY.classes;
+  /** `box-quads.ts`, made as a page first calls one of its methods. */
+  let boxQuadsMade: ReturnType<typeof installBoxQuads> | null = null;
+  const boxQuads = (): Any =>
+    (boxQuadsMade ??= boxQuadsApi({
+      // a node of a linked realm answers by its own
+      space: (node: Any) => node._boxSpace(),
+      frameOf: (doc: Any) => doc._frameAround(),
+      classes: geom,
+      isNode: (value: Any) => typeof value?._boxSpace === 'function',
+      error: (message, name) => new DOMException(message, name),
+    }));
   const newMatrix = (init?: Any): Any =>
     init === undefined
       ? new (geom().DOMMatrix)()
@@ -7609,7 +7625,7 @@ export function installDom(
       super();
       if (target instanceof KeyframeEffect) {
         this._target = target.target;
-        this._pseudo = target.pseudoElement;
+        this._pseudo = target._pseudo;
         this._frames = target._frames.map((f: Any) => ({ ...f }));
         this._timing = timingOf({}, target._timing);
         this._composite = target._composite;
@@ -7662,7 +7678,11 @@ export function installDom(
       this._animation?._changed();
     }
     get pseudoElement(): string | null {
-      return this._pseudo;
+      // a name an element's identity or `id` made is no name of the page's
+      // (CSS View Transitions 2, 3.1)
+      return this._pseudo?.startsWith('::view-transition-')
+        ? this._pseudo.replace(/\(-ua-(?:element|id)-.*\)$/, '(match-element)')
+        : this._pseudo;
     }
     set pseudoElement(pseudo: Any) {
       this._pseudo = pseudo === null ? null : pseudoSelector(pseudo);
@@ -9808,7 +9828,7 @@ export function installDom(
       const target = a._effect.target;
       let byPseudo = groups.get(target);
       if (!byPseudo) groups.set(target, (byPseudo = new Map()));
-      const pseudo = a._effect.pseudoElement ?? null;
+      const pseudo = a._effect._pseudo ?? null;
       let list = byPseudo.get(pseudo);
       if (!list) byPseudo.set(pseudo, (list = []));
       list.push(a);
@@ -10884,7 +10904,7 @@ export function installDom(
   /** Whether an effect is of the element, and the pseudo-element, whose
    *  style runs a CSS animation or transition. */
   const ownTarget = (a: Any, effect: Any): boolean =>
-    effect.target === a._on && effect.pseudoElement === a._onPseudo;
+    effect.target === a._on && effect._pseudo === a._onPseudo;
   /** What the cascade is told a CSS animation or transition draws: nothing
    *  for what its style says, `null` for nothing at all, and otherwise the
    *  effect a page gave it (`_hostEffect`). */
@@ -11725,7 +11745,7 @@ export function installDom(
         };
         a = new CSSAnimation(effect, cssTimelineOf(info.timeline, el));
         a._on = el;
-        a._onPseudo = effect.pseudoElement;
+        a._onPseudo = effect._pseudo;
         a._made = effect;
         a._name = info.name;
         a._key = info.key;
@@ -12017,7 +12037,7 @@ export function installDom(
         t._key = info.key;
         t._made = effect;
         t._on = effect.target;
-        t._onPseudo = effect.pseudoElement;
+        t._onPseudo = effect._pseudo;
         cssTransitionObjects.set(info.key, t);
       }
       // one waiting is started at a frame (`followTransition`), and one a
@@ -13673,6 +13693,20 @@ export function installDom(
     splitText(offset: Any): Any {
       return wrap(Number(call('splitText', this._id, Number(offset) >>> 0)));
     }
+    /** Its lines as a range measures them, with no edges, from the first's
+     *  corner (`box-quads.ts`): bounds, where a transform turns them. */
+    _boxSpace(): Any {
+      const range = new Range();
+      range.selectNodeContents(this);
+      const lines = Array.from(range.getClientRects()) as Any[];
+      if (!lines.length || !this.data) return null;
+      const { x, y } = lines[0];
+      const box = lines.flatMap((r) => [r.x - x, r.y - y, r.width, r.height]);
+      return {
+        map: [1, 0, x, 0, 1, y, 0, 0, 1],
+        boxes: { margin: box, border: box, padding: box, content: box },
+      };
+    }
   }
   Object.defineProperty(Text.prototype, 'nodeType', nodeTypeOf(3));
   class Comment extends CharacterData {
@@ -14111,10 +14145,7 @@ export function installDom(
           StyleSheetList,
           [],
           // none while the tree is in no document (CSSOM 6.2)
-          () =>
-            this.host?.isConnected
-              ? wrapAll(call('sheets', this._id)).map((el) => sheetOf(el))
-              : [],
+          () => (this.host?.isConnected ? sheetsIn(this) : []),
           true,
           null,
         ),
@@ -16055,6 +16086,34 @@ export function installDom(
       if (!r) return new DOMRect();
       const v = scrollAround(this);
       return GEOMETRY.laid(r[0] - v.scrollX, r[1] - v.scrollY, r[2], r[3]);
+    }
+    /** Its boxes in a space of its own, and the map to its viewport
+     *  (`box-quads.ts`). */
+    _boxSpace(): Any {
+      const flat = String(call('boxSpace', this._id) ?? '');
+      if (flat) {
+        const [map, margin, border, padding, content] = flat
+          .split('|')
+          .map((part) => part.split(',').map(Number));
+        const v = scrollAround(this);
+        for (let i = 0; i < 3; i += 1) {
+          map[i] -= v.scrollX * map[6 + i];
+          map[3 + i] -= v.scrollY * map[6 + i];
+        }
+        return { map, boxes: { margin, border, padding, content } };
+      }
+      // what an `<svg>` holds has one box, its own, through its matrix
+      const at = this as Any;
+      const m = at.ownerSVGElement && at.getScreenCTM?.();
+      if (!m || !at.getClientRects().length) return null;
+      const b = at.getBBox();
+      const x = m.a * b.x + m.c * b.y + m.e;
+      const y = m.b * b.x + m.d * b.y + m.f;
+      const box = [0, 0, b.width, b.height];
+      return {
+        map: [m.a, m.c, x, m.b, m.d, y, 0, 0, 1],
+        boxes: { margin: box, border: box, padding: box, content: box },
+      };
     }
     getClientRects(): Any {
       // a rectangle a fragment: each piece columns broke a box into, each
@@ -19212,6 +19271,11 @@ export function installDom(
         .find((t: string) => [...t].length === 1);
       if (!token || token.toLowerCase() !== want) continue;
       if (el.closest('[hidden]') || el.disabled) continue;
+      // an option is chosen where it is, its select or its picker shut
+      if (el instanceof HTMLOptionElement) {
+        if (call('commandOption', el._id)) return true;
+        continue;
+      }
       el.focus({ focusVisible: true });
       if (
         el.matches(
@@ -38012,8 +38076,10 @@ export function installDom(
       if (this._gone || !this._owner?.isConnected) return null;
       // a `<link>` given `disabled` has no sheet, and the one it had is
       // let go of (HTML 4.6.7.12, the `disabled` attribute)
-      if (this._owner instanceof HTMLLinkElement && linkDisabled(this._owner)) {
-        return null;
+      if (this._owner instanceof HTMLLinkElement) {
+        if (linkDisabled(this._owner)) return null;
+        // nor has one that came to be a module's
+        if (attrValue(this._owner, 'import') !== null) return null;
       }
       // an `<?xml-stylesheet?>`'s sheet is the instruction's, which the
       // host stands a `<link>` for
@@ -38059,7 +38125,10 @@ export function installDom(
           this._owner ? (this._owner.getAttribute('media') ?? '') : this._media,
         (text) => {
           if (this._owner) this._owner.setAttribute('media', text);
-          else this._media = text;
+          else {
+            this._media = text;
+            if (this._constructed) readopt(this);
+          }
         },
       ));
     }
@@ -38484,7 +38553,29 @@ export function installDom(
    *  sheet it names loads (WPT's
    *  stylesheet-not-removed-until-next-stylesheet-loads). */
   const loadedFrom = new WeakMap<object, string>();
+  /** The CSS modules' sheets, by the number the host has each by. */
+  const linkedModules = new Map<number, Any>();
+  /** The engine made a CSS module's sheet, for the URL the module map has it
+   *  at: taken by the engine, and off the global, before page code runs. */
+  G.__moduleSheetMade = (sheet: Any, url: string): void => {
+    tellSheet(sheet);
+    linkedModules.set(sheet._adopted, sheet);
+    call('moduleSheet', url, sheet._adopted);
+  };
   const sheetOf = (el: Any): Any => {
+    // a `<link import>`'s is its module's, one for every link of it
+    if (el instanceof HTMLLinkElement) {
+      const number = Number(call('linkSheet', el._id));
+      if (attrValue(el, 'import') !== null) {
+        linkLetGo(el);
+        loadedFrom.delete(el);
+        return linkedModules.get(number) ?? null;
+      }
+      // and an `href`'s has none until it comes, but the one before it
+      if (attrValue(el, 'href') === null || (!number && !loadedFrom.has(el))) {
+        return null;
+      }
+    }
     let sheet = ownedSheets.get(el);
     // a `<style>` whose children changed has another sheet (HTML 4.2.6,
     // "update a style block"), its old one owned by nothing; asked of the
@@ -38512,17 +38603,22 @@ export function installDom(
     }
     return sheet;
   };
+  /** A tree's sheets, in order, those that have come. */
+  const sheetsIn = (root: Any): Any[] =>
+    wrapAll(call('sheets', root._id)).map(sheetOf).filter(Boolean);
   /** Whether a `<link>` has `disabled`, which takes its sheet away (HTML
    *  4.6.7.12): the sheet it had is owned by nothing from then on, and the
    *  one a load after the attribute goes brings in is another. */
   const linkDisabled = (el: Any): boolean => {
     if (!el.hasAttribute('disabled')) return false;
-    const sheet = ownedSheets.get(el);
-    if (sheet) {
-      sheet._gone = true;
-      ownedSheets.delete(el);
-    }
+    linkLetGo(el);
     return true;
+  };
+  const linkLetGo = (el: Any): void => {
+    const sheet = ownedSheets.get(el);
+    if (!sheet) return;
+    sheet._gone = true;
+    ownedSheets.delete(el);
   };
   /** A `<link>`'s sheet loaded from where its `href` is now: one made for
    *  another address is let go of, and the next is this one's. */
@@ -38676,7 +38772,9 @@ export function installDom(
    *  one (CSSOM 6.1.2's `baseURL`), as a CSS module's is the module's, and
    *  the rules a page reads back as it wrote them. */
   const hostSheetText = (sheet: Any): string => {
-    const text = (sheet._rules as string[]).join('\n');
+    const rules = (sheet._rules as string[]).join('\n');
+    // its own media is over all of it, wherever it is used
+    const text = sheet._media ? `@media ${sheet._media} {\n${rules}\n}` : rules;
     return sheet._base ? String(call('cssAbsolute', text, sheet._base)) : text;
   };
   /** `document.adoptedStyleSheets`: the sheets, and the array a page
@@ -38781,9 +38879,7 @@ export function installDom(
       return this.isConnected &&
         /(?:^|[\t\n\f\r ])stylesheet(?:[\t\n\f\r ]|$)/i.test(
           this.getAttribute('rel') ?? '',
-        ) &&
-        // none until the first it names is in
-        !call('sheetPending', this._id)
+        )
         ? sheetOf(this)
         : null;
     },
@@ -40243,13 +40339,7 @@ export function installDom(
     }
     get styleSheets(): Any {
       return heldList(this, 'styleSheets', () =>
-        listMade(
-          StyleSheetList,
-          [],
-          () => wrapAll(call('sheets', this._id)).map((el) => sheetOf(el)),
-          true,
-          null,
-        ),
+        listMade(StyleSheetList, [], () => sheetsIn(this), true, null),
       );
     }
     get currentScript(): Any {
@@ -40447,6 +40537,24 @@ export function installDom(
     }
     // the root, or in quirks mode the body where it scrolls nothing of
     // its own, and else nothing (CSSOM View 7)
+    /** The element that shows this document in the one around it. */
+    _frameAround(): Any {
+      return this === document
+        ? frameElementNow()
+        : wrap(Number(call('frameElement', this._id)));
+    }
+    /** Its viewport, whichever box is asked for (`box-quads.ts`). */
+    _boxSpace(): Any {
+      const root = this.documentElement;
+      if (!root || (this !== document && !this.defaultView)) return null;
+      const v = this === document ? viewport() : (frameViewport(this) as Any);
+      const [barX, barY] = barRoom(this);
+      const box = [0, 0, v.width - barX, v.height - barY];
+      return {
+        map: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+        boxes: { margin: box, border: box, padding: box, content: box },
+      };
+    }
     get scrollingElement(): Any {
       if (!call('quirks', this._id)) return this.documentElement;
       const body = this.body;
@@ -43388,7 +43496,14 @@ export function installDom(
   /** A transition's step, asked of the view that draws its document, for
    *  the element it was started on where it was. */
   const transitionOp = (vt: Any, op: string): Any =>
-    call(op, vt._doc._id, vt._scope ? vt._scope._id : null);
+    call(
+      op,
+      vt._doc._id,
+      vt._scope ? vt._scope._id : null,
+      op === 'vtOld' && vt._roots.length
+        ? JSON.stringify(vt._roots.map((root: Any) => root._id))
+        : null,
+    );
 
   /** How long an update callback may take before the transition is
    *  skipped (7.4, "implementation-defined"): Chrome's four seconds. */
@@ -43403,6 +43518,9 @@ export function installDom(
     /** The element it was started on (CSS View Transitions 2, 2.2), or
      *  null for the document's. */
     _scope: Any = null;
+    /** The shadow roots whose rules name what it captures, as it was started
+     *  with (`shadowRoots`). */
+    _roots: Any[] = [];
     _callback: Any;
     /** Whether `callUpdate` has already run (7.5), or a cross-document
      *  transition that has no update callback to call. */
@@ -44314,6 +44432,29 @@ export function installDom(
     const shown = frame ? frameDocumentOf(frame) : null;
     return !!shown && shown !== doc;
   };
+  /** `StartViewTransitionOptions.shadowRoots`, a `sequence<ShadowRoot>`
+   *  (WPT's css-view-transitions/scoped/shadow-roots-*), read once. */
+  const transitionRoots = (given: Any): Any[] => {
+    if (given === undefined) return [];
+    const wrong = (): never => {
+      throw new TypeError(
+        "Failed to read the 'shadowRoots' property from 'StartViewTransitionOptions': The provided value is not a sequence of ShadowRoot.",
+      );
+    };
+    if (
+      given === null ||
+      (typeof given !== 'object' && typeof given !== 'function') ||
+      typeof given[Symbol.iterator] !== 'function'
+    ) {
+      return wrong();
+    }
+    const roots = new Set<Any>();
+    for (const root of given) {
+      if (!(root instanceof ShadowRoot)) return wrong();
+      roots.add(root);
+    }
+    return [...roots];
+  };
   /** `document.startViewTransition()` (7.2), of the document asked. */
   const startViewTransition = (
     options: Any,
@@ -44326,9 +44467,14 @@ export function installDom(
         : options && typeof options === 'object'
           ? (options.update ?? null)
           : null;
+    const roots =
+      options && typeof options === 'object'
+        ? transitionRoots(options.shadowRoots)
+        : [];
     const vt = new ViewTransition(callback, TRANSITION_KEY);
     vt._doc = doc;
     vt._scope = scope;
+    vt._roots = roots;
     if (options && typeof options === 'object' && options.types) {
       for (const t of options.types) vt._types.add(t);
     }
@@ -45976,6 +46122,31 @@ export function installDom(
       fits: fits === 1,
     };
   };
+  // CSSOM View's GeometryUtils, on each interface that has the mixin
+  for (const Interface of [Element, Text, Document] as Any[]) {
+    const utils = {
+      getBoxQuads(options: Any = undefined): Any {
+        return boxQuads().quads(this, options);
+      },
+      convertQuadFromNode(quad: Any, from: Any, options: Any = undefined): Any {
+        return boxQuads().convert(this, 'Quad', quad, from, options);
+      },
+      convertRectFromNode(rect: Any, from: Any, options: Any = undefined): Any {
+        return boxQuads().convert(this, 'Rect', rect, from, options);
+      },
+      convertPointFromNode(
+        point: Any,
+        from: Any,
+        options: Any = undefined,
+      ): Any {
+        return boxQuads().convert(this, 'Point', point, from, options);
+      },
+    };
+    Object.defineProperties(
+      Interface.prototype,
+      Object.getOwnPropertyDescriptors(utils),
+    );
+  }
   /** The viewport of a frame's document of this realm's, which has no realm
    *  of its own: its frame's content box, scrolled as its view has it. */
   const frameViewport = (
@@ -81412,7 +81583,7 @@ export function installDom(
           const text = key === 'Enter' ? '\r' : key;
           if ([...text].length === 1 && key !== '\u007f') {
             const charCode = text.codePointAt(0)!;
-            go = dispatchTask(
+            const pressed = dispatchTask(
               target,
               trusted(
                 new KeyboardEvent('keypress', {
@@ -81423,6 +81594,8 @@ export function installDom(
                 }),
               ),
             );
+            // an option is chosen by the `keydown`, which the page let be
+            go = pressed || target instanceof HTMLOptionElement;
           }
         }
         if (!go) return false;

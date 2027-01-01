@@ -1457,6 +1457,109 @@ test('a press on a customizable drop-down dragged to an option and released ther
   assert.deepEqual(p.log.slice(2), ['change two', 'two false']);
 });
 
+const PICKER =
+  '<style>body{margin:0}select,::picker(select){appearance:base-select}' +
+  '#s,option{height:20px;box-sizing:border-box;margin:0;padding:0;border:0}' +
+  '#s::picker(select){border:0;padding:0;margin:0}</style>';
+/** Say where the focus is, and the select, once a key's work is done. */
+const WHERE =
+  'const s = document.getElementById("s"), at = () => { const a = document.activeElement; return a.id || a.localName; };' +
+  'addEventListener("keyup", () => console.log(at() + " " + s.value + " " + s.matches(":open")));';
+
+test("a customizable drop-down's keys: past hidden options, by what is typed, a page at a time, and Tab shuts it", async () => {
+  // WPT's customizable-select/select-keyboard-*, select-type-to-search and
+  // select-home-end-pagedown-pageup
+  const p = await page(
+    PICKER +
+      // three options of the least height one has
+      '<style>#s::picker(select){height:72px}</style>' +
+      '<select id="s"><option id="a">alpha</option><option hidden>beta</option>' +
+      '<option id="c">cat</option><option id="k">cow</option>' +
+      Array.from(
+        { length: 9 },
+        (_, i) => `<option id="o${i}">${i}</option>`,
+      ).join('') +
+      '</select><button id="b">b</button><script>' +
+      WHERE +
+      's.addEventListener("keypress", (e) => e.preventDefault());' +
+      's.focus();</script>',
+  );
+  for (const sym of [
+    0xff53, 0xff54, 0xff52, 0x63, 0x63, 0xff56, 0xff55, 0xff0d,
+  ]) {
+    await p.key(sym);
+  }
+  assert.deepEqual(p.log, [
+    'a alpha true', // Right opens it
+    'c alpha true', // Down, past the hidden one
+    'a alpha true', // Up
+    'c alpha true', // c
+    'k alpha true', // and c again
+    'o1 alpha true', // Page Down, by the three it shows
+    'k alpha true', // Page Up, back to the first it shows
+    's cow false', // Enter, though the page cancelled its keypress
+  ]);
+  await p.key(0xff54);
+  await p.key(0xff09);
+  assert.deepEqual(p.log.slice(8), ['k cow true', 'b cow false']);
+});
+
+test('a picker that holds more than options opens at its first focusable area, Tab goes on in it, and a vertical one takes the arrows across', async () => {
+  // WPT's select-dialog-mode-focus and select-vertical-writing-mode-navigation
+  const p = await page(
+    PICKER +
+      '<select id="s"><a id="link" href="#">link</a><option id="a">one</option>' +
+      '<button id="in">in</button><option id="c">two</option></select><script>' +
+      WHERE +
+      's.focus();</script>',
+  );
+  for (const sym of [0x20, 0xff09, 0xff09, 0xff1b]) await p.key(sym);
+  assert.deepEqual(p.log, [
+    'link one true',
+    'a one true',
+    'in one true',
+    's one false',
+  ]);
+  const v = await page(
+    PICKER +
+      '<style>#s{writing-mode:vertical-rl;height:auto}</style>' +
+      '<select id="s"><option id="a">one</option><option id="c">two</option></select><script>' +
+      WHERE +
+      's.focus();</script>',
+  );
+  for (const sym of [0x20, 0xff51, 0xff53]) await v.key(sym);
+  assert.deepEqual(v.log, ['a one true', 'c one true', 'a one true']);
+});
+
+test('a click on the label of a drop-down opens its picker, and an access key of an option chooses it', async () => {
+  // WPT's select-label-click and commands/option/option-accesskey
+  const p = await page(
+    PICKER +
+      '<label id="l" for="s" style="display:block;height:30px">label</label>' +
+      '<select id="s"><option>one</option><option>two</option></select>' +
+      '<select id="m" multiple><option accesskey="e" selected>e</option><option accesskey="f">f</option></select><script>' +
+      'const s = document.getElementById("s"), m = document.getElementById("m"), l = document.getElementById("l");' +
+      'm.addEventListener("change", () => console.log("change " + [...m.selectedOptions].map((o) => o.value)));' +
+      'l.click(); console.log("script " + s.matches(":open"));' +
+      's.addEventListener("click", () => setTimeout(() => console.log("user " + s.matches(":open")), 0));' +
+      '</script>',
+  );
+  await p.move(10, 15);
+  await p.press();
+  await p.release();
+  assert.deepEqual(p.log, ['script false', 'user true']);
+  await p.key(0xff1b);
+  const down = (sym: number, on: boolean) =>
+    p.server.injectKey(p.server.keymap.keycodeForKeysym(sym), on);
+  // Alt+Shift, which every platform takes
+  for (const sym of [0xffe9, 0xffe1]) down(sym, true);
+  await p.key(0x66);
+  await p.key(0x65);
+  for (const sym of [0xffe1, 0xffe9]) down(sym, false);
+  await p.step();
+  assert.deepEqual(p.log.slice(2), ['change e,f', 'change f']);
+});
+
 test('an input made a button while its field has the focus is clicked by a key at once, and hears no blur', async () => {
   // WPT's pointerevent_click_is_a_pointerevent: the field is mounted until
   // the next render, and took the key

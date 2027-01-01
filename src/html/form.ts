@@ -179,11 +179,6 @@ const BLOCKS_IMPLICIT = new Set([
   'url',
   'tel',
   'password',
-  'date',
-  'month',
-  'week',
-  'time',
-  'datetime-local',
   'number',
 ]);
 
@@ -456,15 +451,15 @@ const OPTIONS_NOT_IN = new Set(['select', 'hr', 'datalist', 'selectedcontent']);
 
 /** An option's text, its white space collapsed, as HTML's `text` IDL
  *  attribute reads it (4.10.10): of the text nodes in it, but those in a
- *  script in it, HTML's or SVG's, whose text is no option's. */
+ *  script in it, HTML's or SVG's, whose text is no option's, and those a
+ *  script put in an `<img>`. */
 export function optionLabel(option: Element): string {
   let text = '';
   const walk = (node: AnyNode): void => {
     if (node.type === 'text') text += node.data;
     else if (
       !isElement(node) ||
-      tagOf(node) !== 'script' ||
-      !isStyleOrScript(node)
+      !(tagOf(node) === 'script' ? isStyleOrScript(node) : isHtmlImage(node))
     ) {
       for (const child of childrenOf(node)) walk(child);
     }
@@ -473,6 +468,9 @@ export function optionLabel(option: Element): string {
   // ASCII white space alone, a no-break space being text
   return stripped(text.replace(/[\t\n\f\r ]+/g, ' '));
 }
+
+const isHtmlImage = (el: Element): boolean =>
+  tagOf(el) === 'img' && !isForeign(el);
 
 /** What an option shows (HTML 4.10.10, its label): its `label` attribute
  *  where it has one that is not empty, and its text otherwise. */
@@ -1646,7 +1644,10 @@ export function implicitSubmission(
       fields += 1;
     }
   }
-  return fields > 1 ? null : { form, submitter: null };
+  // and from one of those alone: a date's Enter, as a box's, needs a button
+  return fields > 1 || !BLOCKS_IMPLICIT.has(inputType(field))
+    ? null
+    : { form, submitter: null };
 }
 
 // --- labels ------------------------------------------------------------------------
