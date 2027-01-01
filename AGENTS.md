@@ -8496,7 +8496,9 @@ closes a way out a DOM binding opens by accident:
   reads or commits the style in its `onfinish` finds the last frame. So
   **anything new that moves an animation's time — a setter, a method, a
   timer of its own — ends in `_schedule` or `_report`**, or what the page
-  reads and what is drawn come apart. An element a script animates styles
+  reads and what is drawn come apart. And a hit test of the page's makes the frame a
+  script's change owes (`_prepareHit`), since the page's own frame may come before
+  the document's. An element a script animates styles
   alone (`sharedStyleFor`): two items alike in every attribute share a
   style, and the one faded in took its twin's at the next build. And it
   is never lifted onto a layer (`liftOf`): a layer's frames are sampled

@@ -12969,6 +12969,7 @@ export class HtmlViewNode extends Node {
     for (const pseudo of touched) {
       if (!pseudo.startsWith('view-transition')) {
         this._timeline.oweScripts(element, pseudo);
+        this._scriptsOwed = true;
       }
     }
     // a `::marker`'s is drawn in its item's box, which no frame restyles
@@ -18447,7 +18448,7 @@ export class HtmlViewNode extends Node {
    * than it says, and in a shape where it says (the host's `pointOf`).
    */
   elementAtPoint(x: number, y: number, on = 0): Element | null {
-    this._prepare(this._width);
+    this._prepareHit();
     return this._drawnAt(x, y, this._pageOrigin(), on);
   }
 
@@ -18475,7 +18476,7 @@ export class HtmlViewNode extends Node {
    * Empty where the point hits nothing. `on` is `elementAtPoint`'s.
    */
   elementsAtPoint(x: number, y: number, on = 0): Element[] {
-    this._prepare(this._width);
+    this._prepareHit();
     const origin = this._pageOrigin();
     const top = this._drawnAt(x, y, origin, on);
     const tree = this._tree;
@@ -23815,6 +23816,26 @@ export class HtmlViewNode extends Node {
     this._counted(() => this._makeFrame(true));
   }
 
+  /** Whether a page's script changed an animation since the last frame. */
+  private _scriptsOwed = false;
+
+  /**
+   * The document brought up to date for a page's hit test, what its script
+   * did to an animation since the last frame with it: a new effect makes a
+   * stacking context, or moves its box, and the frame that restyles the
+   * element is on a clock of its own, which a page's own frame may come
+   * before (`_scheduleFrame`). Made here and now, once a change.
+   */
+  private _prepareHit(): void {
+    this._prepare(this._width);
+    if (!this._scriptsOwed || this._cheap || this._stale !== Stale.Nothing) {
+      return;
+    }
+    this._disarmFrame();
+    this._counted(() => this._makeFrame(true));
+    this._prepare(this._width);
+  }
+
   /** The elements a build that keeps styles styles again, and every one an
    *  animation is under way on: a kept style is one at a time gone by. */
   private _withAnimated(
@@ -25362,6 +25383,7 @@ export class HtmlViewNode extends Node {
     // made anyway: what it owes is counted from this frame
     if (late >= PAINT_WAIT_MS) this._owedSince = -1;
     this._waitingForPaint = false;
+    this._scriptsOwed = false;
     // a frame of what transitions the anchored boxes' placed values is a
     // layout, which places them where the transitions have come to
     if (this._anchoredTimeline.live().length) this._invalidate(Stale.Layout);
