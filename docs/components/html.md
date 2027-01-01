@@ -4950,8 +4950,12 @@ worked out: it reads the value at rest.
 outermost `<svg>`'s clock, which starts at the document's `load` and which
 `pauseAnimations()`, `unpauseAnimations()` and `setCurrentTime()` drive
 (`src/html/scripts/smil.ts`). Their begin and end lists take offsets,
-syncbases, events, `repeat(n)`, `accessKey()` and `indefinite`, with `dur`,
-`repeatCount`, `repeatDur`, `min`, `max`, `restart` and `fill`. Values go by
+syncbases, events, `repeat(n)` and `indefinite`, with `dur`,
+`repeatCount`, `repeatDur`, `min`, `max`, `restart` and `fill`.
+As in every browser, `accessKey()` begins and ends nothing and `attributeType`
+is not read, and a seek back to before an interval began takes back the times a
+script or an event gave.
+Values go by
 `values`, `from`, `to` and `by`, every `calcMode` with `keyTimes` and
 `keySplines`, `additive` and `accumulate`, over numbers, lengths in any unit,
 colours, `currentColor` and `inherit`, lists, transforms, path data and a

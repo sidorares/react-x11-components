@@ -19231,6 +19231,15 @@ function presentationHints(
     push('overflow', attr(el, 'overflow')?.trim() || 'hidden');
   }
 
+  if (
+    (tag === 'title' || tag === 'script' || tag === 'style') &&
+    namespaceOf(el) === 'http://www.w3.org/2000/svg'
+  ) {
+    // SVG's sheet says nothing of these, which are never drawn whatever their
+    // `display`; the rule that hides them is HTML's, for its own
+    push('display', attr(el, 'display')?.trim() || 'inline');
+  }
+
   if (tag === 'table') {
     tableBorders(el, push);
     const spacing = attr(el, 'cellspacing');

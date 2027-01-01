@@ -648,7 +648,7 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
       const s = slotOf(this, 'angle');
       const n = toFloat(v);
       writable(s, ANGLE_WHAT('value'));
-      s.n = fround(n / DEGREES[s.unit]);
+      s.n = clampFloat(n / DEGREES[s.unit]);
       wroteAngle(s);
     }
     get valueInSpecifiedUnits(): number {
@@ -712,7 +712,7 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
       }
       const degrees = s.n * DEGREES[s.unit];
       s.unit = ANGLE_NAMES[type];
-      s.n = fround(degrees / DEGREES[s.unit]);
+      s.n = clampFloat(degrees / DEGREES[s.unit]);
       wroteAngle(s);
     }
   }
