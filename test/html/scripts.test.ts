@@ -2805,6 +2805,49 @@ test('a link’s CSS module in a frame is held to the frame’s own policy, and 
   ]);
 });
 
+test('a declarative shadow root adopts the CSS modules its template names, an empty sheet in the place of one on its way', async () => {
+  let come = (_: string): void => {};
+  const doc = await hosted(
+    '<!doctype html><html id="root"><head><script>' +
+      ROOT_NOTE +
+      '</script><script type="importmap">' +
+      '{"imports":{"blue":"data:text/css,b{color:rgb(0,0,255)}"}}</script>' +
+      '</head><body><div id="host"><template shadowrootmode="open"' +
+      ' shadowrootclonable shadowrootserializable' +
+      ' shadowrootadoptedstylesheets=" blue  nowhere blue "><b>b</b></template></div>' +
+      '<div id="late"></div><script>' +
+      'const color = (h) => getComputedStyle(h.shadowRoot.firstChild).color;' +
+      'const sheets = (h) => h.shadowRoot.adoptedStyleSheets;' +
+      'const h = document.getElementById("host");' +
+      'note(sheets(h).length + color(h));' +
+      'const c = h.cloneNode(true);' +
+      'note("clone:" + (sheets(c).length === 1 && sheets(c)[0] === sheets(h)[0]));' +
+      'note("html:" + /adoptedstylesheets=" blue  nowhere blue "/.test(h.getHTML({ serializableShadowRoots: true })));' +
+      'const other = Document.parseHTMLUnsafe("<div>" + h.getHTML({ serializableShadowRoots: true }) + "</div>");' +
+      'note("apart:" + sheets(other.body.firstChild).length);' +
+      'const late = document.getElementById("late");' +
+      'late.setHTMLUnsafe("<div><template shadowrootmode=open shadowrootadoptedstylesheets=\'./late.css blue\'><b>b</b></template></div>");' +
+      'const l = late.firstChild, empty = sheets(l)[0];' +
+      'note("waits:" + sheets(l).length + empty.cssRules.length);' +
+      'l.shadowRoot.adoptedStyleSheets = [sheets(l)[1], empty];' +
+      'import("./late.css", { with: { type: "css" } }).then((m) => setTimeout(() =>' +
+      ' note("came:" + (sheets(l)[1] === m.default) + sheets(l).length + color(l))));' +
+      '</script></body></html>',
+    {
+      scripts: {
+        'https://example.test/dir/late.css': new Promise((ok) => {
+          come = ok;
+        }),
+      },
+    },
+  );
+  let log = await rootLog(doc, (t) => t.includes('waits'));
+  assert.equal(log, '1rgb(0, 0, 255) clone:true html:true apart:0 waits:20');
+  come('b { color: rgb(0, 128, 0) }');
+  log = await rootLog(doc, (t) => t.includes('came'));
+  assert.ok(log.endsWith('came:true2rgb(0, 128, 0)'), log);
+});
+
 test("a CSS module's url()s resolve against where its response came from, as a sheet given a baseURL does", async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +

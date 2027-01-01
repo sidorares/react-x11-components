@@ -74,7 +74,16 @@ export interface ResourceContext {
    *  by CORS, `navigate` for a frame's document. */
   mode: 'cors' | 'no-cors' | 'same-origin' | 'navigate';
   renderBlocking?: boolean;
+  /** The script or the stylesheet that asked for it, by its URL; null or
+   *  absent for its document. */
+  initiatorUrl?: string | null;
 }
+
+/** The script that put an element in, or last named what it shows, by the
+ *  script's URL (Resource Timing, `initiatorUrl`): what a request for the
+ *  element says asked for it, since that is made later, as `<Html>` next
+ *  reads the tree. None for what the parser made. */
+export const ELEMENT_INITIATORS = new WeakMap<object, string>();
 
 /** The attributes of a `PerformanceResourceTiming`, as they cross into a
  *  page's realm. */
@@ -106,6 +115,8 @@ export interface ResourceEntryRecord {
   renderBlockingStatus: string;
   contentType: string;
   contentEncoding: string;
+  /** The document, the script or the stylesheet that asked for it. */
+  initiatorUrl: string;
   serverTiming: { name: string; duration: number; description: string }[];
 }
 
@@ -190,6 +201,12 @@ const essenceOf = (value: string): string | null => {
   return `${type}/${subtype}`.toLowerCase();
 };
 
+/** Whether a response names `origin`, or any, as one that may read it. */
+const corsAllowed = (headers: [string, string][], origin: string): boolean => {
+  const allow = field(headers, 'access-control-allow-origin');
+  return allow === '*' || allow === origin || allow === 'null';
+};
+
 /** A header's values, split at the commas outside quotes (Fetch 2.2.2,
  *  "get, decode, and split"). */
 const splitValues = (value: string): string[] => {
@@ -257,6 +274,7 @@ const SUPPORTED = new Set([
   'text/event-stream',
   'image/png',
   'image/jpeg',
+  'image/jpg',
   'image/gif',
   'image/webp',
   'image/avif',
@@ -328,38 +346,69 @@ export function contentEncodingOf(
   return CODINGS.has(codings[0]) ? codings[0] : '@unknown';
 }
 
-/** A `Server-Timing` field's metrics (Server Timing, 3). */
+/** A `Server-Timing` field's metrics (Server Timing, 3), read a character at
+ *  a time as its parsing algorithm does: what stands where a parameter's value
+ *  has ended is passed over to the next `;` or `,`, and a quoted string that
+ *  does not end is no value. */
 export const serverTimingOf = (
   headers: [string, string][] | undefined,
 ): ResourceEntryRecord['serverTiming'] => {
-  const value = field(headers, 'server-timing');
-  if (!value) return [];
+  const text = field(headers, 'server-timing') ?? '';
   const out: ResourceEntryRecord['serverTiming'] = [];
-  for (const metric of splitValues(value)) {
-    const [head, ...params] = metric.split(';').map((p) => p.trim());
-    if (!head || !TOKEN.test(head)) continue;
-    let duration = 0;
-    let description = '';
-    let sawDur = false;
-    let sawDesc = false;
-    for (const param of params) {
-      const eq = param.indexOf('=');
-      const key = (eq < 0 ? param : param.slice(0, eq)).trim().toLowerCase();
-      let v = eq < 0 ? '' : param.slice(eq + 1).trim();
-      if (v.startsWith('"') && v.endsWith('"') && v.length > 1) {
-        v = v.slice(1, -1).replace(/\\(.)/g, '$1');
+  let at = 0;
+  const blanks = (): void => {
+    while (text[at] === ' ' || text[at] === '\t') at += 1;
+  };
+  const eat = (c: string): boolean => {
+    blanks();
+    if (text[at] !== c) return false;
+    at += 1;
+    return true;
+  };
+  const token = (): string => {
+    blanks();
+    const from = at;
+    while (at < text.length && TOKEN.test(text[at])) at += 1;
+    return text.slice(from, at);
+  };
+  const value = (): string => {
+    if (!eat('"')) return token();
+    let read = '';
+    for (; at < text.length; at += 1) {
+      if (text[at] === '"') {
+        at += 1;
+        return read;
       }
-      if (key === 'dur' && !sawDur) {
-        sawDur = true;
-        const n = Number(v);
-        duration = Number.isFinite(n) ? n : 0;
-      } else if (key === 'desc' && !sawDesc) {
-        sawDesc = true;
-        description = v;
-      }
+      if (text[at] === '\\') at += 1;
+      read += text[at] ?? '';
     }
-    out.push({ name: head, duration, description });
-  }
+    return '';
+  };
+  const passTo = (...ends: string[]): void => {
+    while (at < text.length && !ends.includes(text[at])) at += 1;
+  };
+  do {
+    const name = token();
+    if (!name) {
+      passTo(',');
+      continue;
+    }
+    const said = new Map<string, string>();
+    passTo(';', ',');
+    while (eat(';')) {
+      const key = token().toLowerCase();
+      const own = eat('=') ? value() : '';
+      if (key && !said.has(key)) said.set(key, own);
+      passTo(';', ',');
+    }
+    const duration = Number(said.get('dur') ?? 0);
+    out.push({
+      name,
+      duration: Number.isFinite(duration) ? duration : 0,
+      description: said.get('desc') ?? '',
+    });
+    passTo(',');
+  } while (eat(','));
   return out;
 };
 
@@ -397,7 +446,15 @@ export function resourceEntry(
   // an element's request of another origin, and a frame's document of one,
   // is answered with
   const opaque =
-    !!clock.failed || (!sameOrigin && (context.mode === 'no-cors' || navigate));
+    !!clock.failed ||
+    (!sameOrigin &&
+      (context.mode === 'no-cors' ||
+        navigate ||
+        // and one CORS keeps from the page, a font's or an image's
+        (context.mode === 'cors' &&
+          !!last?.headers?.length &&
+          !last.worker &&
+          !corsAllowed(last.headers, origin))));
   const headers = last?.headers;
   const cached = !!clock.cache;
   const status = opaque ? 0 : (last?.status ?? (cached ? 200 : 0));
@@ -414,9 +471,10 @@ export function resourceEntry(
     startTime: clock.start,
     duration: end - clock.start,
     initiatorType: context.initiatorType,
+    initiatorUrl: context.initiatorUrl ?? '',
     // a cached body a 304 let be used again as much as one used as it was
-    // (Resource Timing 2, `deliveryType`)
-    deliveryType: cached || clock.revalidated ? 'cache' : '',
+    // (Resource Timing 2, `deliveryType`), told where the timing is
+    deliveryType: allowed && (cached || clock.revalidated) ? 'cache' : '',
     nextHopProtocol: '',
     workerStart: 0,
     redirectStart: 0,

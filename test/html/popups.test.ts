@@ -5000,6 +5000,21 @@ test('a window that goes to a javascript: URL whose script comes to a string is 
   assert.equal(await s.until('heard'), 'jsdoc');
 });
 
+test('what an opener listens for on a window it opened at a javascript: URL hears the load of the document its string makes', async () => {
+  const s = await scene(
+    pressed(`
+      const w = window.open("javascript:fetchLater('https://other.test/later');''");
+      w.onload = () => console.log('handler', w.document.readyState);
+      w.addEventListener('load', () => console.log('heard', w.document.readyState));
+    `),
+    {},
+  );
+  await s.press();
+  assert.equal(await s.until('heard'), 'complete');
+  assert.ok(s.logs.includes('log: handler complete'), s.logs.join('\n'));
+  assert.deepEqual(s.requests, ['GET https://other.test/later']);
+});
+
 test('a document a javascript: URL makes in a window runs none of the timers the document it took the place of left waiting', async () => {
   // WPT's cross-origin-opener-policy/javascript-url: the dispatcher's poll,
   // a loop of fetches and timers, went on in the document before it, and

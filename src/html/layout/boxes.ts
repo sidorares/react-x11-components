@@ -1045,6 +1045,11 @@ export interface GridTracks {
       reverse: boolean;
       shift: number;
       mirror?: number;
+      /** Each item's border box down its lanes as they are seen, where it
+       *  starts and how long it is, in one piece whatever columns broke. */
+      seen: [number, number][];
+      /** Whether the lanes are its rows. */
+      rows: boolean;
     };
   };
 }
