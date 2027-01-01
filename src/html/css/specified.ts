@@ -756,10 +756,10 @@ export function specifiedValue(
   // is not given, and two that say the same are the one (CSS Sizing 4,
   // 3.1): never one of `@page`'s page sizes, `a4` or `landscape`, which no
   // width is (WPT's `css-sizing/parsing/size-*`)
-  if (name === 'size') {
+  if (SIZE_PAIRS.has(name)) {
     const word = value.trim();
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
-    const sides = sizeSides(word);
+    const sides = sizeSides(word, name);
     if (!sides) return null;
     return sides[0] === sides[1] ? sides[0] : sides.join(' ');
   }
@@ -2054,6 +2054,9 @@ const TEXT_DECORATION_LONGHANDS = [
   'text-decoration-color',
 ];
 
+/** The shorthands of a width and a height (CSS Sizing 4, 3.1). */
+const SIZE_PAIRS = new Set(['size', 'min-size', 'max-size']);
+
 /** What `el.style` keeps for a shorthand it expands (CSSOM 6.7, "set a
  *  CSS declaration" of a shorthand): each longhand and its value, from
  *  the shorthand's canonical value; null for one this does not expand. */
@@ -2074,14 +2077,15 @@ export function expandShorthand(
   if (align) return align;
   const clamp = clampLonghands(name, value);
   if (clamp !== undefined) return clamp;
-  if (name === 'size') {
+  if (SIZE_PAIRS.has(name)) {
     const v = value.trim();
+    const of = name.slice(0, -4);
     const sides = CSS_WIDE.test(v.toLowerCase())
       ? ([v.toLowerCase(), v.toLowerCase()] as const)
-      : (sizeSides(v) ?? [value, value]);
+      : (sizeSides(v, name) ?? [value, value]);
     return [
-      ['width', sides[0]],
-      ['height', sides[1]],
+      [`${of}width`, sides[0]],
+      [`${of}height`, sides[1]],
     ];
   }
   if (name === 'overflow' || name === 'overscroll-behavior') {
@@ -2283,9 +2287,9 @@ export function composeShorthand(
   if (clamp !== null) return clamp;
   const list = listStyleShorthand(name, longhand);
   if (list !== null) return list;
-  if (name === 'size') {
-    const w = longhand('width');
-    const h = longhand('height');
+  if (SIZE_PAIRS.has(name)) {
+    const w = longhand(`${name.slice(0, -4)}width`);
+    const h = longhand(`${name.slice(0, -4)}height`);
     if (w === null || h === null) return '';
     if (/var\(/i.test(w) || /var\(/i.test(h)) return '';
     if (CSS_WIDE.test(w) || CSS_WIDE.test(h)) return w === h ? w : '';
@@ -2871,11 +2875,11 @@ function rangeText(start: RangeWords, end: RangeWords | null): string {
 /** `size`'s width and height, each in the form its longhand keeps it, the
  *  height the width where it is not given; null where either is no value
  *  of its longhand's, or there are more than two. */
-function sizeSides(value: string): [string, string] | null {
+function sizeSides(value: string, name: string): [string, string] | null {
   const parts = splitValue(value);
   if (!parts.length || parts.length > 2) return null;
   const out = parts.map((part, i) => {
-    const longhand = i === 0 ? 'width' : 'height';
+    const longhand = `${name.slice(0, -4)}${i === 0 ? 'width' : 'height'}`;
     const said = specifiedValue(longhand, part);
     if (said === null || CSS_WIDE.test(part.toLowerCase())) return null;
     if (said !== undefined) return said;

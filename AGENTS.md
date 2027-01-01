@@ -3545,7 +3545,7 @@ hyphen where it breaks at one, so nothing is hyphenated there
 (`drawsHyphens`). And ntk justifies at a soft hyphen as at a space, so text
 with one in it is justified here on every engine (`engineJustifies`).
 
-**An ideographic space a line may end on is a space to the engine**
+**A space separator a line may end on is a space to the engine**
 (`hangIdeographic`, CSS Text 3, 4.1.3). Other space separators at a line's
 end hang as white space does, but for `pre` and `break-spaces`, and an
 engine hangs a space and a tab alone, so a line of ideographs broke before
@@ -3567,6 +3567,12 @@ None of it is done in a ruby column's base or annotation
 its own, where a browser lays the ruby out in the line around it, so what
 ends a base ends no line. Hung there, a base's trailing ideographic spaces
 were left out of it as it was centred under a wider annotation.
+Of the separators besides the ideographic space, the two no line breaks at
+(U+2007, U+202F), and all of them in a justified block, whose room is the
+word spaces' alone, are swapped only where a line is sure to end
+(`endsLineAt`). An ogham space mark does not hang but goes, and where a line
+ends is known only once it is laid out, so such a paragraph is laid out
+again with the mark a space (`endingOgham`).
 
 **A `break-spaces` paragraph's lines are found by probes the pass keeps
 none of** (`breakSpacesEnd`, `ProbeMemo`): each probe is laid out by the
@@ -3692,6 +3698,15 @@ engine that would share it out otherwise: one with ideographs under
 `inter-word`, or on an engine that spaces only words, and one with an element
 of `text-justify: none` in it, or a preserved tab, after the last of which a
 line's room starts (`afterTabs`, CSS Text 3, 7.3).
+
+**An edge with room is a no-break space to the engine, which holds the two
+letters beside it together** (`layoutSpaced`, `spacerRun`). So a paragraph
+whose line may break there with no white space, between two ideographs or
+after a hyphen, is laid out a piece at a time (`breaksAtSpacer`), and that
+path asks `breaksAfterLine` of a text after a closing edge as well as of one
+before an opening one. **Anything new that puts a character of its own in a
+paragraph's layout says whether a line may break beside it**, or Japanese with
+padded code in it runs past its line.
 
 **The room `text-autospace` puts in is a space of the engine's own**
 (`autospaced`, `Item.room`): a control item with no text of the document's,
@@ -8993,6 +9008,10 @@ closes a way out a DOM binding opens by accident:
   gradient with a `colorInterpolationMethod` is mixed on the host
   (`gradientMix`) by what mixes the document's gradients (`mixedIn`), and a
   conic one's table is as fine as `conicTable`'s, so the two draw alike.
+  **A filter that is one `drop-shadow()` of no blur is drawn as the context's
+  own shadow** (`_shadowFilter`), with nothing sent to the host, where that is
+  the same picture: over what is there, under no clip and no shadow of the
+  context's. A blurred one is the filter's, which rounds apart from a shadow.
 - **A canvas draws an SVG `<img>` from a raster made before its `load`**
   (`_svgRasterFor`): a canvas reads an `<img>`'s pixels at once
   (`imagePixels`), and a drawing has none until it is drawn on a surface
@@ -15754,6 +15773,17 @@ A replaced box is laid out at what its `calc-size()` makes of its natural size
 (`sizeReplaced`), so **what reads one's width back from its layout applies no
 `SizeOf` to it again**, or a box that shrinks to fit an image is twice as wide.
 
+**A `stretch()` is the length it comes to, in the size's own field**
+(`css/stretch.ts`): its argument less the edges between the margin box and the
+box the size is of, taken off once the style is whole (`settleStretch`), with
+what it was written as beside it (`SizeOf.stretch`) for a page's read, a zoom
+and an animation. So layout reads a length and knows nothing of it. An edge
+that is a percentage is known only in a box, which then has a style of its own
+(`ownStretch`), its sizes set as its edges are (`resolveEdges`). **Anything
+new that is between a box's margin box and its content box joins `edgesOf`**,
+and **anything that compares a box's style with its element's allows for that
+one**, as it does for a turned or a visited one.
+
 **A clip goes inside a group that holds something it does not cut**
 (`escapedFrom`, `PaintOptions.within`). An opacity, a mask, a `clip-path` and a
 blend are of all an element holds, and an overflow clip only of what is in it
@@ -18037,7 +18067,10 @@ column's own — a float, a space that hangs — is taken out there. **An
 annotation leaves the builder's white space as its base did**, a space its
 base ends in counting and one between the two not (`annotates` in
 `_element`), or the space before the next base collapses into one that was
-dropped.
+dropped. **A space the line holds that is a base's is noted on its column**
+(`RubyColumn.lead`, `trail`), and its annotations are moved over it once the
+lines are made (`centreOverSpaces`), by how far they stand from there: put in
+the column it would not hang at a line's end.
 Three things are load-bearing. **The base is before its annotations in a
 column, and a column of one pair keeps the tree's text in the document's
 order**: a segment of several pairs does not, and is the one place it is

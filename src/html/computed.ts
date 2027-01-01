@@ -344,18 +344,26 @@ function scaleText(t: ComputedStyle['scale']): string {
   return x === y ? float6(x) : `${float6(x)} ${float6(y)}`;
 }
 
+/** An alignment as it computes: `flex-start` and `flex-end` are the older
+ *  names of `flow-start` and `flow-end` (CSS Box Alignment 3, 4.1). */
+function flowAligned(text: string): string {
+  return text.replace(/\bflex-(start|end)$/, 'flow-$1');
+}
+
 /** A size as it computes: its `calc-size()`, or its keyword where it is
- *  one, which the length beside it stands in for. `fit-content()` is no
- *  keyword a browser takes on a size, so what it reads is what it reads
- *  where it is refused. */
+ *  one, which the length beside it stands in for. */
 export function sizeText(
   value: Len | 'none' | 'content',
   keyword: ContentSize | null,
   sized: SizeOf | null,
   scale: number,
 ): string {
+  if (sized?.stretch !== undefined) {
+    return `stretch(${len(sized.stretch, scale)})`;
+  }
   if (sized) return calcSizeText(sized, keyword, value, scale);
   if (typeof keyword === 'string') return keyword;
+  if (keyword) return `fit-content(${len(keyword.fit, scale)})`;
   return value === 'content' ? value : len(value, scale);
 }
 
@@ -1793,13 +1801,15 @@ function cssomAt(
     'position-try-order': style.positionTryOrder,
     'position-visibility': positionVisibilityText(style.positionVisibility),
     'position-try-fallbacks': tryFallbacksText(style.positionTryFallbacks),
-    'justify-self': style.justifySelfText,
-    'align-self': style.alignSelfText,
+    'justify-self': flowAligned(style.justifySelfText),
+    'align-self': flowAligned(style.alignSelfText),
     'justify-items':
-      style.justifyItemsText === 'legacy' ? 'normal' : style.justifyItemsText,
-    'align-items': style.alignItemsText,
-    'justify-content': style.justifyContentText,
-    'align-content': style.alignContentText,
+      style.justifyItemsText === 'legacy'
+        ? 'normal'
+        : flowAligned(style.justifyItemsText),
+    'align-items': flowAligned(style.alignItemsText),
+    'justify-content': flowAligned(style.justifyContentText),
+    'align-content': flowAligned(style.alignContentText),
     'flex-grow': float6(flex.flexGrow),
     'flex-shrink': float6(flex.flexShrink),
     'flex-direction': flex.flexDirection,
