@@ -200,7 +200,7 @@ const CSS_WIDE = /^(inherit|initial|unset|revert|revert-layer|revert-rule)$/;
 const CONTAIN_ORDER = ['size', 'inline-size', 'layout', 'style', 'paint'];
 
 const GEOMETRY_BOXES =
-  /^(margin-box|border-box|padding-box|content-box|fill-box|stroke-box|view-box)$/i;
+  /^(margin-box|border-box|half-border-box|padding-box|content-box|fill-box|stroke-box|view-box)$/i;
 
 /**
  * `prop`'s value `value` as a declaration keeps it: its canonical text, or
@@ -593,6 +593,20 @@ export function specifiedValue(
   // a colour, by its grammar (`color-syntax.ts`); a gap rule's colour is
   // a list of them, a caret's is followed by `auto` or none, and an
   // accent's and an outline's may be `auto`
+  if (name === 'caret-color') {
+    const words = splitValue(value);
+    if (words.length === 2) {
+      const texts = words.map((word) => {
+        if (/^auto$/i.test(word)) return 'auto';
+        return colorValid(word) === false
+          ? null
+          : (colorLayersText(word) ?? word);
+      });
+      return texts[0] === 'auto' || texts.includes(null)
+        ? null
+        : texts.join(' ');
+    }
+  }
   if (
     PLAIN_COLOR.test(name) &&
     !name.includes('rule-') &&

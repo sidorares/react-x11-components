@@ -3041,6 +3041,13 @@ went, and the box with it. **Anything new that finds an anchor for a box
 goes through `referencedAnchor` or calls `noteAnchorFound`**, or a section
 holding that anchor is skipped from under it.
 
+**And what keeps it relevant wherever it is, is asked at each layout that
+moved it** (`_keptRelevant`, in `_relevanceMoved`): the focus, the top layer
+and what a view transition draws. The rest is the rendering update's, since
+only it may go by the viewport. So **anything new that keeps a section drawn
+off screen joins `_keptRelevant`**, or a script that moves it in reads the
+section as skipped until the next frame.
+
 **But what a page measures in it is laid out for the read**, as a browser
 lays skipped content out when a script asks (`_skippedBoxOf`): a tree of
 its own (`buildSkipped`), of the hidden element with the skipping taken
@@ -3331,6 +3338,23 @@ in `givePercentBase`): it is its least height, and adds nothing to its row,
 as Blink's `IsRestrictedBlockSizeTableCellChild` has it. Anything new that
 gives a cell's children a percentage base goes through `givePercentBase`,
 or that rule is skipped.
+
+**A line `text-fit` scales is set as though its block's font were the scaled
+one** (`fittedStyle`, CSS Text 5, 2): its strut, what it raises, its boxes'
+room, its rules, its trim. Where every line is scaled alike the block's style
+is the scaled one while its lines are made (`fittedLayout`), and where they
+differ each line asks by its own factor. So **anything new a line reads of a
+font reads it of `fittedStyle(style, f)`**, or it is right until a page fits
+its text; and never twice over, since the block's own style may be scaled
+already.
+
+**`white-space-trim` discards as the text is built** (`_openTrim`,
+`_trimInner`, `_trimLead`), since white space collapses there. Where a box
+with `discard-inner` has nothing in it yet (`_lead`), and where the last thing
+that is no text stands (`_solid`), is what says whose white space is at an
+end. So **anything new that puts inline content in goes through `_push`, and
+ends through `_after`**, or the spaces on either side of it are trimmed as
+though it were not there.
 
 **`text-wrap: pretty` is Blink's score line breaker, and asks the engine
 for its breaks with a character.** The scoring is `layout/pretty.ts`, pure:
@@ -4366,7 +4390,9 @@ clip path's own shapes laid side by side are (`clipSourceOf`); one that holds
 more than its attributes say is a drawing, black where it shows, composited as
 a mask is (`cutAsMask`). A hit test asks `inClip` of either. **Anything new
 `clipSourceOf` cannot say of a clip path makes `clipIsDrawn` answer true**, or
-the box is cut by less than it holds.
+the box is cut by less than it holds. And the canvas is in the root element's
+group, so **anything that takes an opaque canvas to cover the ground asks
+`rootWhole`**, which a root faded or cut by a clip path is not.
 
 **What a selector reads that is in no tree moves `treeGeneration` as
 well**, or a `:has()` keeps what it answered of it. The states a page's
@@ -6616,6 +6642,13 @@ is drawn for it, goes in `placedChars`**, with the line's own two axes apart
 until its end, so a line that runs down gets it as well. And **the copy is
 made again by `TextPlacer.key`**, so anything else a placement comes to read
 of the document joins it.
+
+**What `getBBox()` is asked is not what the drawing is measured by**
+(`askedBox`, `unboxed` in `svg-geometry.ts`): a shape in a `<defs>` has a box
+to a page and none to the group around it, so anything new that measures a
+drawing asks `unrendered` and `bboxOf`, and only a page's question `unboxed`.
+**Whether an outline is closed is `closes`'s to say**, never whether its ends
+meet: an open path whose ends meet has two caps there.
 
 **What the page selects of a drawing's text is painted from its nodes**
 (`_svgSelected`, `svgSelectionPaint`, `withSelected` in `paintSvg`). A
@@ -9623,6 +9656,11 @@ closes a way out a DOM binding opens by accident:
   finds the image by. So **anything new that reads a style image's url as an
   address reads it through `corsOfKey`**, or it reads the modifiers as part
   of the URL.
+  An `@import`'s and a `@font-face` source's are keys too (`ImportStep.url`,
+  `FontFaceSource.url`, `_askFont`), so the same holds of them, and so is a
+  `filter`'s `url()` into another document, its fragment before the modifiers:
+  what reads one asks `filterDocument` for the document and the id, and finds
+  its elements with `filterIds`, never `documentIds`.
   A mask layer's image and a `shape-outside`'s are asked for by CORS whatever
   their `url()` says (`imageByCors`, CSS Masking 1, 7.1, CSS Shapes 1, 3.2),
   since a page can tell what they hold by where the lines beside a float go.
@@ -12491,6 +12529,9 @@ load-bearing.
   a `<label>` finds one, and `<math><input>` draws a widget where all three
   draw nothing. `<math><style>` stays `display: none`: Chromium and WebKit draw
   nothing of it, and Firefox its text.
+- **What is taken out of a drawing says so itself from then on** (`_childList`
+  in the host): it was SVG's by where it stood, so a copy made of it while it
+  was out was an unknown HTML element, and a cloned `<animate>` ran nothing.
 - **SVG has a `<style>` and a `<script>` of its own, so those are not foreign**
   (`isStyleOrScript`). The parser marks them in MathML alone: one in a drawing
   says nothing, is a sheet or runs, and is an SVG element to a page, as the
@@ -13699,6 +13740,26 @@ and a listener of a legacy name counts (`CSS_EVENTS`). And **only
 a box with a rectangle is asked**: an inline box, which lines cut into
 pieces, runs its frames as it did.
 
+**A restyle given up on keeps what it ended.** A run that is over is gone
+from the timeline once the style at its end is worked out, so a walk that
+refused part way — or a frame whose build then waited for the pane's scroll
+(`_scrollOwesFrame`) — left each element it had reached at its last frame
+for good: a card on font.subf.dev that faded in on a scroll stayed at an
+opacity of 0.92. `_restyleInPlace` notes those (`_unapplied`) for the next
+build or frame. **Anything new that works a style out on the document's
+timeline and may throw it away notes what that ended** (`_endingRuns`), or
+works it out on a fork, as a read does.
+
+**A frame that shows nothing waits, and so does what a drag set aside.** An
+element out of the viewport whose frame claimed nothing that can be seen is
+held a quarter of a second (`_holdUnseen`, `UNSEEN_FRAME_MS`), even where a
+page hears CSS events, which `_unsampled` could not skip: its events come of
+its frames, so they are late by that much at most, and a scroll that brings
+it in wakes it. And the animations of a box a drag's layout set aside run no
+frame until the drag rests (`_setAsideNow`): a wave of font weights below the
+fold built and repainted the window twenty-five times a second while a hand
+held its edge still.
+
 **A `::before` or an `::after` an animation turns, scales or fades is
 restyled where it is**, as an element's box is (`_restyleInPlace`): its new
 translation moved in (`retranslate`), how far it reaches and the order its
@@ -13963,6 +14024,17 @@ runs to, and a child under it runs to what that one would give it, while
 what it draws of a field none runs on inherits the parent's value as
 drawn. Anything new that hands a child a parent's style for a transition
 to read hands the settled one through `settledOf`.
+
+**A `clip-path` is taken in place, and repaints what it uncovered.** One
+basic shape to another, neither a `url()`, moves no box and no layer, so
+`hoverChange` takes it (the box's ink worked out again with the ones that
+moved). Where a clip alone differs and is a rectangle, the strips between the
+old one and the new are claimed and nothing else (`clipsAlone`,
+`_clippedDifference`): the compare slider on font.subf.dev repainted both
+panes of code at every step of its drag. And a backdrop filter made for part
+of a box is made for the part a paint can show (`makeBackdrop`'s `region`,
+`Backdrop.part`): the whole of a sticky header's was blurred for each strip a
+scroll exposed under it.
 
 **A dragged width lays out what can be seen, and sets the rest aside.**
 While the width keeps moving, `_stopAt` hands `layoutDocument` an `until`,
@@ -14299,6 +14371,21 @@ surfaces around it** (`_dropSprites`), as the shapes a hover recolours in
 a drawing do. Every frame in `test/html/animations.test.ts` is held to a
 build and to a surface made for that paint alone: a frame and a build can
 both be wrong the same way, and only the second check sees it.
+
+**An SVG image an element hands parameters is a drawing of its own over the
+one document** (CSS Linked Parameters 1; `SvgDrawing.withParameters`,
+`_linkedImage` in `node.ts`, `linked-image.ts`).
+They are environment variables while the image's own sheets and attributes are
+styled (`withLinked`, in `_ownPaint`), so two elements with one image draw
+theirs apart, and a raster kept of one is never the other's.
+A `url()`'s `param()`s and a `<feImage>`'s `link-parameters` go in the URL's
+fragment directive (`withLinkParams`), which is all that reaches what draws
+them: so **anything new that draws an image an element shows asks
+`imageFor` or `backgroundImageFor` for it**, and never the store, and anything
+new that reads an image URL's fragment takes its directive off first, as
+`fragmentOf` in `resources.ts` does.
+`css/link-params.ts` only parses, and imports nothing that computes: the
+passive properties read it, and what computes a value reads them.
 
 **An SVG image is kept as a raster by its drawing and its size, not by a
 box.** A background, a list marker or an `<img>` that is an SVG is copied
@@ -15565,6 +15652,13 @@ from a declaration takes `lengthIn(ctx)`**, and `lengthIn(CHECK)` where
 (`easingSpecified`), and `start` stays apart from `jump-start` in
 `StepPosition`, since each reads back as itself.
 
+**A size between a length and a keyword runs by `keywordSizes`, and adds by
+`addedSize`** (`css/interpolate.ts`), each taking both ends as a share of the
+keyword's size and a length. What they make keeps what it was made of
+(`SizeOf.of`), which is only how it reads (`madeSizeText`): layout goes by
+`size` and `plus`, or `calc`. **Anything new that makes a `SizeOf` of two goes
+through `madeSize`**, or a page reads the sum where Blink reads the ends.
+
 **A `calc-size()` reads as it was written and is laid out from numbers**
 (`css/calc-size.ts`). A style keeps each size's keyword and length as it
 would for any size, and beside them a `SizeOf` (`widthSize`, `minWidthSize`,
@@ -15584,6 +15678,9 @@ hand, and leave out of it a box that comes out right whatever the code
 does. A height's limit of a keyword is the content's, which only
 `finishHeight` has, so `clampHeight` is handed it there and answers without
 that limit everywhere else.
+A replaced box is laid out at what its `calc-size()` makes of its natural size
+(`sizeReplaced`), so **what reads one's width back from its layout applies no
+`SizeOf` to it again**, or a box that shrinks to fit an image is twice as wide.
 
 **A clip goes inside a group that holds something it does not cut**
 (`escapedFrom`, `PaintOptions.within`). An opacity, a mask, a `clip-path` and a
@@ -15816,7 +15913,16 @@ as a descriptor, and as a property it takes no page size, so a block read as a
 style rule's drops `size: a4`. An insert the sheet's `insertRule` hands to the
 host checks its rule first (`oneRule`) only for the at-rules it names, `@page`
 and the page-margin rules among them: **an at-rule `droppedRule` refuses joins
-that list**, or `insertRule` takes what `cssRules` will not list.
+that list**, or `insertRule` takes what `cssRules` will not list. What an
+`@page` holds is its page-margin rules alone, which `keptRules` drops anywhere:
+so **what lists an `@page`'s rules asks the rule's `_texts`**, and what writes
+its text again hands `pageText` those with the declarations, or a page that
+sets `style.margin` loses them.
+
+**An `@property` with no block runs to its `;`, whatever braces its value
+holds** (`PROPERTY_STATEMENT`): a colon in the prelude says so, in the
+cascade's `readAtRule` and in `cssRulesOf` alike, which have to agree on where
+a rule ends.
 
 **A style map holds what was set, and its block what that comes to**
 (`StylePropertyMap._held`, CSS Typed OM 1, 4.1.2): a block writes `opacity:
@@ -16645,6 +16751,16 @@ the row below one with it nor follows that row to a later column.
 area.**
 And a forced break at the top of any lane is the row's (`groupsOf`), so an
 item too tall to keep whole takes the items beside it to the next column.
+A wrapped column flex box's lines are lanes too, and **each weighs the break
+rules on its own items** (`laneSets`' `lines`, `laneFill`), where a row with
+such a rule goes as its units do. What a line ends with is the box's rule and
+not the next line's (`endsForced`, `endsShunned` in `gather`), since the next
+item stands beside it. Balanced columns count what overflows an item past a
+forced break (`overrun`), and the forced breaks in each line (`leastFor`).
+**A repeated header or footer is drawn with its layers** (`layersIn`), which
+the stacking context around it paints and its own flow does not, and
+`_inkOf` takes in its copies, or a change in one is repainted in the first
+column alone.
 **What overflows a flex item takes no
 part in where the columns break** (`clipped`, `below`): an item of a height
 of its own holds what follows it to that height, and content past it

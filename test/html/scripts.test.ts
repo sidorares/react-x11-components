@@ -15248,6 +15248,146 @@ test('getBoxQuads answers the corners of each box a node asks for, and convertQu
   ]);
 });
 
+test("an @page's page-margin rules are in its cssRules, each with a style, and are put in and taken out", async () => {
+  // WPT's css/css-page/cssom/margin-*
+  const doc = await hosted(
+    '<style id="s">@page a { padding-left: 6px; @top-left { content: "x"; margin: auto } @herring {} padding-left: 10px; @RIGHT-top {} }</style><p id="out"></p><script>' +
+      'const page = s.sheet.cssRules[0], r = [], tries = (f) => { try { f(); return "no" } catch (e) { return e.name } };' +
+      'const [left] = page.cssRules;' +
+      'r.push(page.cssText, page.cssRules.length, left.constructor.name, left.name, left.type, left.style.length, left.parentRule === page);' +
+      'left.style.setProperty("widows", "3"); left.style.removeProperty("margin");' +
+      'page.style.paddingLeft = "1px"; page.selectorText = "b";' +
+      'r.push(page.cssText, page.cssRules[0] === left);' +
+      'page.insertRule("@bottom-center {}", 1); page.deleteRule(2);' +
+      'r.push(s.sheet.cssRules[0].cssText, tries(() => page.insertRule("@page {}")), tries(() => page.insertRule("div {}")), tries(() => s.sheet.insertRule("@top-left {}")));' +
+      'out.textContent = r.join("|");</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.deepEqual(text.split('|'), [
+    '@page a { padding-left: 10px; @top-left { content: "x"; margin: auto; } @right-top { } }',
+    '2',
+    'CSSMarginRule',
+    'top-left',
+    '9',
+    '5',
+    'true',
+    '@page b { padding-left: 1px; @top-left { content: "x"; widows: 3; } @right-top { } }',
+    'true',
+    '@page b { padding-left: 1px; @top-left { content: "x"; widows: 3; } @bottom-center { } }',
+    'HierarchyRequestError',
+    'HierarchyRequestError',
+    'SyntaxError',
+  ]);
+});
+
+test('an @property statement registers a property, and reads back as a block', async () => {
+  // WPT's css/css-properties-values-api/at-property-shorthand
+  const doc = await hosted(
+    '<style id="s">@property --size <length>: 10px; @property --any: {a; b}; @property --bad: {a} !important; @property --kind type(a | b); @property --bad <unknown>: 1; @property --n <integer>; #p { --n: red; width: calc(var(--size) * 2); color: var(--n, rgb(1, 2, 3)) }</style><div id="p"></div><p id="out"></p><script>' +
+      'const r = [...s.sheet.cssRules].map((rule) => rule.cssText).slice(0, 4);' +
+      'const c = getComputedStyle(p); r.push(c.width, c.color, c.getPropertyValue("--any"));' +
+      'out.textContent = r.join("|");</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.deepEqual(text.split('|').join('\n').split('\n'), [
+    '@property --size { syntax: "<length>"; inherits: true; initial-value: 10px; }',
+    '@property --any { syntax: "*"; inherits: true; initial-value: {a; b}; }',
+    '@property --kind { syntax: "a ',
+    ' b"; inherits: true; }',
+    '@property --n { syntax: "<integer>"; inherits: true; }',
+    '20px',
+    'rgb(1, 2, 3)',
+    '{a; b}',
+  ]);
+});
+
+test('a media feature a desktop answers is known by each of its values, and a range that closes on nothing is not', async () => {
+  // WPT's css/mediaqueries: inverted-colors, resizable, test_media_queries
+  const doc = await hosted(
+    '<p id="out"></p><script>const is = (q) => matchMedia(q).matches ? "yes" : matchMedia("not " + q).matches ? "no" : "unknown";' +
+      'out.textContent = ["(inverted-colors)", "(inverted-colors: none)", "(inverted-colors: 1)", "(prefers-bold-text: bold)", "(navigation-controls)", "(display-state: normal)", "(resizable: false)", "(resizable: 1)", "(display-mode: unframed)", "(grid: 1)", "(grid: 2)", "(min-grid: 0)", "(0px < width < 90000px)", "(0px < width > 0px)", "(0px = width = 0px)"].map(is).join(" ")</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'no yes unknown no no yes no unknown no no unknown unknown yes unknown unknown',
+  );
+});
+
+test('an animation that displays an element runs on it, and what runs out as the element stops being displayed ended, and was not cancelled', async () => {
+  // WPT's css/css-animations/display-none-animation-finished and
+  // css/css-transitions/display-none-transition-finished
+  const doc = await hosted(
+    '<style>@keyframes f { from, to { display: block } } #a.x { display: none; animation: f 60ms }' +
+      '#b { transition: display 60ms allow-discrete, opacity 60ms } #b.x { display: none; opacity: 0 }' +
+      '#c { transition: opacity 60ms; } #c.x { opacity: 0 } #c.y { display: none }</style>' +
+      '<div id="a">a</div><div id="b">b</div><div id="c">c</div><p id="out"></p><script>' +
+      'const heard = [], raf = () => new Promise((r) => requestAnimationFrame(r));' +
+      'for (const t of ["animationend", "animationcancel", "transitionend", "transitioncancel"]) document.addEventListener(t, (e) => heard.push(e.target.id + ":" + (e.propertyName ?? e.animationName) + ":" + t.replace(/^[a-z]*(?=end|cancel)/, "")));' +
+      '(async () => { await raf(); await raf(); for (const el of [a, b, c]) el.classList.add("x");' +
+      'const runs = [a, b].flatMap((el) => el.getAnimations()); const shown = getComputedStyle(a).display;' +
+      'await raf(); await raf(); c.classList.add("y");' +
+      'await Promise.all(runs.map((r) => r.finished)); await raf(); await raf(); await raf();' +
+      'out.textContent = [shown, runs.length, runs.map((r) => r.playState).join(), getComputedStyle(a).display, getComputedStyle(b).display, heard.sort()].join(" ") })()</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'block 3 finished,finished,finished none none a:f:end,b:display:end,b:opacity:end,c:opacity:cancel',
+  );
+});
+
+test("a dialog's backdrop that fades as the dialog closes ends its transition with it, and is not cancelled", async () => {
+  const doc = await hosted(
+    '<style>dialog, dialog::backdrop { opacity: 0; transition: display 60ms allow-discrete, overlay 60ms allow-discrete, opacity 60ms } dialog[open], dialog[open]::backdrop { opacity: 1 }</style>' +
+      '<dialog id="d">d</dialog><p id="out"></p><script>' +
+      'const heard = [], raf = () => new Promise((r) => requestAnimationFrame(r));' +
+      'for (const t of ["end", "cancel"]) d.addEventListener("transition" + t, (e) => heard.push(e.pseudoElement + e.propertyName + ":" + t));' +
+      '(async () => { d.showModal(); await raf(); await raf(); d.close();' +
+      'const runs = d.getAnimations({ subtree: true });' +
+      'await Promise.all(runs.map((r) => r.finished)); await raf(); await raf(); await raf();' +
+      'out.textContent = heard.sort().join(" ") + " " + getComputedStyle(d).display })()</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '::backdropopacity:end display:end opacity:end overlay:end none',
+  );
+});
+
+test('color-mix() mixes any number of colours, opacity: auto is 1, and a path() reads in its commands', async () => {
+  // WPT's css/css-color/color-mix-variadic-* and parsing/opacity-auto-*
+  const doc = await hosted(
+    '<style>#a { color: color-mix(in srgb, red, lime, blue); background: color-mix(in srgb, currentcolor 50%, white 20%, black); opacity: auto; clip-path: path(evenodd, "M0,0h10V9Z") }' +
+      '#b { color: color-mix(in srgb, red 60%, lime, white, blue 50%); background-color: color-mix(in srgb, red 10%, lime 20%, blue 20%) }' +
+      '#c { color: color-mix(in hsl, red, yellow, lime); background-color: color-mix(red) }</style><i id="a"></i><i id="b"></i><i id="c"></i><p id="out"></p><script>' +
+      'const r = []; for (const el of [a, b, c]) { const s = getComputedStyle(el); r.push(s.color, s.backgroundColor) }' +
+      'r.push(getComputedStyle(a).opacity, getComputedStyle(a).clipPath, CSS.supports("opacity", "auto auto"));' +
+      'out.textContent = r.join("|");</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.deepEqual(text.split('|'), [
+    'color(srgb 0.333333 0.333333 0.333333)',
+    'color(srgb 0.366667 0.366667 0.366667)',
+    'color(srgb 0.545455 0 0.454545)',
+    'color(srgb 0.2 0.4 0.4 / 0.5)',
+    'color(srgb 1 1 0)',
+    'oklab(0.627955 0.224863 0.125846)',
+    '1',
+    'path(evenodd, "M 0 0 h 10 V 9 Z")',
+    'false',
+  ]);
+});
+
+test("a page that awaited a face's load is in time for the set's loadingdone", async () => {
+  // WPT's css/css-font-loading/fontfaceset-loading{done,error}-event
+  const doc = await hosted(
+    '<p id="out"></p><script>(async () => {' +
+      'await document.fonts.ready; const f = new FontFace("No", "url(/none.ttf)"); document.fonts.add(f);' +
+      'await f.load().catch(() => {});' +
+      'document.fonts.addEventListener("loadingerror", (e) => { out.textContent = f.status + e.fontfaces.length + (e.fontfaces[0] === f) });' +
+      '})()</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'error1true');
+});
+
 test('a scroll method answers a promise of whether another scroll interrupted it, settled once its own is over', async () => {
   // CSSOM View 4 (WPT's css/cssom-view/element-scroll-promise*,
   // window-scroll-promises and scroll-arguments)
@@ -28791,6 +28931,69 @@ metric(
 );
 
 metric(
+  'a block caret covers the character after it, an underscore is under it, and caret-animation: manual stops the blink',
+  async (t) => {
+    // CSS UI 4, 6.2; WPT's css/css-ui/caret-shape-block-* and
+    // caret-color-block-shape-text-color-*
+    const clock = holdClock(t, caretClock);
+    const doc = await hosted(
+      '<div id="ed" contenteditable style="font: 20px monospace;' +
+        ' white-space: pre; margin: 0; color: black; outline: none;' +
+        ' caret-color: rgb(255, 0, 0) rgb(0, 0, 255); caret-shape: block;' +
+        ' caret-animation: manual">abcdef</div><p id="m"></p><script>' +
+        'var ed = document.getElementById("ed"), m = document.getElementById("m");' +
+        'function at(i) { getSelection().collapse(ed.firstChild, i);' +
+        '  var r = document.createRange(); r.setStart(ed.firstChild, 0); r.setEnd(ed.firstChild, 1);' +
+        '  m.textContent = r.getBoundingClientRect().width; }' +
+        'ed.focus(); at(1);</script>',
+    );
+    await settle();
+    const node = doc.view as unknown as DrawnNode;
+    const box = doc.view.elementRect(doc.byId('ed'))!;
+    const row = {
+      x: Math.floor(node.abs.x + box.x),
+      y: Math.floor(node.abs.y + box.y),
+      width: Math.ceil(box.width),
+      height: Math.ceil(box.height),
+    };
+    const red = () => pixelsOfColour(doc, row, [255, 0, 0]);
+    const wide = Number(doc.text('m'));
+    const over = async (i: number, what: string) => {
+      const drawn = await red();
+      assert.ok(
+        Math.abs(drawn.left - (row.x + wide * i)) <= 1.5 &&
+          Math.abs(drawn.right + 1 - drawn.left - wide) <= 2,
+        `${what}: ${drawn.left}..${drawn.right}, a character ${wide} wide`,
+      );
+      return drawn.bottom - drawn.top + 1;
+    };
+    const tall = await over(1, 'over the b');
+    assert.ok(tall > 15, `as tall as the line: ${tall}`);
+    assert.ok(
+      (await pixelsOfColour(doc, row, [0, 0, 255])).count > 0,
+      'the character in the second colour',
+    );
+    for (let i = 0; i < 1500 / FRAME_MS; i += 1) await clock.frame();
+    assert.ok((await red()).count > 0, 'it holds still');
+    doc.run('at(6)');
+    await settle();
+    await over(6, 'past the last, as wide as a 0');
+    doc.run('ed.style.caretShape = "underscore"; at(2)');
+    await settle();
+    const thin = await over(2, 'under the c');
+    assert.ok(thin <= 3, `a line under it: ${thin}`);
+    doc.run(
+      'var c = getComputedStyle(ed); ed.style.caretShape = "none";' +
+        'm.textContent = [c.caretShape, c.caretAnimation, c.caretColor].join()',
+    );
+    assert.equal(
+      doc.text('m'),
+      'underscore,manual,rgb(255, 0, 0) rgb(0, 0, 255)',
+    );
+  },
+);
+
+metric(
   'an element a script made editable with contentEditable = true draws its caret where a press puts it',
   async () => {
     const doc = await hosted(
@@ -35772,6 +35975,40 @@ test('a ResizeObserver tells device pixels as the box is painted, each edge on a
     await settled(doc, 'out', (t) => t !== ''),
     '33x20 34x20 33x20 100x60',
   );
+});
+
+test('a content-visibility: auto section far off shows as the focus or a popover is moved into it, and is skipped again as they leave, at the next read', async () => {
+  // WPT's content-visibility-auto-focus-node-moves and
+  // content-visibility-auto-top-layer-dirty-slots-and-move
+  const doc = await hosted(
+    '<style>#lock { content-visibility: auto; position: fixed; top: 10000px; width: 50px } ::backdrop { display: none }</style>' +
+      '<div id="from"><button id="b">b</button><p id="pop" popover="manual">x</p></div><div id="lock"><p id="in">in</p></div><p id="out"></p><script>' +
+      'const shown = () => { document.body.offsetHeight; return +document.getElementById("in").checkVisibility({ contentVisibilityAuto: true }) };' +
+      'requestAnimationFrame(() => requestAnimationFrame(() => { const r = [shown()];' +
+      'b.focus({ preventScroll: true }); lock.moveBefore(b, null); r.push(shown()); from.moveBefore(b, null); r.push(shown());' +
+      'pop.showPopover(); lock.moveBefore(pop, null); r.push(shown()); from.moveBefore(pop, null); r.push(shown());' +
+      'out.textContent = r.join("") }))</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '01010');
+});
+
+test('what content-visibility: hidden holds is measured with no box for a popover in it, and with the strokes of a drawing in it', async () => {
+  const doc = await hosted(
+    '<style>#h { content-visibility: hidden } rect { stroke-width: 6px; stroke: green }</style>' +
+      '<div id="h"><p id="in" style="width: 30px">in</p><p id="pop" popover="manual" style="width: 40px">x</p><svg><rect id="r" x="5" y="5" width="20" height="20"/></svg></div><p id="out"></p><script>' +
+      'pop.showPopover(); out.textContent = [document.getElementById("in").offsetWidth, pop.offsetWidth, r.isPointInStroke({ x: 3, y: 10 }), r.isPointInStroke({ x: 1, y: 10 })].join()</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '30,0,true,false');
+});
+
+test('checkVisibility answers for a content-visibility transition a page finished', async () => {
+  const doc = await hosted(
+    '<style>#h { transition: content-visibility 1000s allow-discrete } .x { content-visibility: hidden }</style>' +
+      '<div id="h"><p id="in">in</p></div><p id="out"></p><script>' +
+      'const el = document.getElementById("in"), r = [el.checkVisibility()]; h.className = "x"; r.push(el.checkVisibility());' +
+      'h.getAnimations()[0].finish(); r.push(el.checkVisibility()); out.textContent = r.join()</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'true,true,false');
 });
 
 test('a ResizeObserver tells nothing of what content-visibility skips, and its size once it shows', async () => {

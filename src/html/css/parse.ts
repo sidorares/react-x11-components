@@ -19,7 +19,7 @@ import type { Element } from 'domhandler';
 import { parseMath, parseMathNumberWith } from './calc.js';
 import { hasRandom, validRandoms } from './random.js';
 import { specifiedValue, unescapeIdent } from './specified.js';
-import { resolveUrl } from '../url.js';
+import { requestKeyed, resolveUrl } from '../url.js';
 import { parseContainerPrelude } from './containers.js';
 import type { ContainerQuery } from './containers.js';
 import {
@@ -40,7 +40,13 @@ import {
   validVars,
 } from './vars.js';
 import type { CustomFunction, FunctionItem, FunctionParam } from './vars.js';
-import { matchesSyntax, RELATIVE_LENGTH, validSyntax } from './syntax.js';
+import {
+  matchesSyntax,
+  propertyStatement,
+  RELATIVE_LENGTH,
+  validSyntax,
+} from './syntax.js';
+import { linkParamText, parseLinkParam } from './link-params.js';
 import { evaluateCondition } from './conditions.js';
 import type { Kleene } from './conditions.js';
 import { BROWSER_PROPERTIES } from './property-names.js';
@@ -431,6 +437,8 @@ export interface FontFaceRule {
 }
 
 export type FontFaceSource =
+  /** Its address with what its `url()`'s request URL modifiers say after it
+   *  (`requestKeyed`). */
   | { url: string; format: string | null }
   /** `local(Arial)`: a face the system has, by name and unquoted. */
   | { local: string }
@@ -608,6 +616,8 @@ export function rankLayer(
 export type ImportStep =
   | { layers: string[] }
   | {
+      /** Resolved, with the request URL modifiers its `url()` says after
+       *  it (`requestKeyed`): an address is `corsOfKey`'s. */
       url: string;
       /** As `Stylesheet.importConditions` has it, `false` where no query
        *  of it can hold, which brings nothing in. */
@@ -668,11 +678,11 @@ export function importHead(text: string, base: string | null): ImportStep[] {
       if (at.block !== null && BLOCK_AT_RULES.has(name)) break;
       continue;
     }
-    const url = importUrl(at.prelude);
+    const url = importUrl(at.prelude, base);
     if (!url) continue;
     const after = importLayerOf(importTarget(at.prelude)?.rest ?? '');
     steps.push({
-      url: resolveUrl(url, base),
+      url,
       conditions: importConditions(at.prelude),
       layer: after.layer,
       scope: importScopeOf(after.rest).scope,
@@ -915,10 +925,10 @@ export function parseStylesheet(
         }
         if (name === 'import') {
           if (importsAllowed && media === under) {
-            const url = importUrl(at.prelude);
+            const url = importUrl(at.prelude, base);
             const conditions = importConditions(at.prelude);
             if (url && conditions !== false) {
-              sheet.imports.push(resolveUrl(url, base));
+              sheet.imports.push(url);
               sheet.importConditions.push(conditions);
             }
           }
@@ -1012,7 +1022,7 @@ export function parseStylesheet(
         } else if (name === 'font-face' && at.block !== null) {
           const face = parseFontFace(at.block, base, media);
           if (face) sheet.fontFaces.push(face);
-        } else if (name === 'property' && at.block !== null) {
+        } else if (name === 'property') {
           const registered = parseProperty(at.prelude, at.block);
           if (registered) {
             (sheet.properties ??= []).push({ ...registered, layer, media });
@@ -1905,13 +1915,19 @@ function qualifiedAttribute(
  * `random()` or, but under the universal syntax, a length of an element's
  * is none, and nor is its rule.
  */
-function parseProperty(prelude: string, block: string): PropertyRule | null {
-  const name = prelude.trim();
+function parseProperty(
+  prelude: string,
+  /** Null for a statement, `@property --x <length>: 10px;`. */
+  block: string | null,
+): PropertyRule | null {
+  const at = block === null ? prelude.search(/[\s:]|$/) : prelude.length;
+  const name = prelude.slice(0, at).trim();
   if (!/^--[^\s]/.test(name) || /[\s,;{}()]/.test(name)) return null;
-  let syntax = '*';
+  const said = propertyStatement(prelude.slice(at));
+  if (!said) return null;
+  let { syntax, initial } = said;
   let inherits = true;
-  let initial: string | null = null;
-  for (const d of parseDeclarations(block)) {
+  for (const d of parseDeclarations(block ?? '')) {
     if (d.prop === 'syntax') {
       const quoted = /^(["'])(.*)\1$/s.exec(d.value);
       if (quoted && validSyntax(quoted[2])) syntax = quoted[2].trim();
@@ -1925,7 +1941,7 @@ function parseProperty(prelude: string, block: string): PropertyRule | null {
   // an `initial-value` of nothing at all is the empty value, which the
   // universal syntax takes (csswg-drafts#9078) and the declarations' parser
   // reads as no declaration: the last one written says which it is
-  if (initial === null && lastEmptyInitial(block)) initial = '';
+  if (initial === null && lastEmptyInitial(block ?? '')) initial = '';
   if (initial !== null && syntax !== '*') {
     if (!matchesSyntax(initial, syntax) || RELATIVE_LENGTH.test(initial)) {
       return null;
@@ -3433,11 +3449,13 @@ export function parseUrl(value: string): string | null | undefined {
 
 /** A `url()`'s request URL modifiers (CSS Values 5, 4.5.1.3), each where it
  *  was said: the CORS mode, the integrity metadata and the referrer policy
- *  its image is fetched under. */
+ *  its image is fetched under, and the parameters it is shown with. */
 export interface UrlModifiers {
   crossOrigin?: 'anonymous' | 'use-credentials';
   integrity?: string;
   referrerPolicy?: string;
+  /** Its `param()`s (CSS Linked Parameters 1), as they serialize. */
+  params?: string[];
 }
 
 /** The policies a `referrer-policy()` takes, Referrer Policy's tokens but
@@ -3515,6 +3533,10 @@ export function parseModifiedUrl(
       if (modifiers.referrerPolicy || !URL_REFERRER_POLICIES.has(policy))
         return undefined;
       modifiers.referrerPolicy = policy;
+    } else if (name === 'param') {
+      const param = parseLinkParam(v.slice(j, end));
+      if (!param) return undefined;
+      (modifiers.params ??= []).push(linkParamText(param));
     } else return undefined;
     j = end;
     while (j < v.length && isSpace(v[j])) j += 1;
@@ -3537,7 +3559,31 @@ export function modifiedUrlText(url: string, modifiers: UrlModifiers): string {
   if (modifiers.referrerPolicy) {
     text += ` referrer-policy(${modifiers.referrerPolicy})`;
   }
+  for (const param of modifiers.params ?? []) text += ` ${param}`;
   return `${text})`;
+}
+
+/**
+ * A `url()` resolved against `base`, as the key a store asks for it by:
+ * the url, with what its request URL modifiers say after it
+ * (`requestKeyed`). Null for one of nothing, undefined for a bad one.
+ */
+function resolvedKey(
+  text: string,
+  base: string | null,
+): string | null | undefined {
+  const modified = parseModifiedUrl(text);
+  if (modified === undefined) return undefined;
+  const url = modified ? modified.url : parseUrl(text);
+  if (typeof url !== 'string') return url;
+  const resolved = resolveUrl(url, base);
+  if (!modified) return resolved;
+  const { crossOrigin, integrity, referrerPolicy } = modified.modifiers;
+  return requestKeyed(resolved, {
+    mode: crossOrigin ?? null,
+    integrity,
+    referrerPolicy,
+  });
 }
 
 /** A `url()` as the text it computes to: absolute against `base` where it
@@ -3673,7 +3719,11 @@ interface AtRule {
 function readAtRule(text: string, at: number): AtRule {
   const name = readIdent(text, at + 1);
   let i = name.end;
-  while (i < text.length && text[i] !== ';' && text[i] !== '{') {
+  // an `@property` statement's value may hold a block, past its colon
+  let value = false;
+  const property = /^property$/i.test(name.value);
+  while (i < text.length && text[i] !== ';' && (text[i] !== '{' || value)) {
+    if (property && text[i] === ':') value = true;
     i = opens(text.charCodeAt(i)) ? componentEnd(text, i) : i + 1;
   }
   const prelude = text.slice(name.end, i).trim();
@@ -3770,6 +3820,8 @@ function widthRange(
     return bound(flip[parts[1]], parts[0]) ? out : null;
   }
   if (parts.length === 5 && isWidth(parts[2])) {
+    // the two the same way round, and neither an `=`: any other is unknown
+    if (parts[1][0] !== parts[3][0] || parts[1] === '=') return null;
     return bound(flip[parts[1]], parts[0]) && bound(parts[3], parts[4])
       ? out
       : null;
@@ -4314,26 +4366,28 @@ function splitTopLevel(text: string, at: string): string[] {
  */
 function importTarget(
   prelude: string,
+  base: string | null = null,
 ): { url: string | null; rest: string } | null {
   const s = prelude.replace(/^\s+/, '');
   let end: number;
   let url: string | null | undefined;
   if (/^url\(/i.test(s)) {
     end = urlEnd(s, 3);
-    url = parseUrl(s.slice(0, end));
+    url = resolvedKey(s.slice(0, end), base);
   } else if (s[0] === '"' || s[0] === "'") {
     end = stringEnd(s, 0);
     // a newline before its quote makes it a bad string; the end of the
     // sheet closes it (CSS Syntax 3, 4.3.5)
     if (end < s.length && s[end - 1] !== s[0]) return null;
     const closed = end > 1 && s[end - 1] === s[0];
-    url = parseUrl(`url(${s.slice(0, end)}${closed ? '' : s[0]})`);
+    url = resolvedKey(`url(${s.slice(0, end)}${closed ? '' : s[0]})`, base);
   } else return null;
   return url === undefined ? null : { url, rest: s.slice(end) };
 }
 
-function importUrl(prelude: string): string | null {
-  return importTarget(prelude)?.url ?? null;
+/** Its URL against `base`, as `ImportStep` has it. */
+function importUrl(prelude: string, base: string | null): string | null {
+  return importTarget(prelude, base)?.url ?? null;
 }
 
 /**
@@ -4564,9 +4618,10 @@ const GENERIC_FAMILIES = new Set([
  *  animatable either (CSS Writing Modes 4, 2.1–2.2, 5.1 and 9.1), as
  *  Chromium leaves them out of what an animation affects; nor `contain`,
  *  which is not (CSS Containment 2, 2), and a frame `contain: none` took a
- *  `contain: strict` box's size from it. */
+ *  `contain: strict` box's size from it; nor `interpolate-size`, which says
+ *  how a size runs (CSS Values 5, 12.1). */
 const NOT_IN_KEYFRAMES =
-  /^(?:(?:-webkit-)?(?:animation|transition)(?:-|$)|container(?:-name|-type)?$|contain$|direction$|unicode-bidi$|text-combine-upright$|(?:-(?:webkit|epub|ms)-)?(?:writing-mode|text-orientation)$)/;
+  /^(?:(?:-webkit-)?(?:animation|transition)(?:-|$)|container(?:-name|-type)?$|contain$|direction$|interpolate-size$|unicode-bidi$|text-combine-upright$|(?:-(?:webkit|epub|ms)-)?(?:writing-mode|text-orientation)$)/;
 
 /**
  * One property's value in a keyframe a page's script hands an animation
@@ -4915,7 +4970,7 @@ function faceSources(src: string, base: string | null): FontFaceSource[] {
     }
     if (!/^url\(/i.test(item)) continue;
     const end = urlEnd(item, 3);
-    const url = parseUrl(item.slice(0, end));
+    const url = resolvedKey(item.slice(0, end), base);
     if (typeof url !== 'string') continue;
     // `format("woff2")`, the older `format(woff2)`, or a list of them, of
     // which the first says enough
@@ -4925,7 +4980,7 @@ function faceSources(src: string, base: string | null): FontFaceSource[] {
     const format = hint ? (hint[1] ?? hint[2] ?? hint[3]).toLowerCase() : null;
     // one of no format there is stays out of the list (4.3.4)
     if (format !== null && !namesFormat(format)) continue;
-    sources.push({ url: resolveUrl(url, base), format });
+    sources.push({ url, format });
   }
   return sources;
 }
@@ -6291,6 +6346,26 @@ function desktopFeature(key: string, value: string | null): boolean | null {
       return keyword({ 'no-preference': true, reduce: false }, false);
     case 'forced-colors':
       return keyword({ none: true, active: false }, false);
+    case 'inverted-colors':
+      return keyword({ none: true, inverted: false }, false);
+    case 'prefers-bold-text':
+      return keyword({ 'no-preference': true, bold: false }, false);
+    // no controls of the host's are laid over the document
+    case 'navigation-controls':
+      return keyword({ none: true, 'back-button': false }, false);
+    // the window's own state is the host's, and not told here
+    case 'display-state':
+      return keyword(
+        { normal: true, minimized: false, maximized: false, fullscreen: false },
+        true,
+      );
+    case 'resizable':
+      return keyword({ true: true, false: false }, true);
+    // 0 or 1, and no range
+    case 'grid':
+      return v !== null && isMathFunction(v)
+        ? numeric('grid', 0)
+        : keyword({ 0: true, 1: false }, false);
     case 'display-mode':
       return keyword(
         {
@@ -6300,6 +6375,8 @@ function desktopFeature(key: string, value: string | null): boolean | null {
           'minimal-ui': false,
           'picture-in-picture': false,
           'window-controls-overlay': false,
+          unframed: false,
+          application: false,
         },
         true,
       );
@@ -6318,8 +6395,7 @@ function desktopFeature(key: string, value: string | null): boolean | null {
     numeric('vertical-viewport-segments', 1) ??
     numeric('color', 8) ??
     numeric('monochrome', 0) ??
-    numeric('color-index', 0) ??
-    numeric('grid', 0)
+    numeric('color-index', 0)
   );
 }
 

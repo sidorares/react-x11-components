@@ -5435,6 +5435,94 @@ test('a grid with empty rows, and a subgrid, break between their rows, where the
   ]);
 });
 
+test('the break rules in a line of a column flex box that wraps are its own, and those at its ends the box takes', async () => {
+  // five columns 20px wide and 100px tall, the flex box after `before`
+  const at = async (items: string, height: number, before = '') => {
+    const { node } = await render(
+      '<body style="margin:0"><div style="columns:5;column-gap:0;' +
+        `column-fill:auto;width:100px;height:100px">${before}` +
+        '<div style="display:flex;flex-flow:column wrap;align-content:flex-start;' +
+        `height:${height}px">${items}</div></div>`,
+      600,
+    );
+    const el = view(node);
+    return (id: string) => {
+      const b = boxOf(el, id);
+      return [b.x, b.y];
+    };
+  };
+  const item = (id: string, h: number, style = '') =>
+    `<div id="${id}" style="width:5px;height:${h}px;${style}"></div>`;
+  // a break avoided before an item at the column's foot goes before the one
+  // ahead of it, in its own line alone (WPT css-break/flexbox/
+  // multi-line-column-flex-fragmentation-018)
+  const avoided = await at(
+    item('a', 50) +
+      item('b', 50) +
+      item('c', 350, 'break-before:avoid') +
+      item('d', 50) +
+      item('e', 50) +
+      item('f', 400),
+    450,
+  );
+  assert.deepStrictEqual(avoided('b'), [20, 0]);
+  assert.deepStrictEqual(avoided('e'), [5, 50]);
+  // a forced one starts the next column in its line, its item drawn up by a
+  // negative margin (-032)
+  const forced = await at(
+    item('a', 50) +
+      item('b', 60, 'break-before:column;margin-top:-20px') +
+      item('c', 90),
+    100,
+  );
+  assert.deepStrictEqual(forced('b'), [20, -20]);
+  assert.deepStrictEqual(forced('c'), [5, 0]);
+  // and one avoided after the last item of a line is avoided after the box
+  // (-024), which goes on with the block after it
+  const after = await at(
+    item('a', 25) + item('b', 25, 'break-after:avoid') + item('c', 50),
+    50,
+    '<div style="height:50px"></div>',
+  );
+  assert.deepStrictEqual(after('a'), [0, 50]);
+});
+
+test("balanced columns are as tall as what overflows a flex box's item past a forced break", async () => {
+  // WPT css-break/flexbox/single-line-column-flex-fragmentation-032: 10px
+  // and 90px of overflow come after the break, in the second column
+  const { node } = await render(
+    '<body style="margin:0"><div id="m" style="columns:2;column-gap:0;width:100px">' +
+      '<div style="display:flex;flex-direction:column;height:50px">' +
+      '<div style="height:5px"></div>' +
+      '<div style="height:10px;break-before:column"></div>' +
+      '<div style="height:5px"><div style="height:90px;background:#00f"></div>' +
+      '</div></div></div>',
+    600,
+  );
+  assert.equal(boxOf(view(node), 'm').height, 100);
+});
+
+test("a table's repeated header is drawn with what is positioned in it, a positioned table's too", async () => {
+  // WPT css-break/table/repeated-section/abspos.tentative and
+  // forced-break-before-repeated-footer-001.tentative
+  for (const table of ['', 'position:relative;']) {
+    const rects = await rulesIn(
+      '<div style="columns:3;column-gap:0;column-fill:auto;width:90px;height:100px">' +
+        `<div style="display:table;${table}">` +
+        '<div style="display:table-header-group;break-inside:avoid;position:relative">' +
+        '<div style="height:20px"><div style="position:absolute;width:30px;' +
+        'height:20px;background:#00ff00"></div></div></div>' +
+        '<div style="width:30px;height:200px"></div></div></div>',
+      '#00ff00',
+    );
+    assert.deepStrictEqual(
+      rects.map((r) => r[0]).sort((a, b) => a - b),
+      [0, 30, 60],
+      table,
+    );
+  }
+});
+
 test('a column rule in a row of columns a spanner ends stops at the spanner, unless it runs on through it', async () => {
   // WPT's multicol-gap-decorations-002 and -012: two boxes 60px tall
   // balanced into three columns 40px tall before a spanner, in rows of

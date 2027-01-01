@@ -76,7 +76,7 @@ import { compileFilter } from '../css/svg-filter.js';
 import { DOCUMENT_ACCEPT, plainSite, trustworthy } from '../fetch-metadata.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import type { SubmittedEntry } from '../form.js';
-import { inEncoding, isOwnAddress, originAt } from '../url.js';
+import { corsOfKey, inEncoding, isOwnAddress, originAt } from '../url.js';
 import type { DocumentOrigin } from '../url.js';
 import {
   determineReferrer,
@@ -252,6 +252,7 @@ import {
   ARIA_DEFAULT_ELEMENTS,
   ARIA_ELEMENTS,
   MADE_AS_HTML,
+  namespaceIn,
   SHADOW_DISABLED,
   XML_DOCUMENTS,
   MEDIA_DOCUMENTS,
@@ -395,6 +396,8 @@ import {
   blockParts,
   cssInput,
   importHead,
+  modifiedUrlText,
+  parseModifiedUrl,
   mediaMatches,
   parseDeclarations,
   parseMediaQuery,
@@ -434,6 +437,7 @@ import { SVG_PROPERTIES } from '../css/svg-properties.js';
 import type { SvgMeasure } from './svg-geometry.js';
 import {
   matchesSyntax,
+  PROPERTY_STATEMENT,
   RELATIVE_LENGTH,
   syntaxMatch,
   validSyntax,
@@ -4525,6 +4529,10 @@ function withDeclaration(
   const names = new Set([
     name,
     ...(expandShorthand(name, 'none') ?? []).map(([n]) => n),
+    // a shorthand kept whole, whose longhands it sets all the same
+    ...(name === 'white-space'
+      ? ['white-space-collapse', 'text-wrap-mode', 'white-space-trim']
+      : []),
   ]);
   const decls = declarationsIn(block);
   // `all` set or removed sets or removes every property it covers, and
@@ -4797,7 +4805,14 @@ export function cssRulesOf(
       // prelude is none, and `} b {}` drops `b`
       if (open[open.length - 1] !== ch) continue;
       open.pop();
-      if (!open.length && ch === '}') end(i + 1, false);
+      if (
+        !open.length &&
+        ch === '}' &&
+        // whose value may hold a block, to its `;`
+        !PROPERTY_STATEMENT.test(css.slice(start, i))
+      ) {
+        end(i + 1, false);
+      }
     } else if (ch === ';' && !open.length) {
       end(i + 1, true);
     }
@@ -16044,6 +16059,16 @@ export class DomHost {
         return absoluteUrls(text(a), text(b));
       },
     ],
+    // the request URL modifiers after a `url()`'s string, in the order CSSOM
+    // writes them: '' for none, null for one that is no `url()` for them
+    [
+      'urlModifiers',
+      function (op, a, b, c, d) {
+        const read = parseModifiedUrl(text(a));
+        if (!read) return read === null ? '' : null;
+        return modifiedUrlText('', read.modifiers).slice('url("" '.length, -1);
+      },
+    ],
     // whether a style rule's selectors are what the cascade takes, as it
     // parses a sheet (`selectorList`): a rule it drops is in no `cssRules`
     [
@@ -23260,6 +23285,20 @@ export class DomHost {
       this._pointerLost(parent, removed);
       if (!this._moving) this._renderBlocking.removed();
       for (const node of removed) forgetParsedForms(node);
+      // what the parser made in a drawing is SVG's by where it stood: taken
+      // out, it says so itself, or a copy of it is an unknown HTML element
+      const foreign = namespaceIn(parent);
+      if (foreign) {
+        for (const node of removed) {
+          if (
+            node instanceof Element &&
+            node.namespace === undefined &&
+            !MADE_AS_HTML.has(node)
+          ) {
+            node.namespace = foreign;
+          }
+        }
+      }
     }
     if (added.length && !this._moving) this._hideNonces(added);
     if (added.length || removed.length) this._styleBlockChanged(parent);
@@ -28870,12 +28909,12 @@ export class DomHost {
     const urls: string[] = [];
     for (const step of importHead(childTextOf(el), null)) {
       if (!('url' in step) || !step.url) continue;
+      const { url: written } = corsOfKey(step.url);
       // against its own document's base, which for one a script made is
       // `about:blank`, and a path of the page's origin resolves against
       // nothing there: every engine fetches it from the page's
       const url =
-        this._resolve(step.url, el, true) ||
-        this._resolve(step.url, null, true);
+        this._resolve(written, el, true) || this._resolve(written, null, true);
       if (url) urls.push(url);
     }
     if (!urls.length) return;

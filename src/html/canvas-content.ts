@@ -63,6 +63,8 @@ const READING = {
   // whether one came, which an `error` event tells
   imagePending: 'same',
   imageFailed: 'guarded',
+  // when one came is another site's to say, or not
+  imageWaits: 'none',
   imageRefused: 'guarded',
   imageReadable: 'same',
   // which says what a picture waits for

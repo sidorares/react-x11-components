@@ -1331,20 +1331,18 @@ function predefined(space: string, v: Triple): Triple | null {
 
 // --- color-mix() (CSS Color 5 3) ---------------------------------------------
 
-/** `color-mix([in <space> [<hue> hue]?,]? <colour> <p>?, <colour> <p>?)`:
- *  the two colours in `space`, premultiplied, weighted by their
- *  percentages. With no space named the mix is in `oklab` (CSS Color 5,
+/** `color-mix([in <space> [<hue> hue]?,]? [<colour> <p>?]#)`: the colours in
+ *  `space`, premultiplied, weighted by their percentages — one alone taken
+ *  into the space, and those past the second each mixed into what the ones
+ *  before it came to. With no space named the mix is in `oklab` (CSS Color 5,
  *  3.1). */
 function mix(body: string): Rgba | null {
-  let parts = topLevelParts(body, ',');
-  // one colour after the method is the colour taken into the space alone
-  // (CSS Color 5, 3.1): `color-mix(in hsl, hsl(none 50% 50%))`
-  const single = parts.length === 2 && /^\s*in\s/i.test(parts[0]);
-  if (single) parts = [parts[0], parts[1], parts[1]];
-  else if (parts.length === 2) parts = ['in oklab', ...parts];
-  if (parts.length !== 3) return null;
-  const head = parts[0].trim().toLowerCase().split(/\s+/);
-  if (head[0] !== 'in' || head.length < 2) return null;
+  const parts = topLevelParts(body, ',');
+  const named = /^\s*in\s/i.test(parts[0]);
+  const head = named
+    ? parts.shift()!.trim().toLowerCase().split(/\s+/)
+    : ['in', 'oklab'];
+  if (!parts.length || head.length < 2) return null;
   const space = head[1];
   let method = 'shorter';
   if (head.length === 4 && head[3] === 'hue' && space in HUE) {
@@ -1353,32 +1351,68 @@ function mix(body: string): Rgba | null {
   } else if (head.length !== 2) {
     return null;
   }
-  const first = weighted(parts[1]);
-  const second = weighted(parts[2]);
-  if (!first || !second) return null;
-  let p1 = first.pct;
-  let p2 = second.pct;
-  if (single) {
-    p1 = first.pct ?? 100;
-    p2 = 0;
+  const items: Mixed[] = [];
+  const shares: (number | null)[] = [];
+  for (const part of parts) {
+    const item = weighted(part);
+    const at = item && inSpace(space, item.colour);
+    if (!at) return null;
+    items.push({ v: at.v, none: at.none, a: item.colour.a });
+    shares.push(item.pct);
   }
-  if (p1 === null && p2 === null) p1 = p2 = 50;
-  else if (p1 === null) p1 = 100 - (p2 as number);
-  else if (p2 === null) p2 = 100 - p1;
-  const sum = (p1 as number) + (p2 as number);
-  // two weights of nothing are the two mixed evenly and seen through whole
+  // what the percentages written leave of 100% is shared evenly by the
+  // colours with none
+  const given = shares.reduce<number>((total, p) => total + (p ?? 0), 0);
+  const missing = shares.filter((p) => p === null).length;
+  const left = missing ? Math.max(0, 100 - given) / missing : 0;
+  const sum = missing ? Math.max(100, given) : given;
+  // weights of nothing are the colours mixed evenly and seen through whole
   // (CSS Color 5, 3.2)
-  const t = sum > 0 ? (p2 as number) / sum : 0.5;
-  const x = inSpace(space, first.colour);
-  const y = inSpace(space, second.colour);
-  if (!x || !y) return null;
+  const weights = shares.map((p) => (given || missing ? (p ?? left) : 1));
+  let mixed = items[0];
+  let so = weights[0];
+  for (let i = 1; i < items.length; i += 1) {
+    so += weights[i];
+    const t = so > 0 ? weights[i] / so : 0.5;
+    mixed = mixPair(space, mixed, items[i], t, method);
+  }
+  const { v: out, none, a: alpha } = mixed;
+  const rgb = fromSpace(space, out);
+  if (!rgb) return null;
+  // percentages that come to less than 100% take their share of the alpha,
+  // and one that is `none` is drawn as nought
+  const a = (none & ALPHA ? 0 : alpha) * Math.min(1, sum / 100);
+  // the computed value is in the space mixed in (CSS Color 5, 3.1): an
+  // `hsl()` or an `hwb()` mix is sRGB, as `color(srgb …)`, but where it
+  // has a `none` to keep
+  const form: ColorForm =
+    (space === 'hsl' || space === 'hwb') && !none
+      ? { space: 'srgb', c: rgb, a, none }
+      : { space: formSpaceOf('color', space), c: out, a, none };
+  return { rgb, a, form };
+}
+
+/** A colour in the space it is mixed in: its components, which of them are
+ *  `none`, and its alpha. */
+interface Mixed {
+  v: Triple;
+  none: number;
+  a: number;
+}
+
+/** Two colours in `space`, `t` of the way from `x` to `y`, premultiplied. */
+function mixPair(
+  space: string,
+  x: Mixed,
+  y: Mixed,
+  t: number,
+  method: string,
+): Mixed {
   // a component `none` on one side is the other's, and on both stays
   // `none` (CSS Color 4, 12.2) — the alpha too, which then weighs nothing
-  let none = x.none & y.none;
-  const a1 =
-    x.none & ALPHA ? (none & ALPHA ? 1 : second.colour.a) : first.colour.a;
-  const a2 =
-    y.none & ALPHA ? (none & ALPHA ? 1 : first.colour.a) : second.colour.a;
+  const none = x.none & y.none;
+  const a1 = x.none & ALPHA ? (none & ALPHA ? 1 : y.a) : x.a;
+  const a2 = y.none & ALPHA ? (none & ALPHA ? 1 : x.a) : y.a;
   const alpha = a1 * (1 - t) + a2 * t;
   const hueAt = HUE[space] ?? -1;
   const out: Triple = [0, 0, 0];
@@ -1396,19 +1430,7 @@ function mix(body: string): Rgba | null {
       out[i] = alpha === 0 ? 0 : v / alpha;
     }
   }
-  const rgb = fromSpace(space, out);
-  if (!rgb) return null;
-  // percentages that come to less than 100% take their share of the alpha,
-  // and one that is `none` is drawn as nought
-  const a = (none & ALPHA ? 0 : alpha) * Math.min(1, sum / 100);
-  // the computed value is in the space mixed in (CSS Color 5, 3.1): an
-  // `hsl()` or an `hwb()` mix is sRGB, as `color(srgb …)`, but where it
-  // has a `none` to keep
-  const form: ColorForm =
-    (space === 'hsl' || space === 'hwb') && !none
-      ? { space: 'srgb', c: rgb, a, none }
-      : { space: formSpaceOf('color', space), c: out, a, none };
-  return { rgb, a, form };
+  return { v: out, none, a: alpha };
 }
 
 // --- contrast-color() (CSS Color 5 4) ----------------------------------------

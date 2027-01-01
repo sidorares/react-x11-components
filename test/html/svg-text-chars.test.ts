@@ -312,3 +312,117 @@ test('a letter and its mark are the glyph the face has of the two, on a path or 
   assert.ok(Buffer.compare(marked, await at(60)) === 0, 'drawn otherwise');
   assert.ok(Buffer.compare(plain, await at(180)) === 0, 'a list changes it');
 });
+
+test('a character’s length has the space after it, and one that reads from right to left starts at its right', async () => {
+  // SVG 2, 11.13.1
+  const out = await said(
+    '<text id="l" x="10" y="20" style="letter-spacing:5px">abc</text>' +
+      '<text id="p" x="10" y="40">abc</text>' +
+      '<text id="r" x="200" y="60" direction="rtl">\u05d0\u05d1</text>' +
+      '<text id="n" x="10" y="80">a\nb</text>',
+    `var l = document.getElementById('l'), p = document.getElementById('p');
+     var r = document.getElementById('r'), w = r.getSubStringLength(0, 1);
+     return [Math.round(l.getComputedTextLength() - p.getComputedTextLength()),
+       Math.round(l.getSubStringLength(0, 2) - p.getSubStringLength(0, 2)),
+       Math.round(at('r', 0)[0]), Math.round(at('r', 0)[0] - ends('r', 0)[0] - w),
+       ends('r', 0)[0] === at('r', 1)[0],
+       document.getElementById('n').getNumberOfChars()];`,
+  );
+  assert.deepEqual(out, [15, 10, 200, 0, true, 3]);
+});
+
+test('a point is in the cell of a character as it is turned, and in none past the end of a path', async () => {
+  const out = await said(
+    '<path id="c" d="M 20 100 V 260" fill="none"/><path id="s" d="M 100 100 H 130" fill="none"/>' +
+      '<text font-size="20"><textPath id="t" href="#c">abcd</textPath></text>' +
+      '<text font-size="20"><textPath id="u" href="#s">mmmm</textPath></text>',
+    `var t = document.getElementById('t'), u = document.getElementById('u'), a = at('t', 2);
+     return [t.getCharNumAtPosition({ x: a[0] + 3, y: a[1] + 3 }),
+       t.getCharNumAtPosition({ x: a[0] - 15, y: a[1] + 3 }),
+       u.getCharNumAtPosition({ x: 105, y: 97 }), u.getCharNumAtPosition({ x: 150, y: 97 })];`,
+  );
+  assert.deepEqual(out, [2, -1, 0, -1]);
+});
+
+test('selectSubString() selects the characters, across the elements they are in', async () => {
+  const out = await said(
+    '<text id="t" x="10" y="20">Hello <tspan>world</tspan></text>',
+    `var t = document.getElementById('t'), out = [];
+     t.selectSubString(1, 3); out.push(String(getSelection()));
+     t.selectSubString(4, 5); out.push(String(getSelection()));
+     t.selectSubString(2, 0); out.push(String(getSelection()));
+     return out;`,
+  );
+  assert.deepEqual(out, ['ell', 'o wor', '']);
+});
+
+test('a shape that is not rendered has the box it would have, and a stroke’s box is asked for', async () => {
+  const page = await scriptedPage(
+    `<svg width="300" height="300">
+       <defs><rect id="r" x="10" y="20" width="100" height="50"/></defs>
+       <symbol id="s"><rect id="i" x="1" y="2" width="3" height="4"/></symbol>
+       <g display="none"><rect id="g" x="70" y="80" width="20" height="25"/></g>
+       <rect id="n" x="90" y="100" width="20" height="25" display="none"/>
+       <path id="m" d="M 10 20 M 30 40"/>
+       <path id="c" d="M 10 20 C 10 20 10 20 10 20"/>
+       <g stroke="red" stroke-width="4">
+         <line id="l" x1="10" y1="20" x2="50" y2="20"/>
+         <path id="q" d="M10 20H50" stroke-linecap="square"/>
+         <path id="z" d="M10 20h0" stroke-linecap="round"/>
+         <path id="v" d="M0 0L50 50L100 0" stroke-linejoin="round"/>
+         <path id="w" d="M50 50H100V100Z" stroke-linejoin="bevel"/>
+       </g>
+       <path id="o" d="M 50 50 H 250 V 250 H 50 V 50" stroke="black" stroke-width="40"/>
+       <text id="t" display="none">abc</text>
+     </svg>
+     <script>addEventListener('load', function () {
+       var out = {}, r = function (b) { return [b.x, b.y, b.width, b.height].map(function (n) { return Math.round(n * 100) / 100; }).join(' '); };
+       'r s i g n m c'.split(' ').forEach(function (id) { out[id] = r(document.getElementById(id).getBBox()); });
+       'l q z v w m'.split(' ').forEach(function (id) { out[id + '-stroke'] = r(document.getElementById(id).getBBox({ stroke: true })); });
+       out.none = r(document.getElementById('l').getBBox({ fill: false }));
+       var o = document.getElementById('o');
+       out.caps = [o.isPointInStroke({ x: 60, y: 40 }), o.isPointInStroke({ x: 40, y: 40 })];
+       out.text = document.getElementById('t').getNumberOfChars() + document.getElementById('t').getComputedTextLength();
+       console.log('out ' + JSON.stringify(out));
+     });</script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, {
+    r: '10 20 100 50',
+    s: '0 0 0 0',
+    i: '1 2 3 4',
+    g: '70 80 20 25',
+    n: '0 0 0 0',
+    m: '30 40 0 0',
+    c: '10 20 0 0',
+    'l-stroke': '10 18 40 4',
+    'q-stroke': '8 18 44 4',
+    'z-stroke': '8 18 4 4',
+    'v-stroke': '-1.41 -1.41 102.83 53.41',
+    'w-stroke': '48.59 48 53.41 53.41',
+    'm-stroke': '30 40 0 0',
+    none: '0 0 0 0',
+    caps: [true, false],
+    text: 0,
+  });
+});
+
+test('a caret is found in a drawing’s text, on the nearer side of the character', async () => {
+  const page = await scriptedPage(
+    `<style>body { margin: 0 } svg { display: block }</style>
+     <svg width="300" height="100"><g transform="translate(20 10)">
+       <text id="t" x="0" y="40" font-size="30">ab<tspan id="s" x="100">cd</tspan></text></g></svg>
+     <script>addEventListener('load', function () {
+       var s = document.getElementById('s'), c = s.getExtentOfChar(1), out = [];
+       [0.2, 0.8].forEach(function (k) {
+         var p = document.caretPositionFromPoint(20 + c.x + c.width * k, 40);
+         out.push(p && p.offsetNode === s.firstChild, p && p.offset);
+       });
+       console.log('out ' + JSON.stringify(out));
+     });</script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [true, 1, true, 2]);
+});

@@ -62,7 +62,7 @@ import {
 import { XML_DOCUMENTS } from '../dom.js';
 import type { CueNode, ShownCue } from '../dom.js';
 import { MATH_ROLES, holdsMathBoxes, mathRoleOfTag } from './math-boxes.js';
-import { optionShown, selectOf, selectedOptions } from '../form.js';
+import { isMultiple, optionShown, selectOf, selectedOptions } from '../form.js';
 import {
   SCROLL_BUTTONS,
   ShapeCopies,
@@ -910,17 +910,8 @@ export const PADDED_FACES = new WeakMap<Box, InlineDecoration>();
 
 /** What `text-fit` scaled a line's text by (`fitLines` in inline.ts),
  *  where it scaled it: what an inline box's fragment on the line measures
- *  its face by (`fittedFace`). */
+ *  its face by (`fittedOn`). */
 export const FIT_FACTORS = new WeakMap<LineBox, number>();
-
-/** A face's extent on a line `text-fit` scaled, or as it is. */
-export function fittedFace(
-  face: InlineDecoration,
-  line: LineBox | undefined,
-): InlineDecoration {
-  const f = line && FIT_FACTORS.get(line);
-  return f ? { ascent: face.ascent * f, descent: face.descent * f } : face;
-}
 
 /** The table cells wholly in columns `visibility: collapse` took out of
  *  their table (CSS 2.1 17.5.5), which the paint pass leaves out: a cell is
@@ -4822,6 +4813,12 @@ class Builder {
   /** Where the inline content being built stands, for collapsing white
    *  space across element boundaries. */
   private _ws: Collapse = 'start';
+  /** The white space `white-space-trim: discard-inner` discards at the start
+   *  of the box being built, until something else is in it (`Lead`). */
+  private _lead: Lead | null = null;
+  /** Where the last thing that is no text was put, a break or an atomic
+   *  inline's place: no white space before it ends a box. */
+  private _solid = 0;
   /** Whether the word the inline content being built is in has had its
    *  first letter, for `text-transform: capitalize`: a word runs on across
    *  element boundaries, as white space collapses across them. */
@@ -5690,6 +5687,7 @@ class Builder {
       this._nestedOutOfLine = true;
     }
     const flow = flowOf(style, box);
+    const trim = this._openTrim(style, flow, box);
     const around = this._ws;
     const aroundAt = this._length;
     const aroundWord = this._lettered;
@@ -5737,8 +5735,10 @@ class Builder {
       this._nested(details, 'details-content-after', box, style);
     }
     this._letterAfter(flow, skipped, outerLetter, ownLetter);
+    if (trim) this._trimInner(trim);
     if (flow !== 'inline') this._endLine();
-    this._ws = after(flow, this._ws, around, this._length !== aroundAt);
+    this._ws = this._after(flow, around, this._length !== aroundAt);
+    if (trim) this._closeTrim(trim, flow);
     this._lettered = letteredAfterFlow(flow, this._lettered, aroundWord);
   }
 
@@ -6144,7 +6144,10 @@ class Builder {
       style.width !== 'auto' &&
       style.height !== 'auto';
 
-    const kind = boxKindFor(sizedAlt ? 'inline-block' : style.display);
+    // and a control the document draws is a box of its own size, as an
+    // inline one is in every engine
+    const sized = sizedAlt || (drawn && style.display === 'inline');
+    const kind = boxKindFor(sized ? 'inline-block' : style.display);
     // the box, and the anonymous boxes the fix-up will put round it
     const depth = 1 + wrappersAround(into.kind, kind, style);
     if (this._depth + depth > MAX_DEPTH) return;
@@ -6158,6 +6161,10 @@ class Builder {
       own = copyStyle(style);
       if (style.aspectRatio?.auto) own.aspectRatio = null;
       if (sizedAlt) own.display = 'inline-block';
+    }
+    if (sized && !sizedAlt) {
+      own = copyStyle(style);
+      own.display = 'inline-block';
     }
     const box = new Box(kind, el, own);
     // a MathML element of `display: block math` or `inline math` is laid out
@@ -6413,6 +6420,7 @@ class Builder {
       style.display === 'flex' || style.display === 'inline-flex';
     if (legendInText(box, into)) LEGENDS_IN_TEXT.add(box);
     const flow = flowOf(style, box);
+    const trim = this._openTrim(style, flow, box);
     const around = this._ws;
     const aroundAt = this._length;
     const aroundWord = this._lettered;
@@ -6479,7 +6487,13 @@ class Builder {
       }
       // an option of a customizable select shows its `::checkmark` first
       // (CSS UI 4), before its `::before`
-      if (box.kind !== 'inline' && el.name === 'option' && baseSelectOf(el)) {
+      if (
+        box.kind !== 'inline' &&
+        (el.name === 'option'
+          ? baseSelectOf(el)
+          : // and a checkbox or a radio button in its base look
+            drawn && style.appearanceText === 'base')
+      ) {
         const mark = this._options.cascade.checkmarkStyleFor(el, style);
         if (mark) this._pseudo(el, 'checkmark', style, box, mark);
       }
@@ -6516,12 +6530,14 @@ class Builder {
     }
     this._depth -= depth;
     this._letterAfter(flow, skipped, outerLetter, ownLetter);
+    if (trim) this._trimInner(trim);
     if (flow !== 'inline') this._endLine();
     this._ws = annotates
       ? spaced
         ? 'space'
         : 'content'
-      : after(flow, this._ws, around, this._length !== aroundAt);
+      : this._after(flow, around, this._length !== aroundAt);
+    if (trim) this._closeTrim(trim, flow);
     this._lettered = letteredAfterFlow(flow, this._lettered, aroundWord);
   }
 
@@ -6572,7 +6588,7 @@ class Builder {
       this._nestedOutOfLine = true;
     const flow = flowOf(style, box);
     if (flow === 'block') this._endLine();
-    this._ws = after(flow, this._ws, this._ws);
+    this._ws = this._after(flow, this._ws);
     this._lettered = letteredAfterFlow(flow, this._lettered, this._lettered);
     if (flow === 'atomic') this._abandonLetter();
     // the cues a video shows, over it (WebVTT 7.2): boxes it holds, laid out
@@ -7205,7 +7221,7 @@ class Builder {
       }
     }
     if (flow !== 'inline') this._endLine();
-    this._ws = after(flow, this._ws, around, this._length !== aroundAt);
+    this._ws = this._after(flow, around, this._length !== aroundAt);
   }
 
   private _scrollMarkers(
@@ -7316,7 +7332,7 @@ class Builder {
     columns(el, style);
     visit(el, top || placesInIt(style, false), top || placesInIt(style, true));
     if (flow !== 'inline') this._endLine();
-    this._ws = after(flow, this._ws, around, this._length !== aroundAt);
+    this._ws = this._after(flow, around, this._length !== aroundAt);
     if (side === 'before') {
       // the scroller's sibling before it, or the first the root element holds
       into.children.pop();
@@ -7457,8 +7473,18 @@ class Builder {
     const button = first && tagOf(first) === 'button' ? first : null;
     if (button) this._element(button, into, style, true, key);
     else {
-      const selected = selectedOptions(el)[0];
-      this._textNode(selected ? optionShown(selected) : '', into, style, el);
+      const selected = selectedOptions(el);
+      this._textNode(
+        // one that takes many says how many it has, as Chrome's does
+        selected.length !== 1 && isMultiple(el)
+          ? `${selected.length} selected`
+          : selected.length
+            ? optionShown(selected[0])
+            : '',
+        into,
+        style,
+        el,
+      );
     }
     // shut, it is `display: none` unless the page or a transition says
     // otherwise, and in the flow unless a transition holds its `overlay`
@@ -7643,6 +7669,7 @@ class Builder {
     this._noteReads(box);
     this._scopes.close();
     const flow = flowOf(style, box);
+    const trim = this._openTrim(style, flow, box);
     const around = this._ws;
     const aroundAt = this._length;
     const aroundWord = this._lettered;
@@ -7673,8 +7700,10 @@ class Builder {
       }
     }
     this._letterAfter(flow, skipped, outerLetter, null);
+    if (trim) this._trimInner(trim);
     if (flow !== 'inline') this._endLine();
-    this._ws = after(flow, this._ws, around, this._length !== aroundAt);
+    this._ws = this._after(flow, around, this._length !== aroundAt);
+    if (trim) this._closeTrim(trim, flow);
     this._lettered = letteredAfterFlow(flow, this._lettered, aroundWord);
   }
 
@@ -8074,7 +8103,7 @@ class Builder {
         (this._options.scale ?? 1) * style.effectiveZoom,
       );
     } else box.intrinsic = { width: 0, height: 0, missing: 0, ratio: 0 };
-    this._ws = after('atomic', this._ws, this._ws);
+    this._ws = this._after('atomic', this._ws);
     this._lettered = false;
     this._abandonLetter();
     return box;
@@ -8101,7 +8130,7 @@ class Builder {
     into.append(box);
     CONTENT_GRADIENTS.set(box, gradient);
     box.intrinsic = { width: 0, height: 0, missing: 0, ratio: 0 };
-    this._ws = after('atomic', this._ws, this._ws);
+    this._ws = this._after('atomic', this._ws);
     this._lettered = false;
     this._abandonLetter();
   }
@@ -8166,6 +8195,10 @@ class Builder {
       this._ws = kept.endsWith('\n') ? 'start' : 'content';
       this._textBox(kept, into, style, owner);
       return;
+    }
+    if (this._lead) {
+      data = this._trimLead(data, this._lead, ws === 'pre-line');
+      if (!data) return;
     }
     // a word does not run on over the start of a line
     if (this._ws === 'start') this._lettered = false;
@@ -8395,10 +8428,16 @@ class Builder {
     // a space combined upright is in its cell, which the line does not end
     // in (CSS Writing Modes 4, 9.1.1; WPT's tcy-white-space-processing-003)
     if (combinesUpright(box.style)) return;
+    this._takeBack(box, 1);
+  }
+
+  /** The last `count` characters of the last text go, and the box with them
+   *  where it has no others. */
+  private _takeBack(box: Box, count: number): void {
     BREAKS_AT_END.delete(box);
-    box.text = box.text.slice(0, -1);
-    box.textEnd -= 1;
-    this._length -= 1;
+    box.text = box.text.slice(0, -count);
+    box.textEnd -= count;
+    this._length -= count;
     const ranges = this._unselectable;
     const n = ranges.length;
     if (n && ranges[n - 1] > this._length) {
@@ -8410,7 +8449,7 @@ class Builder {
     // that one back from the chunk under it, or every place after it in
     // the text is one out
     const last = this._chunks.length - 1;
-    const chunk = this._chunks[last].slice(0, -1);
+    const chunk = this._chunks[last].slice(0, -count);
     if (chunk) this._chunks[last] = chunk;
     else this._chunks.pop();
     if (!box.text) {
@@ -8419,6 +8458,123 @@ class Builder {
       const at = siblings ? siblings.lastIndexOf(box) : -1;
       if (at >= 0) siblings!.splice(at, 1);
     }
+  }
+
+  /** Where the inline content stands after a box (`after`), whose place on
+   *  a line, or whose lines, end the white space before it. */
+  private _after(
+    flow: 'inline' | 'atomic' | 'block' | 'out',
+    before: Collapse,
+    pushed = false,
+  ): Collapse {
+    if (flow === 'atomic' || flow === 'block') {
+      this._solid = this._length;
+      this._lead = null;
+    }
+    return after(flow, this._ws, before, pushed);
+  }
+
+  /**
+   * `white-space-trim` (CSS Text 4, 4.4) as a box opens, null where there is
+   * nothing to do as it closes. `discard-before` takes the collapsible space
+   * just before it, through any inline box that starts or ends between the
+   * two. It and `discard-after` are an inline box's and an inline block's,
+   * and `discard-inner` an inline box's and a block container's.
+   */
+  private _openTrim(
+    style: ComputedStyle,
+    flow: 'inline' | 'atomic' | 'block' | 'out',
+    box: Box,
+  ): Trim | null {
+    const outer = this._lead;
+    const value =
+      box.kind === 'inline' || box.kind === 'block'
+        ? style.passive['white-space-trim']
+        : undefined;
+    // what starts in a box of its own is no start of the one around it
+    if (flow !== 'inline') this._lead = null;
+    if (value === undefined) {
+      return outer && flow === 'out'
+        ? { after: false, inner: null, outer }
+        : null;
+    }
+    const inline = flow === 'inline';
+    const beside = inline || flow === 'atomic';
+    if (beside && value.includes('discard-before')) this._endLine();
+    const inner = value.includes('discard-inner')
+      ? { block: !inline, at: this._length }
+      : null;
+    if (inner) this._lead = inner;
+    return { after: beside && value.includes('discard-after'), inner, outer };
+  }
+
+  /** The white space a box ends in, discarded before its last line ends. */
+  private _trimInner(trim: Trim): void {
+    const { inner } = trim;
+    if (!inner) return;
+    const from = Math.max(inner.at, this._solid);
+    let run = '';
+    for (let i = this._textBoxes.length - 1; i >= 0; i -= 1) {
+      const box = this._textBoxes[i];
+      if (box.textEnd !== this._length - run.length || box.textStart < from) {
+        break;
+      }
+      const end = TRAILING.exec(box.text)?.[0] ?? '';
+      run = end + run;
+      if (end.length < box.text.length) break;
+    }
+    let count = run.length;
+    if (inner.block) {
+      const at = run.search(/[\n\r]/);
+      count = at < 0 ? 0 : count - at;
+    }
+    if (!count) return;
+    while (count > 0) {
+      const box = this._textBoxes[this._textBoxes.length - 1];
+      const own = Math.min(count, box.text.length);
+      this._takeBack(box, own);
+      count -= own;
+    }
+    for (let i = this._textNodes.length - 1; i >= 0; i -= 1) {
+      const node = this._textNodes[i];
+      if (node.end <= this._length) break;
+      if (node.start >= this._length) this._textNodes.pop();
+      else this._textNodes[i] = { ...node, end: this._length };
+    }
+    // what follows is after content, and no space
+    if (this._length > inner.at) this._ws = 'content';
+  }
+
+  /** A box whose white space is trimmed has closed. */
+  private _closeTrim(
+    trim: Trim,
+    flow: 'inline' | 'atomic' | 'block' | 'out',
+  ): void {
+    // one that held nothing leaves the start around it where it was
+    if (flow === 'out' || (this._lead && this._lead === trim.inner)) {
+      this._lead = trim.outer;
+    }
+    // the white space after it goes, as at the start of a line
+    if (trim.after && this._ws !== 'space') this._ws = 'start';
+  }
+
+  /** A text at the start of a box whose inner white space is discarded, less
+   *  what is. */
+  private _trimLead(data: string, lead: Lead, breaks: boolean): string {
+    const white = LEADING.exec(data)?.[0] ?? '';
+    if (white.length < data.length) this._lead = null;
+    if (!lead.block) return data.slice(white.length);
+    const last = Math.max(white.lastIndexOf('\n'), white.lastIndexOf('\r'));
+    if (last < 0) return data;
+    // what was kept in case no segment break came goes as well
+    while (this._length > lead.at) {
+      const box = this._textBoxes[this._textBoxes.length - 1];
+      if (!box || box.textEnd !== this._length) break;
+      this._takeBack(box, box.text.length);
+    }
+    this._ws = 'start';
+    const rest = data.slice(last + 1);
+    return breaks ? rest.replace(/^[ \t]+/, '') : rest;
   }
 
   /** A line may break after the space the content ends in, where that is a
@@ -8455,7 +8611,10 @@ class Builder {
         ranges[ranges.length - 1] = box.textEnd;
       } else ranges.push(box.textStart, box.textEnd);
     }
-    if (box.kind === 'text') {
+    if (box.kind !== 'text') {
+      this._solid = this._length;
+      this._lead = null;
+    } else {
       this._textBoxes.push(box);
       if (box.style !== this._lastTextStyle) {
         this._lastTextStyle = box.style;
@@ -9153,6 +9312,30 @@ function letteredAfterFlow(
  *  float's or a positioned box's text pushed after it: it is no longer the
  *  last chunk, so the line's end cannot take it back (`_endLine`). */
 type Collapse = 'start' | 'space' | 'held' | 'content' | 'zero';
+
+/** The start of a box whose inner white space is discarded: an inline box's
+ *  all goes, and a block container's through the last segment break ahead
+ *  of its content. `at` is where the box's text starts, and so where the
+ *  white space kept in case no segment break follows it does. */
+interface Lead {
+  block: boolean;
+  at: number;
+}
+
+/** What `white-space-trim` discards about a box (CSS Text 4, 4.4), from
+ *  `_openTrim` to `_closeTrim`. */
+interface Trim {
+  after: boolean;
+  /** `discard-inner`, or null for a box that has none. */
+  inner: Lead | null;
+  /** The start being trimmed around it. */
+  outer: Lead | null;
+}
+
+/** White space `discard-inner` discards: spaces, tabs and segment breaks,
+ *  and no other separator. */
+const LEADING = /^[ \t\n\r\f]+/;
+const TRAILING = /[ \t\n\r\f]+$/;
 
 /** What the content ends in after a text that ends in no space: a line's
  *  start, a zero width space, or any other. */
@@ -10346,7 +10529,12 @@ function isDroppableWhitespace(box: Box): boolean {
  */
 export function drawnControl(el: Element, style: ComputedStyle): boolean {
   if (el.name !== 'input' && tagOf(el) !== 'input') return false;
-  if (style.appearance === 'none' && isCheckable(el)) return true;
+  if (
+    (style.appearance === 'none' || style.appearanceText === 'base') &&
+    isCheckable(el)
+  ) {
+    return true;
+  }
   return isInputButton(el);
 }
 

@@ -3685,6 +3685,70 @@ metric(
 );
 
 metric(
+  'nothing of a box is shown while an image of its mask, or the document its clip path is in, is on its way',
+  async () => {
+    // as Chrome has it (WPT mask-image-multi-layer-while-loading,
+    // clip-path-url-reference-empty-while-loading): what the gradient alone
+    // shows is no step on the way
+    const waiting = new Map<string, () => void>();
+    const svg = (inside: string) =>
+      new TextEncoder().encode(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20">' +
+          `${inside}</svg>`,
+      );
+    const answers: Record<string, Uint8Array | null> = {
+      'mask.svg': svg('<rect width="20" height="20"/>'),
+      'gone.svg': null,
+      'clip.svg?a=f(1)': svg(
+        '<clipPath id="c"><rect width="20" height="20"/></clipPath>',
+      ),
+    };
+    const result = await renderX11(
+      h(
+        'box',
+        { style: { width: 300, flexDirection: 'column' } },
+        h(Html, {
+          source:
+            '<style>body{margin:0;background:#fff}div{width:40px;height:20px;' +
+            'background:#008000}</style>' +
+            '<div style="mask-image:linear-gradient(#000,#000),url(mask.svg)">' +
+            '</div><div style="mask-image:linear-gradient(#000,#000),' +
+            'url(gone.svg)"></div>' +
+            '<div style="clip-path:url(\'clip.svg?a=f(1)#c\')"></div>',
+          partial: false,
+          'data-testname': 'doc',
+          onResource: (r: ResourceRequest) =>
+            r.kind !== 'image'
+              ? null
+              : new Promise<ResourceResult | null>((answer) => {
+                  waiting.set(r.url, () => {
+                    const bytes = answers[r.url];
+                    answer(bytes ? { kind: 'image', bytes } : null);
+                  });
+                }),
+        }),
+      ),
+      { width: 340, height: 200, fonts: FONTS! },
+    );
+    await act();
+    const white: [number, number, number] = [255, 255, 255];
+    const green: [number, number, number] = [0, 128, 0];
+    for (const url of Object.keys(answers)) {
+      await waitFor(() =>
+        assert.ok(waiting.has(url), `${url} is not asked for`),
+      );
+    }
+    for (const y of [10, 30, 50]) await expectPixel(result.ctx, 10, y, white);
+    for (const go of waiting.values()) go();
+    await waitFor(async () => {
+      for (const y of [10, 30, 50]) await expectPixel(result.ctx, 10, y, green);
+    });
+    await expectPixel(result.ctx, 30, 30, green);
+    await expectPixel(result.ctx, 30, 50, white);
+  },
+);
+
+metric(
   'an image that arrives to be painted only repaints the boxes that asked for it, and not the document',
   async () => {
     // glisse writes a data URL for its menu's rim at each size the menu
