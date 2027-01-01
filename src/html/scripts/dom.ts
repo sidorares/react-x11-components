@@ -36143,6 +36143,12 @@ export function installDom(
       if (this._sheet) return this._sheet;
       const href = this.href;
       if (!href) return null;
+      // none where its `supports()` does not hold, which asks for none
+      // (CSS Conditional 5, 6.4's `@import`)
+      const supports = this.supportsText;
+      if (supports !== null && call('supports', `(${supports})`) !== true) {
+        return null;
+      }
       // its URL against the sheet that imports it, as it was fetched
       let url = href;
       try {

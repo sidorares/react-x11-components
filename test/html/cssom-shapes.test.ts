@@ -263,3 +263,45 @@ test('a relative inline box’s percentage insets read as the lengths they come 
     ['50px,-75px,-50px,75px', '0px,-10px,0px,10px'],
   );
 });
+
+test('a <style> emptied with no child keeps the rules put in its sheet, and loses them with its first', async () => {
+  // cssom/css-style-reparse
+  const put = "(s.sheet.insertRule('#t { min-width: 42px }'), width())";
+  const width = 'getComputedStyle(t).minWidth';
+  assert.deepEqual(
+    await inPage(
+      '<style id="s"></style><div id="t" style="display: block"></div><script>const width = () => getComputedStyle(t).minWidth;</script>',
+      [
+        put,
+        `(s.textContent = '', ${width})`,
+        `(s.innerHTML = '', ${width})`,
+        `(s.textContent = ' ', ${width})`,
+        put,
+        `(s.textContent = '', ${width})`,
+        put,
+        `(s.appendChild(document.createTextNode('')), ${width})`,
+      ],
+    ),
+    ['42px', '42px', '42px', '0px', '42px', '0px', '42px', '0px'],
+  );
+});
+
+test('an edit of an imported sheet is a change by itself, and one under a false supports() is none', async () => {
+  const one = 'https://sheets.test/one.css';
+  const page = await scriptedPage(
+    `<style id="s">@import url("${one}"); @import url("${one}") supports(not (display: flex));</style><div id="t"></div>` +
+      '<script>onload = () => { const color = () => getComputedStyle(t).color;' +
+      'const out = [color()]; const sheet = s.sheet.cssRules[0].styleSheet;' +
+      'sheet.insertRule("#t { color: green }", 1);' +
+      'out.push(color(), s.sheet.cssRules[1].styleSheet);' +
+      'console.log("out " + JSON.stringify(out)); };</script>',
+    5000,
+    {},
+    1,
+    undefined,
+    { [one]: '#t { color: red }' },
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, ['rgb(255, 0, 0)', 'rgb(0, 128, 0)', null]);
+});
