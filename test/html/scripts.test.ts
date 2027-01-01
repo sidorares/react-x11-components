@@ -2682,11 +2682,11 @@ test('a module imported as CSS is a constructed sheet a page adopts', async () =
 test('a declarative shadow root adopts the CSS modules its template names, an empty sheet in the place of one on its way', async () => {
   let come = (_: string): void => {};
   const doc = await hosted(
-    '<!doctype html><html id="root"><head><script type="importmap">' +
-      '{"imports":{"blue":"data:text/css,b{color:rgb(0,0,255)}"}}</script>' +
-      '<script>' +
+    '<!doctype html><html id="root"><head><script>' +
       ROOT_NOTE +
-      '</script></head><body><div id="host"><template shadowrootmode="open"' +
+      '</script><script type="importmap">' +
+      '{"imports":{"blue":"data:text/css,b{color:rgb(0,0,255)}"}}</script>' +
+      '</head><body><div id="host"><template shadowrootmode="open"' +
       ' shadowrootclonable shadowrootserializable' +
       ' shadowrootadoptedstylesheets=" blue  nowhere blue "><b>b</b></template></div>' +
       '<div id="late"></div><script>' +

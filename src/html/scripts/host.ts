@@ -10759,12 +10759,14 @@ export class DomHost {
    * the CSS modules `shadowrootadoptedstylesheets` names, by the import map
    * and the base there are as the root is made (whatwg/html's
    * declarative CSS modules). A root of a document nothing shows adopts
-   * none, as in Chrome. Walked only where a root has named any since.
+   * none, as in Chrome. Walked only where a root has named any since, and
+   * as far as an import map the parser has met and nothing has registered
+   * yet, which what comes after it is resolved by.
    */
   private _adoptDeclared(from: AnyNode = this.document): void {
     const made = adoptsDeclared();
     if (made === this._adoptsSeen) return;
-    if (from === this.document) this._adoptsSeen = made;
+    let waits = false;
     const adopt = (root: ShadowRoot): void => {
       root.adoptsOwed = false;
       const names = new Set((root.adopts ?? '').match(/[^\t\n\f\r ]+/g));
@@ -10790,7 +10792,17 @@ export class DomHost {
       );
     };
     const visit = (node: AnyNode): void => {
+      if (waits) return;
       if (node instanceof Element) {
+        if (
+          node.name === 'script' &&
+          node.attribs.type?.toLowerCase() === 'importmap' &&
+          node.children.length &&
+          !this.inert.has(node)
+        ) {
+          waits = true;
+          return;
+        }
         // a template's are its content's, in a document nothing shows
         if (node.name === 'template' && node !== from) return;
         const root = shadowRootOf(node);
@@ -10804,6 +10816,7 @@ export class DomHost {
       }
     };
     visit(from);
+    if (from === this.document && !waits) this._adoptsSeen = made;
   }
 
   /** The document whose constructed sheets a document's trees may adopt:
