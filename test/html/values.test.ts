@@ -7600,3 +7600,18 @@ test('images and masks read back as they were set', async () => {
   );
   assert.strictEqual(specifiedValue('mask-border-mode', 'both'), null);
 });
+
+test('color(rec2100-linear …) is rec2020’s primaries with no transfer', () => {
+  // WPT's css-color-hdr/rec2100-linear-001 and -005
+  const near = (text: string, want: readonly number[]) => {
+    const got = /rgba?\(([^)]*)\)/.exec(parseColor(text) ?? '');
+    const hex = /^#(..)(..)(..)$/.exec(parseColor(text) ?? '');
+    const c = hex
+      ? hex.slice(1).map((v) => parseInt(v, 16))
+      : got![1].split(',').slice(0, 3).map(Number);
+    want.forEach((v, i) => assert.ok(Math.abs(c[i] - v) <= 1, `${text}: ${c}`));
+  };
+  near('color(rec2100-linear 0.071079 0.198492 0.018999)', [0, 128, 0]);
+  near('color(rec2100-linear 0.956687 0.988638 0.104405)', [255, 255, 0]);
+  near('color(rec2100-linear 1 1 1)', [255, 255, 255]);
+});
