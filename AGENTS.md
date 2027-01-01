@@ -15547,6 +15547,13 @@ from a declaration takes `lengthIn(ctx)`**, and `lengthIn(CHECK)` where
 (`easingSpecified`), and `start` stays apart from `jump-start` in
 `StepPosition`, since each reads back as itself.
 
+**A size between a length and a keyword runs by `keywordSizes`, and adds by
+`addedSize`** (`css/interpolate.ts`), each taking both ends as a share of the
+keyword's size and a length. What they make keeps what it was made of
+(`SizeOf.of`), which is only how it reads (`madeSizeText`): layout goes by
+`size` and `plus`, or `calc`. **Anything new that makes a `SizeOf` of two goes
+through `madeSize`**, or a page reads the sum where Blink reads the ends.
+
 **A `calc-size()` reads as it was written and is laid out from numbers**
 (`css/calc-size.ts`). A style keeps each size's keyword and length as it
 would for any size, and beside them a `SizeOf` (`widthSize`, `minWidthSize`,

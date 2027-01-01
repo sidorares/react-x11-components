@@ -23,6 +23,7 @@ const PASSIVE_NAMES = Object.keys(PASSIVE);
 const PASSIVE_COLORS = new Set(['accent-color', 'text-emphasis-color']);
 import { paintOf } from './css/paint-image.js';
 import { insetEdges } from './css/basic-shape.js';
+import { madeSizeText } from './css/calc-size.js';
 import type { BasicShape, Radius } from './css/basic-shape.js';
 import type { ObjectViewBox } from './css/object-view-box.js';
 import { pathSegments, pathText } from './css/shape-outside.js';
@@ -362,6 +363,7 @@ function calcSizeText(
   scale: number,
 ): string {
   if (sized.text) return sized.text;
+  const made = madeSizeText(sized, scale);
   const of = typeof sized.plus === 'object' ? sized.plus : null;
   const px = of ? (of.px ?? 0) : (sized.plus as number);
   const pct = of ? of.pct : 0;
@@ -371,6 +373,7 @@ function calcSizeText(
       : value === 'content'
         ? value
         : 'auto';
+  if (made !== null) return `calc-size(${basis}, ${made})`;
   // the sum an interpolation made has both its terms, as Chrome writes
   // one, a size of none or all of the keyword's among them: `150px +
   // (0 * size)`, `0px + size` (WPT's interpolate-size-*-interpolation)

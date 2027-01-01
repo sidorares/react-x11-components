@@ -6875,7 +6875,7 @@ export function installDom(
   /** What no keyframe animates: the animation and transition properties,
    *  and those that set how others are read (Web Animations 1, 5.2.2). */
   const NOT_ANIMATABLE =
-    /^(?:animation|transition)(?:-|$)|^(?:contain|direction|text-combine-upright|text-orientation|unicode-bidi|will-change|writing-mode)$/;
+    /^(?:animation|transition)(?:-|$)|^(?:contain|direction|interpolate-size|text-combine-upright|text-orientation|unicode-bidi|will-change|writing-mode)$/;
   /** A keyframe's property name as the CSS property it animates, or null
    *  for one no keyframe animates: a custom property's, or an animatable
    *  property's attribute name, of a property a style has. */

@@ -1015,6 +1015,14 @@ export interface SizeOf {
    *  to the device's. */
   calc?: string;
   scale?: number;
+  /** Its calculation where it was written, a basis that needs no box written
+   *  in for `size`: what an interpolation runs it as. */
+  flat?: string;
+  /** Whether its basis is a percentage, which runs with no keyword. */
+  percent?: true;
+  /** What an interpolation made it of, which says how it reads: the two `q`
+   *  of the way between, or with no `q` one added to the other. */
+  of?: { a: SizeOf; b: SizeOf; q: number | null };
 }
 
 /** Each corner's superellipse parameter (`ComputedStyle.cornerShape`). */
@@ -13965,6 +13973,7 @@ export function transitionableFields(): ReadonlySet<keyof ComputedStyle> {
 let TRANSITIONABLE: ReadonlySet<keyof ComputedStyle> | null = null;
 
 const NOT_TRANSITIONABLE: readonly (keyof ComputedStyle)[] = [
+  'interpolateSize',
   'contain',
   'willChange',
   'animationTimeline',
