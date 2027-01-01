@@ -16975,6 +16975,12 @@ padding box (`_placementOf`'s `scope`). A scope's style comes out with
 `_runOfElement`**, never `_vt` alone, or the document's transition answers
 for an element's; and anything that walks every live run goes through
 `_runs()`.
+What names an element is a rule of one of the run's trees (`namingTrees`: the
+scope's tree or the document, and the page's `shadowRoots`, which the run keeps
+from its old state to its new). So **anything new a capture reads of a style
+that a rule gives notes the rule's tree** (`viewTransitionGroupTree` and its
+kin) and asks it there, or an unlisted shadow tree's sheet reaches the
+document's transition.
 A scope is captured itself, by the name `root` where no rule names it, so
 it is a hole that holds its own tree: **anything new that passes over a
 captured box paints `SCOPE_TREES`' tree of it** (`paintScopeTree`), which

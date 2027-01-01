@@ -2628,8 +2628,8 @@ export function makeHtmlHandle(
     cssKeyframes: (element, pseudo, name, easing) =>
       nodeRef.current?.cssKeyframesOf(element, pseudo, name, easing) ?? null,
     focusStartAt: (element) => nodeRef.current?.startAt(element),
-    transitionCaptureOld: (scope) =>
-      nodeRef.current?.transitionCaptureOld(scope) ?? '',
+    transitionCaptureOld: (scope, roots) =>
+      nodeRef.current?.transitionCaptureOld(scope, roots) ?? '',
     transitionOutbound: () => nodeRef.current?.transitionOutbound() ?? null,
     transitionInbound: (token) =>
       nodeRef.current?.transitionInbound(token) ?? false,

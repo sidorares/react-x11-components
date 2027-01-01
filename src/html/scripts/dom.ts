@@ -7625,7 +7625,7 @@ export function installDom(
       super();
       if (target instanceof KeyframeEffect) {
         this._target = target.target;
-        this._pseudo = target.pseudoElement;
+        this._pseudo = target._pseudo;
         this._frames = target._frames.map((f: Any) => ({ ...f }));
         this._timing = timingOf({}, target._timing);
         this._composite = target._composite;
@@ -7678,7 +7678,11 @@ export function installDom(
       this._animation?._changed();
     }
     get pseudoElement(): string | null {
-      return this._pseudo;
+      // a name an element's identity or `id` made is no name of the page's
+      // (CSS View Transitions 2, 3.1)
+      return this._pseudo?.startsWith('::view-transition-')
+        ? this._pseudo.replace(/\(-ua-(?:element|id)-.*\)$/, '(match-element)')
+        : this._pseudo;
     }
     set pseudoElement(pseudo: Any) {
       this._pseudo = pseudo === null ? null : pseudoSelector(pseudo);
@@ -9824,7 +9828,7 @@ export function installDom(
       const target = a._effect.target;
       let byPseudo = groups.get(target);
       if (!byPseudo) groups.set(target, (byPseudo = new Map()));
-      const pseudo = a._effect.pseudoElement ?? null;
+      const pseudo = a._effect._pseudo ?? null;
       let list = byPseudo.get(pseudo);
       if (!list) byPseudo.set(pseudo, (list = []));
       list.push(a);
@@ -10900,7 +10904,7 @@ export function installDom(
   /** Whether an effect is of the element, and the pseudo-element, whose
    *  style runs a CSS animation or transition. */
   const ownTarget = (a: Any, effect: Any): boolean =>
-    effect.target === a._on && effect.pseudoElement === a._onPseudo;
+    effect.target === a._on && effect._pseudo === a._onPseudo;
   /** What the cascade is told a CSS animation or transition draws: nothing
    *  for what its style says, `null` for nothing at all, and otherwise the
    *  effect a page gave it (`_hostEffect`). */
@@ -11741,7 +11745,7 @@ export function installDom(
         };
         a = new CSSAnimation(effect, cssTimelineOf(info.timeline, el));
         a._on = el;
-        a._onPseudo = effect.pseudoElement;
+        a._onPseudo = effect._pseudo;
         a._made = effect;
         a._name = info.name;
         a._key = info.key;
@@ -12033,7 +12037,7 @@ export function installDom(
         t._key = info.key;
         t._made = effect;
         t._on = effect.target;
-        t._onPseudo = effect.pseudoElement;
+        t._onPseudo = effect._pseudo;
         cssTransitionObjects.set(info.key, t);
       }
       // one waiting is started at a frame (`followTransition`), and one a
@@ -43492,7 +43496,14 @@ export function installDom(
   /** A transition's step, asked of the view that draws its document, for
    *  the element it was started on where it was. */
   const transitionOp = (vt: Any, op: string): Any =>
-    call(op, vt._doc._id, vt._scope ? vt._scope._id : null);
+    call(
+      op,
+      vt._doc._id,
+      vt._scope ? vt._scope._id : null,
+      op === 'vtOld' && vt._roots.length
+        ? JSON.stringify(vt._roots.map((root: Any) => root._id))
+        : null,
+    );
 
   /** How long an update callback may take before the transition is
    *  skipped (7.4, "implementation-defined"): Chrome's four seconds. */
@@ -43507,6 +43518,9 @@ export function installDom(
     /** The element it was started on (CSS View Transitions 2, 2.2), or
      *  null for the document's. */
     _scope: Any = null;
+    /** The shadow roots whose rules name what it captures, as it was started
+     *  with (`shadowRoots`). */
+    _roots: Any[] = [];
     _callback: Any;
     /** Whether `callUpdate` has already run (7.5), or a cross-document
      *  transition that has no update callback to call. */
@@ -44418,6 +44432,29 @@ export function installDom(
     const shown = frame ? frameDocumentOf(frame) : null;
     return !!shown && shown !== doc;
   };
+  /** `StartViewTransitionOptions.shadowRoots`, a `sequence<ShadowRoot>`
+   *  (WPT's css-view-transitions/scoped/shadow-roots-*), read once. */
+  const transitionRoots = (given: Any): Any[] => {
+    if (given === undefined) return [];
+    const wrong = (): never => {
+      throw new TypeError(
+        "Failed to read the 'shadowRoots' property from 'StartViewTransitionOptions': The provided value is not a sequence of ShadowRoot.",
+      );
+    };
+    if (
+      given === null ||
+      (typeof given !== 'object' && typeof given !== 'function') ||
+      typeof given[Symbol.iterator] !== 'function'
+    ) {
+      return wrong();
+    }
+    const roots = new Set<Any>();
+    for (const root of given) {
+      if (!(root instanceof ShadowRoot)) return wrong();
+      roots.add(root);
+    }
+    return [...roots];
+  };
   /** `document.startViewTransition()` (7.2), of the document asked. */
   const startViewTransition = (
     options: Any,
@@ -44430,9 +44467,14 @@ export function installDom(
         : options && typeof options === 'object'
           ? (options.update ?? null)
           : null;
+    const roots =
+      options && typeof options === 'object'
+        ? transitionRoots(options.shadowRoots)
+        : [];
     const vt = new ViewTransition(callback, TRANSITION_KEY);
     vt._doc = doc;
     vt._scope = scope;
+    vt._roots = roots;
     if (options && typeof options === 'object' && options.types) {
       for (const t of options.types) vt._types.add(t);
     }
