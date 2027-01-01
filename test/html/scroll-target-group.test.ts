@@ -8,7 +8,7 @@ import { act, cleanup, fireEvent } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 
 import type { HtmlViewNode } from '../../src/html/index.js';
-import type { Box } from '../../src/html/layout/boxes.js';
+import type { Box, BoxTree } from '../../src/html/layout/boxes.js';
 import { boxOf, findById, paneOf, renderScrolled } from './harness.js';
 
 afterEach(cleanup);
@@ -404,8 +404,7 @@ test("a scroller's buttons and marker group go when a change takes them away", a
 });
 
 test('a click on an enabled ::scroll-button() scrolls its element a page its way, and on a disabled one does nothing', async () => {
-  // CSS Overflow 5, 4: a page, as Page Down's, seven eighths of the
-  // scrollport here, as Chrome has a page
+  // CSS Overflow 5, 4: a page, 85% of the scrollport, as in Chrome
   const { el: node } = await renderScrolled(
     CAROUSEL.replace(
       '</style>',
@@ -421,7 +420,63 @@ test('a click on an enabled ::scroll-button() scrolls its element a page its way
   await clickPseudo(node, 'scroll-button', 1);
   assert.equal(scrolledAcross(node), 0);
   await clickPseudo(node, 'scroll-button', 2);
-  assert.equal(scrolledAcross(node), 87.5);
+  assert.equal(scrolledAcross(node), 85);
   await clickPseudo(node, 'scroll-button', 1);
   assert.equal(scrolledAcross(node), 0);
+});
+
+test("a ::scroll-marker holds what its content says, counted over its group, in a link's colour, and a slide placed from outside the scroller has none", async () => {
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}#c{overflow:hidden;height:40px;scroll-marker-group:before}' +
+      '#c::scroll-marker-group{display:block;height:20px}' +
+      '#c>*::scroll-marker{content:counter(n) attr(data-t);counter-increment:n}' +
+      '#out{position:absolute}</style>' +
+      '<div id="c"><p data-t="a"></p><p data-t="b"></p><p id="out" data-t="c"></p>' +
+      '<p data-t="d"></p></div><a id="l" href="#">l</a>',
+    300,
+  );
+  const tree = (node as unknown as { _tree: { root: Box; text: string } })
+    ._tree;
+  const texts: string[] = [];
+  let colour = '';
+  const walk = (box: Box): void => {
+    if (box.pseudo === 'scroll-marker') {
+      texts.push(box.children.map((c) => c.text).join(''));
+      colour = box.style.color;
+    }
+    for (const child of box.children) walk(child);
+  };
+  walk(tree.root);
+  assert.deepEqual(texts, ['1a', '2b', '3d']);
+  const styles = (node as unknown as { _tree: BoxTree })._tree.styles;
+  const link = styles.get(findById(node.document, 'l')!)!.style;
+  assert.equal(colour, link.color);
+});
+
+test('a press on the marker of a slide the scroller cannot bring to its start lights it all the same, until it is scrolled elsewhere', async () => {
+  // CSS Overflow 5, 3.1.6, the current scroll target: three slides a fifth
+  // of the scroller wide at its end, which one scroll reaches together
+  const { el: node } = await renderScrolled(
+    CAROUSEL.replace(
+      '</style>',
+      '#c>div{flex:0 0 40px!important}#c{width:100px!important}</style>',
+    ),
+    300,
+    400,
+    { animate: false },
+  );
+  await settle();
+  const active = () =>
+    markerColours(node)
+      .map((c) => (c === '#0000ff' ? 1 : 0))
+      .join('');
+  await clickPseudo(node, 'scroll-marker', 1);
+  assert.equal(active(), '010');
+  await clickPseudo(node, 'scroll-marker', 2);
+  assert.equal(active(), '001');
+  await act(() => {
+    node.scrollElementTo(findById(node.document, 'c')!, { x: 0 });
+  });
+  await settle();
+  assert.equal(active(), '100');
 });

@@ -17070,6 +17070,14 @@ groups themselves are kept until the tree, its nodes or its styles change
 scroll asks at every step, so chrome.dev's two walks were some 7 ms of each
 frame. **Anything new that changes which boxes are a group without a
 restyle or a build calls `_stylesMoved`.**
+What a page's or a marker's scroll brought into view is the scroller's aim
+(`_aims`, CSS Overflow 5, 3.1.6), which names the active one over where the
+scroll is for as long as the scroller stays where that left it: **anything new
+that scrolls for an element says so through `_aimAt`**, or a slide the scroller
+cannot bring to its start never lights its marker. And **a marker's text is
+its slide's element's in the box tree, ahead of the slide where the group is
+`before`**, so anything that finds an element's box by walking the tree passes
+over a `scroll-marker-group`, as `_firstBoxesOf` does.
 
 **`float` and `clear` of `inline-start` and `inline-end` keep the keyword
 for a page and the side for layout** (CSS Logical Properties 1, 2.1):

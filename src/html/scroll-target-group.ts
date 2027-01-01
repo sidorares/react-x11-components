@@ -11,8 +11,8 @@
  * target's position the scroll that brings it to the scrollport's start,
  * the positions nothing can scroll to spread into the first and last
  * eighth of the scrollport, and the last target at or before the scroll,
- * or one whose start is in the first half of the scrollport where the one
- * before it is more than half a scrollport behind. A target in a scroll
+ * or one whose start is in the first half of the scrollport and nearer the
+ * scroll than the one before it, as Chrome has it. A target in a scroll
  * container of its own is reached through that container, which is a
  * candidate in its place.
  *
@@ -27,6 +27,7 @@
 
 import type { Element } from 'domhandler';
 
+import { flatParentOf } from './dom.js';
 import type { Box } from './layout/boxes.js';
 import { isScroller, scrollStateOf } from './layout/scroll.js';
 
@@ -39,6 +40,7 @@ export {
   setScrollMarkerFocus,
   scrollMarkerGroupFocused,
   setScrollMarkerGroupFocus,
+  setScrollPartPointed,
 } from './scroll-marker-state.js';
 export type { ScrollMarkerState } from './scroll-marker-state.js';
 
@@ -52,6 +54,11 @@ export interface ScrollMarker {
 export interface MarkerGeometry {
   /** An element's first box, or null for none. */
   boxOf(el: Element): Box | null;
+  /** Where a box's border box is, an inline one's around its fragments. */
+  placeOf(box: Box): { x: number; y: number };
+  /** A scroller's current scroll target (CSS Overflow 5, 3.1.6): the
+   *  element the scroll that left it where it is brought into view. */
+  aimOf(scroller: Box | null): Element | null;
   /** The viewport, in the document's device pixels, and how far the
    *  document reaches: the scroller of targets in no scroll container. */
   viewport: { x: number; y: number; width: number; height: number } | null;
@@ -152,7 +159,7 @@ function axisOf(
       position,
       port,
       range: Math.max(0, size - port),
-      at: (box) => (axis === 'y' ? box.y : box.x) - start + position,
+      at: (box) => geometry.placeOf(box)[axis] - start + position,
     };
   }
   const view = geometry.viewport;
@@ -164,7 +171,7 @@ function axisOf(
     position,
     port,
     range: Math.max(0, size - port),
-    at: (box) => (axis === 'y' ? box.y : box.x),
+    at: (box) => geometry.placeOf(box)[axis],
   };
 }
 
@@ -217,11 +224,27 @@ function selectOnAxis<T>(
     const p = sorted[i]!;
     const reached = p <= position;
     const near =
-      i > 0 && sorted[i - 1]! < position - port / 2 && p < position + port / 2;
+      i > 0 &&
+      p < position + port / 2 &&
+      p - position < position - sorted[i - 1]!;
     if (reached || near) selected = p;
   }
   if (selected === null) selected = sorted[0] ?? null;
   return items.filter((_, i) => positions[i] === selected);
+}
+
+/** Which of a scroller's items its current scroll target is, or is in: the
+ *  innermost of those around it, or null where it is in none. */
+function aimedAt<T extends { targets: { target: Element }[] }>(
+  items: readonly T[],
+  aim: Element | null,
+): T | null {
+  for (let at: Element | null = aim; at; at = flatParentOf(at)) {
+    for (const item of items) {
+      if (item.targets.some((t) => t.target === at)) return item;
+    }
+  }
+  return null;
 }
 
 /**
@@ -273,6 +296,8 @@ export function activeScrollMarker(
       }
     }
     let chosen = items;
+    const aimed = aimedAt(items, geometry.aimOf(scroller));
+    if (aimed) chosen = [aimed];
     for (const axis of ['y', 'x'] as const) {
       if (chosen.length < 2) break;
       const read = axisOf(scroller, axis, geometry);

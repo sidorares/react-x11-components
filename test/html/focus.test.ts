@@ -2028,7 +2028,7 @@ metric(
     });
     await act();
     await act();
-    assert.strictEqual(carouselScroll(el), 87.5);
+    assert.strictEqual(carouselScroll(el), 85);
     // and now inline-start can scroll back, and is a stop before it
     assert.deepStrictEqual(await tabs(1, at, true), ['inline-start']);
   },

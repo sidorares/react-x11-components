@@ -112,6 +112,7 @@ import type { Rect } from 'react-x11';
 
 import type {
   HighlightPseudo,
+  ScrollPseudo,
   HtmlChange,
   HtmlDomEvent,
   HtmlHandle,
@@ -278,6 +279,7 @@ import {
   imageUrlOf,
   unendedScript,
 } from '../dom.js';
+import { markerPlace } from '../marker-stand-ins.js';
 import { scrollMarkerState } from '../scroll-marker-state.js';
 import { PAGE_BREAKS, pageBreakLonghand } from '../css/passive-properties.js';
 import {
@@ -2393,6 +2395,7 @@ const BLANK_OR_SRCDOC = /^about:(?:blank|srcdoc)(?:[?#]|$)/i;
  *  (`highlightKey`). */
 type ComputedPseudo =
   | 'before'
+  | ScrollPseudo
   | 'after'
   | 'backdrop'
   | 'marker'
@@ -2418,9 +2421,14 @@ function computedPseudo(b: Primitive): ComputedPseudo {
     b === 'placeholder' ||
     b === 'picker(select)' ||
     b === 'checkmark' ||
-    b === 'picker-icon'
+    b === 'picker-icon' ||
+    b === 'scroll-marker' ||
+    b === 'scroll-marker-group'
   )
     return b;
+  if (typeof b === 'string' && b.startsWith('scroll-button(')) {
+    return b as `scroll-button(${string})`;
+  }
   return typeof b === 'string' && highlightKey(b) !== null
     ? (b as HighlightPseudo)
     : null;
@@ -6469,6 +6477,7 @@ export class DomHost {
       submitter: event.submitter ? this.idOf(event.submitter) : 0,
       relatedTarget: event.relatedTarget ? this.idOf(event.relatedTarget) : 0,
       pseudo: event.pseudo,
+      scrolls: event.scrolls,
       oldState: event.oldState,
       newState: event.newState,
       clipboard: event.clipboard && clipboardWire(event.clipboard, base64Of),
@@ -10627,6 +10636,7 @@ export class DomHost {
    * fixup asks of what has the focus already, and reveals nothing.
    */
   private _focusableArea(el: Element, reveal: boolean): number {
+    if (markerPlace(el)) return 1;
     if (isInert(el)) return 0;
     // a scrollable region, by script alone (HTML 6.6.2): focusable, and no
     // stop Tab reaches
@@ -29055,6 +29065,10 @@ export class DomHost {
     let top: AnyNode = el;
     while (top.parent) top = top.parent;
     if (top instanceof ShadowRoot) {
+      return this._drawing(el)?.computedStyle(el, pseudo) ?? null;
+    }
+    // and a carousel's controls, which are its scroller's as it is drawn
+    if (pseudo?.startsWith('scroll-')) {
       return this._drawing(el)?.computedStyle(el, pseudo) ?? null;
     }
     const style = this._frameComputed(el, pseudo);

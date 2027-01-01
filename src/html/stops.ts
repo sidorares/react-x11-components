@@ -388,13 +388,21 @@ export function useFocusStops(options: StopsOptions): Stops {
         ev.preventDefault();
         return;
       }
-      const step =
-        ev.keysym === XK_LEFT || ev.keysym === XK_UP
-          ? -1
-          : ev.keysym === XK_RIGHT || ev.keysym === XK_DOWN
-            ? 1
-            : 0;
-      if (!marker.tabs || !step) return;
+      const arrow: ArrowKey | null =
+        ev.keysym === XK_LEFT
+          ? 'left'
+          : ev.keysym === XK_RIGHT
+            ? 'right'
+            : ev.keysym === XK_UP
+              ? 'up'
+              : ev.keysym === XK_DOWN
+                ? 'down'
+                : null;
+      if (!marker.tabs || !arrow) return;
+      // the way the scroller's text runs, along its lines or across them
+      const step = arrowStep(arrow, node.flowOf(marker.scroller)).forward
+        ? 1
+        : -1;
       const group = order
         .filter((s) => {
           const place = markerPlace(s.element);
@@ -542,7 +550,10 @@ export function useFocusStops(options: StopsOptions): Stops {
     onMouseDown,
     hasStops,
     focus: (el) => {
-      const stop = order[index.get(el) ?? -1];
+      // one the last render had not heard of is a stop all the same
+      const stop =
+        order[index.get(el) ?? -1] ??
+        view.current?.stopsNow().find((s) => s.element === el);
       if (stop) {
         // a stop whose box is still to be mounted has the document told
         // now, as a browser's `focus()` tells it before it returns, and
