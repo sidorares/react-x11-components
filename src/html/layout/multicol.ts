@@ -214,6 +214,9 @@ interface Parallel {
   /** In a row of a flex box, the bottom margin of each lane's item: the row
    *  is as tall as what a break grew the item to and that. */
   margins?: number[];
+  /** And where each of them that has a height of its own ends by it, no
+   *  end for the rest. */
+  tall?: number[];
   /** Where each gap between the rows of a grid starts and ends down the
    *  strip: one a break falls in is dropped there, and the rows after it
    *  start the next column, whatever item goes on beside them. */
@@ -1609,6 +1612,14 @@ function laneSets(
         forces: breaks,
         margins,
         foot,
+        tall:
+          lanes.length === row.length && margins
+            ? row.map((item) => {
+                // — but not one no break may fall in, which hangs out whole
+                const h = whole(item.box) ? Infinity : laneHeld(item.box);
+                return item.box.y + h;
+              })
+            : undefined,
         gaps: parent ? rowGaps(parent) : undefined,
         subgrid: row.some((item) => rowSubgrid(item.box)),
       });
@@ -2656,11 +2667,21 @@ function fill(
       // none where the row's end is what the lane itself holds (WPT's
       // css-break/flexbox/single-line-row-flex-fragmentation-041)
       const under = Math.min(set.margins?.[index] ?? 0, set.bottom - e.bottom);
+      // and no further than an item of a height of its own goes, which what
+      // a break pushed on inside it runs past
+      let own = Infinity;
+      const tallest = set.tall?.[index] ?? Infinity;
+      if (Number.isFinite(tallest)) {
+        own = tallest - columnTop;
+        for (let c = k; c < end; c += 1) own -= tall(c);
+        own = Math.max(0, own);
+      }
       reach = Math.max(
         reach,
         Math.min(
           e.bottom - e.top + under,
           Math.max(tall(end), e.bottom - e.top),
+          own,
         ),
       );
     }
@@ -3401,7 +3422,12 @@ export function layoutColumns(
       rooms = TRAILING_ROOMS.get(groups) ?? [];
       TRAILING_ROOMS.set(groups, rooms);
     }
-    rooms.push({
+    // ahead of that of a box it is in, which moves what follows that
+    // box's content, and not what this one holds
+    const around = rooms.findIndex(
+      (r) => r.box !== item && within(item, r.box),
+    );
+    rooms.splice(around < 0 ? rooms.length : around, 0, {
       box: item,
       top: item.y,
       bottom,
@@ -5783,10 +5809,14 @@ export function cutIntoColumns(
   const pinned = pin <= endOf(c) + EPS;
   let led = false;
   let lift = 0;
+  // where each child ended down the strip, and how far what a break pushed
+  // on had moved what comes after it by then
+  const pushed: { y: number; by: number }[] = [];
   for (const child of nested ? [] : box.children) {
     if (child.outOfFlow || child.kind === 'text' || child.kind === 'break') {
       continue;
     }
+    const ended = child.y + child.height;
     if (Math.abs(lift) > EPS) move(child, 0, -lift);
     // one whose rows these columns cut breaks at each column's foot
     if (whole(child) && child.height > 0 && !NESTED_ROWS.has(child)) {
@@ -5822,12 +5852,14 @@ export function cutIntoColumns(
           lift += child.y + child.height - end;
           if (dx || dy) move(child, dx, dy);
           led = true;
+          pushed.push({ y: ended, by: -lift });
           continue;
         }
       }
     }
     lift -= cutIntoColumns(child, geometry, move, clip, led ? Infinity : pin);
     if (child.height > 0) led = true;
+    pushed.push({ y: ended, by: -lift });
   }
   // and a box whose content sets its height ends where its content does,
   // which what hung out of its columns lifted (WPT's css-break/
@@ -5853,7 +5885,10 @@ export function cutIntoColumns(
   for (const child of box.children) {
     const at = child.staticPosition;
     if (!child.outOfFlow || !at || at.inside || at.from !== box) continue;
-    const y = was.y + at.y;
+    let y = was.y + at.y;
+    // under what comes before it, which a break may have pushed on
+    const under = pushed.filter((p) => p.y <= y + EPS).pop();
+    if (under) y += under.by;
     let k = 0;
     if (lines.length) {
       let on = lines[0];
@@ -5916,6 +5951,15 @@ interface Placing {
   base?: Placing;
   /** How far down the strip what cannot break hangs out of each column. */
   hang?: number[];
+}
+
+/** Whether a box in `box` has room under its content that a break took some
+ *  of, and so stands by column tops of its own (`Placing.holds`). */
+function roomWithin(box: Box, to: Placing): boolean {
+  for (const held of to.holds?.keys() ?? []) {
+    if (held !== box && within(held, box)) return true;
+  }
+  return false;
 }
 
 /** The columns as a lane of a row of boxes side by side has them: each
@@ -6427,7 +6471,7 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
     box.kind === 'block' &&
     box.parent?.kind === 'flex' &&
     constrained(box) &&
-    !to.holds?.size &&
+    !roomWithin(box, to) &&
     box.y + box.height <= to.room(first) + EPS &&
     flowReach(box) > to.room(first) + EPS
   ) {
@@ -6483,7 +6527,9 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       below !== undefined &&
       !span[1].stays &&
       below > to.room(first) + EPS &&
-      !to.holds?.size
+      // but not one no break may fall in, which hangs out of it
+      !(whole(box, false) && !sliceable(box)) &&
+      !roomWithin(box, to)
     ) {
       cutIntoColumns(box, runningOn(to, first), (b, dx, dy) =>
         moveTo(b, b.x + dx, b.y + dy),
@@ -6551,7 +6597,7 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
     ? box.height
     : alone
       ? heldTo(box)
-      : laned?.set.held && LANE_BOXES.has(box)
+      : laned && LANE_BOXES.has(box) && (laned.set.held || laned.set.tall)
         ? laneHeld(box)
         : Infinity;
   const own = Number.isFinite(most);
@@ -7307,8 +7353,11 @@ function heldTo(box: Box): number {
   ) {
     return Infinity;
   }
-  // an item of a flex box is as tall as its flexing made it
-  if (box.parent?.kind === 'flex' && !box.parent.style.grid) return Infinity;
+  // an item of a flex box is as tall as its flexing made it, and so held to
+  // that where its height is its own
+  if (box.parent?.kind === 'flex' && !box.parent.style.grid) {
+    return style.height !== AUTO ? box.height : Infinity;
+  }
   if (style.height !== AUTO || style.heightSize) return box.height;
   return style.maxHeight === 'none' ? Infinity : clampHeight(box, Infinity);
 }
