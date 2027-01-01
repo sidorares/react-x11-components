@@ -6712,9 +6712,8 @@ class Builder {
     // (`paintColorWell`), which has no widget to put over it
     if (replaced === 'color') return;
     if (replaced === 'svg') {
-      // its `em` is its own font size, in CSS pixels like the rest of it
       const scale = (this._options.scale ?? 1) * style.effectiveZoom;
-      setIntrinsics(box, svgIntrinsics(el, style.fontSize / scale), scale);
+      setIntrinsics(box, svgIntrinsics(el, null), scale);
       DRAWING_SCALE.set(box, scale);
       // and the HTML its `<foreignObject>`s hold, which most drawings have
       // none of, where `SvgView` hands an object over to be drawn

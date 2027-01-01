@@ -762,6 +762,34 @@ test('a collapsed border takes the colour a cell is restyled to', async () => {
   );
 });
 
+test('a collapsed border wider than its cells is repainted whole when its colour changes', async () => {
+  // css-tables/collapsed-border-overflow-007: a border 100px wide in a table
+  // of 20, whose middle 10px alone took the new colour
+  const { node } = await render(
+    '<!doctype html><style>body{margin:0} table{table-layout:fixed;margin-left:40px;' +
+      'width:20px;border-collapse:collapse} td{padding:0;height:50px}</style>' +
+      '<table><tr><td id="c" style="border-right:100px solid #ff0000"></td><td></td></tr></table>',
+  );
+  const el = view(node);
+  const c = findById(el.document, 'c')!;
+  const damage = await damageOf(el, async () => {
+    await act(async () => {
+      c.attribs.style = 'border-right:100px solid #00ff00';
+      el.touchDocument([
+        { type: 'attributes', target: c, attributeName: 'style' },
+      ]);
+    });
+  });
+  const rects = damage.filter(
+    (d): d is { x: number; width: number } => !!d && typeof d === 'object',
+  );
+  assert.ok(rects.length > 0, 'repainted');
+  assert.ok(
+    rects.some((d) => d.x <= 0 && d.x + d.width >= 100),
+    JSON.stringify(rects),
+  );
+});
+
 test('a collapsed border between rows is drawn where the rows part', async () => {
   // a pixel's border is half in each row, and the two halves are what
   // layout leaves them; it was split a whole pixel to the row below, drawn

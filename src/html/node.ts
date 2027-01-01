@@ -18605,7 +18605,10 @@ export class HtmlViewNode extends Node {
       // and where columns cut its table, a box a piece
       const parts = column && columned.any ? columnPartPieces(box) : null;
       if (column && parts) {
-        return { first: parts[0], all: column, each: parts };
+        // around all of them: a column whose last row is in fewer pieces than
+        // the first reaches as far as any (WPT's css-break/table/
+        // table-parts-offsets)
+        return { first: parts[0], all: parts.reduce(unionRect), each: parts };
       }
       const rect = column ?? {
         x: box.x,

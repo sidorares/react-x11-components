@@ -1160,6 +1160,35 @@ function boundsOf(
     x2 = Math.max(x2, box.x + box.width + rx);
     y2 = Math.max(y2, box.y + box.height + ry);
   }
+  // and the borders of a collapsed grid, half of each either side of its
+  // line, which the box may be narrower than: one restyled where it is
+  // repaints all of them (WPT's css-tables/collapsed-border-overflow-005
+  // and -007)
+  if (own && box.bordersCollapsed) {
+    const s = box.style;
+    const across = box.x + box.width;
+    const down = box.y + box.height;
+    x1 = Math.min(
+      x1,
+      box.x - s.borderLeftWidth / 2,
+      across - s.borderRightWidth / 2,
+    );
+    x2 = Math.max(
+      x2,
+      across + s.borderRightWidth / 2,
+      box.x + s.borderLeftWidth / 2,
+    );
+    y1 = Math.min(
+      y1,
+      box.y - s.borderTopWidth / 2,
+      down - s.borderBottomWidth / 2,
+    );
+    y2 = Math.max(
+      y2,
+      down + s.borderBottomWidth / 2,
+      box.y + s.borderTopWidth / 2,
+    );
+  }
   // and a border drawn as a shape, which may reach past the border box,
   // with the shadows cast from it
   if (own && box.style.borderShape) {

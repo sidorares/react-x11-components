@@ -11613,7 +11613,7 @@ function wordBound(
       child.kind === 'block' &&
       (any
         ? !hasWidths(style, (width) => width === AUTO)
-        : style.width === AUTO);
+        : style.width === AUTO && style.widthKeyword !== 'max-content');
     if (any && !flow && typeof style.width !== 'number') return Infinity;
     const inner = flow
       ? wordBound(child, fonts, measured, any) + child.horizontalExtra
@@ -12216,7 +12216,16 @@ function sizeReplaced(
   const contentHeight = (): number => {
     if (width !== null && ratio > 0) return heightOf(width);
     if (iw === null && ih === null && ratio > 0) return heightOf(room());
-    return ih ?? (iw !== null && ratio > 0 ? heightOf(iw) : own.height);
+    let out = ih ?? (iw !== null && ratio > 0 ? heightOf(iw) : own.height);
+    if (!(ratio > 0)) return out;
+    // and within its least and greatest widths, as its width is within its
+    // heights (WPT's keyword-sizes-on-replaced-element)
+    const most = style.maxWidth === 'none' ? null : across(style.maxWidth);
+    if (most !== null && Number.isFinite(most))
+      out = Math.min(out, heightOf(most));
+    const least = across(style.minWidth);
+    if (least !== null && least > 0) out = Math.max(out, heightOf(least));
+    return out;
   };
   // a `calc-size()` of `auto` or of a keyword is worked out from the size that
   // gives it (CSS Values 5, 9), its height first, which its width may be of

@@ -33,6 +33,11 @@ const MATH_IN =
  *  integer, so their size is no matter. */
 const NO_UNITS: UnitContext = { em: 16, rem: 16, vw: 0, vh: 0, scale: 1 };
 
+/** A line as it is checked: what only the element says of itself is some
+ *  integer, which is no matter either. */
+const lineChecked = (value: string): string =>
+  value.replace(/(?<![\w-])sibling-(?:index|count)\(\s*\)/gi, '1');
+
 /** A part of a value as written, its white space collapsed. */
 const asWritten = (part: string): string =>
   splitValue(part.trim())
@@ -94,7 +99,7 @@ export function gridSpecified(name: string, value: string): string | null {
     case 'grid-column-start':
     case 'grid-column-end': {
       if (MATH_IN.test(v)) {
-        return /\//.test(v) || parseGridLine(v, NO_UNITS) === undefined
+        return /\//.test(v) || parseGridLine(lineChecked(v), NO_UNITS) === undefined
           ? null
           : asWritten(v);
       }
@@ -110,7 +115,7 @@ export function gridSpecified(name: string, value: string): string | null {
         const parts = slashParts(v);
         return parts.length <= 2 &&
           parts.every(
-            (part) => part && parseGridLine(part, NO_UNITS) !== undefined,
+            (part) => part && parseGridLine(lineChecked(part), NO_UNITS) !== undefined,
           )
           ? parts.map(asWritten).join(' / ')
           : null;
@@ -184,7 +189,7 @@ export function gridLonghands(
       ['grid-template-columns', rows ? 'none' : template],
       ['grid-template-rows', rows ? template : 'none'],
       ['grid-template-areas', areas],
-      ['grid-lanes-direction', lanes.direction],
+      ['grid-lanes-direction', lanes.said],
     ];
   }
   return null;
