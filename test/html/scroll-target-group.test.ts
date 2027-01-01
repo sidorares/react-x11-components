@@ -200,7 +200,7 @@ test('a document with no rule for a marker state works nothing out', async () =>
 const CAROUSEL =
   '<style>body{margin:0}#c{display:flex;overflow-x:auto;width:100px;' +
   'height:40px;scroll-marker-group:after}#c>div{flex:0 0 100%}' +
-  '#c::scroll-marker-group{display:flex}' +
+  '#c::scroll-marker-group{display:flex;height:8px}' +
   '#c>div::scroll-marker{content:"";width:8px;height:8px;' +
   'background-color:rgb(0,0,0)}' +
   '#c>div::scroll-marker:target-current{background-color:rgb(0,0,255)}' +
@@ -451,6 +451,29 @@ test("a ::scroll-marker holds what its content says, counted over its group, in 
   const styles = (node as unknown as { _tree: BoxTree })._tree.styles;
   const link = styles.get(findById(node.document, 'l')!)!.style;
   assert.equal(colour, link.color);
+});
+
+test('a ::scroll-marker-group in the flow takes no room for its markers, and one out of it is as large as they are', async () => {
+  for (const [position, height] of [
+    ['static', 0],
+    ['absolute', 20],
+  ] as const) {
+    const { el: node } = await renderScrolled(
+      '<style>#c{overflow:hidden;height:40px;scroll-marker-group:before}' +
+        `#c::scroll-marker-group{contain:none;position:${position}}` +
+        '#c>p::scroll-marker{content:"";display:block;height:20px}</style>' +
+        '<div id="c"><p></p></div>',
+      300,
+    );
+    const { root } = (node as unknown as { _tree: BoxTree })._tree;
+    const groups: number[] = [];
+    const walk = (box: Box): void => {
+      if (box.pseudo === 'scroll-marker-group') groups.push(box.height);
+      for (const child of box.children) walk(child);
+    };
+    walk(root);
+    assert.deepEqual(groups, [height], position);
+  }
 });
 
 test('a press on the marker of a slide the scroller cannot bring to its start lights it all the same, until it is scrolled elsewhere', async () => {

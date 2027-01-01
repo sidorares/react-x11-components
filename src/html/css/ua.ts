@@ -300,10 +300,6 @@ img, video, canvas, iframe, embed, object {
   overflow: clip;
   overflow-clip-margin: content-box;
 }
-/* a scroll container's markers take no room but what the page gives their
-   group (CSS Overflow 5, 3.1.3), but the root element's, which is in its
-   box */
-:not(:root)::scroll-marker-group { contain: size !important; }
 /* an image whose sizes is its laid-out width is laid out as though it had
    no image, so the candidate that width picks cannot change it (HTML
    15.4.2), and over every author's rule */

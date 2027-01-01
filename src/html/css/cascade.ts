@@ -11914,6 +11914,15 @@ export class Cascade {
       return style;
     }
     blockify(style, true);
+    // whatever the page says, as Chrome computes it: layout contained, and
+    // so a stacking context over the flow, and in the flow size contained
+    // too, taking no room for its markers, so that the scroller's own size
+    // never turns on them (CSS Overflow 5, 3.1.1). Absolute or fixed, it is
+    // as large as they are (WPT's scroll-marker-group-016)
+    style.contain |= CONTAIN_LAYOUT;
+    if (style.position !== 'absolute' && style.position !== 'fixed') {
+      style.contain |= CONTAIN_SIZE;
+    }
     return style;
   }
 

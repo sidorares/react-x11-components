@@ -14268,8 +14268,10 @@ the marker a `content`, an item of the group where the group is a flex box
 or a grid, holding what its `content` says, text, counters and images, in a
 link's colour and underlined, as Chrome has one.
 A slide positioned from outside the scroller is not in it, and has no marker.
-The group is size contained but for the root element's, as in Chrome, so one
-with no height of its own takes no room.
+A group is layout contained whatever the page says, so its markers are painted
+over what is in the flow, and size contained as well unless it is `absolute` or
+`fixed`, so one in the flow with no height of its own takes no room, as Chrome
+computes it.
 The root element's group and buttons are in its own box, and scroll the
 viewport.
 The group and the buttons are the scroller's, and outside it: a build of
