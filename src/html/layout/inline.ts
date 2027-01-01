@@ -135,6 +135,7 @@ import {
   setUpright,
   uprightInMixed,
 } from './writing.js';
+import { onRowBaseline } from './table.js';
 import { tableGrid } from './grid.js';
 import { endsShort, prettyBreaks, shortLine, spacedWords } from './pretty.js';
 import {
@@ -1206,6 +1207,9 @@ export interface InlineOptions {
   /** Where in the document's text an ogham space mark ends a line, and is
    *  removed (`endingOgham`). */
   oghamAt?: readonly number[];
+  /** The stretches of the document's text no line may end in a hyphen in, as
+   *  too many before it did (`hyphenLimited`). */
+  unhyphenated?: readonly (readonly [number, number])[];
   /** A `::first-line` colour, for the text before `end` — the first line's
    *  end, in the document index — whose colour is `from`, the block's. */
   firstLine?: { color: string; from: string; end: number };
@@ -1828,6 +1832,7 @@ function layoutLines(block: Box, options: InlineOptions): InlineResult {
     return hangEnds(block, options, items);
   }
   if (options.oghamAt) removeOgham(items, options.oghamAt);
+  if (options.unhyphenated) holdHyphens(items, options.unhyphenated);
   if (!hanging) {
     HUNG_FIRST.delete(block);
     HUNG_ENDS.delete(block);
@@ -1845,6 +1850,8 @@ function layoutLines(block: Box, options: InlineOptions): InlineResult {
   let result = paragraphs
     ? layoutParagraphs(block, options, paragraphs)
     : linesOf(block, roomForCluster(block, options, items), items, floatCount);
+  const held = hyphenLimited(block, result.lines, options.unhyphenated);
+  if (held) return layoutLines(block, { ...options, unhyphenated: held });
   // an ogham space mark a line ends on goes, which is known once it has
   if (
     items.some((item) => item.kind === 'text' && /\u1680/.test(item.run.text))
@@ -2421,7 +2428,7 @@ function layLinesOf(
   // reads the paragraph's after its lines knows nothing of them
   const plain = items;
   if (wraps(blockStyle) && !breakSpaced && !vertical) {
-    items = hyphenated(items, fonts);
+    items = hyphenated(items, fonts, options.unhyphenated);
   }
   items = writeOutCapitals(items);
 
@@ -2600,7 +2607,6 @@ function layLinesOf(
     lastAlign !== 'justify' &&
     cutOf(style, options.clamp, options.width, over) === null &&
     (breaksOwnWay(items) || wordsCutApart(style, items)) &&
-    !hasControls(items) &&
     !fitsWhole(
       items as Extract<Item, { kind: 'text' }>[],
       base,
@@ -8299,17 +8305,13 @@ function alignmentLast(box: Box): number | null {
 
 /**
  * A table's baseline: its first row's (CSS 2.1 17.5.3), which is the first
- * line of a cell in the row, or where no cell in it has a line, one
- * synthesized from the row's first cell: the bottom of its padding box,
- * its padding below an empty cell's content taken in, as Chromium and
- * Gecko have it (WPT's synthesized-baseline-table-cell-001), where CSS 2.1
- * named the bottom of its content edge. The first and not the lowest, as
- * Chromium takes it: a row of empty cells of other borders, stretched to
- * the row, stood on the cell with the thinnest (WPT's
- * flex-align-baseline-table-001). Not the table's bottom: a table of
- * empty rows stands on its first one, and the rest hang below the line. A
- * first row of no cells at all gives its top, as in Chromium, however
- * tall it is (WPT's css-tables baseline-table).
+ * line of a cell aligned on it, or where no such cell has a line, the
+ * bottom content edge of the lowest cell in it, one spanning rows only where
+ * every cell does, as Chromium and Gecko have it: a cell's own
+ * `vertical-align` is `middle`, so most tables stand on that. Not the
+ * table's bottom: a table of empty rows stands on its first one, and the
+ * rest hang below the line. A first row of no cells at all gives its top,
+ * as in Chromium, however tall it is (WPT's css-tables baseline-table).
  */
 function tableBaseline(table: Box, last = false): number | null {
   const { rows, cells } = tableGrid(table);
@@ -8317,14 +8319,18 @@ function tableBaseline(table: Box, last = false): number | null {
   let row = 0;
   if (last) for (const cell of cells) row = Math.max(row, cell.row);
   let first: number | null = null;
+  let spanning: number | null = null;
   for (const cell of cells) {
     if (cell.row < row) continue;
     if (cell.row > row) break;
-    const found = firstBaselineIn(cell.box);
-    if (found !== null) return found;
     const b = cell.box;
-    first ??= b.y + b.height - b.borderBottom;
+    const found = onRowBaseline(b) ? firstBaselineIn(b) : null;
+    if (found !== null) return found;
+    const bottom = b.y + b.height - b.borderBottom - b.padBottom;
+    if (cell.rowSpan > 1) spanning = Math.max(spanning ?? bottom, bottom);
+    else first = Math.max(first ?? bottom, bottom);
   }
+  first ??= spanning;
   return first ?? (rows.length && !last ? rows[0].y : null);
 }
 
@@ -9717,7 +9723,11 @@ function reopenAfterBreaks(items: Item[]): void {
  * (`breaksOwnWay`), with no hyphen in it, and nothing is hyphenated by an
  * engine that would draw none (`drawsHyphens`).
  */
-function hyphenated(items: Item[], fonts: FontsLike): Item[] {
+function hyphenated(
+  items: Item[],
+  fonts: FontsLike,
+  held?: readonly (readonly [number, number])[],
+): Item[] {
   const auto = items.find(
     (item): item is Extract<Item, { kind: 'text' }> =>
       isText(item) &&
@@ -9759,6 +9769,15 @@ function hyphenated(items: Item[], fonts: FontsLike): Item[] {
       }
       return known;
     });
+    if (held) {
+      for (let n = places.length - 1; n >= 0; n -= 1) {
+        // one between two items is the end of the first
+        const k = itemAt(places[n] - 1);
+        const item = items[from + k] as Extract<Item, { kind: 'text' }>;
+        const at = item.start + places[n] - (k ? ends[k - 1] : 0);
+        if (isHeld(held, at)) places.splice(n, 1);
+      }
+    }
     if (!places.length) continue;
     out ??= items.slice();
     let next = 0;
@@ -10098,6 +10117,54 @@ function endingOgham(
     }
   }
   return out;
+}
+
+const isHeld = (
+  held: readonly (readonly [number, number])[],
+  at: number,
+): boolean => held.some(([from, to]) => at > from && at <= to);
+
+/**
+ * `hyphenate-limit-lines` (CSS Text 4, 6.4): the stretches no line may end
+ * in a hyphen in, with the first line that is one hyphenated line too many
+ * after the lines before it added, or null where none is. The lines are then
+ * made again, so the next is found where that leaves them.
+ */
+function hyphenLimited(
+  block: Box,
+  lines: readonly LineBox[],
+  held: InlineOptions['unhyphenated'],
+): (readonly [number, number])[] | null {
+  const said = block.style.passiveInherited['hyphenate-limit-lines'];
+  if (!said || said === 'no-limit') return null;
+  const most = Number(said);
+  let row = 0;
+  for (const line of lines) {
+    const last = line.texts[line.texts.length - 1];
+    const runs = last?.layout.lines[last.layoutLine]?.runs as
+      readonly { hyphen?: boolean }[] | undefined;
+    row = runs?.some((run) => run.hyphen) ? row + 1 : 0;
+    if (row <= most) continue;
+    // a line that ends in one all the same is the engine's to have cut
+    if (held && isHeld(held, line.textEnd)) continue;
+    return [...(held ?? []), [line.textStart, line.textEnd]];
+  }
+  return null;
+}
+
+/** A paragraph's soft hyphens in `held` made places no line breaks at. */
+function holdHyphens(
+  items: Item[],
+  held: readonly (readonly [number, number])[],
+): void {
+  for (const item of items) {
+    if (item.kind !== 'text' || item.control) continue;
+    if (!item.run.text.includes('\u00ad')) continue;
+    const text = item.run.text.replace(/\u00ad/g, (soft, k: number) =>
+      isHeld(held, item.start + k + 1) ? '\u2060' : soft,
+    );
+    if (text !== item.run.text) item.run = { ...item.run, text };
+  }
 }
 
 /** A paragraph's text with the ogham space marks at `removed` made the

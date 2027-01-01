@@ -4946,6 +4946,9 @@ it down.
 A character's length has the `letter-spacing` and `word-spacing` after it, one
 that reads from right to left starts at its right, a point is looked for in
 each character's cell as it is turned, and `selectSubString()` selects.
+A mark is where the letter it combines with is and as large, the two being one
+typographic character, and a character its `rotate` turns ends along its own
+way.
 `caretPositionFromPoint()` finds the nearer side of the character at the point.
 What a `<textPath>` holds is on its path, its own `path`'s or that of the
 shape its `href` names, from its `startOffset`, on its `side`, and what falls
@@ -9313,8 +9316,9 @@ licences, which their files name one by one: MIT, the LPPL and other free
 terms for most.
 Those with a copyleft licence alone (Czech, Hungarian, Armenian, Indonesian,
 Latvian, Macedonian), and Romanian, which names none, are not used.
-`hyphenate-limit-lines` is read back and does nothing, and vertical text,
-Chinese, Japanese and Thai are not hyphenated.
+Where `hyphenate-limit-lines` lines in a row have ended in a hyphen, the next
+ends in none, an author's soft hyphens held back with the rest.
+Vertical text, Chinese, Japanese and Thai are not hyphenated.
 `dynamic-range-limit` (CSS Color HDR 1) is held the same way, since nothing here draws past SDR white: a `dynamic-range-limit-mix()` computes to each keyword's share of the whole, nested mixes and math functions worked out, a keyword alone where it has all of it.
 A computed style answers them by name as it answers its shorthands, so they
 are no items of its list, which a computed style made a dictionary would
@@ -9548,6 +9552,9 @@ In a table with a height of its own, a scroll container that takes a percentage 
 A column's or a column group's `min-width` is the least it is, and its
 `max-width` does nothing, as in Blink: a column's outer min-content width is
 `max(min-width, width)` already.
+A cell over several columns shares what it asks, at its least and at its most, out over them as the table's width is shared out over all of them.
+A table's height past its rows' goes to its row groups first: to a percentage of the table, then to the groups with content that set no height, and then to the `<tbody>`s.
+A table stands on the first line of a cell aligned to the baseline in its first row, and with none there, as most have none, on the bottom of that row's content.
 A group's `min-width` raises the width it gives its `<col>`s and is not the
 least of any of them, only of the columns it stands for.
 A percentage `min-width` is ignored, and a percentage `max-width` holds a
@@ -11639,10 +11646,15 @@ or one CORS let through, is drawn from: another origin's sprite names
 nothing, as an id the page does not have names nothing, and a redirect from
 the page's origin to another counts as another origin's.
 The document's rules do not reach what such a `<use>` copies.
+The sprite's own sheets do, with the element named as their `:target`, and an
+`<image>` in it is named from the sprite's address.
 A `fill`, a `stroke`, a `clip-path`, a `filter`, a `marker` and a `mask` that
 name another document's element, `fill="url(/paints.svg#g)"`, are drawn the
 same way, from an attribute, a `style` or a rule, and a rule's ask is
 referred by its sheet (CSS Masking 1, 5.1).
+Each is asked for by CORS, with no credentials (`request.cors`), a box's
+`filter` and `clip-path` among them, so another origin's is drawn where its
+response allows it.
 Only a document of the page's origin, by every address its way went through,
 or one CORS let through, is drawn from: another origin's names nothing, as an
 id the page does not have names nothing, and a redirect from the page's
@@ -11707,7 +11719,11 @@ it, and cut to the `clip-path` on it or on a group around it — one in
 `objectBoundingBox` units is of the object's rectangle — and to the object
 itself, as SVG's UA sheet has `overflow: hidden` on one: an `overflow` of
 `visible`, in a rule or in its presentation attribute, lets what it holds
-spill out of it, as far as the drawing's own box.
+spill out of it, as far as the drawing's own box, and past that where the drawing's
+`overflow` is `visible` too.
+A nested `<svg>` with `overflow: auto` is cut to its viewport, as with
+`hidden`.
+The root of an SVG document, in a frame or not, is a focusable area.
 On X11, whose glyphs are set as they were shaped, an object the drawing
 scales, turns or skews is drawn on a surface as it was laid out and the
 surface through the matrix, as a box with a `transform` is: a `viewBox` that
@@ -12290,6 +12306,8 @@ has its header row at the left with the rows under it.
   with edges the whole paragraph's words are cut; and text in a script written
   without spaces is cut regardless, as the engine finds no words in it —
   CoreText, on macOS, cuts a word too long whatever the style says)
+- `text-group-align` (CSS Text 4, 7.4): a block's lines moved as one, each
+  where `text-align` has it in the width of the widest; not beside a float
 - `wrap-inside: avoid` on an inline box (CSS Text 4, 6.5), which a line breaks
   inside only where it may break nowhere outside it, and in the outer of two
   before the inner; not in a paragraph that holds an image, a float or a box

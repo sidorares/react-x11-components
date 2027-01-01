@@ -3373,6 +3373,16 @@ as Blink's `IsRestrictedBlockSizeTableCellChild` has it. Anything new that
 gives a cell's children a percentage base goes through `givePercentBase`,
 or that rule is skipped.
 
+**A width is shared out over a table's columns in one place** (`shareOut`,
+Blink's `DistributeInlineSizeToComputedInlineSizeAuto`), the table's over all
+of them and a spanning cell's over its own, its least and its most each in
+turn, so a later cell finds the columns as an earlier one left them.
+**Anything new a column is sized by goes in there**, or the two come apart.
+And a cell's own `vertical-align` is `middle`, so **a table's baseline is
+asked of cells on their row's baseline alone** (`onRowBaseline`): with none,
+it is the bottom content edge of the lowest cell in the row, which Chrome and
+Firefox both have.
+
 **What `hanging-punctuation` hangs is on its line with its advance taken
 back** (`hungPunctuation`, CSS Text 3, 8.2), and not measured out of it
 afterwards, so the engine's breaks, alignment and justification leave it out
@@ -13378,7 +13388,10 @@ and a redirect from the page's origin to another is another origin's, as for
 a `<use>` above. **What resolves an id in the copy knows the ids the
 copy brings in** (`readReferences`' `find` asks `fromData` first): a rule's
 `fill:url(…);` ends in a `;`, which sends it there, and a gradient brought in
-came to its fallback. And **the images a rule masks a drawing's elements by
+came to its fallback. **Each such document is kept under a CORS key**
+(`corsKeyed`, in `urlDocuments` and `filterDocument`), so what asks for one,
+notes it and finds it uses that key and never the URL as written; a `<use>`'s
+is its `href` as it is. And **the images a rule masks a drawing's elements by
 are asked for as the drawing is painted** (`shapeMaskImages`), whatever its
 elements draw: one filled with a paint server that is not there draws
 nothing, and its mask was asked for by nothing. **What an element's own

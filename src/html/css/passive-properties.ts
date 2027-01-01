@@ -727,6 +727,11 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     // which baseline an inline-level box sits on (CSS Inline 3, 4.1):
     // read by an atomic's own baseline (`ownBaseline` in layout/inline.ts)
     'baseline-source': own('auto', keyword('auto', 'first', 'last')),
+    // CSS Text 4, 7.4: a block's lines aligned as one (`groupAligned`)
+    'text-group-align': own(
+      'none',
+      keyword('none', 'start', 'end', 'left', 'right', 'center'),
+    ),
     'wrap-inside': own('auto', (value) => {
       const word = keyword('auto', 'avoid')(value);
       if (word === 'avoid') WRAP_INSIDE.seen = true;
