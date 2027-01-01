@@ -10381,6 +10381,11 @@ A percentage of a height that is not there is none, where `height: 10%` is
 `auto`; of a basis, which all of it waits for, it is `auto` as well.
 Every kind of box is sized so, in a block's flow, as a float, out of the flow,
 and as a flex or a grid item, and each is what a box holding it measures.
+An image, a canvas or a form control is worked out from its natural size, or
+from what its ratio makes of its other side, and carries the other side along;
+and `auto` as a least size is, on a box with an `aspect-ratio`, its content.
+A flex column whose own height is a `calc-size()` does not shrink its items to
+it.
 
 A page reads what it wrote, canonically and with its lengths resolved,
 wherever the size reads as computed: `calc-size(fit-content, size + 10px)`
@@ -12057,6 +12062,11 @@ has its header row at the left with the rows under it.
   break straight after `<pre>`'s start tag is dropped, as HTML's parser
   drops it) and CSS Text 4's halves of it
 - `white-space-collapse` and `text-wrap-mode`
+- `white-space-trim`, on its own and in `white-space`, which sets it back to
+  `none` where it does not name it: `discard-before` and `discard-after` take
+  the collapsible space beside an inline box or an inline block, and
+  `discard-inner` all the white space at an inline box's start and end, or a
+  block container's up to its first segment break and from its last
 - `text-wrap` (Tailwind 4's `text-nowrap`, and `text-balance`: a heading of up
   to six lines broken at the narrowest width that keeps as many of them, and
   set in its whole width, as Chrome does it, under a clamp the lines the clamp
@@ -15143,6 +15153,19 @@ Typing does not find an option.
 An `<optgroup>`'s label is a row over its options, unless a `<legend>` in it
 stands for it.
 
+**A control at `appearance: base` has its base look** (CSS Forms 1, as
+experimental Chrome draws it): its parent's font and colour, no ground and a
+1px border of its colour, so that a page styles it from there.
+The document draws its box, and a text field's widget is mounted bare in it.
+A checkbox and a radio button are boxes with a `::checkmark`, which the page
+styles and animates as it does a customizable option's, and a checkbox a
+script made `indeterminate` shows a dash.
+A `<meter>`'s fill is green, orange or red by its region, a `<progress>`'s its
+own colour, and a colour well is filled with its colour.
+A disabled one is at half its colour, under a `not-allowed` cursor.
+A `<select>` at `base` is at `base-select`, and a range keeps its own look.
+A meter's, a progress bar's and a range's parts are no pseudo-elements yet.
+
 **A list box at `appearance: base-select` is a customizable select's**
 (CSS UI 4), as Chrome 158 draws one.
 Its look is Chromium's base values over the UA sheet's: a 1px border of its
@@ -15531,6 +15554,7 @@ factor that makes the line as wide as its box.
 The factor is the line's scalable text and the room left over, over its
 scalable text: an atomic inline, an inline box's edges, a letter spacing of a
 length and a `text-indent` are not scaled.
+A spacing of a percentage is of the scaled size, and grows with its text.
 
 - `consistent`, the mode a fit names none of, scales every line by the least
   factor.
@@ -15541,15 +15565,18 @@ length and a `text-indent` are not scaled.
   least `shrink` does where it is 100% or less.
 
 `grow` takes no factor under 1, and `shrink` none over.
-The lines keep where they broke, a quarter of a pixel short of the line, and
-the lines stand where the scaled ones would break anywhere else: a line that
-broke where no space is, or where the scaled text would go past it.
+The lines keep where they broke, and stand as they were where the scaled ones
+would break anywhere else, as a line broken in a word may.
+A line with no text to scale has no say in the others' factor.
 An inline box's rect and background are as tall as its scaled text, at the
 factor of the first line it is on.
-Where every line is scaled alike, the block's own face is too, so a line
-shrunk to fit is as tall as its smaller text, as in Chrome.
+Each line is set as though the block's own font were the scaled one there, as
+in Chrome: a line height that is a number, a `vertical-align`, a
+`text-box-trim`, emphasis marks, and an underline's `auto` thickness and
+percentage offset are all of it, and a length is not.
+A vertical line is fitted to its height.
 A block beside a float fits nothing, as the specification has it, and nor does
-a vertical line or one measured for its width.
+a line with upright characters in it or one measured for its width.
 `getComputedStyle` reads `text-fit` without `consistent`, with nothing after
 `none` and with a calculation as the percentage it comes to, and it inherits.
 

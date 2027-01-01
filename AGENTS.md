@@ -3339,6 +3339,23 @@ as Blink's `IsRestrictedBlockSizeTableCellChild` has it. Anything new that
 gives a cell's children a percentage base goes through `givePercentBase`,
 or that rule is skipped.
 
+**A line `text-fit` scales is set as though its block's font were the scaled
+one** (`fittedStyle`, CSS Text 5, 2): its strut, what it raises, its boxes'
+room, its rules, its trim. Where every line is scaled alike the block's style
+is the scaled one while its lines are made (`fittedLayout`), and where they
+differ each line asks by its own factor. So **anything new a line reads of a
+font reads it of `fittedStyle(style, f)`**, or it is right until a page fits
+its text; and never twice over, since the block's own style may be scaled
+already.
+
+**`white-space-trim` discards as the text is built** (`_openTrim`,
+`_trimInner`, `_trimLead`), since white space collapses there. Where a box
+with `discard-inner` has nothing in it yet (`_lead`), and where the last thing
+that is no text stands (`_solid`), is what says whose white space is at an
+end. So **anything new that puts inline content in goes through `_push`, and
+ends through `_after`**, or the spaces on either side of it are trimmed as
+though it were not there.
+
 **`text-wrap: pretty` is Blink's score line breaker, and asks the engine
 for its breaks with a character.** The scoring is `layout/pretty.ts`, pure:
 the last four lines of a paragraph, only where they end on a short word
@@ -15632,6 +15649,9 @@ hand, and leave out of it a box that comes out right whatever the code
 does. A height's limit of a keyword is the content's, which only
 `finishHeight` has, so `clampHeight` is handed it there and answers without
 that limit everywhere else.
+A replaced box is laid out at what its `calc-size()` makes of its natural size
+(`sizeReplaced`), so **what reads one's width back from its layout applies no
+`SizeOf` to it again**, or a box that shrinks to fit an image is twice as wide.
 
 **A clip goes inside a group that holds something it does not cut**
 (`escapedFrom`, `PaintOptions.within`). An opacity, a mask, a `clip-path` and a

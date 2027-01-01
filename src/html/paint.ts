@@ -23277,6 +23277,13 @@ function paintReplacedHighlights(
   }
 }
 
+/** A meter's fill in its base look (CSS Forms 1), by its region. */
+const BASE_METER = {
+  optimum: '#008000',
+  suboptimum: '#ffa500',
+  'even-less-good': '#ff0000',
+};
+
 /**
  * A `<meter>` or a `<progress>` the page styled, as Chrome draws one that
  * has no native look: its bar across its content box, and its value over
@@ -23317,12 +23324,22 @@ function paintGauge(ctx: PaintContext, box: Box, options: PaintOptions): void {
     if (down) ctx.fillRect(left, from, w, span);
     else ctx.fillRect(from, top, span, h);
   };
-  fill(down ? top : left, length, meter ? METER_BAR : ['#808080']);
+  // in its base look its track is its box, and its fill one colour
+  const base = style.appearanceText === 'base';
+  if (!base) fill(down ? top : left, length, meter ? METER_BAR : ['#808080']);
   if (gauge.share === null) return;
   const value = length * gauge.share;
   const start = down ? top : left;
   const from = flow.endsWith('reverse') ? start + length - value : start;
-  fill(from, value, meter ? METER_VALUES[gauge.region!] : ['#008000']);
+  fill(
+    from,
+    value,
+    base
+      ? [meter ? BASE_METER[gauge.region!] : style.color]
+      : meter
+        ? METER_VALUES[gauge.region!]
+        : ['#008000'],
+  );
 }
 
 /**
@@ -23337,14 +23354,19 @@ function paintColorWell(
   options: PaintOptions,
 ): void {
   const unit = box.style.effectiveZoom * (options.scale ?? 1);
-  const x = Math.round(box.contentX + options.originX + 2 * unit);
-  const y = Math.round(box.contentY + options.originY + 4 * unit);
-  const w = Math.round(box.contentWidth - 4 * unit);
-  const h = Math.round(box.contentHeight - 8 * unit);
+  // in its base look the colour fills its content box, inside its corners
+  const base = box.style.appearanceText === 'base';
+  const inset = base ? 0 : 2 * unit;
+  const x = Math.round(box.contentX + options.originX + inset);
+  const y = Math.round(box.contentY + options.originY + 2 * inset);
+  const w = Math.round(box.contentWidth - 2 * inset);
+  const h = Math.round(box.contentHeight - 4 * inset);
   if (w <= 0 || h <= 0) return;
-  const edge = Math.max(1, Math.round(unit));
-  ctx.fillStyle = '#777777';
-  ctx.fillRect(x, y, w, h);
+  const edge = base ? 0 : Math.max(1, Math.round(unit));
+  if (!base) {
+    ctx.fillStyle = '#777777';
+    ctx.fillRect(x, y, w, h);
+  }
   // a value with an alpha or in Display P3 is a `color()`, which a context
   // is handed as the sRGB it comes to
   const value = controlValue(box.el!);
@@ -23355,6 +23377,13 @@ function paintColorWell(
         .map((v) => Math.round(v * 255))
         .join(', ')}, ${rgba[3]})`
     : value;
+  const corners = base ? contentCorners(box) : null;
+  if (corners && ctx.beginPath && ctx.fill) {
+    ctx.beginPath();
+    roundedRect(ctx, x, y, w, h, corners);
+    ctx.fill();
+    return;
+  }
   ctx.fillRect(x + edge, y + edge, w - 2 * edge, h - 2 * edge);
 }
 
@@ -28388,8 +28417,11 @@ function skippingSpaces(
   // a space, a tab or a line feed white space collapses is the line
   // breaker's: at a line's ends it hangs, and draws no rule there already
   const kept = keepsSpaces;
+  // and a break it keeps takes no room: after one, a caret is on the next
+  // line, and a hole up to there was the whole of this one
   const skips = (ch: string, at: number, length: number): boolean =>
     SKIPPED_SPACE.test(ch) &&
+    !(kept && /[\n\r\u2028\u2029]/.test(ch)) &&
     (kept || !COLLAPSIBLE.test(ch) || (at > 0 && at < length - 1));
   const from = line.start;
   const to = line.end;

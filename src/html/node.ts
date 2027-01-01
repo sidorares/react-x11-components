@@ -501,7 +501,6 @@ import {
   anonymousMade,
   awaitedIntrinsics,
   columned,
-  fittedFace,
   intrinsicsOf,
   hasGround,
   laidApart,
@@ -761,6 +760,7 @@ import type { SurfaceLike } from './surfaces.js';
 import {
   bidiControls,
   contentAreaOf,
+  fittedOn,
   faceExtentOf,
   faceLineHeight,
   fadeRun,
@@ -17172,8 +17172,13 @@ export class HtmlViewNode extends Node {
       (parent && this._styleOf(parent)) ?? tree.root.style,
     );
     // a text field's used line height, which a page reads, is no less than
-    // `normal` makes it (HTML 15.5.1)
-    if (!computed && read.lineHeight !== 'normal') {
+    // `normal` makes it (HTML 15.5.1), but in its base look, which has its
+    // parent's (CSS Forms 1)
+    if (
+      !computed &&
+      read.lineHeight !== 'normal' &&
+      read.appearanceText !== 'base'
+    ) {
       const line = usedEntryLine(element, read, this._layoutFonts());
       if (line !== null) {
         read = copyStyle(read);
@@ -26724,8 +26729,13 @@ export class HtmlViewNode extends Node {
       // a direction a text turned, which a hint gives the element and all
       // in it inherit (`autoDirected`)
       const turned = name === '-rx-dir' && cascade.directionHinted;
+      // and the mark of a box in its base look is a box of its own
+      const marks =
+        (name === 'checked' || name === '-rx-form') &&
+        tree.styles.get(el)?.style.appearanceText === 'base';
       const quiet =
         !turned &&
+        !marks &&
         (stops ||
           STYLE_ONLY_ATTRIBUTE.test(name) ||
           defaultValueOnly(el, name));
@@ -37976,7 +37986,6 @@ function fragmentHeights(box: Box, bands: Rect[], fonts: FontsLike): void {
   let block = box.parent;
   while (block && !block.lines) block = block.parent;
   if (!block?.lines?.length) return;
-  const face = contentAreaOf(fonts, box.style);
   const byTop = new Map<number, LineBox>();
   for (const line of block.lines) byTop.set(line.y, line);
   for (let i = 0; i < bands.length; i += 1) {
@@ -37988,7 +37997,7 @@ function fragmentHeights(box: Box, bands: Rect[], fonts: FontsLike): void {
     // with nothing on the line to say it of
     const raised = !band.width || SHIFTED_LINES.has(line);
     const baseline = line.y + line.baseline - (raised ? raiseOn(line, box) : 0);
-    const fitted = fittedFace(face, line);
+    const fitted = contentAreaOf(fonts, fittedOn(box.style, line));
     const top = baseline - fitted.ascent - box.padTop - box.borderTop;
     const bottom = baseline + fitted.descent + box.padBottom + box.borderBottom;
     bands[i] = { x: band.x, y: top, width: band.width, height: bottom - top };
@@ -39074,7 +39083,7 @@ function fragmentRows(
   line: LineBox,
   fonts: FontsLike,
 ): { top: number; bottom: number } {
-  const face = fittedFace(faceExtentOf(fonts, box.style), line);
+  const face = faceExtentOf(fonts, fittedOn(box.style, line));
   const raise = SHIFTED_LINES.has(line) ? raiseOn(line, box) : 0;
   const baseline = line.y + line.baseline - raise;
   return {
