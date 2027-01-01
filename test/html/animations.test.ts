@@ -8030,3 +8030,54 @@ test('a length run to a percentage of nought is a sum of both all the way', () =
     undefined,
   );
 });
+
+metric(
+  "a drawing's elements run their transitions, each `<use>`'s copy its own, and one turned back comes back in the time it took",
+  async (t) => {
+    // an icon's `fill .16s` on hover, and a part of it that moves
+    const doc = await running(
+      t,
+      '<style>body { margin: 0; background: #fff } svg { display: block }' +
+        'path { fill: #000; transition: fill 160ms linear }' +
+        '#m { transition: transform 160ms linear } .on path { fill: #c80000 }' +
+        '.on #m { transform: translateX(40px) } .on .n { transition: none }</style>' +
+        '<svg id="s" width="100" height="60"><path d="M0 0h20v20H0z"/>' +
+        '<path class="n" d="M30 0h20v20H30z"/>' +
+        '<rect id="m" y="20" width="20" height="20" fill="#0000ff"/></svg>' +
+        '<svg width="100" height="20"><defs><g id="g"><path d="M0 0h20v20H0z"/></g></defs><use href="#g"/></svg>',
+      100,
+    );
+    const set = async (id: string, on: boolean) => {
+      const el = findById(doc.el.document, id)!;
+      if (on) el.attribs.class = 'on';
+      else delete el.attribs.class;
+      doc.el.touchDocument([
+        {
+          type: 'attributes',
+          target: el,
+          attributeName: 'class',
+          oldValue: on ? null : 'on',
+        },
+      ]);
+      await act();
+    };
+    await set('s', true);
+    await set('g', true);
+    assert.deepStrictEqual(await pixelAt(doc, 10, 10), [0, 0, 0]);
+    assert.deepStrictEqual(await pixelAt(doc, 40, 10), [200, 0, 0]);
+    await doc.at(80);
+    assert.deepStrictEqual(await pixelAt(doc, 10, 10), [100, 0, 0]);
+    assert.deepStrictEqual(await pixelAt(doc, 10, 70), [100, 0, 0]);
+    assert.deepStrictEqual(await pixelAt(doc, 30, 30), [0, 0, 255]);
+    assert.deepStrictEqual(await pixelAt(doc, 10, 30), [255, 255, 255]);
+    // back from half way, in half the time
+    await set('s', false);
+    await doc.at(128);
+    const [back] = await pixelAt(doc, 10, 10);
+    assert.ok(back > 30 && back < 50, `part of the way back: ${back}`);
+    await doc.at(176);
+    assert.deepStrictEqual(await pixelAt(doc, 10, 10), [0, 0, 0]);
+    assert.deepStrictEqual(await pixelAt(doc, 10, 30), [0, 0, 255]);
+    assert.deepStrictEqual(await pixelAt(doc, 10, 70), [200, 0, 0]);
+  },
+);
