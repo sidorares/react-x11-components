@@ -4883,6 +4883,9 @@ and `y` its element's lists give it or where the one before ended, moved by
 `getEndPositionOfChar()`, `getExtentOfChar()`, `getRotationOfChar()` and
 `getCharNumAtPosition()` read them, down the line where `writing-mode` runs
 it down.
+A character's length has the `letter-spacing` and `word-spacing` after it, one
+that reads from right to left starts at its right, a point is looked for in
+each character's cell as it is turned, and `selectSubString()` selects.
 What a `<textPath>` holds is on its path, its own `path`'s or that of the
 shape its `href` names, from its `startOffset`, on its `side`, and what falls
 past the path's end is not drawn.
@@ -11419,6 +11422,8 @@ rule's.
 A shape's `pathLength` scales its `stroke-dasharray` and
 `stroke-dashoffset`, in an attribute or a rule, by its outline's length over
 it, and a `pathLength` of 0 draws the stroke whole (SVG 2, 9.4.3).
+It presents the property `path-length`, `none` or a length, which a rule or a
+`style` sets over it.
 A pattern with no tile, one with no `width` or `height`, a `viewBox` of no
 area or nothing in it, paints what a paint server that is not there does.
 A gradient's stop may be `currentcolor`, its stops are mixed in linear light

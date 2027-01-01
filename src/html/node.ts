@@ -276,6 +276,7 @@ import {
   MARKER_LONGHANDS,
   SVG_PROPERTIES,
   animateSvgValue,
+  presentedAs,
   presentsProperty,
   svgStepsOf,
 } from './css/svg-properties.js';
@@ -17093,9 +17094,10 @@ export class HtmlViewNode extends Node {
       };
       if (namespaceOf(el) === 'http://www.w3.org/2000/svg') {
         const tag = tagOf(el);
-        for (const name in el.attribs) {
+        for (const attribute in el.attribs) {
+          const name = presentedAs(attribute);
           if (name in SVG_PROPERTIES && presentsProperty(tag, name)) {
-            take(won, name, el.attribs[name], true);
+            take(won, name, el.attribs[attribute], true);
           }
         }
       }

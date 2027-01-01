@@ -1015,7 +1015,7 @@ export function pointInStroke(
   if (dashes.length % 2) dashes.push(...dashes);
   const period = dashes.reduce((a, b) => a + b, 0);
   // a dash is a length along the path as `pathLength` measures it
-  const declared = Number(attr(el, 'pathLength'));
+  const declared = declaredLength(el, measure);
   const scale = declared > 0 ? totalLength(lines) / declared : 1;
   const offset = length(property('stroke-dashoffset') ?? '0', em, 0) * scale;
   const dashed = (at: number): boolean => {
@@ -1767,6 +1767,10 @@ export interface PlacedChar {
   y: number;
   /** How far its cell goes along its line, its glyph's stretch in it. */
   advance: number;
+  /** The `letter-spacing` and `word-spacing` after it, and whether it reads
+   *  from right to left, from its right end. */
+  after: number;
+  rtl: boolean;
   /** How far its cell reaches above its line and below it. */
   ascent: number;
   descent: number;
@@ -1840,6 +1844,20 @@ export function charBox(c: PlacedChar): Box {
   return { x: x1, y: y1, width: x2 - x1, height: y2 - y1 };
 }
 
+/** A shape's `path-length`, its `pathLength` where nothing says the property,
+ *  in user units; NaN for none. */
+function declaredLength(shape: Element, measure: SvgMeasure): number {
+  const said = styledProperty(shape, 'path-length', (at) =>
+    measure.shape?.(at),
+  );
+  const declared = (
+    /^\s*[\d.]+(?:px)?\s*$/i.exec(said ?? '')?.[0] ?? attr(shape, 'pathLength')
+  )
+    ?.replace(/px\s*$/i, '')
+    .trim();
+  return declared ? Number(declared) : NaN;
+}
+
 /** The path a `<textPath>` is on (SVG 2, 11.8.1): its `path`'s, as far as
  *  that is path data, or else the shape its `href` names, through the
  *  shape's own transform; from its other end where its `side` is right.
@@ -1883,14 +1901,7 @@ function lineOfPath(el: Element, measure: SvgMeasure): TextLine | null {
     if (!lines.some((line) => line.length)) return null;
     // its `path-length`, which is the property of the attribute (svgwg
     // 9.6.1), in user units
-    const declared = (
-      /^\s*[\d.]+(?:px)?\s*$/i.exec(
-        styledProperty(shape, 'path-length', (at) => measure.shape?.(at)) ?? '',
-      )?.[0] ?? attr(shape, 'pathLength')
-    )
-      ?.replace(/px\s*$/i, '')
-      .trim();
-    const said = declared ? Number(declared) : NaN;
+    const said = declaredLength(shape, measure);
     // in the shape's own units, which its transform may stretch
     if (said >= 0) scale = totalLength(drawn) / said;
   }
@@ -2029,9 +2040,8 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
         for (const c of kid.data) {
           const start = at;
           at += c.length;
-          // a line break is no character of a text whose space collapses, and
-          // is a space in one that keeps it, as a tab is in either
-          if (!keep && (c === '\n' || c === '\r')) continue;
+          // a line break is a space, as a tab is, whether or not its space
+          // collapses (SVG 2, 11.7.1: `xml:space` is `white-space`'s)
           const ch = c === '\t' || c === '\n' || c === '\r' ? ' ' : c;
           if (ch === ' ' && space && !keep) continue;
           space = ch === ' ';
@@ -2494,6 +2504,8 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
       x,
       y,
       advance,
+      after: after[i],
+      rtl: RIGHT_TO_LEFT.test(chars[i].ch),
       ascent: m.ascent - shift,
       descent: m.descent + shift,
       heading,
@@ -3139,6 +3151,13 @@ function floatLength(lines: number[][]): number {
 /** The shapes whose path is none where they have no size. */
 const EMPTY_UNSIZED = /^(rect|circle|ellipse)$/;
 
+/** Whether an element of text, or one in it, has letters or words spaced. */
+function spaces(el: Element, measure: SvgMeasure): boolean {
+  return (
+    !!measure.spacing?.(el, ' ') || kids(el).some((kid) => spaces(kid, measure))
+  );
+}
+
 /** What the facade asks of a drawing, as the numbers it reads back. */
 export function svgAnswer(
   question: string,
@@ -3203,32 +3222,58 @@ export function svgAnswer(
       // what its characters advance by, a stretch of their glyphs in it and
       // room `textLength` puts between them not (SVG 2, 11.13.1)
       const root = textRootOf(el);
-      if (root && placesText(root, measure)) {
+      if (root && (placesText(root, measure) || spaces(el, measure))) {
         let sum = 0;
-        for (const c of placedChars(el, measure)) sum += c.advance;
+        for (const c of placedChars(el, measure)) sum += c.advance + c.after;
         return [sum];
       }
       return [measure.text(el, el.children.map(textOf).join('')).width];
     }
-    // an element of text's characters as they are laid out, ten numbers a
+    // an element of text's characters as they are laid out, `CHAR_NUMBERS` a
     // character: where it starts, how far it goes, where it ends, its box
-    // and how far its glyph is turned (`placedChars`)
+    // and how far its glyph is turned (`placedChars`); then how long it is
+    // with the space after it, its cell — its left end, its heading, how far
+    // it reaches over and under its baseline — and the text node it is in,
+    // by its place among the element's, with where in it
     case 'chars': {
       const out: number[] = [];
+      const nodes = new Map<AnyNode, number>();
+      const number = (at: Element): void => {
+        for (const kid of at.children) {
+          if (kid instanceof Text) nodes.set(kid, nodes.size);
+          else if (kid instanceof Element) number(kid);
+        }
+      };
+      number(el);
       for (const c of placedChars(el, measure)) {
         const [cos, sin] = turned(c.heading);
         const box = charBox(c);
+        const ends = [c.x, c.y, c.x + c.advance * cos, c.y + c.advance * sin];
+        // one that reads from right to left starts at its right
+        const [sx, sy, ex, ey] = c.rtl
+          ? [ends[2], ends[3], ends[0], ends[1]]
+          : ends;
         out.push(
-          c.x,
-          c.y,
+          sx,
+          sy,
           c.advance,
-          c.x + c.advance * cos,
-          c.y + c.advance * sin,
+          ex,
+          ey,
           box.x,
           box.y,
           box.width,
           box.height,
           c.rotate,
+          c.advance + c.after,
+          c.x,
+          c.y,
+          c.turn,
+          // and no cell for one past its path's end, drawn nowhere
+          c.hidden ? 0 : c.ascent,
+          c.hidden ? 0 : c.descent,
+          nodes.get(c.node) ?? -1,
+          c.at,
+          c.units,
         );
       }
       return out;

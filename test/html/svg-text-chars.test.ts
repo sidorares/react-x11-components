@@ -312,3 +312,46 @@ test('a letter and its mark are the glyph the face has of the two, on a path or 
   assert.ok(Buffer.compare(marked, await at(60)) === 0, 'drawn otherwise');
   assert.ok(Buffer.compare(plain, await at(180)) === 0, 'a list changes it');
 });
+
+test('a character’s length has the space after it, and one that reads from right to left starts at its right', async () => {
+  // SVG 2, 11.13.1
+  const out = await said(
+    '<text id="l" x="10" y="20" style="letter-spacing:5px">abc</text>' +
+      '<text id="p" x="10" y="40">abc</text>' +
+      '<text id="r" x="200" y="60" direction="rtl">\u05d0\u05d1</text>' +
+      '<text id="n" x="10" y="80">a\nb</text>',
+    `var l = document.getElementById('l'), p = document.getElementById('p');
+     var r = document.getElementById('r'), w = r.getSubStringLength(0, 1);
+     return [Math.round(l.getComputedTextLength() - p.getComputedTextLength()),
+       Math.round(l.getSubStringLength(0, 2) - p.getSubStringLength(0, 2)),
+       Math.round(at('r', 0)[0]), Math.round(at('r', 0)[0] - ends('r', 0)[0] - w),
+       ends('r', 0)[0] === at('r', 1)[0],
+       document.getElementById('n').getNumberOfChars()];`,
+  );
+  assert.deepEqual(out, [15, 10, 200, 0, true, 3]);
+});
+
+test('a point is in the cell of a character as it is turned, and in none past the end of a path', async () => {
+  const out = await said(
+    '<path id="c" d="M 20 100 V 260" fill="none"/><path id="s" d="M 100 100 H 130" fill="none"/>' +
+      '<text font-size="20"><textPath id="t" href="#c">abcd</textPath></text>' +
+      '<text font-size="20"><textPath id="u" href="#s">mmmm</textPath></text>',
+    `var t = document.getElementById('t'), u = document.getElementById('u'), a = at('t', 2);
+     return [t.getCharNumAtPosition({ x: a[0] + 3, y: a[1] + 3 }),
+       t.getCharNumAtPosition({ x: a[0] - 15, y: a[1] + 3 }),
+       u.getCharNumAtPosition({ x: 105, y: 97 }), u.getCharNumAtPosition({ x: 150, y: 97 })];`,
+  );
+  assert.deepEqual(out, [2, -1, 0, -1]);
+});
+
+test('selectSubString() selects the characters, across the elements they are in', async () => {
+  const out = await said(
+    '<text id="t" x="10" y="20">Hello <tspan>world</tspan></text>',
+    `var t = document.getElementById('t'), out = [];
+     t.selectSubString(1, 3); out.push(String(getSelection()));
+     t.selectSubString(4, 5); out.push(String(getSelection()));
+     t.selectSubString(2, 0); out.push(String(getSelection()));
+     return out;`,
+  );
+  assert.deepEqual(out, ['ell', 'o wor', '']);
+});

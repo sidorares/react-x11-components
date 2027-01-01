@@ -17897,11 +17897,12 @@ export function installDom(
   /** Text's: its length is its font's, in a run as it is written. */
   /** A text element's characters as the host lays them out
    *  (`svg-geometry.ts`, `placedChars`): where each starts, how far it goes,
-   *  where it ends, its box and how far its glyph is turned. */
+   *  where it ends, its box, how far its glyph is turned, its length with
+   *  the space after it, its cell and its text node. */
   const svgChars = (el: Any): number[][] => {
     const n = svgNumbers(el, 'chars') ?? [];
     const out: number[][] = [];
-    for (let i = 0; i + 9 < n.length; i += 10) out.push(n.slice(i, i + 10));
+    for (let i = 0; i + 18 < n.length; i += 19) out.push(n.slice(i, i + 19));
     return out;
   };
   /** A character's index, an `unsigned long`, that is one of the element's
@@ -17930,7 +17931,7 @@ export function installDom(
       if (from >= chars.length) svgCharAt(this, 'getSubStringLength', from);
       const to = Math.min(chars.length, from + (Number(nchars) >>> 0));
       let sum = 0;
-      for (let i = from; i < to; i += 1) sum += chars[i][2];
+      for (let i = from; i < to; i += 1) sum += chars[i][10];
       return Math.fround(sum);
     }
     getStartPositionOfChar(charnum: Any): Any {
@@ -17954,14 +17955,44 @@ export function installDom(
       const chars = svgChars(this);
       for (let i = chars.length - 1; i >= 0; i -= 1) {
         const c = chars[i];
-        if (x >= c[5] && x < c[5] + c[7] && y >= c[6] && y < c[6] + c[8]) {
+        // in its cell, which a path or a `rotate` turns
+        const rad = (c[13] * Math.PI) / 180;
+        const quarter = c[13] % 90 === 0;
+        const cos = quarter ? Math.round(Math.cos(rad)) : Math.cos(rad);
+        const sin = quarter ? Math.round(Math.sin(rad)) : Math.sin(rad);
+        const along = (x - c[11]) * cos + (y - c[12]) * sin;
+        const across = (y - c[12]) * cos - (x - c[11]) * sin;
+        if (along >= 0 && along < c[2] && across >= -c[14] && across < c[15]) {
           return i;
         }
       }
       return -1;
     }
-    selectSubString(charnum: Any, _nchars: Any): void {
-      svgCharAt(this, 'selectSubString', charnum);
+    selectSubString(charnum: Any, nchars: Any): void {
+      const first = svgCharAt(this, 'selectSubString', charnum);
+      const chars = svgChars(this);
+      const from = Number(charnum) >>> 0;
+      const to = Math.min(chars.length, from + (Number(nchars) >>> 0));
+      const texts: Any[] = [];
+      const collect = (at: Any): void => {
+        for (let kid = at.firstChild; kid; kid = kid.nextSibling) {
+          if (kid instanceof Text) texts.push(kid);
+          else collect(kid);
+        }
+      };
+      collect(this);
+      const last = chars[to - 1];
+      const selection = selectionOf(this.ownerDocument);
+      if (to <= from) {
+        selection.collapse(texts[first[16]], first[17]);
+      } else {
+        selection.setBaseAndExtent(
+          texts[first[16]],
+          first[17],
+          texts[last[16]],
+          last[17] + last[18],
+        );
+      }
     }
   }
   class SVGTextPositioningElement extends SVGTextContentElement {}

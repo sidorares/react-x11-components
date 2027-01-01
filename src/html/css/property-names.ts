@@ -575,6 +575,7 @@ export const BROWSER_PROPERTIES: readonly string[] = [
   'page-margin-safety',
   'page-orientation',
   'paint-order',
+  'path-length',
   'perspective',
   'perspective-origin',
   'perspective-origin-x',

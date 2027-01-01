@@ -8984,3 +8984,32 @@ metric(
     assert.ok(!drawnText(el).includes('text'), 'its text makes no box');
   },
 );
+
+metric(
+  "a shape's path-length is a property, in a rule and a style, over its attribute, which its dashes are of",
+  async () => {
+    // WPT's svg/path/distance/path-length-css-*: 100 long, taken to be 10
+    const line = (y: number, more: string) =>
+      `<path d="M0 ${y} H100" stroke="#00aa00" stroke-width="10" stroke-dasharray="5" ${more}/>`;
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0} svg{display:block} .r{path-length:10px}' +
+        ' .n{path-length:none} .z{path-length:0}</style>' +
+        '<svg width="100" height="100">' +
+        line(5, 'class="r"') +
+        line(25, 'class="r" pathLength="100"') +
+        line(45, 'class="n" pathLength="10"') +
+        line(65, 'style="path-length:10px"') +
+        line(85, 'class="z"') +
+        '</svg>',
+      {},
+    );
+    const at = (x: number, y: number, color: string, message: string) =>
+      expectPixel(result.ctx, x, y, color, { message });
+    for (const y of [5, 25, 65]) {
+      await at(30, y, '#00aa00', `in a dash of half of it at ${y}`);
+      await at(70, y, '#ffffff', `in its gap at ${y}`);
+    }
+    await at(7, 45, '#ffffff', 'none: a gap 5 long');
+    await at(70, 85, '#00aa00', '0: one dash without end');
+  },
+);
