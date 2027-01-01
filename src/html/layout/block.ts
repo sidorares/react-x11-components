@@ -10705,8 +10705,21 @@ function itemWithin(
   const fixed = basis !== null && !style.flexGrow && !style.flexShrink;
   let size = stated ?? (fixed ? Infinity : widest ? widest() : least());
   if (size === null) return null;
-  // what a `calc-size()` of `auto` makes of its content
-  if (stated === null && !fixed) size = sizedWidth(child, size, NaN);
+  // what a `calc-size()` of `auto` makes of its content: of a replaced box's
+  // natural width, as one read from its layout has it in it (`sizeReplaced`)
+  if (stated === null && !fixed && style.widthSize) {
+    if (child.kind !== 'replaced') size = sizedWidth(child, size, NaN);
+    else if (ctx) {
+      const natural = ownIntrinsic(child);
+      if (natural && !(natural.missing & 1)) {
+        size = sizedWidth(
+          child,
+          contentSizedWidth(child, ctx, 'max-content', Infinity, 0),
+          NaN,
+        );
+      }
+    }
+  }
   // which is before a basis has its say, as what a ratio makes of its least
   // and greatest heights is
   size = compressed ? edges : own ? size : transferred(size);
@@ -11783,8 +11796,11 @@ export function intrinsicWidth(
         drew = stood.inner;
         if (seen && stood.cut) seen.cut = true;
       } else drew = intrinsicWidth(child, seen, narrowest);
-      // and a `calc-size()` of what it drew, a percentage in it of nothing
-      let inner = sizedWidth(child, drew + child.horizontalExtra, NaN);
+      // and a `calc-size()` of what it drew, a percentage in it of nothing:
+      // what is replaced was laid out at what that makes (`sizeReplaced`)
+      const border = drew + child.horizontalExtra;
+      let inner =
+        child.kind === 'replaced' ? border : sizedWidth(child, border, NaN);
       if (typeof style.maxWidth === 'number') {
         inner = Math.min(inner, style.maxWidth + contentExtra(child));
       }

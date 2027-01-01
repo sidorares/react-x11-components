@@ -112,8 +112,8 @@ test('calc-size() sizes a canvas, a column flex item and a box with a ratio from
         'box-sizing:border-box;padding:10px;width:calc-size(auto, size * 2)',
       ) +
       '<div style="display:flex;flex-direction:column;height:200px">' +
-      '<div id="f" style="flex:0 0 calc-size(auto, size * 1.6 + 23px);height:50px"></div>' +
-      '<div id="g" style="flex:0 0 calc-size(stretch, size * 2 - 10%)"></div></div>' +
+      '<div id="f" style="flex:none;flex-basis:calc-size(auto, size * 1.6 + 23px);height:50px"></div>' +
+      '<div id="g" style="flex:none;flex-basis:calc-size(stretch, size * 2 - 10%)"></div></div>' +
       '<div id="h" style="aspect-ratio:1/2;height:100px;width:calc-size(auto, size + 50px)"></div>' +
       '<div id="i" style="aspect-ratio:2/1;width:100px;min-height:calc-size(auto, size - 50px)">' +
       '<div class="h"></div></div>' +
@@ -121,11 +121,14 @@ test('calc-size() sizes a canvas, a column flex item and a box with a ratio from
       '<div class="w"></div></div>' +
       '<div id="k" style="width:fit-content">' +
       '<div style="aspect-ratio:1/2;height:100px;min-width:calc-size(auto, size - 50px)">' +
-      '<div class="w"></div></div></div>',
+      '<div class="w"></div></div></div>' +
+      // and what shrinks to fit one, as a block or a flex box
+      `<div id="l" style="float:left">${canvas('m', 'width:calc-size(auto, size * 2)')}</div>` +
+      `<div id="n" style="float:left;display:flex">${canvas('o', 'flex:none;width:calc-size(auto, size * 2)')}</div>`,
     400,
   );
   const el = view(node);
-  const sizes = [...'abcdefghijk'].map((id) => {
+  const sizes = [...'abcdefghijklmno'].map((id) => {
     const { width, height } = boxOf(el, id);
     return `${id} ${Math.round(width)}x${Math.round(height)}`;
   });
@@ -143,6 +146,10 @@ test('calc-size() sizes a canvas, a column flex item and a box with a ratio from
     'i 100x100',
     'j 100x100',
     'k 100x100',
+    'l 120x40',
+    'm 120x40',
+    'n 120x40',
+    'o 120x40',
   ]);
 });
 
