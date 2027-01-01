@@ -124,6 +124,7 @@ import {
   onBaseline,
   urlOf,
   verticalMode,
+  selectsNone,
 } from '../css/style.js';
 import { AUTO, isTransparent } from '../css/values.js';
 import { copyComputedStyle } from '../css/style.js';
@@ -970,6 +971,31 @@ export const CLAMP_ESCAPES = new WeakMap<Box, Box[]>();
  *  box's foot rather than holding them, whether or not a clamp point fell
  *  in them (CSS Overflow 4, 5.3.1): set as each is laid out. */
 export const CLAMP_CUT = new WeakSet<Box>();
+
+/** Whether a clamp hides a box: it is past a clamp point, or in one that is
+ *  and in nothing that escapes it. */
+export function pastClamp(box: Box): boolean {
+  const path = new Set<Box>();
+  for (let at: Box | null = box; at; at = at.parent) {
+    if (
+      CLAMPED.has(at) &&
+      !CLAMP_ESCAPES.get(at)?.some((escaped) => path.has(escaped))
+    ) {
+      return true;
+    }
+    path.add(at);
+  }
+  return false;
+}
+
+/** The nearest line-clamp container around a float, which cuts it
+ *  (`CLAMP_CUT`), or null. */
+export function clampCutAround(float: Box): Box | null {
+  for (let at = float.parent; at; at = at.parent) {
+    if (at.style.lineClamp !== null) return CLAMP_CUT.has(at) ? at : null;
+  }
+  return null;
+}
 
 /**
  * How many times a box went into `CLAMPED` or came out of it, or went into
@@ -8631,7 +8657,7 @@ class Builder {
     this._chunks.push(text);
     this._length += text.length;
     box.textEnd = this._length;
-    if (box.style.userSelect === 'none' && text) {
+    if (selectsNone(box.style) && text) {
       const ranges = this._unselectable;
       if (ranges[ranges.length - 1] === box.textStart) {
         ranges[ranges.length - 1] = box.textEnd;
@@ -9900,6 +9926,11 @@ function replacedKind(el: Element, tag: string): ReplacedKind {
     case 'embed':
     case 'canvas':
       return 'frame';
+    case 'frame':
+      // a frame of a frameset's, which no other element lays out
+      return el.parent && tagOf(el.parent as Element) === 'frameset'
+        ? 'frame'
+        : 'none';
     case 'textarea':
       return 'textarea';
     case 'audio':

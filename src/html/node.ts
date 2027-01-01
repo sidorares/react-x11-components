@@ -164,6 +164,7 @@ import type { InvalidateReason } from '../internal/invalidate.js';
 import {
   attr,
   choosesSource,
+  editedImport,
   editedLinkSheet,
   flatChildrenOf,
   flatParentOf,
@@ -451,6 +452,7 @@ import {
   WILL_STACK,
   WILL_STACK_BOX,
   onBaseline,
+  selectsNone,
 } from './css/style.js';
 import {
   BOTTOM_EDGE,
@@ -938,6 +940,7 @@ import {
   isTabbable,
   precedes,
   tabindexStays,
+  readInteractivity,
 } from './focus.js';
 import {
   buttonStandIn,
@@ -7611,6 +7614,10 @@ export class HtmlViewNode extends Node {
         kept.cascade.quirks === isQuirksDocument(this._source.document) &&
         (kept.cascade === this._styledWith ||
           kept.cascade === this._acrossSheets);
+      readInteractivity(
+        this._source.document,
+        (el) => this._styleOf(el)?.passive.interactivity,
+      );
       this._cascade = new Cascade(
         sheets,
         look,
@@ -7757,7 +7764,7 @@ export class HtmlViewNode extends Node {
       const scopes =
         step.scope === null ? within : [...(within ?? []), step.scope];
       this._resources.request({ url, kind: 'stylesheet', element });
-      const fetched = this._resources.stylesheet(url, [encoding]);
+      const fetched = this._importedSheet(element, url, encoding);
       const base = this._resources.sheetBase(url);
       if (fetched?.text) this._noteSheet(fetched.text, base, url, false);
       seen.push({ url, text: fetched?.text ?? null, base });
@@ -7909,6 +7916,19 @@ export class HtmlViewNode extends Node {
     return true;
   }
 
+  /** What an import of an element's sheet, or of one it imports, brought,
+   *  as a page's script left it where it edited it (`editedImport`). */
+  private _importedSheet(
+    element: Element | null,
+    url: string,
+    encoding: string | undefined,
+  ): ReturnType<ResourceStore['stylesheet']> {
+    const came = this._resources.stylesheet(url, [encoding]);
+    const edited =
+      came && element ? editedImport(element, corsOfKey(url).url) : undefined;
+    return edited === undefined ? came : { ...came!, text: edited };
+  }
+
   /**
    * Whether what a sheet imports reads as it did. The encodings an import
    * falls back to are its importer's, which only a parse knows; the text an
@@ -7922,7 +7942,7 @@ export class HtmlViewNode extends Node {
         kind: 'stylesheet',
         element: r.element,
       });
-      const fetched = this._resources.stylesheet(url, [r.encoding]);
+      const fetched = this._importedSheet(r.element, url, r.encoding);
       if ((fetched?.text ?? null) !== text) return false;
       if (this._resources.sheetBase(url) !== base) return false;
     }
@@ -10563,7 +10583,7 @@ export class HtmlViewNode extends Node {
     if (box && tree.vertical && frameOfBox(box)) return null;
     // a snap container snaps again to what it was snapped to after a
     // layout (`_resnap`), which is its own way of keeping what it shows
-    if (box ? box.style.scrollSnapType : this._viewportSnap()) return null;
+    if (this._snapsAgain(scroller)) return null;
     const port = this._anchorPort(box);
     const root = box ?? tree.root;
     const { across, rl } = this._blockAxis(tree, box);
@@ -10838,6 +10858,8 @@ export class HtmlViewNode extends Node {
         ? this._scrollerOf(anchor.scroller)
         : null;
       if (anchor.scroller && !scroller) continue;
+      // one that came to snap since is where its snap put it
+      if (this._snapsAgain(anchor.scroller)) continue;
       const box = this._anchorAgain(tree, anchor);
       if (!box) continue;
       // `overflow-anchor: none` put on the anchor, on what it is in or on
@@ -10886,6 +10908,16 @@ export class HtmlViewNode extends Node {
         this._anchorViewportBy(dx, dy);
       }
     }
+  }
+
+  /** Whether a scroller, or the viewport for null, snaps to anything after
+   *  a layout: a snap container with no area it may line up keeps what it
+   *  shows by its anchor, as any scroller does. */
+  private _snapsAgain(scroller: Element | null): boolean {
+    const box = scroller ? this._scrollerOf(scroller) : null;
+    if (box && !box.style.scrollSnapType) return false;
+    const snap = box ? this._snapContainerOf(box) : this._viewportSnap();
+    return !!snap?.areas.length;
   }
 
   /** An anchor's box in the tree as it is now. */
@@ -15704,7 +15736,7 @@ export class HtmlViewNode extends Node {
           // an inline drawing's text is what is selected of it, and is drawn
           // so (`_svgSelected`)
           box.replaced === 'svg' ||
-          box.style.userSelect === 'none'
+          selectsNone(box.style)
         ) {
           continue;
         }
@@ -16735,9 +16767,9 @@ export class HtmlViewNode extends Node {
           at && isElement(at);
           at = at.parent
         ) {
-          const select = styleOf(at)?.userSelect;
-          if (select === 'none') return true;
-          if (select && select !== 'auto') return false;
+          const style = styleOf(at);
+          if (style && selectsNone(style)) return true;
+          if (style && style.userSelect !== 'auto') return false;
         }
         return false;
       },
@@ -17449,6 +17481,12 @@ export class HtmlViewNode extends Node {
    * `inherit` or in `em` follows what it reads. Asked only as a page reads
    * one.
    */
+  /** Whether a visited link would have one of `props` of an element in it,
+   *  or of it, set otherwise (`Cascade.visitedSets`). */
+  visitedSets(element: Element, props: readonly string[]): boolean {
+    return this._cascade?.visitedSets(element, props) ?? false;
+  }
+
   svgComputed(element: Element): Record<string, string> | null {
     const cascade = this._cascade;
     if (!cascade) return null;
@@ -18897,7 +18935,7 @@ export class HtmlViewNode extends Node {
    *  selection. */
   private _keptOut(hit: SelectionHit): boolean {
     if (hit.text) return withinRuns(this._tree!.unselectable, hit.run);
-    return hit.box?.style.userSelect === 'none';
+    return !!hit.box && selectsNone(hit.box.style);
   }
 
   /** Whether a logical window point is over such content. */
@@ -22178,11 +22216,17 @@ export class HtmlViewNode extends Node {
       overX: number,
       overY: number,
     ): number =>
-      (y > 0.5 ? TOP_EDGE : 0) |
-      (y < overY - 0.5 ? BOTTOM_EDGE : 0) |
-      (x > 0.5 ? LEFT_EDGE : 0) |
-      (x < overX - 0.5 ? RIGHT_EDGE : 0);
+      // on an axis the user scrolls alone (CSS Conditional 5, 3.2.6's
+      // `scrollable`): `overflow: hidden` is a script's to scroll
+      (userY && y > 0.5 ? TOP_EDGE : 0) |
+      (userY && y < overY - 0.5 ? BOTTOM_EDGE : 0) |
+      (userX && x > 0.5 ? LEFT_EDGE : 0) |
+      (userX && x < overX - 0.5 ? RIGHT_EDGE : 0);
+    let userX = true;
+    let userY = true;
     if (scrolls(style)) {
+      userX = wheelScrolls(box, 'x');
+      userY = wheelScrolls(box, 'y');
       const st = scrollStateOf(box);
       // a single-axis scroll container's clipped axis scrolls nowhere
       scrollable = edges(st.x, st.y, maxScroll(st, 'x'), maxScroll(st, 'y'));
@@ -22190,6 +22234,9 @@ export class HtmlViewNode extends Node {
       // the root, which the pane the document is in scrolls
       const viewport = this._viewportInDocument();
       if (viewport) {
+        const overflow = this._tree?.viewportOverflow;
+        userX = !/^(?:hidden|clip)$/.test(overflow?.x ?? '');
+        userY = !/^(?:hidden|clip)$/.test(overflow?.y ?? '');
         const port = this._scrollportSize(viewport);
         scrollable = edges(
           viewport.x,
@@ -31130,6 +31177,12 @@ export class HtmlViewNode extends Node {
       if (el === this._source.document) {
         const snap = this._viewportSnap();
         const pane = this._pane();
+        // no snap container now, as a box below
+        if (!snap && pane && (keys.x || keys.y)) {
+          const was = this._snapTargets(el).key;
+          this._snapped.set(el, { x: null, y: null });
+          this._noteSnapLaidOut(el, was, false);
+        }
         if (!snap || !pane) continue;
         if (lostOnly && !lost(snap, keys, pane.scrollX, pane.scrollY)) {
           continue;
@@ -31181,27 +31234,30 @@ export class HtmlViewNode extends Node {
       }
     }
     // a mandatory container must be at rest at a snap position, whether or
-    // not a script scrolled it — the viewport too, where the root is one
+    // not a script scrolled it — the viewport too, where the root is one —
+    // and a proximity one where a position is near (CSS Scroll Snap 1, 5.4)
     if (lostOnly) return;
     const doc = this._source.document;
     const viewport =
       this._snapped.has(doc) || this._userScrolls.has(doc)
         ? null
         : this._viewportSnap();
-    const pane = viewport?.style.scrollSnapType?.mandatory && this._pane();
+    const pane = viewport?.style.scrollSnapType && this._pane();
     if (viewport && pane) {
       const at = snapTo(viewport, pane.scrollX, pane.scrollY);
-      this._noteViewportSnap(at);
-      this._seedSnapTold(doc);
-      this._scrollPaneTo(pane, at.x, at.y);
+      if (
+        viewport.style.scrollSnapType!.mandatory ||
+        at.targetX ||
+        at.targetY
+      ) {
+        this._noteViewportSnap(at);
+        this._seedSnapTold(doc);
+        this._scrollPaneTo(pane, at.x, at.y);
+      }
     }
     for (const box of snapContainersIn(tree.root)) {
       const el = box.el!;
-      if (
-        this._snapped.has(el) ||
-        this._userScrolls.has(el) ||
-        !box.style.scrollSnapType!.mandatory
-      ) {
+      if (this._snapped.has(el) || this._userScrolls.has(el)) {
         continue;
       }
       const snap = this._snapContainerOf(box);
@@ -31209,6 +31265,9 @@ export class HtmlViewNode extends Node {
       const scrolled = scrollStateOf(box);
       const state = pageScrollOf(box, scrolled);
       const at = snapTo(snap, state.x, state.y);
+      if (!box.style.scrollSnapType!.mandatory && !at.targetX && !at.targetY) {
+        continue;
+      }
       this._snapped.set(el, snapKeysOf(at, this._focus.element ?? null));
       this._seedSnapTold(el);
       if (Math.abs(at.x - state.x) >= 0.5 || Math.abs(at.y - state.y) >= 0.5) {
@@ -39844,7 +39903,7 @@ const CASCADE_TAGS = new Set(['style', 'link', 'meta', 'base']);
  * (`DocumentSource.facts`, `metaColorScheme`, `pragmaLanguage`) — a
  * `<style>`'s `media` and `type`, a sheet's `<link>`'s `href` and `media` and any
  * `<link>`'s `rel`, a sheet a script disabled (`-rx-sheet-disabled`) or a
- * `<link>`'s a script edited (`-rx-sheet-edited`), a
+ * sheet a script edited (`-rx-sheet-edited`), a
  * pragma `<meta>`'s, before or after (`pragmaMeta`), a
  * `<base>`'s `href`. Any other is an attribute as any element's is: a
  * bundler marks the `<link>` it is loading (rspack's
@@ -39902,6 +39961,7 @@ function changesCascade(
         (name === 'media' ||
           name === 'type' ||
           name === 'title' ||
+          name === '-rx-sheet-edited' ||
           name === '-rx-sheet-disabled') &&
         isStyleOrScript(el)
       );

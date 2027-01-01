@@ -145,6 +145,7 @@ import {
   breakOpportunities,
   movesBreaks,
 } from './word-break.js';
+import { JAPANESE } from './phrases.js';
 import { LineBreaker } from 'linebreak';
 import { languageOf } from '../css/cascade.js';
 import { emBoxOf } from './annotations.js';
@@ -2590,7 +2591,7 @@ function layLinesOf(
     style.textAlign !== 'justify' &&
     lastAlign !== 'justify' &&
     cutOf(style, options.clamp, options.width, over) === null &&
-    breaksOwnWay(items) &&
+    (breaksOwnWay(items) || wordsCutApart(style, items)) &&
     !hasControls(items) &&
     !fitsWhole(
       items as Extract<Item, { kind: 'text' }>[],
@@ -2601,7 +2602,7 @@ function layLinesOf(
       fonts,
     ) &&
     movesBreaks(
-      breakRulesOf(items as Extract<Item, { kind: 'text' }>[]),
+      breakRulesOf(items as Extract<Item, { kind: 'text' }>[], style),
       textOfItems(items),
     )
   ) {
@@ -2613,6 +2614,7 @@ function layLinesOf(
       lineHeightMul,
       align,
       fonts,
+      !!options.cutsInNoRoom,
     );
     // each line as tall as `finishLine` makes it, which is all the loop
     // would do with these breaks (`restrutLines`)
@@ -4770,6 +4772,7 @@ function breaksOwnWay(items: readonly Item[]): boolean {
       style.lineBreakAnywhere ||
       style.wordBreak === 'break-all' ||
       style.wordBreak === 'keep-all' ||
+      phrasesOf(item) ||
       style.lineBreak === 'loose' ||
       (style.lineBreak !== 'strict' && SMALL_KANA.test(item.run.text)) ||
       DICTIONARY_LETTERS.test(item.run.text)
@@ -4778,6 +4781,20 @@ function breaksOwnWay(items: readonly Item[]): boolean {
     }
   }
   return false;
+}
+
+/** How a text of `word-break: auto-phrase` is set (`BreakRule.phrases`): by
+ *  phrases where it is in Japanese, which is the language they are found in,
+ *  and with its soft hyphens held back in any. */
+function phrasesOf(
+  item: Extract<Item, { kind: 'text' }>,
+): 'japanese' | 'hyphens' | undefined {
+  if (item.box.style.wordBreak !== 'auto-phrase') return undefined;
+  const { text } = item.run;
+  if (JAPANESE.test(text) && /^ja(?:-|$)/i.test(contentLanguage(item.box))) {
+    return 'japanese';
+  }
+  return text.includes('\u00ad') ? 'hyphens' : undefined;
 }
 
 /** Whether a box's text is in the Chinese or Japanese writing system, by
@@ -4813,9 +4830,12 @@ function textOfItems(items: readonly Item[]): string {
 /** The rules each text of a paragraph breaks by (`breakOpportunities`). */
 function breakRulesOf(
   items: readonly Extract<Item, { kind: 'text' }>[],
+  block: ComputedStyle,
 ): BreakRule[] {
   const rules: BreakRule[] = [];
   let at = 0;
+  const apart = wordsCutApart(block, items);
+  let last: Box | null = null;
   for (const item of items) {
     const style = item.box.style;
     const end = at + item.run.text.length;
@@ -4832,10 +4852,59 @@ function breakRulesOf(
         writtenInCjk(item.box),
       keepsSpaces: style.whiteSpace === 'pre-wrap',
       breakSpaces: keepsBreakSpaces(item),
+      phrases: phrasesOf(item),
+      cuts: apart && wraps(style) ? cutOfWords(style) : undefined,
+      cutsBefore:
+        apart && last && !wraps(style) && !wraps(last.style)
+          ? cutBetween(last, item.box)
+          : undefined,
     });
     at = end;
+    if (!item.control) last = item.box;
   }
   return rules;
+}
+
+/** What cuts a word of a text that no line holds: nothing, or the value of
+ *  `overflow-wrap` that does, `word-break: break-word` being `anywhere`. */
+function cutOfWords(style: ComputedStyle): BreakRule['cuts'] {
+  if (style.wordBreak === 'break-word') return 'anywhere';
+  return style.overflowWrap === 'normal' ? undefined : style.overflowWrap;
+}
+
+/**
+ * Whether `overflow-wrap` cuts some of a paragraph's words and not the rest,
+ * or between two boxes that do not wrap in one that does (CSS Text 3, 5.1
+ * and 5.5): the engine takes one answer for a paragraph, and cuts nowhere
+ * beside text that does not wrap. Asked of every paragraph, so it allocates
+ * nothing.
+ */
+function wordsCutApart(block: ComputedStyle, items: readonly Item[]): boolean {
+  const all = cutOfWords(block) !== undefined;
+  let unwrapped = false;
+  for (const item of items) {
+    if (item.kind !== 'text' || item.control) continue;
+    const style = item.box.style;
+    if (!wraps(style)) {
+      if (all && unwrapped) return true;
+      unwrapped = true;
+      continue;
+    }
+    unwrapped = false;
+    if (!all && cutOfWords(style)) return true;
+  }
+  return false;
+}
+
+/** What cuts between two boxes' text: the nearest box around both. */
+function cutBetween(a: Box, b: Box): BreakRule['cuts'] {
+  const around = new Set<Box>();
+  for (let at = a.parent; at; at = at.parent) around.add(at);
+  for (let at = b.parent; at; at = at.parent) {
+    if (!around.has(at)) continue;
+    return wraps(at.style) ? cutOfWords(at.style) : undefined;
+  }
+  return undefined;
 }
 
 /**
@@ -4894,6 +4963,10 @@ function layoutOwnBreaks(
   lineHeightMul: number,
   align: string,
   fonts: FontsLike,
+  /** Whether a line too short for a phrase, or for a word `break-word`
+   *  cuts, breaks inside it: not where a width is asked, whose least is
+   *  the widest of them. */
+  cutsWhole: boolean,
 ): InlineResult | null {
   const runs: TextRun[] = [];
   let text = '';
@@ -4905,8 +4978,11 @@ function layoutOwnBreaks(
   const rtl = style.direction === 'rtl';
   if (rtl ? !ONLY_RTL.test(text) : RTL_TEXT.test(text)) return null;
   const starts = runStarts(runs);
-  const rules = breakRulesOf(items);
-  const breaks = breakOpportunities(text, rules);
+  const rules = breakRulesOf(items, style);
+  const places = breakOpportunities(text, rules).filter(
+    (place) => !place.within || cutsWhole || place.within === 'anywhere',
+  );
+  const breaks = places.filter((place) => !place.within);
   const forced = new Set(breaks.filter((k) => k.required).map((k) => k.at));
   const keepsSpaces = rules.some((r) => r.keepsSpaces && !r.breakSpaces);
   const breakSpacesAt = (at: number): boolean =>
@@ -4927,6 +5003,9 @@ function layoutOwnBreaks(
       (r) =>
         !r.anywhere &&
         !r.breakSpaces &&
+        !r.phrases &&
+        !r.cuts &&
+        !r.cutsBefore &&
         r.wordBreak !== 'break-all' &&
         r.wordBreak !== 'keep-all' &&
         r.lineBreak !== 'loose',
@@ -4996,9 +5075,11 @@ function layoutOwnBreaks(
   // two of them overflows — `a‐` in `break-all`, whose hyphen keeps its
   // letter (WPT's line-break-*-hyphens-002). Handed to the engine, which
   // knows nothing of `breaks`, it was cut before the hyphen
-  const cuts = [style, ...items.map((item) => item.box.style)].some(
-    (s) => s.overflowWrap !== 'normal' || s.wordBreak === 'break-word',
-  );
+  const cuts =
+    !rules.some((r) => r.cuts || r.cutsBefore) &&
+    [style, ...items.map((item) => item.box.style)].some(
+      (s) => s.overflowWrap !== 'normal' || s.wordBreak === 'break-word',
+    );
   // where a line ends: the last place that fits from `from`, the first past
   // the room where none does, and a forced break wherever it comes
   let b = 0;
@@ -5018,7 +5099,26 @@ function layoutOwnBreaks(
           : 0;
     const fits = (k: number): boolean =>
       xAt(inkEnd(breaks[k].at, from)) - x0 <= width + FIT_SLACK;
-    if (!fits(b)) return cuts ? -1 : breaks[b].at;
+    if (!fits(b)) {
+      // a phrase the line does not hold breaks as `normal` text does, but
+      // at a soft hyphen, whose hyphen is the engine's to draw
+      if (places.length > breaks.length) {
+        let into: number | null = null;
+        for (const { at } of places) {
+          if (at <= from) continue;
+          if (into !== null && xAt(inkEnd(at, from)) - x0 > width + FIT_SLACK) {
+            break;
+          }
+          into = at;
+          if (at >= breaks[b].at) break;
+        }
+        if (into !== null && into < breaks[b].at) {
+          const over = xAt(inkEnd(into, from)) - x0 > width + FIT_SLACK;
+          return text[into - 1] === '\u00ad' || (over && cuts) ? -1 : into;
+        }
+      }
+      return cuts ? -1 : breaks[b].at;
+    }
     let lo = b;
     let hi = last;
     while (lo < hi) {
@@ -5095,13 +5195,14 @@ function layoutOwnBreaks(
 const ONLY_RTL =
   /^(?:(?![\u200e\u200f\u202a-\u202e\u2066-\u2069])(?:[\u0590-\u065f\u066a-\u06ef\u06fa-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]|[^\p{L}\p{N}]))*$/u;
 
-/** An Arabic letter that joins the one after it, its marks with it: not one
- *  that joins only what is before it, nor a hamza. */
+/** A letter that joins the one after it, with any marks on it: of Arabic's,
+ *  Syriac's, N'Ko's and Mongolian's, and the two that join whatever is beside
+ *  them, a tatweel and a zero-width joiner. */
 const JOINS_NEXT =
-  /(?![\u0621-\u0625\u0627\u0629\u062f-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06c0\u06c3-\u06cb\u06cd\u06cf\u06d2\u06d3\u06d5\u06ee\u06ef])[\u0620-\u064a\u066e-\u06ff\u0750-\u077f]\p{Mn}*$/u;
+  /(?![\u0621-\u0625\u0627\u0629\u062f-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06c0\u06c3-\u06cb\u06cd\u06cf\u06d2\u06d3\u06d5\u06ee\u06ef\u0710\u0715-\u0719\u071e\u0728\u072a\u072c\u072f\u074d\u0759-\u075b\u076b\u076c\u0771\u0773\u0774\u0778\u0779])[\u0620-\u064a\u066e-\u06ff\u0710-\u072f\u074d-\u077f\u07ca-\u07ea\u07fa\u180a\u1820-\u1878\u1887-\u18a8\u200d]\p{Mn}*$/u;
 /** And one that joins the one before it. */
 const JOINS_LAST =
-  /^(?![\u0621\u0674])[\u0620-\u064a\u066e-\u06ff\u0750-\u077f]/;
+  /^(?![\u0621\u0674])[\u0620-\u064a\u066e-\u06ff\u0710-\u072f\u074d-\u077f\u07ca-\u07ea\u07fa\u180a\u1820-\u1878\u1887-\u18a8\u200d]/;
 
 /** Whether the letters either side of a place in a text join there. */
 function joinsAt(text: string, at: number): boolean {
@@ -8957,8 +9058,10 @@ function shapeBoxApart(
 /**
  * A joiner either side of an inline box's edge that parts no letters which
  * join (`shapeBoxApart`), where what is on either side of it may be laid out
- * apart, as a line that turns is, a piece at a time. No text of the
- * document's, and none where the two are laid out as one.
+ * apart, as a line that turns is, a piece at a time. And where the two sides
+ * are set in two faces, or at two sizes, which no engine shapes together: a
+ * bold letter in an Arabic word joins the ones beside it (CSS Text 3, 7.3).
+ * No text of the document's, and none where the two are laid out as one.
  */
 function joinedAtEdges(items: Item[], marks: { index: number }[]): Item[] {
   if (
@@ -8997,7 +9100,7 @@ function joinedAtEdges(items: Item[], marks: { index: number }[]): Item[] {
       if (
         last &&
         a &&
-        edged &&
+        (edged || !oneFace(a, b)) &&
         !(a.shapeApart && a.shapeApart !== 'before') &&
         !(b.shapeApart && b.shapeApart !== 'after') &&
         joinsAt(a.text + b.text, a.text.length)
@@ -9023,7 +9126,21 @@ function joinedAtEdges(items: Item[], marks: { index: number }[]): Item[] {
 }
 
 /** An Arabic letter, or one of the scripts whose letters join as its do. */
-const JOINING = /[\u0620-\u064a\u066e-\u06ff\u0750-\u077f]/;
+const JOINING =
+  /[\u0620-\u064a\u066e-\u06ff\u0710-\u072f\u074d-\u077f\u07ca-\u07ea\u1820-\u18a8]/;
+
+/** Whether two runs are set in one face at one size, which an engine shapes
+ *  as one text whatever else they differ in. */
+function oneFace(a: DocumentRun, b: DocumentRun): boolean {
+  return (
+    a.family === b.family &&
+    a.size === b.size &&
+    a.weight === b.weight &&
+    a.style === b.style &&
+    a.stretch === b.stretch &&
+    a.slant === b.slant
+  );
+}
 
 /** What each ruby column was last made to hang over beside it, and the
  *  margins that left it with: a layout of its lines may come again with
@@ -9571,7 +9688,9 @@ function hyphenated(items: Item[], fonts: FontsLike): Item[] {
     (item): item is Extract<Item, { kind: 'text' }> =>
       isText(item) &&
       !item.control &&
-      item.box.style.passiveInherited['hyphens'] === 'auto',
+      item.box.style.passiveInherited['hyphens'] === 'auto' &&
+      // which sets its words whole (CSS Text 4, 6.1)
+      item.box.style.wordBreak !== 'auto-phrase',
   );
   if (!auto || breaksOwnWay(items) || !drawsHyphens(fonts, auto.run)) {
     return items;
@@ -14010,28 +14129,38 @@ function ellipsized(
   let end = last.end;
   if (last.width > room) {
     // where the line breaks in the room the ellipsis leaves it, at a soft
-    // wrap opportunity: a line of text that wraps and has none that fits,
-    // its first word as wide as the room, is displaced whole, the ellipsis
-    // alone on it (CSS Overflow 4, 5.4; WPT's `block-ellipsis-016`, and
-    // `webkit-line-clamp-036` for the legacy clamp); `overflow-wrap`
-    // makes no opportunity of its own here
-    const probe = (overflowWrap: string) =>
+    // wrap opportunity, and where it has none that fits, its first word as
+    // wide as the room, there is one before every character (CSS Overflow
+    // 4, 5.4; WPT's `block-ellipsis-043`, and `webkit-line-clamp-036` for
+    // the legacy clamp). A line whose first character does not fit is
+    // displaced whole, the ellipsis alone on it
+    const probe = (): TextLayoutLike['lines'][number] | undefined =>
       fonts.layout(sliceRuns(runs, last.start, last.end), base, {
         ...options,
         maxWidth: Math.max(0, room),
         maxLines: 1,
         overflow: 'clip',
-        overflowWrap,
+        overflowWrap: 'break-word',
         // the line breaks where the ellipsis leaves it room, whether or not
         // its text wraps (5.4): "This happens even inside text-wrap: pre"
         wrap: true,
-      } as Parameters<FontsLike['layout']>[2]);
-    const atWord = wraps(style) ? probe('normal').lines[0] : undefined;
-    if (atWord && atWord.width > room + CUT_SLACK) end = last.start;
-    else if (legacy) {
+      } as Parameters<FontsLike['layout']>[2]).lines[0];
+    if (legacy) {
       end = last.start + fitted(fonts, runs, last.start, last.end, room, base);
-    } else end = last.start + (probe('break-word').lines[0]?.end ?? 0);
+    } else {
+      const fits = probe();
+      end =
+        last.start + (fits && fits.width <= room + CUT_SLACK ? fits.end : 0);
+    }
   }
+  // one that breaks at a soft hyphen shows its hyphen before the ellipsis
+  // (WPT's `block-ellipsis-028`), where there is room for the two
+  const hyphen =
+    textAt(runs, end) !== '' &&
+    textAt(runs, end - 1) === SOFT_HYPHEN &&
+    wraps(style) &&
+    fonts.layout(hyphenAt(sliceRuns(runs, last.start, end)), base, {}).width <=
+      room + CUT_SLACK;
   // the text to the break, less the white space the line ends in — an
   // empty line is the ellipsis alone, after a forced break: the space
   // before it was a break the engine may not take again, where the
@@ -14050,7 +14179,8 @@ function ellipsized(
     trailing += text.length - trimmed;
     if (trimmed) break;
   }
-  const kept = sliceRuns(runs, 0, end - trailing);
+  const upTo = sliceRuns(runs, 0, end - trailing);
+  const kept = hyphen ? hyphenAt(upTo) : upTo;
   // and the spans to match, the ellipsis no text of the document's
   const spans = new SpanMap();
   let at = items.length ? items[0].start : 0;
@@ -14100,10 +14230,29 @@ function ellipsized(
   };
 }
 
+const SOFT_HYPHEN = '\u00ad';
+
+/** The code unit at a place in the joined text of runs, or ''. */
+function textAt(runs: readonly TextRun[], at: number): string {
+  for (const run of runs) {
+    if (at < run.text.length) return run.text[at] ?? '';
+    at -= run.text.length;
+  }
+  return '';
+}
+
+/** Runs that end in a soft hyphen with the hyphen it stands for there: as
+ *  long, so every offset holds. */
+function hyphenAt(runs: TextRun[]): TextRun[] {
+  return runs.map((run, i) =>
+    i === runs.length - 1 ? { ...run, text: `${run.text.slice(0, -1)}-` } : run,
+  );
+}
+
 /** Whether a line has been cut short a piece at a time (`ellipsizeLines`):
  *  until one has, no layout has an atomic a cut took off a line to put
  *  back on it. */
-const ellipsizes = { any: false };
+export const ellipsizes = { any: false };
 
 /** The lines `ellipsizeLines` cut, each wider than it is drawn: what an
  *  intrinsic width reads of them is of what was drawn (`intrinsicWidth`),
