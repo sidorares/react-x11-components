@@ -55,9 +55,6 @@ export interface CollapsedTable {
    *  layout, empty until it runs. */
   lineX: number[];
   lineY: number[];
-  /** Half the widest border of the grid, which is as far as any reaches
-   *  past the line it is centred on. */
-  half: number;
   /** Whether the rows' sides were taken the other way round, for a table
    *  put back across (`reflectTable`), whose row lines go with its rows. */
   flipped: boolean;
@@ -356,13 +353,9 @@ export function collapseTable(table: Box): CollapsedTable {
       edges.bottom = Math.max(edges.bottom, widthOf(horizontal[R * C + c]) / 2);
     }
   }
-  let widest = 0;
-  for (const b of horizontal) widest = Math.max(widest, widthOf(b));
-  for (const b of vertical) widest = Math.max(widest, widthOf(b));
   return {
     rows: R,
     columns: C,
-    half: widest / 2,
     horizontal,
     vertical,
     cells: cellEdges,

@@ -1189,20 +1189,6 @@ function boundsOf(
     x2 = Math.max(x2, box.x + box.width + rx);
     y2 = Math.max(y2, box.y + box.height + ry);
   }
-  // and so is a border of a collapsed grid wider than the rows or columns
-  // either side of its line, which reaches past the table's own half of its
-  // outer ones (WPT's css-tables/collapsed-border-overflow-005)
-  const grid = own ? box.collapsed : null;
-  if (grid && grid.lineX.length && grid.lineY.length) {
-    const { half, lineX, lineY } = grid;
-    // a table put back across has its row lines the other way up
-    const top = Math.min(lineY[0], lineY.at(-1)!);
-    const end = Math.max(lineY[0], lineY.at(-1)!);
-    x1 = Math.min(x1, box.x + lineX[0] - half);
-    y1 = Math.min(y1, box.y + top - half);
-    x2 = Math.max(x2, box.x + lineX.at(-1)! + half);
-    y2 = Math.max(y2, box.y + end + half);
-  }
   // and a border drawn as a shape, which may reach past the border box,
   // with the shadows cast from it
   if (own && box.style.borderShape) {
