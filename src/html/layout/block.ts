@@ -34,6 +34,7 @@ import {
 } from '../css/values.js';
 import type { Len } from '../css/values.js';
 import { sizeAt } from '../css/calc-size.js';
+import { resolveStretch, stretches } from '../css/stretch.js';
 import {
   anchorCalls,
   anchorInset,
@@ -231,6 +232,7 @@ import {
   isBlank,
   unclampBox,
   FIT_FACTORS,
+  ownStretch,
 } from './boxes.js';
 import type {
   BoxTree,
@@ -285,6 +287,9 @@ import {
   TAB_ORIGINS,
   dominantLift,
   hasCentralLines,
+  baseWidth,
+  runFor,
+  spaceAdvance,
 } from './inline.js';
 import type {
   DocumentRun,
@@ -301,7 +306,7 @@ import {
   readsAbove,
   spaceAnnotated,
 } from './annotations.js';
-import { marginTrimOf } from '../css/passive-properties.js';
+import { marginTrimOf, passiveValue } from '../css/passive-properties.js';
 import {
   offsetMatrix,
   offsetMatrixOf,
@@ -4399,6 +4404,7 @@ function layoutInlineContent(
   }
   box.floatRow = result.floatRow ?? 0;
   if (annotated.any && ctx.fonts) {
+    centreOverSpaces(result.lines, ctx.fonts);
     result.height = spaceAnnotated(
       box,
       result.lines,
@@ -5104,6 +5110,54 @@ function inFlowIn(box: Box): boolean {
       child.kind !== 'text' &&
       (child.kind !== 'inline' || inFlowIn(child)),
   );
+}
+
+/**
+ * Centre a ruby's annotations over the spaces beside its base that are the
+ * base's own as well as over its letters (CSS Ruby 1, 2.2), where the line
+ * draws them: a space at a line's end or at its start is no part of it
+ * (WPT's collapse-trailing-whitespace and ruby-box-generation-001). An
+ * annotation wider than its base stands as it is.
+ */
+function centreOverSpaces(lines: readonly LineBox[], fonts: FontsLike): void {
+  for (const line of lines) {
+    line.atomics.forEach(({ box }, i) => {
+      const ruby = RUBY_COLUMNS.get(box);
+      if (!ruby || (!ruby.lead && !ruby.trail)) return;
+      const first = ruby.annotations[0];
+      if (!first) return;
+      const wide = (space: Box | undefined, drawn: boolean): number =>
+        space && drawn
+          ? spaceAdvance(fonts, runFor(' ', space.style, space.el))
+          : 0;
+      const { lead, trail } = ruby;
+      const before = wide(
+        lead,
+        i > 0 || line.texts.some((t) => t.textStart < (lead?.textStart ?? 0)),
+      );
+      const after = wide(
+        trail,
+        i < line.atomics.length - 1 ||
+          line.texts.some((t) => t.textEnd > (trail?.textEnd ?? 0)),
+      );
+      const align = passiveValue(box.style.passiveInherited, 'ruby-align');
+      let by =
+        align === 'start'
+          ? -before
+          : align === 'space-between'
+            ? 0
+            : (after - before) / 2;
+      if (box.style.direction === 'rtl') by = -by;
+      const base = baseWidth(ruby.base);
+      if (ruby.annotations.some((a) => baseWidth(a) > base)) by = 0;
+      const moved =
+        ruby.moved?.serial === first.layoutSerial ? ruby.moved.by : 0;
+      if (by !== moved) {
+        for (const a of ruby.annotations) translate(a, by - moved, 0);
+      }
+      ruby.moved = { by, serial: first.layoutSerial };
+    });
+  }
 }
 
 /**
@@ -6820,7 +6874,8 @@ function frameInlineSize(box: Box, frame: Box, ctx: LayoutContext): number {
   if (box.outOfFlow && Number.isFinite(base)) {
     insets =
       (resolveOrNull(box.style.top, base) ?? 0) +
-      (resolveOrNull(box.style.bottom, base) ?? 0);
+      (resolveOrNull(box.style.bottom, base) ?? 0) +
+      (STATIC_GIVES.get(box) ?? 0);
   }
   // a percentage of a containing block with no height of its own is of
   // the room the flow falls back to, as all three engines take it (7.3.1:
@@ -9832,7 +9887,13 @@ export function clampWidth(
         ctx,
         style.maxWidthKeyword,
         style.maxWidthSize,
-        containingWidth,
+        // one of a percentage of no width, as its container's narrowest is
+        // measured, holds the box to its content's widest
+        !containingWidth &&
+          typeof style.maxWidthKeyword === 'object' &&
+          isPct(style.maxWidthKeyword.fit)
+          ? Infinity
+          : containingWidth,
         room,
       ),
     );
@@ -9849,7 +9910,12 @@ export function clampWidth(
       keywordWidth(
         box,
         ctx,
-        style.minWidthKeyword,
+        // one of a percentage of no width known is its content's narrowest
+        typeof style.minWidthKeyword === 'object' &&
+          isPct(style.minWidthKeyword.fit) &&
+          !Number.isFinite(containingWidth)
+          ? 'min-content'
+          : style.minWidthKeyword,
         style.minWidthSize,
         containingWidth,
         room,
@@ -10064,9 +10130,9 @@ function edgesOfContent(box: Box, percentBase: number): number | undefined {
 }
 
 /** The room `fit-content` fits a box's content in: what its margins leave,
- *  or `fit-content()`'s argument as a width of its own, of `percentBase`
- *  where it is a percentage — an indefinite one leaving the content its
- *  widest. */
+ *  or what they leave of `fit-content()`'s argument (CSS Sizing 4, 6.1), of
+ *  `percentBase` where it is a percentage — an indefinite one leaving the
+ *  content its widest. */
 function fitRoom(
   box: Box,
   size: ContentSize,
@@ -10074,10 +10140,9 @@ function fitRoom(
   percentBase: number,
 ): number {
   if (typeof size !== 'object') return available;
-  const fit = Math.max(0, resolve(size.fit, percentBase, 0));
-  return box.style.boxSizing === 'border-box'
-    ? Math.max(fit, box.setExtraX)
-    : fit + box.setExtraX;
+  if (!Number.isFinite(percentBase) && isPct(size.fit)) return Infinity;
+  const fit = resolve(size.fit, percentBase, 0);
+  return Math.max(box.setExtraX, fit - box.marginLeft - box.marginRight);
 }
 
 /**
@@ -10669,9 +10734,17 @@ function itemWithin(
     size: ContentSize | null,
     sized: SizeOf | null,
     squeezed = compressed,
+    limit: 'least' | 'most' | null = null,
   ): number | null => {
     if (size === null || size === 'stretch' || ctx === null) return null;
     if (squeezed) return edges;
+    // and one of a percentage, which waits for the width being found, is
+    // the content's: its narrowest for a least width, its widest for a
+    // greatest one, and for a width as it is asked
+    if (typeof size === 'object' && isPct(size.fit)) {
+      const most = limit ? limit === 'most' : widest;
+      size = most ? 'max-content' : 'min-content';
+    }
     // `fit-content` at its widest has all the room it wants, and needs
     // only the one size of its content
     const width = widest
@@ -10702,7 +10775,8 @@ function itemWithin(
     through === null ? transferredWidth(child, width) : width;
   const most = Math.min(
     typeof style.maxWidth === 'number' ? style.maxWidth + extra : Infinity,
-    ofContent(style.maxWidthKeyword, style.maxWidthSize, false) ?? Infinity,
+    ofContent(style.maxWidthKeyword, style.maxWidthSize, false, 'most') ??
+      Infinity,
   );
   const basis = along ? lengthBasis(style) : null;
   const base = basis === null ? NaN : Math.max(basis + extra, edges);
@@ -10769,7 +10843,8 @@ function itemWithin(
     } else if (squeezed) {
       start = Math.max(
         base,
-        ofContent(style.minWidthKeyword, style.minWidthSize, false) ?? 0,
+        ofContent(style.minWidthKeyword, style.minWidthSize, false, 'least') ??
+          0,
       );
     }
     if (!style.flexGrow) size = Math.min(size, start);
@@ -10782,7 +10857,8 @@ function itemWithin(
   let floor = Math.max(
     edges,
     style.minWidth === AUTO ? 0 : resolve(style.minWidth, 0) + extra,
-    ofContent(style.minWidthKeyword, style.minWidthSize) ?? 0,
+    ofContent(style.minWidthKeyword, style.minWidthSize, compressed, 'least') ??
+      0,
   );
   if (table) {
     const narrowest = least();
@@ -14787,6 +14863,27 @@ function positionedIn(
         : rtl
           ? cbX + cbWidth - (at.from.x + at.right)
           : at.from.x + at.x - cbX));
+  // one centred about its static position has twice the room there is to
+  // the nearer side, and one at its end all there is before it (CSS
+  // Position 3, 4.1)
+  const along =
+    room && left === null && right === null && !alignX
+      ? staticRoom(room.x - cbX, room.width, room.across, cbWidth, rtl)
+      : null;
+  // and down, which the lines of an orthogonal flow run along
+  if (framed.any && FRAMES.has(box)) {
+    STATIC_GIVES.delete(box);
+    if (room && top === null && bottom === null && !alignY) {
+      const gives = staticRoom(
+        room.y - cbY,
+        room.height,
+        room.down,
+        cbHeight,
+        false,
+      );
+      if (gives) STATIC_GIVES.set(box, gives);
+    }
+  }
 
   // An explicit `stretch` fills what an axis's insets leave, a box with a
   // ratio or a replaced one as any other, which `normal` does not stretch
@@ -14845,7 +14942,13 @@ function positionedIn(
   } else if (style.widthKeyword || ratioWidth(box) !== null) {
     // an intrinsic size, which both offsets do not stretch, or a height of
     // its own through its ratio
-    width = shrinkToFitWidth(box, ctx, cbWidth, offset);
+    // — in what both offsets leave, where there are two
+    width = shrinkToFitWidth(
+      box,
+      ctx,
+      cbWidth,
+      left !== null && right !== null ? cbWidth - insetRoom : (along ?? offset),
+    );
   } else if (
     stretchedDown &&
     !stretchedAcross &&
@@ -14894,7 +14997,7 @@ function positionedIn(
       ctx,
     );
   } else {
-    width = shrinkToFitWidth(box, ctx, cbWidth, offset);
+    width = shrinkToFitWidth(box, ctx, cbWidth, along ?? offset);
   }
 
   // `stretch` down: what its offsets leave, from its static position where
@@ -16561,6 +16664,36 @@ export function positionOutOfFlow(
   });
 }
 
+/**
+ * How much of its containing block a box aligned in its static position
+ * rectangle gives up across, null where it is at the rectangle's start: one
+ * in the middle has twice as far as the nearer side is, and one at the end
+ * the room before it (CSS Position 3, 4.1). `from` is the rectangle's left
+ * from the containing block's.
+ */
+function staticRoom(
+  from: number,
+  width: number,
+  across: number,
+  available: number,
+  rtl: boolean,
+): number | null {
+  if (!across || !Number.isFinite(available)) return null;
+  const at = from + width * (rtl ? 1 - across : across);
+  const room =
+    across === 0.5
+      ? 2 * Math.min(at, available - at)
+      : rtl
+        ? available - at
+        : at;
+  return available - Math.max(0, Math.min(room, available));
+}
+
+/** What an orthogonal flow's root with a static position down the page
+ *  gives up of its containing block's height (`staticRoom`), which its
+ *  frame's lines have no room in (`frameInlineSize`). */
+const STATIC_GIVES = new WeakMap<Box, number>();
+
 /** Where a static position's one item is in its free room (`room` in
  *  `Box.staticPosition`): each axis a fraction, and where it is set instead
  *  where it overflows the room, by a `safe` alignment. */
@@ -17452,6 +17585,14 @@ export function resolveEdges(box: Box, containingWidth: number): void {
     }
   }
   if (box.kind === 'table' || box.kind === 'table-cell') collapseEdges(box);
+  if (stretches.any && ownStretch(box)) {
+    const inner = box.style.boxSizing !== 'border-box';
+    resolveStretch(
+      box.style,
+      box.marginLeft + box.marginRight + (inner ? box.horizontalExtra : 0),
+      box.marginTop + box.marginBottom + (inner ? box.verticalExtra : 0),
+    );
+  }
   // and the room classic scrollbars take, inside its border (`gutters.ts`)
   if (gutters.bars !== null) takeGutter(box);
 }
@@ -18492,6 +18633,12 @@ function relativeHeightBase(box: Box): number {
   const group = box.kind === 'table-row' ? box.parent : null;
   if (group?.kind === 'table-row-group') {
     return resolveOrNull(group.style.height, group.percentHeightBase) ?? NaN;
+  }
+  // and a cell's is the row's own, whatever its cells made of it (WPT's
+  // position-relative-013)
+  const row = box.kind === 'table-cell' ? box.parent : null;
+  if (row?.kind === 'table-row') {
+    return resolveOrNull(row.style.height, row.percentHeightBase) ?? NaN;
   }
   return box.percentHeightBase;
 }

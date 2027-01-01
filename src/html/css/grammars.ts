@@ -733,7 +733,7 @@ export const GRAMMARS: Readonly<
 > = {
   'font-variation-settings': fontVariationSettings,
   // a `<position>` of CSS Values 4, which has no three-value form
-  'object-position': (word) => positionSpecified(splitValue(word)),
+  'object-position': (word) => positionSpecified(splitValue(word), false, true),
   'object-fit': objectFit,
   'aspect-ratio': aspectRatio,
   'font-synthesis': fontSynthesis,

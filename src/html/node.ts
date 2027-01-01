@@ -452,6 +452,7 @@ import {
   WILL_STACK,
   WILL_STACK_BOX,
   onBaseline,
+  selectsNone,
 } from './css/style.js';
 import {
   BOTTOM_EDGE,
@@ -940,6 +941,7 @@ import {
   isTabbable,
   precedes,
   tabindexStays,
+  readInteractivity,
 } from './focus.js';
 import {
   buttonStandIn,
@@ -6419,13 +6421,17 @@ export class HtmlViewNode extends Node {
   imagePixels(
     el: Element,
     wide = false,
-    /** Turned as its EXIF orientation says whatever the element's style. */
-    unstyled = false,
+    /** Turned as its EXIF orientation says whatever the element's style, or
+     *  `'stored'`, as its file has it, whatever it says. */
+    unstyled: boolean | 'stored' = false,
   ): {
     width: number;
     height: number;
     data: Uint8Array | Uint8ClampedArray;
     space?: 'display-p3';
+    /** Whether the image is one its file says to turn: `'stored'` is then
+     *  another picture. */
+    turned?: boolean;
   } | null {
     const url = this._requestOf(el);
     // as its file stores it where the element says `image-orientation:
@@ -6433,7 +6439,10 @@ export class HtmlViewNode extends Node {
     // WPT's image-orientation-none-cross-origin-canvas)
     const style = url && !unstyled ? this._styleOf(el) : null;
     const image = url
-      ? (this._resources.image(url, !!style && storedAsWritten(style)) as {
+      ? (this._resources.image(
+          url,
+          unstyled === 'stored' || (!!style && storedAsWritten(style)),
+        ) as {
           width?: number;
           height?: number;
           data?: Uint8Array;
@@ -6449,12 +6458,14 @@ export class HtmlViewNode extends Node {
     if (!data || !width || !height || data.length !== width * height * 4) {
       return null;
     }
+    const turned =
+      this._resources.image(url!, true) !== this._resources.image(url!);
     // its colours in Display P3, where they went past sRGB (`wideOf`)
     const p3 = wide ? wideOf(image) : null;
     if (p3 && p3.length === data.length) {
-      return { width, height, data: p3, space: 'display-p3' };
+      return { width, height, data: p3, space: 'display-p3', turned };
     }
-    return { width, height, data };
+    return { width, height, data, turned };
   }
 
   /** Whether a page's script has made a canvas, which may draw an `<img>`
@@ -7617,6 +7628,10 @@ export class HtmlViewNode extends Node {
         kept.cascade.quirks === isQuirksDocument(this._source.document) &&
         (kept.cascade === this._styledWith ||
           kept.cascade === this._acrossSheets);
+      readInteractivity(
+        this._source.document,
+        (el) => this._styleOf(el)?.passive.interactivity,
+      );
       this._cascade = new Cascade(
         sheets,
         look,
@@ -13829,6 +13844,15 @@ export class HtmlViewNode extends Node {
     };
   }
 
+  /** What of the viewport its classic bars take whatever the document comes
+   *  to, in CSS pixels, laid out first: what a `vw` and a `vh` leave out. */
+  viewportReserved(): { width: number; height: number } {
+    if (this._props().scrollbars !== 'classic') return { width: 0, height: 0 };
+    this._settle();
+    const { width, height } = this._reserved;
+    return { width: width / this._scale, height: height / this._scale };
+  }
+
   private _reportReach(partial: boolean): void {
     const s = this._scale;
     // what a classic bar beside it takes is past what it reaches
@@ -15713,7 +15737,7 @@ export class HtmlViewNode extends Node {
           // an inline drawing's text is what is selected of it, and is drawn
           // so (`_svgSelected`)
           box.replaced === 'svg' ||
-          box.style.userSelect === 'none'
+          selectsNone(box.style)
         ) {
           continue;
         }
@@ -16744,9 +16768,9 @@ export class HtmlViewNode extends Node {
           at && isElement(at);
           at = at.parent
         ) {
-          const select = styleOf(at)?.userSelect;
-          if (select === 'none') return true;
-          if (select && select !== 'auto') return false;
+          const style = styleOf(at);
+          if (style && selectsNone(style)) return true;
+          if (style && style.userSelect !== 'auto') return false;
         }
         return false;
       },
@@ -18926,7 +18950,7 @@ export class HtmlViewNode extends Node {
    *  selection. */
   private _keptOut(hit: SelectionHit): boolean {
     if (hit.text) return withinRuns(this._tree!.unselectable, hit.run);
-    return hit.box?.style.userSelect === 'none';
+    return !!hit.box && selectsNone(hit.box.style);
   }
 
   /** Whether a logical window point is over such content. */

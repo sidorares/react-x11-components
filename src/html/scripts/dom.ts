@@ -613,6 +613,7 @@ export function installDom(
     'cssEventsHeard',
     'selectionHeard',
     'slotsHeard',
+    'focusResets',
     'signalSlots',
     'ceIs',
     'parent',
@@ -2834,6 +2835,7 @@ export function installDom(
   /** Whether a page listens for `slotchange`, which has the host watch
    *  slot assignment (`_slotsMoved`) from then on. */
   let slotsHeard = false;
+  let focusResetHeard = false;
   /** Whether a script has attached a shadow root, from which the host
    *  watches slot assignment too (`attachShadow`): what is signalled is
    *  taken at each microtask, and dispatched where a listener is there to
@@ -2856,6 +2858,10 @@ export function installDom(
     if (type === 'slotchange' && !slotsHeard) {
       slotsHeard = true;
       call('slotsHeard');
+    }
+    if (type === 'focusreset' && !focusResetHeard) {
+      focusResetHeard = true;
+      call('focusResets', 1);
     }
     if (
       !cssEventsHeard &&
@@ -26831,7 +26837,10 @@ export function installDom(
       return sides ? Math.max(0, ...sides) : 0;
     };
     // a lone blur is the context's `blur()` (`layerFilterOf`)
-    if (filter && !filter.startsWith('<')) reach += cssReach(filter);
+    const [a, b, c, d] = matrix;
+    const most = Math.max(Math.hypot(a, b), Math.hypot(c, d));
+    const scale = Number.isFinite(most) ? most : 1;
+    if (filter && !filter.startsWith('<')) reach += cssReach(filter) * scale;
     else if (filter) {
       let most = 0;
       for (const m of filter.matchAll(/stdDeviation="([^"]*)"/g)) {
@@ -26844,9 +26853,7 @@ export function installDom(
         const n = Number(m[1]);
         if (Number.isFinite(n)) shift = Math.max(shift, Math.abs(n));
       }
-      const [a, b, c, d] = matrix;
-      const scale = Math.max(Math.hypot(a, b), Math.hypot(c, d));
-      reach += (most + shift) * (Number.isFinite(scale) ? scale : 1);
+      reach += (most + shift) * scale;
     }
     if (ctxFilter.startsWith('<')) {
       reach += layerReach(ctxFilter, 'none', em, IDENTITY);
@@ -27227,6 +27234,51 @@ export function installDom(
   /** How far past a draw each filter a context was set to reaches, by its
    *  font size and the filter: `canvasFilterOf`'s answer, kept. */
   const FILTER_REACHES = new Map<string, number[] | null>();
+  interface LoneShadow {
+    x: number;
+    y: number;
+    sigma: number;
+    color: string;
+    opacity: number;
+  }
+  const LONE_SHADOWS = new Map<string, LoneShadow | null>();
+  /** What a filter that is one drop shadow casts, a CSS one or the markup of
+   *  a page's filter object (`layerFilterOf`), or null for any other. */
+  const loneShadowOf = (filter: string, em: number): LoneShadow | null => {
+    if (!/drop-?shadow/i.test(filter)) return null;
+    const key = `${em}|${filter}`;
+    let found = LONE_SHADOWS.get(key);
+    if (found !== undefined) return found;
+    found = null;
+    const markup =
+      /^<filter[^>]*><feDropShadow dx="([^"]*)" dy="([^"]*)" stdDeviation="([^" ]*) ([^"]*)" flood-color="([^"]*)" flood-opacity="([^"]*)"\/><\/filter>$/.exec(
+        filter,
+      );
+    if (markup) {
+      const [x, y, sigma, down, , opacity] = markup.slice(1).map(Number);
+      if (sigma === down && sigma >= 0) {
+        const color = markup[5].replace(/&#(\d+);/g, (_all, code) =>
+          String.fromCharCode(Number(code)),
+        );
+        found = { x, y, sigma, color, opacity };
+      }
+    } else if (!filter.startsWith('<')) {
+      const said = str(call('canvasFilterShadow', filter, em) ?? '');
+      const [x, y, sigma, ...color] = said.split(' ');
+      if (said) {
+        found = {
+          x: Number(x),
+          y: Number(y),
+          sigma: Number(sigma),
+          color: color.join(' '),
+          opacity: 1,
+        };
+      }
+    }
+    if (LONE_SHADOWS.size > 256) LONE_SHADOWS.clear();
+    LONE_SHADOWS.set(key, found);
+    return found;
+  };
   /** The white space a context's text takes for a space (HTML 4.12.5.1.8). */
   const TEXT_SPACES = /[\t\n\f\r]/g;
   /** A width as a `font` writes it, among the words before its size: a
@@ -27624,13 +27676,30 @@ export function installDom(
         moved.addPath(this._path, [1, 0, 0, 1, -room, -room]);
         this._path = moved;
       }
+      let shadowed: Any = null;
       if (lw > 0 && lh > 0 && layer.drawn) {
-        for (const text of [layer.filter, layer.ctxFilter]) {
-          if (!text || text === 'none') continue;
+        const filters = [layer.filter, layer.ctxFilter];
+        const any = (text: Any): boolean => !!text && text !== 'none';
+        for (let i = 0; i < 2; i += 1) {
+          const text = filters[i];
+          if (!any(text)) continue;
+          const own = i === 0;
+          // the last is a shadow the layer is drawn with, where it is one.
+          // A layer's own filter comes before the alpha, which is then of
+          // the two together
+          if (own ? how.alpha === 1 && !any(filters[1]) : true) {
+            shadowed = this._shadowFilter(
+              how,
+              text,
+              layer.em,
+              own ? layer.matrix : undefined,
+            );
+            if (shadowed) break;
+          }
           // the context's filter runs over the layer at the alpha there was,
           // as over what any other draw paints (`_paintFiltered`)
-          if (text === layer.ctxFilter && how.alpha < 1) {
-            for (let i = 3; i < pixels.length; i += 4) pixels[i] *= how.alpha;
+          if (!own && how.alpha < 1) {
+            for (let k = 3; k < pixels.length; k += 4) pixels[k] *= how.alpha;
             how = { ...how, alpha: 1 };
           }
           pixels =
@@ -27639,7 +27708,7 @@ export function installDom(
               pixels,
               text,
               layer.em,
-              text === layer.filter ? layer.matrix : undefined,
+              own ? layer.matrix : undefined,
               room,
             ) ?? pixels;
         }
@@ -27651,11 +27720,12 @@ export function installDom(
       const changed = RASTER.image(
         state,
         { width: lw, height: lh, data: pixels },
-        [room, room, width, height],
-        [0, 0, width, height],
+        // what is in the room round the canvas casts a shadow into it
+        shadowed ? [0, 0, lw, lh] : [room, room, width, height],
+        shadowed ? [-room, -room, lw, lh] : [0, 0, width, height],
         IDENTITY,
         false,
-        how,
+        shadowed ?? how,
       );
       if (changed) {
         markCanvas(
@@ -28266,8 +28336,12 @@ export function installDom(
       // are that many per CSS pixel
       let [kx, ky] = [1, 1];
       if (from.data && source instanceof HTMLImageElement) {
-        const nw = call('image', source._id, 'width') as number;
-        const nh = call('image', source._id, 'height') as number;
+        let nw = call('image', source._id, 'width') as number;
+        let nh = call('image', source._id, 'height') as number;
+        // one drawn as its file has it may be the other way round
+        if ((from as Any).turned && nw > nh !== from.width > from.height) {
+          [nw, nh] = [nh, nw];
+        }
         if (nw > 0 && nh > 0) [kx, ky] = [from.width / nw, from.height / nh];
       }
       let [sx, sy, sw, sh] = [0, 0, from.width / kx, from.height / ky];
@@ -28693,6 +28767,48 @@ export function installDom(
             : null,
       };
     }
+    /**
+     * A draw under a filter that is one drop shadow, as the same draw with
+     * the shadow the context would cast itself, in the transform the filter
+     * is in: the two come to the same where the draw is over what is there
+     * and neither blurs it nor cuts it, with nothing sent to the host and nothing rounded
+     * on the way. Null where they may not, and the filter is run.
+     */
+    _shadowFilter(
+      how: Any,
+      filter: string,
+      em: number,
+      matrix: readonly number[] = IDENTITY,
+    ): Any {
+      if (how.op !== 'source-over' || how.shadow || how.clip) return null;
+      const cast = loneShadowOf(filter, em);
+      // `currentColor` is the canvas's colour, which the host knows
+      // and a blur is the filter's, which spreads otherwise than a shadow's
+      if (!cast || cast.sigma > 0 || CURRENT_COLOR.test(cast.color))
+        return null;
+      const [a, b, c, d] = matrix;
+      const x = a * cast.x + c * cast.y;
+      const y = b * cast.x + d * cast.y;
+      const near = (v: number, w: number): boolean => Math.abs(v - w) < 1e-6;
+      // a shadow is cast at whole pixels
+      if (!near(x, Math.round(x)) || !near(y, Math.round(y))) return null;
+      const rgba = this._colour(cast.color);
+      if (!rgba) return null;
+      return {
+        ...how,
+        shadow: {
+          rgba: [
+            rgba[0],
+            rgba[1],
+            rgba[2],
+            rgba[3] * Math.min(1, Math.max(0, cast.opacity)),
+          ],
+          blur: 0,
+          x: Math.round(x),
+          y: Math.round(y),
+        },
+      };
+    }
     /** The context's filter, a `CanvasFilter` as what it comes to. */
     _filterText(): string {
       const filter = this._state.filter;
@@ -28810,9 +28926,14 @@ export function installDom(
       if (!how) return;
       const state = canvasState(this._canvas);
       const reach = state.rec || unfiltered ? null : this._filterReach();
-      const changed = reach
-        ? this._paintFiltered(state, draw, how, reach)
-        : draw(state, how);
+      const shadowed = reach
+        ? this._shadowFilter(how, this._filterText(), this._state[FONT_SIZE])
+        : null;
+      const changed = shadowed
+        ? draw(state, shadowed)
+        : reach
+          ? this._paintFiltered(state, draw, how, reach)
+          : draw(state, how);
       if (state.rec) {
         nativeDirty(this._canvas);
         return;
@@ -30006,19 +30127,17 @@ export function installDom(
   /** Each `<img>`'s pixels as last drawn, by the address they were of and
    *  whether they were asked for wide: a page that draws one image at every
    *  frame asks the host for it once. */
+  interface ElementPixels {
+    data: Uint8ClampedArray;
+    width: number;
+    height: number;
+    space?: string;
+    /** Whether the file says to turn it: as stored it is another picture. */
+    turned?: boolean;
+  }
   const imagePixelsKept = new WeakMap<
     Any,
-    {
-      src: string;
-      wide: boolean;
-      unstyled: boolean;
-      pixels: {
-        data: Uint8ClampedArray;
-        width: number;
-        height: number;
-        space?: string;
-      };
-    }
+    { src: string; kinds: Map<string, ElementPixels> }
   >();
   /**
    * An `<img>`'s pixels, in sRGB, or with `wide` in Display P3 where its
@@ -30030,25 +30149,16 @@ export function installDom(
     el: Any,
     wide = false,
     /** The image itself, whatever its element's style says of it: what
-     *  `createImageBitmap` copies (HTML 8.10.1, "media data"). */
-    unstyled = false,
-  ): {
-    data: Uint8ClampedArray;
-    width: number;
-    height: number;
-    space?: string;
-  } | null => {
+     *  `createImageBitmap` copies (HTML 8.10.1, "media data"); or
+     *  `'stored'`, as its file has it, with no turn its EXIF asks for. */
+    unstyled: boolean | 'stored' = false,
+  ): ElementPixels | null => {
     const src = str(call('image', el._id, 'src') ?? '');
-    const kept = imagePixelsKept.get(el);
-    if (
-      kept &&
-      kept.src === src &&
-      src &&
-      kept.wide === wide &&
-      kept.unstyled === unstyled
-    ) {
-      return kept.pixels;
-    }
+    const kind = `${wide}${unstyled}`;
+    let kept = imagePixelsKept.get(el);
+    if (kept?.src !== src) kept = undefined;
+    const had = src ? kept?.kinds.get(kind) : undefined;
+    if (had) return had;
     const answer = call(
       'image',
       el._id,
@@ -30058,7 +30168,7 @@ export function installDom(
     );
     if (typeof answer !== 'string' || !answer) return null;
     const bar = answer.indexOf('|');
-    const [w, h, space] = answer.slice(0, bar).split(',');
+    const [w, h, space, turned] = answer.slice(0, bar).split(',');
     const width = Number(w);
     const height = Number(h);
     const bytes = bytesOfBase64(answer.slice(bar + 1));
@@ -30070,8 +30180,12 @@ export function installDom(
       width,
       height,
       ...(space ? { space } : {}),
+      turned: turned === 'turned',
     };
-    imagePixelsKept.set(el, { src, wide, unstyled, pixels });
+    // one that is not turned is drawn in one way at a time
+    if (!kept || !pixels.turned) kept = { src, kinds: new Map() };
+    kept.kinds.set(kind, pixels);
+    imagePixelsKept.set(el, kept);
     return pixels;
   };
 
@@ -30131,10 +30245,21 @@ export function installDom(
       // usability of the image argument")
       if (call('image', source._id, 'complete') !== true) return null;
       const into = context?._settings?.colorSpace ?? 'srgb';
-      const pixels = imageElementPixels(
-        source,
-        float || into.startsWith('display-p3'),
-      );
+      const wide = float || into.startsWith('display-p3');
+      let pixels = imageElementPixels(source, wide);
+      // a canvas's own `image-orientation: none` draws an image as its file
+      // has it, as Chrome does (csswg-drafts#4666). Its style is asked only
+      // for an image that is turned
+      const canvas = context?._canvas;
+      if (
+        pixels?.turned &&
+        canvas instanceof HTMLCanvasElement &&
+        canvas.isConnected &&
+        getComputedStyle(canvas).getPropertyValue('image-orientation') ===
+          'none'
+      ) {
+        pixels = imageElementPixels(source, wide, 'stored') ?? pixels;
+      }
       if (pixels) {
         from = pixels;
       } else {
@@ -31266,11 +31391,12 @@ export function installDom(
         // a stream's frame, and an image's pixels, as `drawImage` reads them,
         // with its colours in Display P3 beside them where they went past
         // sRGB
+        const kind = options.imageOrientation === 'none' ? 'stored' : true;
         const frame = video
           ? streamFramePixels(image)
-          : imageElementPixels(image, false, true);
+          : imageElementPixels(image, false, kind);
         if (frame) {
-          const wide = video ? null : imageElementPixels(image, true, true);
+          const wide = video ? null : imageElementPixels(image, true, kind);
           return made(
             {
               data: new Uint8ClampedArray(frame.data),
@@ -45406,6 +45532,7 @@ export function installDom(
     enumerable: true,
   });
   handlerProperty(Document.prototype, 'readystatechange');
+  handlerProperty(Document.prototype, 'focusreset');
   // Fullscreen 2's handlers are Element's and Document's, and no window's,
   // each checking what it is called on
   for (const type of ['fullscreenchange', 'fullscreenerror']) {
@@ -63276,7 +63403,9 @@ export function installDom(
       // (DOM 4.3, "notify mutation observers", steps 2 and 3)
       const signalled =
         slotsHeard || slotsTracked ? idList(call('signalSlots')) : [];
-      for (const id of observing.size ? idList(call('observed')) : []) {
+      for (const id of observing.size || focusResetHeard
+        ? idList(call('observed'))
+        : []) {
         const observer = observing.get(id);
         if (!observer) continue;
         const records = observer.takeRecords();
@@ -63290,6 +63419,11 @@ export function installDom(
       // a slot nobody listens for hears nothing, and costs no path
       for (const id of slotsHeard ? signalled : []) {
         dispatch(wrap(id), trusted(new Event('slotchange', { bubbles: true })));
+      }
+      // a document whose focused element was taken out, with no focus given
+      // since, hears so in the same microtask (whatwg/html#11995)
+      for (const id of focusResetHeard ? idList(call('focusResets')) : []) {
+        dispatch(wrap(id), trusted(new Event('focusreset')));
       }
     });
   };
@@ -81186,7 +81320,7 @@ export function installDom(
   // the host queued a record for an observer of this realm's, or observes
   // a removed node for one: the mutation observer microtask, queued now
   entry('__moQueued', () => {
-    if (observing.size) notifyObservers();
+    if (observing.size || focusResetHeard) notifyObservers();
     return true;
   });
   // the parser put nodes in the document since a script ran — the host

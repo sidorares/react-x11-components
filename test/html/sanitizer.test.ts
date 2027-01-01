@@ -215,7 +215,8 @@ scripted(
     assert.equal(out[1], '<p>Hi</p>');
     assert.equal(out[2], '<b>k</b>');
     assert.equal(out[3], '1', 'the unmatched template stays');
-    assert.equal(out[4], '<b>k</b><i>z</i>');
+    // what an insertion method parses patches its own markers alone
+    assert.equal(out[4], '<b>k</b><?marker name="z"?>');
     page.unmount();
   },
 );

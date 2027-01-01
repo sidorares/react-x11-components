@@ -3981,17 +3981,21 @@ partial updates, out-of-order streaming).
 `<?start name="x">`, `<?end>` and `<?marker name="x">` are processing
 instructions in HTML, their targets and attributes case-sensitive; any other
 `<?…>` is still a bogus comment, as HTML's parser has it (`_markerAt`).
-As the parser closes a `<template for="x">`, the first marker named `x` in
-its tree is found, past no template's contents (`findPatchMarkers`): what
-stands between a start and its end goes, or to the parent's end where it has
-none, what the template holds goes where it stood, and the markers and the
-template go after it (`applyPatch`).
-A template whose markers are nowhere stays, inert.
-What a template brings that patches in turn is applied after it.
-The insertion and streaming methods patch the markers already in the tree
-they insert into, through the host's changes (`_patchWith`), so the page's
-observers hear of it; the document's own parse patches its tree directly.
-Content goes in when the template closes, not as it is parsed, and
+As the parser opens a `<template for="x">`, the first marker named `x` in what
+holds it is found, in the document too where that is the body, and past no
+template's contents (`Handler.openPatch`).
+What stands between a start and its end goes, or to the parent's end where it
+has none, and what the template holds is parsed straight into its place, so
+its scripts run there and it follows a target that a script moves.
+The template is in no tree, and its end tag takes the markers out.
+Content is read in the target's language: an SVG target takes SVG, and a tag
+that would end a drawing is ignored in it.
+A MathML text element and an `<annotation-xml>` take no patch.
+A template whose markers are nowhere stays, inert, as does one whose `is` is a
+defined customized built-in.
+An insertion method patches what it parses and nothing already in the document.
+A streaming method patches what it streams into as well, each template as it
+closes, and a sanitizer has its say before any patch.
 `MutationObserver`'s `activeTemplateAttributeFilter` and the `<template for
 src>` fetch are not here.
 
@@ -7826,6 +7830,11 @@ A focused element a script disables, hides or makes unfocusable keeps the
 page's focus, as `activeElement`, until the rendering update after its
 animation frame callbacks and resize observers, which blurs it (HTML
 8.1.7.3, the focus fixup); one taken out loses it at once.
+Its document hears `focusreset` in the mutation observers' microtask, unless
+something is focused before then.
+`interactivity: inert` makes an element and what it holds inert as the `inert`
+attribute does, and `interactivity: auto` in it takes that back. One set back
+with `initial` is still as its parent is, where CSS has it `auto`.
 That update asks the element itself, as the change left it, so the first
 frame after the change blurs it however late the document is redrawn.
 A focus no widget or stop has taken yet is fixed up the same way, a host its
@@ -8469,6 +8478,7 @@ it, against the viewport's `top` and start side alone.
 A float, an inline-block and an absolute box of `width: auto` shrink to fit
 the room their margins leave, and an absolute box the room its offset or its
 static position leaves: at `left: 50%` it has half the width.
+One centred about its static position has twice the room there is to the nearer side of its containing block.
 None is narrower than its longest word.
 An absolute box with both offsets down and `height: auto` has the height they
 leave it as a definite one, so a percentage height in it is of that height, a
@@ -9151,7 +9161,8 @@ its `align-self` (CSS Flexbox 1, 4.1), as Chrome, Firefox and Safari set it:
 mode's, which they do not; `space-between` is `flex-start`, `space-around` and
 `space-evenly` centre it; `left` and `right` are the page's sides across it,
 the top and the bottom along a row that runs down, and the start along a
-column that does; `flow-start` and `flow-end` are `flex-start` and `flex-end`;
+column that does; `flow-start` and `flow-end` are `flex-start` and `flex-end`,
+and what those two compute to, wherever they are written;
 `self-start` is the child's own start; and a `safe` alignment sets it at the
 axis's start where it would overflow.
 A flex box in a vertical writing mode is laid out in a frame of its own, as a
@@ -10372,6 +10383,8 @@ ratio, `cover scale-down` as `cover` but no larger than the image — and
 `object-position` places it on the pixel grid, in the middle
 unless it says otherwise, and by its lengths even when it is stretched; what
 falls past the box is cut.
+`object-position` takes the sides a writing mode names, `x-start 10px y-end 0`,
+each the start or the end of whichever of the element's axes runs that way.
 `object-view-box` (CSS Images 5, 6.6) takes a rectangle out of an image, a
 canvas, a video's poster or a drawing in an `<object>` — `inset()`, `rect()`
 or `xywh()`, its percentages of the natural size — and that is then the
@@ -10444,6 +10457,20 @@ of lengths (`size * (1px / 1px)`) and `clamp(none, size, 10px)` are refused;
 `size` and reads `16px + 2px + size`.
 One running in an animation reads the two ends mixed, as in Blink, but for a
 basis that is a `calc-size()` itself, which is written into the calculation.
+
+**`stretch()` and `fit-content()`** (CSS Sizing 4, 6.2): `width`, `height`,
+their `min-` and `max-` limits, `flex-basis` and `flex` take both of a length
+or a percentage.
+`width: stretch(200px)` makes the box's margin box 200px wide, whatever its
+`box-sizing`, an `auto` margin counted as none and given what is left.
+`width: fit-content(200px)` is its content's width, no more than what its
+margins leave of 200px and no less than its narrowest.
+A percentage of a width that waits for the box's own is no limit.
+A height of `fit-content()` is its content's.
+A `stretch()` runs in an animation with another, by its argument, and goes
+over at the half-way point with any other size.
+`size`, `min-size` and `max-size` set a width and a height, and a block
+writes them back as those two.
 
 **Intrinsic sizes:**
 
@@ -12126,6 +12153,9 @@ has its header row at the left with the rows under it.
   make it, and no item of a flex box whatever its `white-space`; a line
   break straight after `<pre>`'s start tag is dropped, as HTML's parser
   drops it) and CSS Text 4's halves of it
+- the other space separators at a line's end, an em space or a thin one as
+  much as an ideographic one, which hang there as white space does, while an
+  ogham space mark there goes
 - `white-space-collapse` and `text-wrap-mode`
 - `white-space-trim`, on its own and in `white-space`, which sets it back to
   `none` where it does not name it: `discard-before` and `discard-after` take
@@ -12345,6 +12375,7 @@ on its lines still takes the first's.
 the UA sheet's `<sup>` and `<sub>`, a length, a percentage of the line height,
 `text-top`, `text-bottom`, `middle`, and `top`, `center` and `bottom` against
 the line box, whose height each raised box adds its own line height to.
+An image or an inline block goes with the inline boxes it is in, and one in a `top` or `bottom` box counts in that box's height alone.
 `alignment-baseline` sets any other of a box's baselines on the same one of its
 parent's, `alphabetic`, `ideographic`, `central`, `mathematical` or `hanging`,
 each where the font's BASE table has it; a font that says nothing has them made
@@ -12459,12 +12490,14 @@ that side and no further than they are wide, so the text beside it closes up.
 White space between two bases or two segments is a space between their
 columns, and any other is dropped.
 A space a base ends in is the line's too, after its column.
+Such a space, and one beside a base's text that no `<rb>` holds, is still the base's: its annotation is centred over it as well, where the line draws it.
 What a ruby holds is inline-level: a block in one is an inline block, and a
 `block ruby` a ruby.
 A base or an annotation outside a ruby is in an anonymous one, with those
 beside it.
 The UA sheet sets an annotation at half its base's size, on a line of
 `line-height: normal`, with `rp` hidden.
+Chinese annotations are centred, and those of `zh-TW` are 30% of their base, as CSS Ruby 1's sheet has them.
 Not here: `inter-character`, which goes over; a base broken between two lines
 with its annotation; the room a spanning annotation is wider than its bases
 by, which goes around them all and not between them; and an annotation's
@@ -13177,6 +13210,9 @@ function of a length, `sign(100vh - 10px)`.
 
 **`attr()`** (CSS Values 5, 7.7) is replaced as a `var()` is, in any property,
 a custom property's included, by the element's attribute.
+In a `::part()` rule it is the host's, which the element is a part of, and there
+`sibling-index()` and `sibling-count()` are 1, since the rule's tree knows no
+siblings of it.
 With no type it is the attribute as a string; with a unit — `attr(data-w px)`,
 `attr(data-p %)` — a number becomes that dimension, and with `number` a
 number; with `type(<syntax>)` the attribute is read as a value, any `var()` in
@@ -13245,6 +13281,9 @@ element's units, `calc(2 * sign(1em - 16px))`, and a name that has to be
 escaped is: `ident(1 x)` is `\31 x`.
 An argument of another kind, math that comes to no number, and a name of
 nothing leave the property as though `unset`.
+One of no argument, a list or a `{}` block is refused as it is parsed.
+A `random()` in one is rounded, and is keyed `ua-early-` and the property, apart
+from the value's own.
 
 **`random()`** (CSS Values 5, 8.2) is a value from its minimum to its maximum,
 `random(1px, 300px)`, a multiple of a step from its minimum where it has one,
@@ -13296,13 +13335,21 @@ A condition is `style()`, `media()` or `supports()`, with `not`, `and` and
 `or` as `@media` has them.
 `style()` asks the element's own custom properties: `--name: value`, which
 compares the value as written but for white space at either end, so `1` is not
-`1.0`; `--name`, set at all; `--name: initial`, set by nothing; and a range,
-`--n > 2`, over numbers or dimensions in one unit.
+`1.0`; `--name`, set at all; and a range, `--n > 2`, over numbers or dimensions
+of one type, in the element's units.
+A registered property's values are compared as they compute, so `--c: green`
+holds of `#008000` and `--l: 2em` of `32px`.
+`--name: inherit`, `unset` and `initial` compare with what the keyword comes to:
+the parent's value, or the initial one.
+A value compared with may count siblings or be a `random()`, and one with a
+`var()` that comes to nothing matches no property, one nothing set included.
 `media()` is answered for the viewport, and a document that asks one is styled
 again when the viewport moves, as one with a `vw` in it is; `supports()` as a
 `@supports` block's condition is.
-A branch that is no condition, or has no `:`, makes the declaration none as it
-is parsed, and the one before it stands.
+A condition may be a `var()`, `else` among what it holds, and one that is no
+condition once it is substituted holds nowhere, so the next branch is asked.
+A branch with no `:`, or with a `!` in it, makes the declaration none as it is
+parsed, and the one before it stands.
 
 **`inherit()`** (CSS Values 5): the value the parent has, replaced when a
 `var()` is.
@@ -13343,22 +13390,33 @@ The body's descriptors are `result` and custom properties, which are the
 function's locals, read in the order written with the last of each standing;
 an `@media` block in the body holds more of them, and a `@supports` block is
 read as the sheet's are.
+An `@container` block is asked of the containers around the element the call is
+on, as a rule's is, and a document that calls one is styled again as they move.
 In the body a `var()` finds a local, then a parameter, then what the caller
 sees — the element's custom properties, or the locals of the function whose
 body made the call — and a default reads the other parameters and what the
 caller sees.
-A `returns` type holds the result to it.
-A call with more arguments than parameters, of a function nobody declared, of
-itself however far round, or whose function has no `result`, has no value.
+`inherit`, `unset` and an `inherit()` there find what the caller sees too, and
+`initial` is the parameter of the name.
+A parameter's type is a registration of its name in the body: an argument, a
+default and a local of the name are each computed as it, `1em` against the
+element's own font, and `style()` compares them so.
+A `returns` type holds the result to it, and computes it.
+An `attr()` in the body reads the element, and a `url()` there is the sheet's.
+A call with more arguments than parameters, or none for one with no default, of
+a function nobody declared, of itself however far round, a default or a local
+nothing reads included, or whose function has no `result`, has no value.
 Where two `@function` rules have one name, the one in the stronger layer wins,
 and the later of two in one; one under an `@media` block counts where its
 query holds.
 A function whose body, or whose rule, reads a media query makes a document
 that calls it restyle when the viewport moves, as `media()` in an `if()` does.
-Types are checked and not computed: an argument is handed on as written, so
-`1em` is resolved where the result is used, against the element's own font.
-A shadow tree's `@function` rules are not read: the document's are what a call
-finds.
+A function is of the tree its rule is in: a call looks in the tree the value
+was written in and then in each around it, so a `::part()` rule of the page's
+calls the page's, and a body calls what its own tree sees.
+Where a function reads the element — a type, an `attr()`, an `@container` or its
+kin in it — a custom property that calls one is worked out for each element
+rather than once for all that set it alike.
 
 **CSS-wide keywords:**
 
@@ -13427,6 +13485,9 @@ A `CanvasGradient` has `colorInterpolationMethod` and `hueInterpolationMethod`,
 as Chrome's has, and mixes as a CSS gradient `in` that space does.
 Until a page sets one, legacy colours mix in sRGB and any others in Oklab.
 A `light-dark()` is picked by the canvas's own `color-scheme` as it is set.
+A canvas's own `image-orientation: none` has an image drawn on it as its file
+stores it, with no turn for its EXIF orientation, as in Chrome, and so has
+`createImageBitmap`'s `imageOrientation: 'none'`.
 A colour inside another, a `color-mix()`'s or a relative colour's origin, is
 computed from as it was given, and `el.style` reads a legacy one there as an
 `rgb()` of whole bytes: `hsl(180 0% 50%)` in one reads `rgb(128, 128, 128)`
@@ -15008,7 +15069,8 @@ github.com's login field takes Primer's accent border and inset shadow,
 where it kept its grey border. The field's ring is its element's
 `outline`, which the document draws round the border box — the UA sheet's
 `:focus-visible { outline: auto 1px -webkit-focus-ring-color }`, Chrome's,
-which is the palette's ring — and
+which is the palette's ring, in the element's `accent-color` where it has
+one — and
 the widget draws none of its own, so a page's `outline: none` takes it
 away and a ring of the page's own takes its place. Core's ring, round a
 widget that is only the content box of a field the page drew, stood inside
@@ -15607,7 +15669,15 @@ passes over, as Blink's does, and which a selection across it neither
 lights nor sets in its `::selection` colour. The caret and the bands of text fixed to
 the viewport are where the scroll draws it.
 
+**A `<frameset>` divides the window among its frames** (HTML 15.6), a
+grid whose tracks its `cols` and `rows` list: pixels while there is room,
+percentages, and `*` for what is left.
+Its `border`, 6 pixels where nothing says, is drawn between the frames in its
+`bordercolor`, and a `frameborder` of 0 takes it away.
+A frame is mounted as an `<iframe>` is, and no edge of one is dragged.
+
 **What `user-select: none` keeps out is no part of a selection.**
+An `auto` in one reads `auto` and does as its parent does.
 `user-select` (and `-webkit-user-select`) is CSS UI 4's: `none` leaves
 an element's text out, and `auto` inside it is `none` too, so a toolbar's
 labels are out however deep, while `text` takes a descendant back in. On a
