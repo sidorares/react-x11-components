@@ -2795,6 +2795,8 @@ const PSEUDO_CLASSES = new Set([
   'placeholder-shown',
   'playing',
   'popover-open',
+  'interest-source',
+  'interest-target',
   // a WebXR DOM overlay's root, which no session here shows (WebXR DOM
   // Overlays, 3)
   'xr-overlay',

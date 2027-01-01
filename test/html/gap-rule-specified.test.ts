@@ -131,3 +131,43 @@ test('columns are a width and a count, auto left out, the width first', () => {
   assert.equal(kept('column-span', 'none all'), '');
   assert.equal(kept('column-span', 'all'), 'all');
 });
+
+test("a gap rule's insets are its ends' longhands, and read back from them", () => {
+  // the caps' pair and after a slash the junctions', which are the caps'
+  // where left out; one value where every end has it
+  const inset = (v: string) => kept('column-rule-inset', v);
+  assert.equal(inset('0'), '0px');
+  assert.equal(inset('10px 20px'), '10px 20px / 10px 20px');
+  assert.equal(inset('10px / 20px 30px'), '10px 10px / 20px 30px');
+  assert.equal(inset('10px 20px / -5px'), '10px 20px / -5px -5px');
+  assert.equal(
+    inset('overlap-join overlap-join / overlap-join'),
+    'overlap-join',
+  );
+  assert.equal(inset('10px 10px 20px'), '');
+  assert.equal(inset('/ 10px'), '');
+  assert.equal(inset('10'), '');
+  assert.equal(kept('row-rule-inset-cap', '5% 10%'), '5% 10%');
+  assert.equal(kept('rule-inset-start', '10px 20px'), '');
+  assert.deepStrictEqual(expandShorthand('row-rule-inset-start', '-20px'), [
+    ['row-rule-inset-cap-start', '-20px'],
+    ['row-rule-inset-junction-start', '-20px'],
+  ]);
+  assert.equal(expandShorthand('rule-inset', '1px')!.length, 8);
+  assert.deepStrictEqual(expandShorthand('rule-break', 'none'), [
+    ['column-rule-break', 'none'],
+    ['row-rule-break', 'none'],
+  ]);
+  // and nothing where the ends of it differ, or the two axes do
+  const of = (said: Record<string, string>) => (n: string) =>
+    said[n] ?? (n.startsWith('column') ? '1px' : '2px');
+  assert.equal(composeShorthand('column-rule-inset', of({})), '1px');
+  assert.equal(composeShorthand('rule-inset', of({})), '');
+  assert.equal(
+    composeShorthand(
+      'column-rule-inset-start',
+      of({ 'column-rule-inset-cap-start': '3px' }),
+    ),
+    '',
+  );
+});

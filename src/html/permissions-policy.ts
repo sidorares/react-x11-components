@@ -39,6 +39,8 @@ const ANYWHERE: ReadonlySet<string> = new Set([
   'storage-access',
   'sync-xhr',
   'unload',
+  // no registry's: what Chromium has a frame's scroll into view stop at
+  'vertical-scroll',
 ]);
 
 /** The features whose default allowlist is `'self'`. */
@@ -122,8 +124,6 @@ const UNUSED: ReadonlySet<string> = new Set([
   'bluetooth',
   'browsing-topics',
   'captured-surface-control',
-  'deferred-fetch',
-  'deferred-fetch-minimal',
   'identity-credentials-get',
   'join-ad-interest-group',
   'language-detector',

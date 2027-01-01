@@ -1049,10 +1049,30 @@ export interface GridTracks {
       reverse: boolean;
       shift: number;
       mirror?: number;
+      /** Each item's border box down its lanes as they are seen, where it
+       *  starts and how long it is, in one piece whatever columns broke. */
+      seen: [number, number][];
+      /** Whether the lanes are its rows. */
+      rows: boolean;
     };
   };
 }
 export const GRID_TRACKS = new WeakMap<Box, GridTracks>();
+
+/** A line of a flex box that draws rules in its gaps: its items, in the
+ *  order they are laid out; how far each one's margin box starts from the
+ *  line's start across it, which an alignment there leaves room before; and
+ *  how large the line is across. */
+export interface FlexLine {
+  items: Box[];
+  leads: number[];
+  size: number;
+}
+
+/** The lines of a flex box whose gaps draw rules, in the order they are
+ *  laid out, for those rules (CSS Gap Decorations 1, 3.1): what is on a
+ *  line says nothing of how large `align-content` made it. */
+export const FLEX_LINES = new WeakMap<Box, FlexLine[]>();
 
 /** The width of the area a grid item, or an item of grid lanes, was last
  *  laid out in: its containing block's (CSS Grid 1, 6.2), which its

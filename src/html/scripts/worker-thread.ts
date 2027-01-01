@@ -607,7 +607,11 @@ const pageText = (() => {
       size: number,
       setting: unknown,
       stroke: number,
-    ) => ask(['raster', font, string, size, setting as never, stroke]).value,
+      only?: readonly [number, number][],
+    ) =>
+      ask(['raster', font, string, size, setting as never, stroke, only]).value,
+    shape: (font: string, string: string, setting: unknown) =>
+      ask(['shape', font, string, setting as never]).value,
     // a face of this worker's `fonts`, registered in the page's engine
     // before the thread wakes
     face: (
@@ -863,6 +867,7 @@ const importScript = (
       embedder?: EmbedderPolicy;
       reporting?: EmbedderReporting;
       endpoints?: [string, string][];
+      permissions?: [string, string][];
       url?: string;
       status?: number;
       headers?: [string, string][];
@@ -903,6 +908,8 @@ const importScript = (
   if (own) {
     host.referrerPolicy = referrerPolicyOf(answer?.policy);
     if (!/^(blob|data):/i.test(url)) host.csp.addHeaders(answer?.csp ?? []);
+    // and its Permissions Policy, which takes from what its owner gave it
+    host.documentHeaders = answer?.permissions ?? [];
     // and its embedder policy, its response's, where a dedicated worker's
     // owner under a policy refuses one that sets none (HTML 10.2.4, "run a
     // worker": "check a global object's embedder policy")

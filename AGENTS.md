@@ -2786,6 +2786,17 @@ its body, and the document whose view heard it hears nothing (`_keyedFrame`).
 Esc is a close request in the focused document's window so, where it was the
 window of whichever view held core's focus.
 
+**A reading flow container and each of its items are focus scopes as well**
+(`inFlow` in `tabOrder`, CSS Display 4, 4.1), so a positive `tabindex` in one
+orders nothing outside it and no item among the others.
+But they hold no focus back: a negative `tabindex` on one passes over what it
+holds only where it is a scope for another reason.
+What order its items go in is `itemOrder`'s (`reading.ts`), which reads the
+layout's tracks and never the boxes' rects, since columns may have cut those;
+a grid lanes item's place is `stack.seen`.
+An element of `display: contents` is read as one unit, but a slot, whose
+assigned elements are the container's items.
+
 **A radio button group is one stop for Tab** (`radiosPassed`, HTML
 4.10.5.1.18): its checked button where that is a focusable area, else its
 first in tree order, whichever way Tab goes, as Chromium and Gecko have it.
@@ -6182,6 +6193,15 @@ as its own style comes to an `overlay` of `none` (`leftTopLayer`), since
 nothing styles a backdrop that has no box, and one run out kept a frame
 asked for at every turn for as long as the document stood.
 
+**What an interest invoker shows interest in is the host's to hold, and what
+it waits for is the realm's** (`setInterest` in `dom.ts`, `interestMoved` in
+the facade). The host takes it from what leaves the document, unsaid, and
+`:interest-source` and `:interest-target` read it; the realm has the timers,
+and asks `interestHeld` before it believes its own table. **Anything new that
+moves the focus or what the pointer is over ends in `interestMoved`**, and
+anything that gives the focus back, and is no interest of the user's, sets
+`interestQuiet` around it, or the popover that just hid shows again.
+
 **A fullscreen request or exit takes effect at the next rendering update**
 (`atFullscreenFrame`, Fullscreen 2): what is checked as it is asked is
 checked again there, the element made fullscreen or let go of then, and its
@@ -8744,6 +8764,13 @@ closes a way out a DOM binding opens by accident:
   hanging and ideographic baselines of its BASE table, read off the fontkit
   font an ntk face carries; an engine whose faces carry none goes on with
   its own metrics and the guesses.
+  **A part of a string is the whole string's layout with the other glyphs left
+  out** (`shapeText`, `CanvasText.raster`'s `only`, over `onlyOf` in
+  `text-cut.ts`), never the part laid out alone, which would be kerned and
+  joined otherwise and start at another fraction of a pixel. So **anything new
+  that draws some of a string hands `_drawSet` its ranges**. What a page holds
+  is a slot of `shaped-text.ts`, source text a realm compiles as a page first
+  shapes one.
 - **A canvas's pixels are the page realm's** (`CanvasState` in `dom.ts`),
   and the host is told what changed once a task (`markCanvas`,
   `canvasPut`). **So no pixel a page may not read ever enters the realm**:
@@ -8804,11 +8831,12 @@ closes a way out a DOM binding opens by accident:
   the copy that reads. A P3 canvas is written to a file in P3 with a
   `cICP` that says so (`encodePng`'s `p3`).
   **A draw under a context's `filter` is painted on a layer of its own**
-  (`_paintFiltered`, HTML 4.12.5.1.22's drawing model): at an alpha of 1,
+  (`_paintFiltered`, HTML 4.12.5.1.22's drawing model): at the context's
+  alpha, which Chrome has before the filter and the specification after it,
   `source-over`, no clip and no shadow, the filter run over what it covers
   and as far as the filter reaches past it, on the host by `<Html>`'s own
   filter pass (`canvasFilterRun`), and the layer composited as an image
-  with the context's alpha, operator, shadow and clip, which come after
+  with the context's operator, shadow and clip, which come after
   the filter. So **anything new that draws through `_paint` gets the
   filter**, and one that must not — `clearRect` — says so (`unfiltered`);
   a fast path that writes pixels itself, as `fillRect`'s does, steps aside
@@ -8823,6 +8851,13 @@ closes a way out a DOM binding opens by accident:
   it drew would tell where the user has been; the run says so with its
   answer (`'!'`), and anything new a filter can read of a link's state
   taints the same way.
+  **A context's `filter` may be a `CanvasFilter`**, an object whose text is
+  kept beside it (`CANVAS_FILTERS`), so anything that runs it or asks what it
+  is reads `_filterText()`, and only the getter reads `_state.filter`. One
+  that draws where nothing was, a turbulence, is run over the whole canvas at
+  each draw (`drawsFromNothing`). And a canvas on the host's context goes on
+  in the realm at its first filtered draw (`_guard`), which that context was
+  handed with no filter at all.
   **A layer (`beginLayer`, Chromium's canvas layers) is `state.data` swapped
   for a bitmap of its own**, the canvas's own kept as `state.base`, so every
   draw reaches it with no change of its own, and `markCanvas` shows nothing
@@ -10590,6 +10625,12 @@ a `DataCloneError`.
   the realm is captured before a page can have replaced it. WPT's mocks of these are the runner's (`fake-devices.ts`), and
   tell it what a test set by a line on the console, which is heard before
   the page's next statement.
+- **What a document deferred is sent as it goes, kept or not**
+  (`sendDeferred`, after its `unload` or as it is hidden). Its quota is the
+  host's to say (`deferFetch`), since the documents of a page share it
+  whichever realm runs them: **anything new that ends a document without
+  `unloadOne` or `hideTree` calls `sendDeferred`**, or what it deferred is
+  lost.
 - **An observable's source is run once for all that subscribe to it while its
   subscriber is active** (`observable.ts`), and an operator here observes its
   source as a page does, through `subscribe()` with an internal observer: none
@@ -11331,6 +11372,11 @@ connection meets that first.
   And what is asked of a document whose frame may be out already passes `gone`
   (`unloadAllowed`), or a frame taken out has no feature and is told no
   `unload`.
+- **A page's `focus()` is the calling document's to make** (`_mayFocus`, HTML's
+  allow focus steps): `runningHost()`, and not the document focused, is asked
+  for `focus-without-user-activation`, a user's activation or the focus itself.
+  **Anything new that moves the focus for a page's script asks it**, and what
+  the user agent does of itself goes through the handle and is not asked.
 - **`Notification` is there with no seam, and a seam's origin is the host's**
   (`notifications.ts` twice: the seam in `src/html/`, the page's in `scripts/`).
   Leaving it out would send a page down a path no browser takes, so a host with
@@ -15368,6 +15414,15 @@ root of its chain the style says `palette`, and `paintSelection` fills the
 palette's band there, where a style with no background drew none. **Anything
 that reads a selection's colours where its style is not null asks
 `palette` first.**
+A highlight's colour of null is `currentColor`, its initial value, and that is
+the colour of the layer under it (3.6.3), which changes along the text: so the
+cascade leaves what waits for it waiting, the background, the lines and the
+shadow's colour, and `selectionPieces` cuts the text where a layer under it
+starts or ends and works each out (`inkUnder`, `withInk`). **Anything new a
+highlight draws in its text's colour joins `needsInk` and `withInk`.** The
+order is the text's own shadows, every layer's background, the highlights'
+shadows, and the text; and the text's own lines are drawn twice, clipped to
+where nothing recolours it and then in the highlight's colour (`paintRules`).
 
 **`::target-text` is a highlight like the page's, and the fragment
 directive is nobody's URL.** The text a `#:~:text=…` names
@@ -15803,6 +15858,17 @@ reads back are as written, with only the text the cascade is handed resolved
 (the `cssAbsolute` op). So **anything new that hands the host a constructed
 sheet's rules goes through `hostSheetText`**, or its images are looked for
 beside the page.
+
+**What a declarative shadow root adopts by name is asked for once the page is
+told of what the parser made** (`_adoptDeclared`), and not as the template is
+read: only the realm has the import map and makes a sheet.
+It walks the document only where a root has named any since (`adoptsDeclared`),
+and no further than an import map nothing has registered yet.
+So **anything new that parses declarative roots outside the document's parser,
+or copies one, calls `_adoptDeclared` with what it made**, or the root adopts
+nothing until the next script.
+A module's sheet reaches the facade by `hand`, a slot each, since an entry is
+handed text alone.
 
 **A sheet a shadow root adopts is the tree's last sheet, and the host has it
 once.** `root.adoptedStyleSheets` is the document's array (`adoptedArray`,
@@ -16645,7 +16711,8 @@ lines under the first column with it.
 **A gap's rules are worked out in one place and drawn in another**
 (`src/html/gap-rules.ts`, `paintGapRules`; CSS Gap Decorations 1). What a
 container's layout left — a grid's `GRID_TRACKS`, a grid lanes container's
-`lanes.stack`, a multicol container's `COLUMN_BOXES`, a flex box's items —
+`lanes.stack`, a multicol container's `COLUMN_BOXES`, a flex box's
+`FLEX_LINES` —
 comes to `RuleSegment`s: a piece of a gap, which gap of how many it is, and
 what each end meets, a junction with a gap across that is drawn there or a
 cap, with that gap's size. Paint reads the rule's lists by the gap, moves the
@@ -16668,7 +16735,26 @@ after placement keeps that record true. And **a box columns broke draws its
 rules a piece at a time** (`pieceRules`): a grid's from its tracks, which
 are the whole box's, a flex box's from its items put back through the piece
 each stands in, at its first piece's size, since a broken item's rect is a
-union across columns; a row gap a break falls in is drawn in no piece.
+union across columns; a row gap a break falls in is drawn in no piece. An end
+at a break is a cap, a grid's column rule goes on to the break through a gap
+the break cuts, and a flex box's stops where its line does. **A flex box's
+lines are noted as it is laid out, and only where it draws rules**
+(`noteRuledLines`): a line is as large as `align-content` made it, which its
+items do not say. So a restyle that gives a flex box its first rule lays it
+out (`hoverChange`), and anything new that moves a flex box's lines after
+`layoutFlex` moves `FLEX_LINES` too, as `reflectFrame` does.
+**A gap rule's list reads back as it was written** (`RuleList.written`): its
+`repeat(3, …)` is expanded for the gaps and kept beside for a page, and every
+name of the family, the insets' eight longhands and their shorthands among
+them, is in `gap-rule-specified.ts`, which `el.style` and
+`getComputedStyle` both compose from.
+**A gap a break falls in is dropped in every lane of a grid**
+(`Parallel.gaps`): the rows after it start the next column, whatever item
+goes on beside them through the gap, and are as tall there as that item makes
+them (`growToRow`). A grid's empty rows and a subgrid's are rooms of their own
+(`gridRooms`), so neither is cut through a gap as one box. A subgrid is as
+short as its rows come to, and the rows around it are as tall as though
+nothing in it were dropped (`LanePlace.within` and `reach`).
 And **a child that moves, comes or goes moves the rules its container
 draws** (`drawsGapRules`), which are where the items are and no part of
 the child's ink: both claims, an owed layout's (`_claimLaidOut`) and a

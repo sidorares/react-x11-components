@@ -693,6 +693,9 @@ html|*[popover] {
   background-color: Canvas;
 }
 dialog:popover-open { display: block; }
+/* a button that shows interest is held and lingered on, which would select
+   its text (Interest Invokers) */
+button[interestfor] { user-select: none; }
 html|*[popover]:not(:popover-open):not(dialog[open]) { display: none; }
 :popover-open::backdrop {
   pointer-events: none !important;

@@ -81,6 +81,8 @@ import {
   BASE_SELECTS,
   baseSelectOf,
   isPickerOpen,
+  isInterestSource,
+  isInterestTarget,
   isPopoverOpen,
   isNavigationSource,
   isMuted,
@@ -1056,7 +1058,7 @@ interface IndexedRule {
  * controls.
  */
 const UNSHAREABLE =
-  /[+~]|:(?:first|last|only)-(?:child|of-type)|:nth-|:empty|:blank|:has\(|:has-slotted|:focus-within|:target|:scope|:-rx-modal-placed\b|:picture-in-picture\b|:(?:checked|selected|parent|defined|modal|navigation-source|(?:user-)?(?:in)?valid|in-range|out-of-range|placeholder-shown|indeterminate|default|read-only|read-write)\b|:(?:state|dir)\(|:i?contains\(/i;
+  /[+~]|:(?:first|last|only)-(?:child|of-type)|:nth-|:empty|:blank|:has\(|:has-slotted|:focus-within|:target|:scope|:-rx-modal-placed\b|:picture-in-picture\b|:(?:checked|selected|parent|defined|modal|navigation-source|interest-source|interest-target|(?:user-)?(?:in)?valid|in-range|out-of-range|placeholder-shown|indeterminate|default|read-only|read-write)\b|:(?:state|dir)\(|:i?contains\(/i;
 
 /**
  * Rules bucketed by the key of their rightmost compound selector. An element
@@ -1609,6 +1611,9 @@ function highlightSets(candidates: readonly Candidate[]): {
   background: boolean;
   decorated: boolean;
   shadowed: boolean;
+  /** The winning `color` and background, in lower case. */
+  ink: string;
+  ground: string;
 } {
   let color: string | null = null;
   let background: string | null = null;
@@ -1628,14 +1633,44 @@ function highlightSets(candidates: readonly Candidate[]): {
     background: setsColour(background),
     decorated,
     shadowed,
+    ink: (color ?? '').trim().toLowerCase(),
+    ground: (background ?? '').trim().toLowerCase(),
   };
+}
+
+/**
+ * The colour a highlight draws the text it lights in: its rules' where they
+ * set one, and its parent's highlight's where they do not, or take it
+ * (`inherit`). Null for `currentColor`, which is what it starts at: the
+ * colour of the highlight layer under it, or the element's own where none
+ * sets one (CSS Pseudo 4, 3.6.3), which only the painter knows
+ * (`withInk` in `paint.ts`).
+ */
+function highlightInk(
+  sets: ReturnType<typeof highlightSets>,
+  own: ComputedStyle,
+  parent: SelectionStyle | null,
+): string | null {
+  if (sets.ink === 'currentcolor') return null;
+  if (!sets.color || sets.ink === 'inherit' || sets.ink === 'unset') {
+    return parent?.color ?? null;
+  }
+  return own.color;
+}
+
+/** Whether a highlight's rules give it a background of its own, rather than
+ *  its parent's (`highlightInk`). */
+function groundsItself(sets: ReturnType<typeof highlightSets>): boolean {
+  return (
+    sets.background && sets.ground !== 'inherit' && sets.ground !== 'unset'
+  );
 }
 
 /** A highlight's own `text-decoration` as a style whose lines are its own
  *  alone, or null for none: the ones the element's text is drawn with are
  *  the element's to draw, and the highlight's computed style inherits them
  *  as any style does. */
-function highlightDecoration(own: ComputedStyle): ComputedStyle | null {
+export function highlightDecoration(own: ComputedStyle): ComputedStyle | null {
   const ruled = { ...own, underline: null, lineThrough: null, overline: null };
   decorate(ruled);
   return ruled.underline || ruled.lineThrough || ruled.overline ? ruled : null;
@@ -1660,13 +1695,12 @@ const CSS_WIDE_KEYWORDS = new Set(['inherit', 'initial', 'unset']);
 /**
  * A highlight's background, `own` where its rules set one and its parent's
  * highlight's where they do not (CSS Pseudo 4, 3.5), with `currentColor`
- * worked out to the highlight's own colour — `current`, the originating
- * element's where no highlight up the chain sets one (3.6) — since a
- * context takes no `currentColor`. One that waits for the colour is kept as
+ * worked out to the highlight's own colour, `current`, since a context
+ * takes no `currentColor`. One that waits for the colour is kept as
  * it computed (`backgroundWaits`), and a highlight that inherits it works it
  * out again with its own: a `<span>` whose `::selection` sets a colour, in
  * a `div::selection { background: currentColor }`, is lit in that colour.
- * A custom highlight with no colour up its chain passes `current` null and
+ * A highlight with no colour up its chain passes `current` null and
  * keeps the value as it computed: its `currentColor` is the colour of the
  * highlight layer under it (3.6.3), which only the painter knows
  * (`_litReplaced`).
@@ -1713,10 +1747,11 @@ export interface SelectionStyle {
    *  either of up its chain: an element whose rule sets one takes neither
    *  (CSS Pseudo 4, 3.3.1). */
   agent?: boolean;
-  /** A custom highlight's own `text-shadow`, with the colour a shadow in
-   *  `currentColor` takes: cast from the text it lights
-   *  (`paintHighlightShadows`). Null or absent for none. */
-  shadow?: { shadows: BoxShadow[]; color: string } | null;
+  /** A highlight's own `text-shadow`, cast from the text it lights
+   *  (`paintHighlightShadows`), with the colour a shadow in `currentColor`
+   *  takes, which the painter works out (`withInk`): null until then. Null
+   *  or absent for none. */
+  shadow?: { shadows: BoxShadow[]; color: string | null } | null;
 }
 
 /**
@@ -4998,6 +5033,9 @@ const PSEUDO_READS: Record<string, readonly string[]> = {
   open: ['a:open', 'a:-rx-picker-open'],
   closed: ['a:open', 'a:-rx-picker-open', 'a:multiple', 'a:size'],
   'popover-open': ['a:popover', 'a:-rx-popover-open'],
+  // an interest invoker's, told as changes of attributes nothing has
+  'interest-source': ['a:-rx-interest-source'],
+  'interest-target': ['a:-rx-interest-target'],
   // what started the navigation going on, which the script engine tells
   // as a change of this attribute nothing has (`navigationSource`)
   'navigation-source': ['a:-rx-navigation-source'],
@@ -12491,12 +12529,28 @@ export class Cascade {
     style: ComputedStyle,
     parent: SelectionStyle | null,
   ): SelectionStyle | null {
+    return this._visitedHighlight(el, style, (from) =>
+      this._selectionStyle(el, from, parent),
+    );
+  }
+
+  private _selectionStyle(
+    el: Element,
+    style: ComputedStyle,
+    parent: SelectionStyle | null,
+  ): SelectionStyle | null {
     const candidates = this._pseudoCandidates(el, 'selection');
     if (!candidates?.length) return parent;
     candidates.sort(byCascade);
-    const { color, background, decorated } = highlightSets(candidates);
-    if (!color && !background && !decorated) return parent;
+    const sets = highlightSets(candidates);
+    const { color, background, decorated, shadowed } = sets;
+    if (!color && !background && !decorated && !shadowed) return parent;
     const own = this._computeStyle(el, style, false, candidates);
+    let shadow = parent?.shadow ?? null;
+    if (shadowed) {
+      const shadows = drawnShadows(own.textShadow);
+      shadow = shadows && { shadows, color: null };
+    }
     const decoration = decorated
       ? highlightDecoration(own)
       : (parent?.decoration ?? null);
@@ -12504,18 +12558,19 @@ export class Cascade {
       // lines and no colour: the colours are where the parent had them,
       // and the palette's at the root of the chain, as no rule set either
       return parent
-        ? { ...parent, decoration }
-        : { color: null, background: null, palette: true, decoration };
+        ? { ...parent, decoration, shadow }
+        : { color: null, background: null, palette: true, decoration, shadow };
     }
-    const ink = color ? own.color : (parent?.color ?? null);
+    const ink = highlightInk(sets, own, parent);
     return {
       color: ink,
       ...highlightBackground(
-        background ? own.backgroundColor : undefined,
+        groundsItself(sets) ? own.backgroundColor : undefined,
         parent,
-        ink ?? style.color,
+        ink,
       ),
       decoration,
+      shadow,
     };
   }
 
@@ -12574,17 +12629,26 @@ export class Cascade {
     name: string,
     parent: SelectionStyle | null,
   ): SelectionStyle | null {
-    // a highlight is painted and read by nothing else, so a visited link's
-    // is its visited style's, `:visited` matching (`css/visited.ts`)
+    return this._visitedHighlight(el, style, (from) =>
+      this._highlightStyle(el, from, name, parent),
+    );
+  }
+
+  /** What `styled` makes of a highlight over an element's style. A highlight
+   *  is painted and read by nothing else, so a visited link's is its visited
+   *  style's, `:visited` matching (`css/visited.ts`). */
+  private _visitedHighlight(
+    el: Element,
+    style: ComputedStyle,
+    styled: (from: ComputedStyle) => SelectionStyle | null,
+  ): SelectionStyle | null {
     const visited = VISITED_STYLE.get(style);
-    if (!visited || this._visitedMode) {
-      return this._highlightStyle(el, style, name, parent);
-    }
+    if (!visited || this._visitedMode) return styled(style);
     const link = this._nearestLink(el);
     this._visitedMode = true;
     this._visitedFor = link && this._isVisitedLink(link) ? link : null;
     try {
-      return this._highlightStyle(el, visited, name, parent);
+      return styled(visited);
     } finally {
       this._visitedMode = false;
     }
@@ -12625,8 +12689,8 @@ export class Cascade {
       else agent = true;
     }
     candidates.sort(byCascade);
-    const { color, background, decorated, shadowed } =
-      highlightSets(candidates);
+    const sets = highlightSets(candidates);
+    const { color, background, decorated, shadowed } = sets;
     if (!color && !background && !decorated && !shadowed) return parent;
     const own = this._computeStyle(el, style, false, candidates);
     const decoration = decorated
@@ -12635,13 +12699,13 @@ export class Cascade {
     let shadow = parent?.shadow ?? null;
     if (shadowed) {
       const shadows = drawnShadows(own.textShadow);
-      shadow = shadows && { shadows, color: own.color };
+      shadow = shadows && { shadows, color: null };
     }
-    const ink = color ? own.color : (parent?.color ?? null);
+    const ink = highlightInk(sets, own, parent);
     return {
       color: ink,
       ...highlightBackground(
-        background ? own.backgroundColor : undefined,
+        groundsItself(sets) ? own.backgroundColor : undefined,
         parent,
         ink,
       ),
@@ -17495,6 +17559,8 @@ const PSEUDOS = {
   '-rx-option-selected': (el: Element) => optionChecked(el),
   // a popover a page's scripts showed (`isPopoverOpen`)
   'popover-open': (el: Element) => isPopoverOpen(el),
+  'interest-source': (el: Element) => isInterestSource(el),
+  'interest-target': (el: Element) => isInterestTarget(el),
   // what started the navigation going on (CSS Navigation 1,
   // `isNavigationSource`)
   'navigation-source': (el: Element) => isNavigationSource(el),

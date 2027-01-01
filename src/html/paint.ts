@@ -19,6 +19,8 @@
 // unchanged: the runs handed to ntk were richtext's `TextRun`s, so what comes
 // back on the laid-out lines is exactly what that module already knows how to
 // draw.
+import { cutRun, lastOver, onlyOf } from './text-cut.js';
+import type { LaidOutRun, NtkGlyph } from './text-cut.js';
 import { cornerOf, drawCorner, resizesOf } from './resizer.js';
 import type { MarkContext, Resizes } from './resizer.js';
 import { recordFills } from './layout/float-shape.js';
@@ -58,6 +60,7 @@ import {
   AUTO,
   alphaOf,
   inkColor,
+  waitsForColor,
   isTransparent,
   resolve,
 } from './css/values.js';
@@ -180,7 +183,7 @@ import { LEGEND_PLACE, legendsPlaced } from './layout/fieldset.js';
 import { paintOrder } from './layout/planes.js';
 import type { Corner, Piece, Plane } from './layout/planes.js';
 import { ownBorders } from './layout/gutters.js';
-import { gapSegments, ruled } from './gap-rules.js';
+import { CAP, gapSegments, ruled } from './gap-rules.js';
 import type { FlexFrame, RuleEnd, RuleSegment } from './gap-rules.js';
 import { ruleValue } from './css/gap-rule.js';
 import {
@@ -207,6 +210,7 @@ import {
   quarterTurnsOf,
   turnsUp,
   UNFRAMED,
+  turnedShadows,
   uprightCells,
 } from './layout/writing.js';
 import type { UprightCell } from './layout/writing.js';
@@ -267,7 +271,7 @@ import type {
   ShapeStyler,
   MaskTyper,
 } from './layout/boxes.js';
-import type { SelectionStyle } from './css/cascade.js';
+import { highlightDecoration, type SelectionStyle } from './css/cascade.js';
 import type { DrawingUnits, ShapeStyle, ShapeStyles } from './css/shapes.js';
 import type { Element } from './dom.js';
 import {
@@ -4142,9 +4146,19 @@ function paintUpright(
   const stack: Box[] = [frame];
   const layers = STACKED.get(frame) ?? [];
   let over: Rect[] = [];
-  const draw = (cells: UprightCell[] | undefined, x0: number, y0: number) => {
+  const lit = highlightOptions(options);
+  const draw = (
+    cells: UprightCell[] | undefined,
+    x0: number,
+    y0: number,
+    bands?: readonly SelectedBand[],
+  ) => {
     for (const cell of cells ?? []) {
-      const glyph = cell.glyph;
+      const band = bands && lastOver(bands, cell.at);
+      const glyph =
+        band && ownLayout(cell.glyph)
+          ? inColour(cell.glyph, fadeColor(band.style!.color!, band.fade))
+          : cell.glyph;
       const x = x0 + cell.x + cell.width / 2 + cell.shift + ox;
       const y = y0 + cell.middle + oy;
       const px = a * x + c * y + e - glyph.width / 2;
@@ -4221,11 +4235,17 @@ function paintUpright(
       }
     }
     for (const line of box.lines ?? []) {
+      // what a highlight recolours of it, as of text drawn in the frame
+      const recolored =
+        options.selectionStyler || lit.length
+          ? recoloredWith([line], [...lit, options])
+          : null;
       for (const text of line.texts) {
         draw(
           uprightCells(text.layout)?.[text.layoutLine],
           text.drawX,
           text.drawY,
+          recolored?.get(text.layout),
         );
         const marks = annotated.any ? EMPHASIS_MARKS.get(text) : undefined;
         for (const mark of marks ?? []) {
@@ -10129,8 +10149,9 @@ function paintGapRules(
   options: PaintOptions,
   /** For a piece of a box columns broke, how far down it reaches: a rule
    *  across a gap the piece does not hold whole is in a gap a break took
-   *  away, and is not drawn (3.6). */
-  within?: [number, number],
+   *  away, and is not drawn (3.6). And where what it holds ends, which a
+   *  forced break has above its foot. */
+  within?: [number, number, number],
   frame?: FlexFrame,
 ): void {
   const s = box.style;
@@ -10142,6 +10163,7 @@ function paintGapRules(
     segments: RuleSegment[],
     down: boolean,
   ) => {
+    let drawn: { at: number; from: number; to: number } | null = null;
     for (const seg of segments) {
       const width = seg.of
         ? rule.widths
@@ -10166,13 +10188,41 @@ function paintGapRules(
         (Math.min(seg.at - width / 2, seg.span?.[0] ?? Infinity) <
           within[0] - 0.5 ||
           Math.max(seg.at + width / 2, seg.span?.[1] ?? -Infinity) >
-            within[1] + 0.5 ||
+            within[2] + 0.5 ||
           // and a gap the piece ends with, or starts with, is one a break
           // follows or comes after: no row of the piece is past it
           (seg.span !== undefined &&
-            (seg.span[1] >= within[1] - 0.5 || seg.span[0] <= within[0] + 0.5)))
+            (seg.span[1] >= within[2] - 0.5 || seg.span[0] <= within[0] + 0.5)))
       ) {
         continue;
+      }
+      // down a piece of a broken box, the rule is the piece's part of it,
+      // whose ends at a break are caps of its own (WPT's css-gaps/flex/
+      // fragmentation/flex-gap-decorations-fragmentation-004)
+      let { from: low, to: high, start: first, end: last } = seg;
+      if (within && seg.beside) {
+        const [top, foot] = seg.beside;
+        if (foot < within[0] + 0.01 || top > within[2] - 0.01) continue;
+      }
+      if (within && down) {
+        // and where a break falls in a gap it ends at, that gap is none to
+        // meet, and a grid's rule goes on to the break
+        const [above, below] = seg.flipped ? [last, first] : [first, last];
+        if (high < within[0] + 0.01 || low > within[2] - 0.01) continue;
+        if (
+          low < within[0] - 0.01 ||
+          (above.size > 0 && low - above.size < within[0] + 0.01)
+        ) {
+          if (s.grid || low < within[0]) low = within[0];
+          if (seg.flipped) last = CAP;
+          else first = CAP;
+        }
+        if (high + below.size > within[2] + 0.01) {
+          if (s.grid || high > within[2] + 0.01) high = within[1];
+          if (seg.flipped) first = CAP;
+          else last = CAP;
+        }
+        if (!(high > low)) continue;
       }
       const moved = (end: RuleEnd, slot: 0 | 1): number => {
         const inset = rule.inset[end.junction ? slot + 2 : slot];
@@ -10186,22 +10236,39 @@ function paintGapRules(
         return resolve(inset, end.size);
       };
       // a mirrored piece's start is at its far physical end
-      const from = seg.flipped
-        ? seg.from + moved(seg.end, 1)
-        : seg.from + moved(seg.start, 0);
-      const to = seg.flipped
-        ? seg.to - moved(seg.start, 0)
-        : seg.to - moved(seg.end, 1);
+      const from = seg.flipped ? low + moved(last, 1) : low + moved(first, 0);
+      const to = seg.flipped ? high - moved(first, 0) : high - moved(last, 1);
       if (!(to > from)) continue;
       // on whole pixels, as a border's edges are, and a pixel at least
-      const near = Math.round(seg.at - width / 2);
-      const thick = Math.max(1, Math.round(seg.at + width / 2) - near);
+      // where they are drawn: a piece of a broken box stands at a fraction
+      const over = down ? options.originX : options.originY;
+      const past = down ? options.originY : options.originX;
+      const near = Math.round(seg.at - width / 2 + over) - over;
+      const thick = Math.max(
+        1,
+        Math.round(seg.at + width / 2 + over) - over - near,
+      );
       ctx.fillStyle = inkColor(color, s.color);
       const runs: [number, number][] = [[from, to]];
       for (const [r0, r1] of runs) {
-        const a = Math.round(r0);
-        const length = Math.round(r1) - a;
+        let a = Math.round(r0 + past) - past;
+        const till = Math.round(r1 + past) - past;
+        // where two pieces of a rule reach over each other, as
+        // `overlap-join` has them at a gap they are broken at, the rule is
+        // drawn there once
+        if (
+          !s.grid &&
+          kind === 'solid' &&
+          drawn &&
+          drawn.at === seg.at &&
+          a < drawn.to &&
+          a >= drawn.from
+        ) {
+          a = drawn.to;
+        }
+        const length = till - a;
         if (length <= 0) continue;
+        drawn = { at: seg.at, from: a, to: till };
         if (kind === 'groove' || kind === 'ridge') {
           // two bands, shaded as a border's right or bottom side is: the
           // far half sunk for `groove`, the near half for `ridge`
@@ -10325,7 +10392,18 @@ function pieceRules(
   return {
     x: pieces[0].x,
     y: pieces[0].wholeY,
-    frame: { contentX: cx, contentY: cy, place },
+    frame: {
+      contentX: cx,
+      contentY: cy,
+      // the whole box's, where its own rect takes in every column
+      contentWidth:
+        pieces[0].width -
+        (box.borderLeft + box.padLeft + box.borderRight + box.padRight),
+      contentHeight:
+        pieces[0].wholeHeight -
+        (box.borderTop + box.padTop + box.borderBottom + box.padBottom),
+      place,
+    },
   };
 }
 
@@ -10372,7 +10450,7 @@ function paintColumnPieces(
   // (`paintBackgroundOf`)
   const place = legendsPlaced.any ? LEGEND_PLACE.get(box) : undefined;
   const shift = place && !place.flipped ? place.shift : 0;
-  for (const piece of pieces) {
+  for (const [k, piece] of pieces.entries()) {
     if (!(piece.height > 0 && piece.width > 0)) continue;
     if (piece.cloned) {
       // a whole box of its own, which casts its own shadow (CSS
@@ -10398,7 +10476,7 @@ function paintColumnPieces(
         ctx.beginPath();
         ctx.rect(left, top, right - left, bottom - top);
         ctx.clip();
-        pieceGapRules(ctx, box, piece, rules, options);
+        pieceGapRules(ctx, box, pieces, k, rules, options);
         ctx.restore();
       }
       continue;
@@ -10503,8 +10581,8 @@ function paintColumnPieces(
     // content may run on past its sides in (WPT's css-multicol/
     // multicol-rule-nested-balancing-004)
     const wide = box.style.columns && !box.style.grid;
-    if (rules && !wide) pieceGapRules(ctx, box, piece, rules, options);
     ctx.restore();
+    if (rules && !wide) pieceGapRules(ctx, box, pieces, k, rules, options);
     if (rules && wide) {
       const from = Math.floor(Math.min(piece.x, box.boundsX) + options.originX);
       const to = Math.ceil(
@@ -10519,7 +10597,7 @@ function paintColumnPieces(
       ctx.beginPath();
       ctx.rect(from, top - over, to - from, end - top + over);
       ctx.clip();
-      pieceGapRules(ctx, box, piece, rules, options, foot);
+      pieceGapRules(ctx, box, pieces, k, rules, options, foot);
       ctx.restore();
     }
   }
@@ -10552,13 +10630,17 @@ function columnsFoot(
 function pieceGapRules(
   ctx: PaintContext,
   box: Box,
-  piece: ColumnPiece,
+  pieces: readonly ColumnPiece[],
+  k: number,
   rules: { x: number; y: number; frame?: FlexFrame },
   options: PaintOptions,
-  foot = piece.y + piece.height,
+  foot = pieces[k].y + pieces[k].height,
 ): void {
+  const piece = pieces[k];
+  const upOf = (p: ColumnPiece) => p.wholeY + (p.unclone ?? 0) - rules.y;
   const dx = piece.x - rules.x;
-  const dy = piece.wholeY + (piece.unclone ?? 0) - rules.y;
+  const dy = upOf(piece);
+  const next = pieces[k + 1];
   paintGapRules(
     ctx,
     box,
@@ -10567,7 +10649,14 @@ function pieceGapRules(
       originX: options.originX + dx,
       originY: options.originY + dy,
     },
-    [piece.y - dy, foot - dy],
+    [
+      piece.y - dy,
+      foot - dy,
+      // what it holds of the box ends where the next goes on from, which
+      // is above its own foot where a break was forced, or nothing more
+      // fit (CSS Fragmentation 3, 4.3)
+      next ? Math.min(foot - dy, next.y - upOf(next)) : foot - dy,
+    ],
     rules.frame,
   );
 }
@@ -25982,19 +26071,34 @@ function paintLinePartUnder(
         );
       }
     }
+  }
+  // text a `::highlight()` or a `::selection` colours is drawn in that
+  // colour where it is lit, the selection's over the highlights'
+  const lit = highlightOptions(options);
+  const recolored =
+    options.selectionStyler || lit.length
+      ? recoloredWith(visible, [...lit, options], skip)
+      : null;
+  // the text's own shadows go under what lights it, and the highlights' over
+  // (CSS Pseudo 4, 3.6)
+  if (SHADOWED_TEXT.has(box)) {
+    paintTextShadows(ctx, visible, options, skip, box);
+  }
+  for (const line of visible) {
     for (const lit of highlightOptions(options)) {
       paintSelection(ctx, line, lit, skip);
     }
     paintSelection(ctx, line, options, skip);
   }
-  if (SHADOWED_TEXT.has(box)) {
-    paintTextShadows(ctx, visible, options, skip, box);
-  }
   paintHighlightShadows(ctx, visible, options, skip);
 
   // an underline goes under the glyphs, a line through over them (CSS 2.1
   // Appendix E): a descender crosses its own underline
-  paintRules(ctx, box, visible, dx, dy, options.scale ?? 1, 'under', skip);
+  const scale = options.scale ?? 1;
+  const rules = (which: 'under' | 'over', of: 'unlit' | 'lit'): void =>
+    paintRules(ctx, box, visible, dx, dy, scale, which, skip, recolored, of);
+  rules('under', 'unlit');
+  rules('under', 'lit');
   paintHighlightRules(ctx, visible, options, dx, dy, 'under', skip);
 
   if (CLIPPED_TEXT.has(box)) {
@@ -26013,13 +26117,6 @@ function paintLinePartUnder(
   const drawn = new Map<unknown, number[]>();
   const stroked = STROKED_TEXT.has(box);
   if (stroked) paintTextStrokes(ctx, visible, options, true, skip);
-  // text a `::highlight()` or a `::selection` colours is drawn in that
-  // colour where it is lit, the selection's over the highlights'
-  const lit = highlightOptions(options);
-  const recolored =
-    options.selectionStyler || lit.length
-      ? recoloredWith(visible, [...lit, options], skip)
-      : null;
   if (interleave?.late.length) {
     drawInterleaved(ctx, visible, interleave.late, dx, dy, options.matrix);
   }
@@ -26078,7 +26175,8 @@ function paintLinePartUnder(
   }
 
   if (stroked) paintTextStrokes(ctx, visible, options, false, skip);
-  paintRules(ctx, box, visible, dx, dy, options.scale ?? 1, 'over', skip);
+  rules('over', 'unlit');
+  rules('over', 'lit');
   paintHighlightRules(ctx, visible, options, dx, dy, 'over', skip);
   paintEmphasis(ctx, visible, dx, dy, skip);
   if (bleeds.length) paintBleeds(ctx, bleeds, options);
@@ -27344,25 +27442,107 @@ function paintRules(
   rules: 'under' | 'over',
   /** What of the lines another part of them paints (`LinePart`). */
   skip?: ReadonlySet<unknown>,
+  /** The text highlights recolour, by its layout (`recoloredWith`), whose
+   *  lines are in the highlight's colour too (CSS Pseudo 4, 3.6): `unlit`
+   *  for the lines of the rest of the text, and `lit` for theirs. */
+  recolored?: ReadonlyMap<unknown, readonly SelectedBand[]> | null,
+  of: 'unlit' | 'lit' = 'unlit',
 ): void {
+  if (of === 'lit' && !recolored) return;
   const state = ruleState();
   for (const line of lines) {
     for (const text of line.texts) {
       if (skip?.has(text)) continue;
-      paintTextRules(
-        ctx,
-        paragraph,
-        lines,
-        line,
-        text,
-        dx,
-        dy,
-        scale,
-        rules,
-        state,
-      );
+      const draw = (tint?: string): void =>
+        paintTextRules(
+          ctx,
+          paragraph,
+          lines,
+          line,
+          text,
+          dx,
+          dy,
+          scale,
+          rules,
+          state,
+          tint,
+        );
+      const bands = recolored?.get(text.layout);
+      const columns = bands && litColumns(bands, text);
+      if (!columns?.length || !ctx.clip || !ctx.rect || !ctx.beginPath) {
+        if (of === 'unlit') draw();
+        continue;
+      }
+      const clipTo = (spans: readonly (readonly [number, number])[]): void => {
+        ctx.save!();
+        ctx.beginPath!();
+        for (const [from, to] of spans) {
+          ctx.rect!(from, -COORD_LIMIT, to - from, 2 * COORD_LIMIT);
+        }
+        ctx.clip!();
+      };
+      if (of === 'unlit') {
+        const rest: [number, number][] = [];
+        let at = -COORD_LIMIT;
+        for (const c of [...columns].sort((a, b) => a.from - b.from)) {
+          if (c.from > at) rest.push([at, c.from]);
+          at = Math.max(at, c.to);
+        }
+        rest.push([at, COORD_LIMIT]);
+        clipTo(rest);
+        draw();
+        ctx.restore!();
+        continue;
+      }
+      for (const c of columns) {
+        clipTo([[c.from, c.to]]);
+        draw(c.color);
+        ctx.restore!();
+      }
     }
   }
+}
+
+/** Where along its line a text's recoloured bands are, in window pixels,
+ *  each with its colour, and none over another: the topmost highlight's. */
+function litColumns(
+  bands: readonly SelectedBand[],
+  text: LineText,
+): { from: number; to: number; color: string }[] {
+  const out: { from: number; to: number; color: string }[] = [];
+  for (let i = bands.length - 1; i >= 0; i -= 1) {
+    const band = bands[i];
+    if (band.text !== text) continue;
+    let free: [number, number][] = [[band.x, band.x + band.width]];
+    for (const c of out) {
+      free = free.flatMap(([from, to]): [number, number][] =>
+        c.to <= from || c.from >= to
+          ? [[from, to]]
+          : [
+              [from, c.from],
+              [c.to, to],
+            ],
+      );
+    }
+    const color = fadeColor(band.style!.color!, band.fade);
+    for (const [from, to] of free) if (to > from) out.push({ from, to, color });
+  }
+  return out;
+}
+
+/** A laid-out line with every rule of its runs in one colour. */
+function tinted(line: LaidLine, color: string): LaidLine {
+  return {
+    ...line,
+    runs: line.runs.map((r) => {
+      if (!runDecorated(r)) return r;
+      const span = { ...(r.span as TextRun) };
+      if (span.underline) span.underline = color;
+      if (span.strike) span.strike = color;
+      if (span.overline) span.overline = color;
+      return { ...r, span };
+    }),
+  };
 }
 
 /** What a pass of rules keeps across its texts: whose each rule is and
@@ -27536,6 +27716,8 @@ function paintTextRules(
   scale: number,
   rules: 'under' | 'over',
   state: RuleState,
+  /** The colour a highlight draws every line in (`paintLitRules`). */
+  tint?: string,
 ): void {
   const natural = text.layout.lines[text.layoutLine];
   if (!natural) return;
@@ -27591,7 +27773,7 @@ function paintTextRules(
     ): void =>
       paintRunRules(
         ctx,
-        of,
+        tint === undefined ? of : tinted(of, tint),
         text.drawX + dx,
         text.drawY + dy + drop,
         scale,
@@ -28489,6 +28671,7 @@ function litPieces(
         layoutOffsetOf(text, a),
         layoutOffsetOf(text, b, true),
         options.selectionStyler ?? null,
+        layersUnder(options),
       );
       for (const piece of lit ?? []) {
         if (!piece.style || piece.fade <= 0) continue;
@@ -28561,7 +28744,7 @@ function highlightRuled(
 }
 
 /**
- * The shadows a custom highlight's `text-shadow` casts (CSS Pseudo 4,
+ * The shadows a highlight's `text-shadow` casts (CSS Pseudo 4,
  * 3.6), from the text it lights and under every glyph, the lowest
  * priority's first: on ntk from a copy of the layout with only that text
  * in it (`onlyOf`), so a glyph beside it casts none; anywhere else from the
@@ -28574,7 +28757,9 @@ function paintHighlightShadows(
   options: PaintOptions,
   skip?: ReadonlySet<unknown>,
 ): void {
-  const lit = highlightOptions(options);
+  const lit = [...highlightOptions(options)];
+  // and a `::selection`'s, which is over them all
+  if (options.selectionStyler) lit.push(options);
   if (!lit.length || !('shadowBlur' in ctx) || !ctx.save || !ctx.restore) {
     return;
   }
@@ -28599,7 +28784,7 @@ function paintHighlightShadows(
           entry = {
             cast: {
               shadows: shadow.shadows,
-              color: shadow.color,
+              color: shadow.color ?? 'currentColor',
               fade: piece.fade,
             },
             text: piece.text,
@@ -28681,7 +28866,10 @@ function outsidePieces(
 /** What a highlight's shadows are, as a key: two styles of the same
  *  shadows cast them once. */
 const CAST_KEYS = new WeakMap<object, string>();
-function castKey(shadow: { shadows: BoxShadow[]; color: string }): string {
+function castKey(shadow: {
+  shadows: BoxShadow[];
+  color: string | null;
+}): string {
   let key = CAST_KEYS.get(shadow);
   if (key === undefined) {
     key = `${JSON.stringify(shadow.shadows)}|${shadow.color}`;
@@ -29563,8 +29751,9 @@ interface SelectedBand extends Rect {
   /** How much the inline boxes around its text fade it (`textFade`), whose
    *  highlight is drawn as a part of what they hold. */
   fade: number;
-  /** The layout whose text it is. */
+  /** The layout whose text it is, and the text of the line. */
   layout: unknown;
+  text: LineText;
   /** The text it lights, in the layout's code units. */
   from: number;
   to: number;
@@ -29661,6 +29850,7 @@ function selectedIn(
     layoutFrom,
     layoutTo,
     options.selectionStyler ?? null,
+    layersUnder(options),
   ) ?? [{ from: layoutFrom, to: layoutTo, style: null, fade: 1 }];
   for (const piece of pieces) {
     for (const band of lineBands(
@@ -29686,6 +29876,7 @@ function selectedIn(
         style: piece.style,
         fade: piece.fade,
         layout: text.layout,
+        text,
         from: piece.from,
         to: piece.to,
       });
@@ -29732,6 +29923,7 @@ function selectionPieces(
   from: number,
   to: number,
   styler: SelectionStyler | null,
+  under: readonly PaintOptions[],
 ): SelectionPiece[] | null {
   const runs = natural.runs
     .filter((run) => run.end > from && run.start < to)
@@ -29746,7 +29938,8 @@ function selectionPieces(
   let hidden = false;
   for (const run of runs) {
     const box = boxAt?.call(text.spans, run.start) ?? null;
-    styles.push(box ? withCurrentColor(styler?.(box) ?? null, box) : undefined);
+    const style = box ? (styler?.(box) ?? null) : undefined;
+    styles.push(framed.any && style && box ? turnedFor(style, box) : style);
     const fade = box ? textFade(box) : undefined;
     if (fade !== undefined && fade < 1) faded = true;
     fades.push(fade);
@@ -29770,57 +29963,131 @@ function selectionPieces(
       apart = true;
       return;
     }
-    const style = styles[i] ?? null;
+    const given = styles[i] ?? null;
     const fade = fades[i] ?? 1;
-    const last = out[out.length - 1];
-    if (last && !apart && last.style === style && last.fade === fade) {
-      last.to = Math.min(to, run.end);
-    } else {
-      apart = false;
-      out.push({
-        from: Math.max(from, run.start),
-        to: Math.min(to, run.end),
-        style,
-        fade,
-      });
+    const end = Math.min(to, run.end);
+    for (let at = Math.max(from, run.start); at < end;) {
+      // what it takes of the colour under it, which changes where a layer
+      // under it starts or ends
+      const box = boxAt?.call(text.spans, run.start) ?? null;
+      const ink = needsInk(given) ? inkUnder(text, box, at, end, under) : null;
+      const style = ink && given ? withInk(given, ink.color) : given;
+      const upTo = ink ? ink.to : end;
+      const last = out[out.length - 1];
+      if (last && !apart && last.style === style && last.fade === fade) {
+        last.to = upTo;
+      } else {
+        apart = false;
+        out.push({ from: at, to: upTo, style, fade });
+      }
+      at = upTo;
     }
   });
   return out;
 }
 
-/**
- * A highlight's style with a background still in `currentColor` worked out
- * to the colour of the text it lights (CSS Pseudo 4, 3.6.3): a custom
- * highlight with no colour up its chain keeps it as it computed
- * (`highlightBackground`), since a context takes no `currentColor` — as a
- * fill it threw, and the document was drawn blank. One object a style and
- * a colour, so pieces lit alike stay one band.
- */
-function withCurrentColor(
-  style: SelectionStyle | null,
-  box: Box,
-): SelectionStyle | null {
-  if (
-    !style?.background ||
-    style.backgroundWaits === undefined ||
-    style.background !== style.backgroundWaits
-  ) {
-    return style;
+/** A highlight's style with its shadows in the axes of the frame its text is
+ *  in, where a vertical flow turns it: one object a style and a turn. */
+function turnedFor(style: SelectionStyle, box: Box): SelectionStyle {
+  const turns = style.shadow ? quarterTurnsOf(box) : 0;
+  if (!style.shadow || !turns) return style;
+  let byTurn = TURNED_STYLES.get(style);
+  if (!byTurn) TURNED_STYLES.set(style, (byTurn = []));
+  return (byTurn[turns] ??= {
+    ...style,
+    shadow: {
+      ...style.shadow,
+      shadows: turnedShadows(style.shadow.shadows, turns),
+    },
+  });
+}
+const TURNED_STYLES = new WeakMap<SelectionStyle, SelectionStyle[]>();
+
+/** The highlight layers under one, the lowest first (`highlightOptions`):
+ *  a `::selection` is over every custom highlight. */
+function layersUnder(options: PaintOptions): readonly PaintOptions[] {
+  return LAYERS_UNDER.get(options) ?? highlightOptions(options);
+}
+const LAYERS_UNDER = new WeakMap<PaintOptions, readonly PaintOptions[]>();
+
+/** Whether what a highlight draws waits for the colour of its text: a
+ *  background or a line in `currentColor`, or a shadow. */
+function needsInk(style: SelectionStyle | null): boolean {
+  return (
+    !!style &&
+    ((style.background !== null &&
+      style.background === style.backgroundWaits) ||
+      !!style.shadow ||
+      waitingLines(style))
+  );
+}
+
+/** Whether a highlight's lines are in its text's colour. */
+function waitingLines(style: SelectionStyle): boolean {
+  const line = style.decoration;
+  return (
+    !!line &&
+    (line.textDecorationColor === null ||
+      line.textDecorationColor === 'currentColor' ||
+      waitsForColor(line.textDecorationColor))
+  );
+}
+
+/** The colour a layout's text has at `at`, in its code units, under a
+ *  highlight: that of the topmost layer under it that sets one there, or the
+ *  text's own (CSS Pseudo 4, 3.6.3), and how far that holds, `end` at most. */
+function inkUnder(
+  text: LineText,
+  box: Box | null,
+  at: number,
+  end: number,
+  under: readonly PaintOptions[],
+): { color: string; to: number } {
+  let color = box?.style.color ?? 'currentColor';
+  let to = end;
+  for (const layer of under) {
+    const range = layer.selection;
+    if (!range || !box) continue;
+    if (range.end <= text.textStart || range.start >= text.textEnd) continue;
+    const from = layoutOffsetOf(text, Math.max(range.start, text.textStart));
+    const until = layoutOffsetOf(text, Math.min(range.end, text.textEnd), true);
+    if (from > at) to = Math.min(to, from);
+    else if (until > at) {
+      to = Math.min(to, until);
+      color = layer.selectionStyler?.(box)?.color ?? color;
+    }
   }
-  const color = style.color ?? box.style.color;
-  let byColor = CURRENT_COLORED.get(style);
-  if (!byColor) CURRENT_COLORED.set(style, (byColor = new Map()));
-  let out = byColor.get(color);
+  return { color, to };
+}
+
+/**
+ * A highlight's style with what waits for the colour of the text it lights
+ * worked out (CSS Pseudo 4, 3.6.3), since a context takes no `currentColor`
+ * — as a fill it threw, and the document was drawn blank: its own colour
+ * where it has one, and `under`, the colour the text has below it, where it
+ * has none. One object a style and a colour, so pieces lit alike stay one
+ * band.
+ */
+function withInk(style: SelectionStyle, under: string): SelectionStyle {
+  const ink = style.color ?? under;
+  let byColor = INKED.get(style);
+  if (!byColor) INKED.set(style, (byColor = new Map()));
+  let out = byColor.get(ink);
   if (!out) {
-    out = { ...style, background: inkColor(style.background, color) };
-    byColor.set(color, out);
+    const { background, backgroundWaits, decoration, shadow } = style;
+    out = { ...style };
+    if (background && background === backgroundWaits) {
+      out.background = inkColor(background, ink);
+    }
+    if (decoration && waitingLines(style)) {
+      out.decoration = highlightDecoration({ ...decoration, color: ink });
+    }
+    if (shadow) out.shadow = { ...shadow, color: ink };
+    byColor.set(ink, out);
   }
   return out;
 }
-const CURRENT_COLORED = new WeakMap<
-  SelectionStyle,
-  Map<string, SelectionStyle>
->();
+const INKED = new WeakMap<SelectionStyle, Map<string, SelectionStyle>>();
 
 /**
  * The layouts whose selected text a `::selection` gives a colour of its
@@ -29843,6 +30110,9 @@ function highlightOptions(options: PaintOptions): PaintOptions[] {
       selectionStyler: h.styler,
       selectionColor: null,
     }));
+    for (const [i, one] of made.entries()) {
+      LAYERS_UNDER.set(one, made.slice(0, i));
+    }
     HIGHLIGHT_OPTIONS.set(options, made);
   }
   return made;
@@ -30085,74 +30355,6 @@ function ownLayout(layout: LineText['layout']): boolean {
   return typeof NtkLayout === 'function' && layout instanceof NtkLayout;
 }
 
-/** A glyph of ntk's, as much of it as `cutRun` reads. */
-interface NtkGlyph {
-  ax: number;
-  codePoints: readonly number[];
-}
-
-type LaidOutRun = LineText['layout']['lines'][number]['runs'][number];
-
-/**
- * A run of ntk's layout cut where `keyAt` changes, by the first code unit
- * of each glyph's cluster — in logical order from the run's start, or from
- * its end where the glyphs are in visual order right to left — each piece
- * the run's glyphs from one to the next, from where its first glyph is in
- * the run, with the key it is cut for. A run with no glyphs to cut is one
- * piece, of its start's key.
- */
-function cutRun<K>(
-  r: LaidOutRun,
-  keyAt: (at: number) => K | null,
-): { run: LaidOutRun; key: K | null }[] {
-  const glyphs = (r.run as { glyphs?: readonly NtkGlyph[] } | undefined)
-    ?.glyphs;
-  if (!glyphs) return [{ run: r, key: keyAt(r.start) }];
-  const rtl = r.run!.direction === 'rtl';
-  let at = rtl ? r.end : r.start;
-  let last: K | null = null;
-  const of = glyphs.map((g) => {
-    let units = 0;
-    for (const cp of g.codePoints) units += cp > 0xffff ? 2 : 1;
-    if (!units) return last;
-    if (rtl) at -= units;
-    last = keyAt(at);
-    if (!rtl) at += units;
-    return last;
-  });
-  const out: { run: LaidOutRun; key: K | null }[] = [];
-  let from = 0;
-  let x = r.x;
-  for (let i = 1; i <= glyphs.length; i += 1) {
-    if (i < glyphs.length && of[i] === of[from]) continue;
-    let width = 0;
-    for (let k = from; k < i; k += 1) width += glyphs[k].ax;
-    out.push({
-      run: {
-        ...r,
-        x,
-        width,
-        run: { ...r.run!, glyphs: glyphs.slice(from, i) } as typeof r.run,
-      },
-      key: of[from],
-    });
-    x += width;
-    from = i;
-  }
-  return out;
-}
-
-/** The last of some stretches of a layout's text over a code unit. */
-function lastOver<T extends { from: number; to: number }>(
-  stretches: readonly T[],
-  at: number,
-): T | null {
-  for (let i = stretches.length - 1; i >= 0; i -= 1) {
-    if (stretches[i].from <= at && at < stretches[i].to) return stretches[i];
-  }
-  return null;
-}
-
 /**
  * ntk's layout with its lit text in the colour of the band over it, the
  * last band over a character the one it takes: the same lines and glyphs,
@@ -30203,25 +30405,6 @@ function inColour(layout: LineText['layout'], color: string): typeof layout {
     ...line,
     runs: line.runs.map((run) => ({ ...run, span: { ...run.span!, color } })),
   }));
-  return Object.create(layout, { lines: { value: lines } });
-}
-
-/** ntk's layout with only the text of some stretches of it: the glyphs
- *  where the layout has them, for a highlight's shadow to be cast from. */
-function onlyOf(
-  layout: LineText['layout'],
-  stretches: readonly { from: number; to: number }[],
-): LineText['layout'] {
-  const lines = layout.lines.map((line) => {
-    const runs: LaidOutRun[] = [];
-    for (const r of line.runs) {
-      if (!stretches.some((p) => p.from < r.end && p.to > r.start)) continue;
-      for (const { run, key } of cutRun(r, (at) => lastOver(stretches, at))) {
-        if (key) runs.push(run);
-      }
-    }
-    return { ...line, runs };
-  });
   return Object.create(layout, { lines: { value: lines } });
 }
 

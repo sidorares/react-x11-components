@@ -2685,6 +2685,49 @@ test('a module imported as CSS is a constructed sheet a page adopts', async () =
   assert.equal(color(), 'rgb(1, 2, 3)');
 });
 
+test('a declarative shadow root adopts the CSS modules its template names, an empty sheet in the place of one on its way', async () => {
+  let come = (_: string): void => {};
+  const doc = await hosted(
+    '<!doctype html><html id="root"><head><script>' +
+      ROOT_NOTE +
+      '</script><script type="importmap">' +
+      '{"imports":{"blue":"data:text/css,b{color:rgb(0,0,255)}"}}</script>' +
+      '</head><body><div id="host"><template shadowrootmode="open"' +
+      ' shadowrootclonable shadowrootserializable' +
+      ' shadowrootadoptedstylesheets=" blue  nowhere blue "><b>b</b></template></div>' +
+      '<div id="late"></div><script>' +
+      'const color = (h) => getComputedStyle(h.shadowRoot.firstChild).color;' +
+      'const sheets = (h) => h.shadowRoot.adoptedStyleSheets;' +
+      'const h = document.getElementById("host");' +
+      'note(sheets(h).length + color(h));' +
+      'const c = h.cloneNode(true);' +
+      'note("clone:" + (sheets(c).length === 1 && sheets(c)[0] === sheets(h)[0]));' +
+      'note("html:" + /adoptedstylesheets=" blue  nowhere blue "/.test(h.getHTML({ serializableShadowRoots: true })));' +
+      'const other = Document.parseHTMLUnsafe("<div>" + h.getHTML({ serializableShadowRoots: true }) + "</div>");' +
+      'note("apart:" + sheets(other.body.firstChild).length);' +
+      'const late = document.getElementById("late");' +
+      'late.setHTMLUnsafe("<div><template shadowrootmode=open shadowrootadoptedstylesheets=\'./late.css blue\'><b>b</b></template></div>");' +
+      'const l = late.firstChild, empty = sheets(l)[0];' +
+      'note("waits:" + sheets(l).length + empty.cssRules.length);' +
+      'l.shadowRoot.adoptedStyleSheets = [sheets(l)[1], empty];' +
+      'import("./late.css", { with: { type: "css" } }).then((m) => setTimeout(() =>' +
+      ' note("came:" + (sheets(l)[1] === m.default) + sheets(l).length + color(l))));' +
+      '</script></body></html>',
+    {
+      scripts: {
+        'https://example.test/dir/late.css': new Promise((ok) => {
+          come = ok;
+        }),
+      },
+    },
+  );
+  let log = await rootLog(doc, (t) => t.includes('waits'));
+  assert.equal(log, '1rgb(0, 0, 255) clone:true html:true apart:0 waits:20');
+  come('b { color: rgb(0, 128, 0) }');
+  log = await rootLog(doc, (t) => t.includes('came'));
+  assert.ok(log.endsWith('came:true2rgb(0, 128, 0)'), log);
+});
+
 test("a CSS module's url()s resolve against where its response came from, as a sheet given a baseURL does", async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
@@ -29126,6 +29169,92 @@ metric(
     let differ = 0;
     for (let i = 0; i < a.length; i += 1) if (a[i] !== r[i]) differ += 1;
     assert.equal(differ, 0, 'the lit line is the span line');
+  },
+);
+
+metric(
+  'a ::selection over a highlight draws its text, its lines and its shadow as the same text in spans is, in the colour under it where its own is currentColor',
+  async () => {
+    // CSS Pseudo 4, 3.6: each page's `#t` is lit and its `#ref` is the same
+    // text in spans, pixel for pixel
+    const cases: Record<string, [css: string, lit: string, ref: string]> = {
+      // `currentColor` is the colour of the layer under (3.6.3), as far as
+      // that layer goes, and then the element's own
+      currentColor: [
+        '::highlight(h){color:#00c000}' +
+          '::selection{color:currentColor;background:#202020}' +
+          'p{color:#ffffff}i{font-style:normal;background:#202020}' +
+          'b{font-weight:400;color:#00c000}',
+        'over and out',
+        '<i><b>over</b></i><i> and out</i>',
+      ],
+      // its background too, each stretch in its own
+      background: [
+        '::highlight(h){color:#00c000}' +
+          '::selection{color:#ffffff;background:currentColor}' +
+          'p{color:#800000}i{font-style:normal;color:#fff;background:#fff}',
+        'over and out',
+        '<i>over and out</i>',
+      ],
+      // the text's own shadow goes under what lights it, and the
+      // selection's over that
+      shadow: [
+        'p{color:#000;text-shadow:0 3px #ff0000}' +
+          '::selection{color:#000;background:#c0c0c0;text-shadow:3px 0 #0000ff}' +
+          'i{font-style:normal;background:#c0c0c0;text-shadow:3px 0 #0000ff}',
+        'over and out',
+        '<i>over and out</i>',
+      ],
+      // the text's own lines are in the highlight's colour where it lights
+      lines: [
+        'p{text-decoration:#ff0000 underline line-through}' +
+          '::selection{color:#008000;background:none}' +
+          '#ref{text-decoration-color:#008000;color:#008000}',
+        'over and out',
+        'over and out',
+      ],
+      // text a vertical line sets upright
+      upright: [
+        'p{writing-mode:vertical-rl;text-orientation:upright;height:200px}' +
+          '::selection{color:#008000;background:#ffff00}' +
+          'i{font-style:normal;color:#008000;background:#ffff00}',
+        'over',
+        '<i>over</i>',
+      ],
+    };
+    for (const [name, [css, lit, ref]] of Object.entries(cases)) {
+      const doc = await hosted(
+        '<style>body{margin:0;font:20px/30px sans-serif}p{margin:0}' +
+          // a selection's band is as tall as its line
+          'i{display:inline-block;white-space:pre}' +
+          `${css}</style><p id="t">${lit}</p><p id="ref">${ref}</p>` +
+          '<p id="out"></p><script>' +
+          'var t = document.getElementById("t").firstChild;' +
+          'var r = new Range(); r.setStart(t, 0); r.setEnd(t, 4);' +
+          'CSS.highlights.set("h", new Highlight(r));' +
+          'getSelection().selectAllChildren(document.getElementById("t"));' +
+          'document.getElementById("out").textContent = "set";' +
+          '</script>',
+      );
+      await settled(doc, 'out', (t) => t === 'set');
+      await settle(40);
+      const pixels = (id: string) => {
+        const rect = doc.view.elementRect(doc.byId(id))!;
+        return pixelsIn(doc.result.ctx, {
+          x: Math.round(rect.x),
+          y: Math.round(rect.y),
+          // short of the last letter, whose shadow's edge is past the band
+          width: Math.min(80, Math.round(rect.width)),
+          height: Math.round(rect.height),
+        });
+      };
+      const a = await pixels('t');
+      const b = await pixels('ref');
+      let differ = 0;
+      for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) differ += 1;
+      assert.equal(differ, 0, name);
+      await cleanup();
+    }
   },
 );
 

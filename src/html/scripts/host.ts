@@ -19,6 +19,7 @@
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
 import type { LongFrames } from './long-frames.js';
+import { GAP_RULE_SHORTHANDS } from '../css/gap-rule-specified.js';
 import { clampLonghands, collapseClamps } from '../css/line-clamp.js';
 import { collapseMasks, maskLonghands } from '../css/mask-shorthand.js';
 import { orientationAngle } from '../display.js';
@@ -143,6 +144,8 @@ import {
   applyPatchesIn,
   shadowRootOf,
   adoptedBy,
+  adoptsDeclared,
+  declareAdopts,
   setAdoptedBy,
   streamingFragment,
   notePreferredSet,
@@ -191,7 +194,13 @@ import {
   isPickerOpen,
   setPickerOpen,
   isNavigationSource,
+  anyInterest,
+  interestsIn,
+  isInterestSource,
+  isInterestTarget,
   isPopoverOpen,
+  noteInterest,
+  setInterest,
   setNavigationSource,
   isMuted,
   hasMediaFlag,
@@ -565,7 +574,7 @@ import {
   unencodedDigestHolds,
   unencodedDigests,
 } from './integrity.js';
-import { readDataUrl } from '../network.js';
+import { decodeText, readDataUrl } from '../network.js';
 import {
   SB_AUTOMATIC,
   SB_DOWNLOADS,
@@ -700,6 +709,7 @@ import {
   delegates,
   containerPolicy,
   defaultAllowlist,
+  parseAllowAttribute,
   parsePermissionsPolicy,
   supportedFeatures,
 } from '../permissions-policy.js';
@@ -868,6 +878,9 @@ export interface FetchRequest {
    * runtime's `fetch` such a body as a stream, which it sends once.
    */
   streamedBody?: boolean;
+  /** Whether no service worker hears it (Fetch 2.2.5, a request's
+   *  service-workers mode of "none"): a `fetchLater()`'s. */
+  noWorker?: boolean;
   /** Whether the caller takes the response's body as it arrives
    *  (`FetchResponse.chunks`), as a page's `fetch` does. A host may answer
    *  it whole all the same. */
@@ -1035,6 +1048,8 @@ export interface WorkerInit {
    *  owner's document may not: a dedicated worker's policy is its owner's
    *  (Permissions Policy, 9.10). */
   refused?: string[];
+  /** What the page has the worker allowed (`WorkerOptions.allow`). */
+  allow?: string;
   /** A shared worker's (HTML 10.2.6.4), whose global takes connections
    *  rather than messages of its own. */
   shared?: boolean;
@@ -3496,10 +3511,9 @@ const LISTED_SHORTHANDS: Record<string, boolean> = Object.assign(
     'view-timeline': false,
     offset: false,
     'position-try': false,
-    'column-rule': false,
-    'row-rule': false,
-    rule: false,
   },
+  // a gap's rule's (`gap-rule-specified.ts`)
+  Object.fromEntries(GAP_RULE_SHORTHANDS.map((name) => [name, false])),
 );
 
 /** Every shorthand a block writes back from its longhands, and
@@ -4623,6 +4637,14 @@ function shadowIncludingRoot(node: AnyNode): AnyNode {
   }
 }
 
+/** The deferred-fetch quotas, in bytes (Fetch 4.12.1): a top-level
+ *  document's, what it keeps for `deferred-fetch-minimal`, and the two a
+ *  frame may be given. */
+const DEFERRED_TOTAL = 640 * 1024;
+const DEFERRED_KEPT = 128 * 1024;
+const DEFERRED_NORMAL = 64 * 1024;
+const DEFERRED_MINIMAL = 8 * 1024;
+
 export { trustworthy };
 
 /** Whether a URL is one Mixed Content holds back from a secure document:
@@ -4870,6 +4892,9 @@ function withShadowTemplates(
       attribs.shadowrootslotassignment = 'manual';
     }
     if (root.clonable) attribs.shadowrootclonable = '';
+    if (root.adopts !== null) {
+      attribs.shadowrootadoptedstylesheets = root.adopts;
+    }
     if (ownRegistry.has(root)) attribs.shadowrootcustomelementregistry = '';
     return new Element('template', attribs, root.children.map(copy));
   };
@@ -5123,6 +5148,17 @@ export interface Entries {
     type?: ModuleType,
     options?: ModuleOptions,
   ): Promise<boolean>;
+  /** The CSS modules a declarative shadow root adopts (`ScriptEngine`). */
+  adoptModules?(
+    root: number,
+    specifiers: readonly string[],
+    base: string,
+    at: {
+      options: ModuleOptions;
+      now: (url: string) => string | null;
+      live: () => boolean;
+    },
+  ): void;
 }
 
 /**
@@ -5508,6 +5544,14 @@ export class DomShared {
    *  changes nothing of it. */
   readonly startedFramePolicies = new WeakMap<Element, string>();
   readonly framePolicies = new WeakMap<Document, string>();
+  /** The `fetchLater()` requests not yet sent, by number, whichever realm of
+   *  the tree asked: the documents of an origin share a quota
+   *  (`DomHost._deferredQuota`). */
+  readonly deferredFetches = new Map<
+    number,
+    { readonly doc: Document; readonly origin: string; readonly size: number }
+  >();
+  deferredSeq = 0;
   /** Each document's inherited policy (Permissions Policy 9.5), a feature
    *  at a time as it is first asked, and its declared policy (9.6). */
   readonly inheritedPolicies = new WeakMap<Document, Map<string, boolean>>();
@@ -7531,7 +7575,7 @@ export class DomHost {
     this._ruleSets.set(key, kept);
     if (kept.set.prefetch.some((r) => r.eagerness !== 'immediate')) {
       this._linksWatched = true;
-      this.movesHeard = true;
+      this._movesHeard = true;
     }
     this._speculateSoon();
   }
@@ -8254,6 +8298,7 @@ export class DomHost {
     this._renderBlocking.parsed();
     const replaced = this._seams.handle.parserReplaced?.() ?? [];
     const made = this._seams.handle.parserMade?.();
+    this._adoptDeclared();
     this._noteAutofocus(made ?? [], false);
     if (made?.length && this._policed(this.document)) this._judgeMade(made);
     // and the first time, what the parser made before the page's scripts
@@ -8967,7 +9012,11 @@ export class DomHost {
   private _viewports = new Map<number, string>([[1, '']]);
   /** Whether a page listens for what a pointer's moves make: until one
    *  does `<Html>` tells it nothing of them (`noteHeard`). */
-  movesHeard = false;
+  private _movesHeard = false;
+  get movesHeard(): boolean {
+    // an interest invoker goes by what the pointer is over, heard or not
+    return this._movesHeard || anyInterest();
+  }
   /** Whether a page listens for what an animation or a transition tells,
    *  or has asked for its animations: until it does, `<Html>` runs no frame
    *  of an animation that draws nothing (`HtmlViewNode._drawsNothing`). */
@@ -10619,6 +10668,8 @@ export class DomHost {
     }
     this._fetches.clear();
     this._keepalive.clear();
+    for (const id of this._deferredIds) this._s.deferredFetches.delete(id);
+    this._deferredIds.clear();
     for (const fetch of this._mediaFetches.values()) fetch.abort();
     this._mediaFetches.clear();
     this._clips.dispose();
@@ -10841,6 +10892,72 @@ export class DomHost {
       target: el,
       attributeName: '-rx-adopted',
     });
+  }
+
+  private _adoptsSeen = 0;
+  /**
+   * What the declarative shadow roots in `from`, or in the document, adopt:
+   * the CSS modules `shadowrootadoptedstylesheets` names, by the import map
+   * and the base there are as the root is made (whatwg/html's
+   * declarative CSS modules). A root of a document nothing shows adopts
+   * none, as in Chrome. Walked only where a root has named any since, and
+   * as far as an import map the parser has met and nothing has registered
+   * yet, which what comes after it is resolved by.
+   */
+  private _adoptDeclared(from: AnyNode = this.document): void {
+    const made = adoptsDeclared();
+    if (made === this._adoptsSeen) return;
+    let waits = false;
+    const adopt = (root: ShadowRoot): void => {
+      root.adoptsOwed = false;
+      const names = new Set((root.adopts ?? '').match(/[^\t\n\f\r ]+/g));
+      const doc = this._ownerOf(root);
+      if (!names.size || !this._inShownDocument(doc)) return;
+      const own = doc === this.document;
+      this.entries?.adoptModules?.(
+        this.idOf(root),
+        [...names],
+        (own ? null : this._resolve('.', root.host)) ?? this.documentBaseUrl(),
+        {
+          options: { element: null, policy: '' },
+          // a `data:` module is there at once, but where a policy is to be
+          // asked of it
+          now: (url) => {
+            const read = this.csp.policies.length ? null : readDataUrl(url);
+            return read && /^text\/css$/i.test(read.type)
+              ? decodeText(read.bytes, 'utf-8')
+              : null;
+          },
+          live: () => !this._disposed && this._inShownDocument(doc),
+        },
+      );
+    };
+    const visit = (node: AnyNode): void => {
+      if (waits) return;
+      if (node instanceof Element) {
+        if (
+          node.name === 'script' &&
+          node.attribs.type?.toLowerCase() === 'importmap' &&
+          node.children.length &&
+          !this.inert.has(node)
+        ) {
+          waits = true;
+          return;
+        }
+        // a template's are its content's, in a document nothing shows
+        if (node.name === 'template' && node !== from) return;
+        const root = shadowRootOf(node);
+        if (root) {
+          if (root.adoptsOwed) adopt(root);
+          visit(root);
+        }
+      }
+      for (const kid of (node as { children?: AnyNode[] }).children ?? []) {
+        visit(kid);
+      }
+    };
+    visit(from);
+    if (from === this.document && !waits) this._adoptsSeen = made;
   }
 
   /** The document whose constructed sheets a document's trees may adopt:
@@ -11121,6 +11238,7 @@ export class DomHost {
         });
         if (made) {
           made.registryNull = root.registryNull;
+          if (root.adopts !== null) declareAdopts(made, root.adopts);
           for (const child of root.children) {
             DomUtils.appendChild(made, this._clone(child, true));
           }
@@ -11950,7 +12068,7 @@ export class DomHost {
     [
       'movesHeard',
       function (op, a, b, c, d) {
-        this.movesHeard = true;
+        this._movesHeard = true;
         const el = this._handle.pointerDrawn?.() ?? null;
         this._under = el;
         return el ? this.idOf(el) : 0;
@@ -12246,7 +12364,7 @@ export class DomHost {
       function (op, a, b, c, d) {
         const parent = this._parent(a);
         const node = b ? this._node(b) : null;
-        if (node) this._validInsert(parent, node, null, false);
+        if (node) this._validInsert(parent, node, null, false, true);
         this._replaceAll(
           parent,
           !node
@@ -12329,6 +12447,7 @@ export class DomHost {
         const clone = this._clone(node, !!b);
         this._adopt(clone, this._node(c) as Document);
         if (this._custom) this._customMade(clone);
+        this._adoptDeclared(clone);
         return this.idOf(clone);
       },
     ],
@@ -12751,6 +12870,7 @@ export class DomHost {
         const node = this._node(a);
         const clone = this._clone(node, !!b);
         if (this._custom && !this._inTemplate(node)) this._customMade(clone);
+        this._adoptDeclared(clone);
         return this.idOf(clone);
       },
     ],
@@ -13937,6 +14057,25 @@ export class DomHost {
       },
     ],
 
+    // whether anything has an `interestfor`, which a script's says it does;
+    // and an invoker's interest: shown in `b`, lost at 0, and asked
+    [
+      'interestSeen',
+      function (op, a, b, c, d) {
+        if (a === true) noteInterest();
+        return anyInterest();
+      },
+    ],
+    [
+      'interest',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        if (typeof b === 'number') {
+          this._interestSet(el, b ? this._element(b) : null);
+        }
+        return isInterestSource(el);
+      },
+    ],
     // what started the navigation going on, or 0 where none is
     // (`:navigation-source`), told as a change of an attribute nothing has
     [
@@ -14073,6 +14212,7 @@ export class DomHost {
           kids,
         );
         if (!this._inDocument(parent)) this._imagesMade(parent.children);
+        if (c) this._adoptDeclared(parent);
         return null;
       },
     ],
@@ -14840,6 +14980,17 @@ export class DomHost {
             return id;
           }
         }
+        // and so is one handed a feature this document may not use, or not
+        // hand on (`WorkerOptions.allow`)
+        const handed = this._workerPolicy(init.allow ?? '', String(init.url));
+        if (handed.beyond) {
+          const id = this.workers.refuse?.() ?? -1;
+          setTimeout(() => {
+            if (this._disposed) return;
+            this.entries?.call('__workerError', [id, '', '', 0, 0, true]);
+          }, 0);
+          return id;
+        }
         return this.workers.start({
           ...init,
           source: typeof b === 'string' ? b : null,
@@ -14865,9 +15016,11 @@ export class DomHost {
           ...(this.csp.upgrades && { upgrades: true }),
           ...(this.prohibitsMixedContent() && { mixed: true }),
           embedder: this.embedderPolicy,
-          ...(!init.shared && {
-            refused: WORKER_FEATURES.filter((f) => !this._featureAllowed(f)),
-          }),
+          refused: init.shared
+            ? handed.withheld
+            : WORKER_FEATURES.filter(
+                (f) => !this._featureAllowed(f) || handed.withheld.includes(f),
+              ),
         });
       },
     ],
@@ -18230,18 +18383,35 @@ export class DomHost {
         return answer ? JSON.stringify(answer) : null;
       },
     ],
+    [
+      'canvasShape',
+      function (op, a, b, c, d) {
+        const shaped = this._canvasFonts(a)?.shape(
+          text(b),
+          text(c),
+          textSetting(text(d).split(',')),
+        );
+        return shaped ? JSON.stringify(shaped) : null;
+      },
+    ],
     // the bytes as a string of one byte a character, which crosses
     // uncopied, where base64 would be a third more to decode
     [
       'canvasRaster',
       function (op, a, b, c, d) {
-        const [size, stroke, ...setting] = text(d).split(',');
+        const [size, pen, ...setting] = text(d).split(',');
+        // a pen's width, and the ranges of the text that are drawn, if not all
+        const [stroke, ranges] = pen.split('@');
+        const only = ranges
+          ?.split(' ')
+          .map((range) => range.split('-').map(Number) as [number, number]);
         const raster = this._canvasFonts(a)?.raster(
           text(b),
           text(c),
           Number(size),
           textSetting(setting),
           Number(stroke),
+          only,
         );
         if (!raster) return null;
         const { data, ...head } = raster;
@@ -19011,6 +19181,7 @@ export class DomHost {
         // the focusing steps leave the focus where it was (HTML 6.6.3, 6.3)
         if (!this._isDocument(shadowIncludingRoot(el))) return null;
         if (isInert(el)) return null;
+        if (!this._mayFocus()) return null;
         this.focusedFrame = el.name === 'iframe' ? el : null;
         // a frame focused hands the focus to its document (HTML 6.6.3, the
         // focusing steps' "navigable container"), and anything else has it
@@ -19935,6 +20106,7 @@ export class DomHost {
     [
       'windowFocus',
       function (op, a, b, c, d) {
+        if (!this._mayFocus()) return null;
         this.windows?.focus(Number(a));
         if (!Number(a)) this.focusWindowOf(this.document);
         return null;
@@ -19946,7 +20118,7 @@ export class DomHost {
       'focusDocument',
       function (op, a, b, c, d) {
         const doc = this._s.frames.get(this._element(a));
-        if (doc) this.focusWindowOf(doc);
+        if (doc && this._mayFocus()) this.focusWindowOf(doc);
         return null;
       },
     ],
@@ -21352,6 +21524,34 @@ export class DomHost {
         return doc instanceof Document && this._featureAllowed(text(a), doc);
       },
     ],
+    // a `fetchLater()` request held against its document's quota: its
+    // number, 0 for a URL that is not potentially trustworthy, and where it
+    // is over the quota, -1 less what the quota has left
+    [
+      'deferFetch',
+      function (op, a, b, c, d) {
+        const doc = this._node(a);
+        const url = text(b);
+        if (!(doc instanceof Document) || !trustworthy(url)) return 0;
+        const origin = originOf(url);
+        const size = Number(c);
+        const left = this._deferredQuota(doc, origin);
+        if (!(size <= left)) return -1 - left;
+        const id = ++this._s.deferredSeq;
+        this._s.deferredFetches.set(id, { doc, origin, size });
+        this._deferredIds.add(id);
+        return id;
+      },
+    ],
+    // and sent, or aborted
+    [
+      'deferredDone',
+      function (op, a, b, c, d) {
+        const id = Number(a);
+        if (this._deferredIds.delete(id)) this._s.deferredFetches.delete(id);
+        return true;
+      },
+    ],
     // the same as the page uses it, which reports what a policy refuses
     [
       'featureUsed',
@@ -21967,6 +22167,9 @@ export class DomHost {
     node: AnyNode,
     child: AnyNode | null,
     replacing: boolean,
+    /** In the place of all it holds, which says nothing of what may go in
+     *  (`replaceChildren`). */
+    all = false,
   ): void {
     // only a document, a fragment or an element holds anything (step 1)
     if (
@@ -22022,7 +22225,7 @@ export class DomHost {
       throw hierarchy('Only a document holds a doctype.');
     }
     if (!intoDocument) return;
-    const kids = parent.children;
+    const kids = all ? [] : parent.children;
     const at = child ? kids.indexOf(child as ChildNode) : kids.length;
     const others = replacing ? kids.filter((k) => k !== child) : kids;
     const hasElement = others.some((k) => k instanceof Element);
@@ -22497,6 +22700,20 @@ export class DomHost {
     this._changed(el, 'attributes', 'open', old);
   }
 
+  /** An invoker shows interest in `target`, or in nothing, told as changes
+   *  of attributes nothing has, which `:interest-source` and
+   *  `:interest-target` read. */
+  private _interestSet(invoker: Element, target: Element | null): void {
+    const was = setInterest(invoker, target);
+    if (was === target) return;
+    const told = (el: Element, name: string): void => {
+      if (!this._inShownDocument(el)) return;
+      this._tell(el, { type: 'attributes', target: el, attributeName: name });
+    };
+    told(invoker, '-rx-interest-source');
+    for (const el of [was, target]) if (el) told(el, '-rx-interest-target');
+  }
+
   /** The selects with an update of their selectedcontent elements pending
    *  (HTML 4.10.7, "pending selectedcontent update"), which a microtask of
    *  the page's makes unless something does before it. */
@@ -22966,6 +23183,11 @@ export class DomHost {
         this._shutPicker(el, parent);
       }
     }
+    // an invoker or its target taken out shows interest no more, and hears
+    // nothing of it
+    if (removed.length && !this._moving) {
+      for (const el of interestsIn(removed)) this._interestSet(el, null);
+    }
     if (anyNoneSelected()) this._optionsListChanged(parent, added, removed);
     if (anySelectedContent()) this._selectedTouched(parent, added, removed);
     // a policy a `<meta>` brings is the document's once the element is in
@@ -23276,6 +23498,8 @@ export class DomHost {
       // and the fullscreen element (Selectors 4, 9.5)
       modal: (el) => isModal(el) || isFullscreen(el),
       'popover-open': (el) => isPopoverOpen(el),
+      'interest-source': (el) => isInterestSource(el),
+      'interest-target': (el) => isInterestTarget(el),
       // what started the navigation going on, as the cascade answers it
       'navigation-source': (el) => isNavigationSource(el),
       // a scroll marker's state, as the element view worked it out
@@ -28302,6 +28526,9 @@ export class DomHost {
    *  to this one, with no target element in it or in a document between. */
   private _autofocusIn(doc: Document): boolean {
     if (this._topOf(doc) !== this.document) return false;
+    if (!this._featureValue(doc, 'focus-without-user-activation', null)) {
+      return false;
+    }
     for (
       let at: Document | null = doc;
       at && at !== this.document;
@@ -32549,6 +32776,49 @@ export class DomHost {
     }
   }
 
+  /** What a worker's `allow` comes to: the features it says the worker has
+   *  not, and whether it hands one over this document may not use, or whose
+   *  declared allowlist has none for a `data:` URL's opaque origin. */
+  private _workerPolicy(
+    allow: string,
+    url: string,
+  ): { withheld: string[]; beyond: boolean } {
+    const withheld: string[] = [];
+    if (!allow) return { withheld, beyond: false };
+    const own = this._docOrigin(this.document);
+    const apart = /^data:/i.test(url);
+    const origin = apart ? 'null' : own;
+    let beyond = false;
+    for (const [feature, list] of parseAllowAttribute(allow, own, origin)) {
+      // `'src'`, and a feature with no allowlist, are the worker itself
+      if (list.src === null && !allowlistMatches(list, origin, !apart)) {
+        withheld.push(feature);
+      } else if (
+        !this._featureAllowed(feature) ||
+        (apart && !this._featureValue(this.document, feature, origin))
+      ) {
+        beyond = true;
+      }
+    }
+    return { withheld, beyond };
+  }
+
+  /**
+   * HTML 6.6.3, "allow focus steps", of a `focus()` the page calls, by the
+   * document whose code calls it and not the one focused: it has the
+   * `focus-without-user-activation` feature, or a user's activation, or the
+   * focus already, in it or in a frame under it.
+   */
+  private _mayFocus(): boolean {
+    const by = runningHost() ?? this;
+    return (
+      by._disposed ||
+      by._featureAllowed('focus-without-user-activation') ||
+      by._transientlyActive() ||
+      by._holdsFocus(by.document)
+    );
+  }
+
   /** One of those two reports. */
   private _policyReport(
     doc: Document,
@@ -32720,6 +32990,105 @@ export class DomHost {
     if (!map) this._s.inheritedPolicies.set(doc, (map = new Map()));
     map.set(feature, value);
     return value;
+  }
+
+  /** The numbers of this realm's `fetchLater()` requests not yet sent, which
+   *  give back their quota as the realm goes. */
+  private readonly _deferredIds = new Set<number>();
+
+  /** The document whose quota a document's deferred fetches count against
+   *  (Fetch 4.12.1, "deferred-fetch control document"): itself, or the
+   *  furthest up of an unbroken run of its origin. */
+  private _deferredControl(doc: Document): Document {
+    const origin = this._docOrigin(doc);
+    if (origin === 'null') return doc;
+    for (let at = doc; ;) {
+      const parent = this._frameParent(at);
+      if (!parent || this._docOrigin(parent) !== origin) return at;
+      at = parent;
+    }
+  }
+
+  /**
+   * The deferred-fetch quota a control document has in all, before what is
+   * held against it, and what it reserves for each frame under it that is
+   * sent to another origin (Fetch 4.12.1): 640 KiB for a top-level document,
+   * 128 of them kept for frames by `deferred-fetch-minimal`, and for a frame
+   * what the document around it reserved.
+   *
+   * Worked out as a page asks, from where the document around each frame
+   * sent it, where Fetch reserves as each frame is navigated: a page that
+   * defers no fetch has nothing worked out. The frames are taken in the
+   * order they were made.
+   */
+  private _deferredShare(control: Document): {
+    quota: number;
+    frames: Map<Element, number>;
+  } {
+    const frame = this._s.frameOf.get(control);
+    const allowed = this._featureAllowed('deferred-fetch', control);
+    const minimal = this._featureAllowed('deferred-fetch-minimal', control);
+    let quota = 0;
+    if (!frame) {
+      quota = !allowed
+        ? 0
+        : minimal
+          ? DEFERRED_TOTAL - DEFERRED_KEPT
+          : DEFERRED_TOTAL;
+    } else {
+      const parent = this._frameParent(control);
+      const reserved = parent
+        ? (this._deferredShare(this._deferredControl(parent)).frames.get(
+            frame,
+          ) ?? 0)
+        : 0;
+      if (
+        (allowed && reserved === DEFERRED_NORMAL) ||
+        (minimal && reserved === DEFERRED_MINIMAL)
+      ) {
+        quota = reserved;
+      }
+    }
+    const frames = new Map<Element, number>();
+    let left = DEFERRED_KEPT / DEFERRED_MINIMAL;
+    for (const child of this._s.frameList) {
+      const doc = this._s.frames.get(child);
+      const parent = doc && this._frameParent(doc);
+      if (!parent || this._deferredControl(parent) !== control) continue;
+      const realm = this._realmOf(parent);
+      if (!realm) continue;
+      const container =
+        this._s.containers.get(doc) ?? realm._containerAttributes(child);
+      const sent = container.declared;
+      // one of its own origin shares what its parent has
+      if (sent !== 'null' && sent === this._docOrigin(parent)) continue;
+      const policy = containerPolicy(container, realm._docOrigin(parent));
+      const hands = (feature: string): boolean =>
+        // `'src'` is the very document asked about: where the frame was sent
+        realm._containerValue(parent, feature, sent, policy, true);
+      if (quota >= DEFERRED_NORMAL && hands('deferred-fetch')) {
+        frames.set(child, DEFERRED_NORMAL);
+        quota -= DEFERRED_NORMAL;
+      } else if (!frame && left > 0 && hands('deferred-fetch-minimal')) {
+        frames.set(child, DEFERRED_MINIMAL);
+        left -= 1;
+      }
+    }
+    return { quota, frames };
+  }
+
+  /** What a document may still defer to an origin, in bytes (Fetch 4.12.1,
+   *  "available deferred-fetch quota"). */
+  private _deferredQuota(doc: Document, origin: string): number {
+    const control = this._deferredControl(doc);
+    let { quota } = this._deferredShare(control);
+    let toOrigin = DEFERRED_NORMAL;
+    for (const held of this._s.deferredFetches.values()) {
+      if (this._deferredControl(held.doc) !== control) continue;
+      quota -= held.size;
+      if (held.origin === origin) toOrigin -= held.size;
+    }
+    return Math.max(0, Math.min(quota, toOrigin));
   }
 
   /** What a document hands the frame its container policy is of, for an
@@ -33004,6 +33373,9 @@ export class DomHost {
       } else if (/^https?:/i.test(url)) {
         sandboxed = url;
       }
+    } else if (iframe && boxed && frame.attribs.srcdoc !== undefined) {
+      // its `srcdoc`'s, which no document but that one is at
+      sandboxed = 'about:srcdoc';
     }
     return {
       iframe,
@@ -33772,6 +34144,7 @@ export class DomHost {
       ...(raw.stream === true ? { stream: true } : {}),
       ...(agent ? { uaHeaders: agent } : {}),
       ...(raw.streamedBody === true ? { streamedBody: true } : {}),
+      ...(raw.noWorker === true ? { noWorker: true } : {}),
       ...(typeof (raw as { base64?: unknown }).base64 === 'string'
         ? {
             bytes: new Uint8Array(
@@ -34611,7 +34984,11 @@ export class DomHost {
     }
     // a controlled client's request goes to its worker before CORS asks
     // anything of it (Fetch 4.3, "HTTP fetch")
-    if (this.serviceClient?.controlled && /^https?:/i.test(request.url)) {
+    if (
+      this.serviceClient?.controlled &&
+      !request.noWorker &&
+      /^https?:/i.test(request.url)
+    ) {
       if (clock) clock.worker = performance.now();
       // held to the document's policies before a worker hears of it, as at
       // each hop after (Fetch 4.1, "main fetch", step 7)
