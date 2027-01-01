@@ -180,6 +180,8 @@ export function sizeTracks(
   const growable: boolean[] = new Array<boolean>(n).fill(false);
   const planned: number[] = new Array<number>(n).fill(0);
   const inc: number[] = new Array<number>(n).fill(0);
+  // the tracks an item asked for a growth limit of
+  const asked: boolean[] = new Array<boolean>(n).fill(false);
   const affected: number[] = [];
 
   /**
@@ -200,6 +202,7 @@ export function sizeTracks(
     fitted = false,
   ): void => {
     planned.fill(0);
+    asked.fill(false);
     for (const item of group) {
       const end = Math.min(n, item.start + item.span);
       affected.length = 0;
@@ -209,6 +212,7 @@ export function sizeTracks(
         if (affects(t)) affected.push(t);
       }
       if (!affected.length) continue;
+      if (limits) for (const t of affected) asked[t] = true;
       let room = size(item) - taken;
       if (!(room > EPS)) continue;
       for (const t of affected) inc[t] = 0;
@@ -269,7 +273,11 @@ export function sizeTracks(
       for (const t of affected) if (inc[t] > planned[t]) planned[t] = inc[t];
     }
     for (let t = 0; t < n; t += 1) {
-      if (!(planned[t] > 0)) continue;
+      // an infinite growth limit an item asked of is its base size from here
+      // on, and what it grew by, if anything: left infinite where the item
+      // had its room already, a later item of more tracks grew it as far as
+      // the rest (11.5.1, step 3)
+      if (!(planned[t] > 0) && !(asked[t] && limit[t] === Infinity)) continue;
       if (limits) limit[t] = sizeOf(t, true) + planned[t];
       else base[t] += planned[t];
     }

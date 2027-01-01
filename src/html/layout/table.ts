@@ -38,6 +38,7 @@ import {
   translate,
   wholeAgain,
   ratioWidth,
+  transferredWidth,
   quirkHeights,
 } from './block.js';
 import type { LayoutContext } from './block.js';
@@ -411,6 +412,12 @@ function sizeColumns(
       const inner =
         style.boxSizing === 'border-box' ? min - table.horizontalExtra : min;
       room = Math.max(room, inner - gaps);
+    }
+    // and as its ratio makes of its `min-height` (CSS Sizing 4, 5.2; WPT's
+    // css-sizing/aspect-ratio/table-element-002)
+    if (style.aspectRatio) {
+      const through = transferredWidth(table, 0) - table.horizontalExtra;
+      room = Math.max(room, through - gaps);
     }
   }
   // A percentage, a column's or a cell's, is of the table's width less

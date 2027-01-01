@@ -1697,7 +1697,10 @@ function layoutItemAt(
     layoutNaturally(box, ctx, width, containing, laid);
   } else {
     // what is in it takes its percentages of a definite height alone (9.8)
-    const heights = definite !== null ? FLEXED_HEIGHT : USED_HEIGHT;
+    // — and an orthogonal flow's inline size always is, a column's share of
+    // it or not (CSS Writing Modes 4, 7.3; WPT's percentage-heights-003)
+    const heights =
+      definite !== null || orthogonal ? FLEXED_HEIGHT : USED_HEIGHT;
     heights.set(box, tall);
     try {
       layoutAt(box, ctx, width, containing, laid);

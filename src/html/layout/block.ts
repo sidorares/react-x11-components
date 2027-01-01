@@ -6143,7 +6143,7 @@ function layoutBoxAt(
       return;
     }
     const height = layoutFlex(box, ctx, contentWidth);
-    finishHeight(box, height);
+    finishHeight(box, emptyHostLine(box, height, ctx.fonts));
     return;
   }
   if (box.kind === 'table') {
@@ -6929,8 +6929,9 @@ function measuredInlineSize(
       return clampHeight(box, own + box.verticalExtra) - box.verticalExtra;
     }
   }
+  const named = inlineKeyword(box);
   let size = frame.intrinsicMaxContent;
-  if (size > available) {
+  if (named === 'min-content' || (size > available && !named)) {
     if (frame.intrinsicMinContent < 0) {
       frame.intrinsicMinContent = measureIntrinsicWidth(
         frame,
@@ -6938,10 +6939,27 @@ function measuredInlineSize(
         MIN_CONTENT_PROBE,
       );
     }
-    size = Math.max(frame.intrinsicMinContent, available);
+    size = named
+      ? frame.intrinsicMinContent
+      : Math.max(frame.intrinsicMinContent, available);
   }
   // within its own `min-height` and `max-height`
   return clampHeight(box, size + box.verticalExtra) - box.verticalExtra;
+}
+
+/** The size of its content an orthogonal flow's root names for its height,
+ *  which its lines run down: `height: min-content`, or that for the
+ *  `flex-basis` of an item of a flex box's column (CSS Flexbox 1, 7.2.3);
+ *  null for any other, which fits its content into the room. */
+function inlineKeyword(box: Box): 'min-content' | 'max-content' | null {
+  const column =
+    !box.outOfFlow &&
+    box.parent?.kind === 'flex' &&
+    !box.parent.style.grid &&
+    !box.parent.style.flexDirection.startsWith('row');
+  const named =
+    (column ? box.style.flexBasisKeyword : null) ?? box.style.heightKeyword;
+  return named === 'min-content' || named === 'max-content' ? named : null;
 }
 
 /** The border-box width a vertical table's frame is laid out at where the
@@ -9159,8 +9177,10 @@ function emptyHostLine(
   height: number,
   fonts: FontsLike | null,
 ): number {
-  const el = box.el;
-  if (height !== 0 || !el || !fonts || box.kind !== 'block') return height;
+  if (height !== 0 || !fonts) return height;
+  // a flex box or a grid as much as a block, and the frame of a vertical one
+  const el = box.el ?? (FRAME_ROOTS.has(box) ? box.parent?.el : null);
+  if (!el || (box.kind !== 'block' && box.kind !== 'flex')) return height;
   if (contained(box, CONTAIN_SIZE)) return height;
   for (const child of box.children) {
     if (!emptyInline(child)) return height;
@@ -12272,7 +12292,18 @@ function sizeReplaced(
         : Math.max(minW, widthOf(minH));
       h = heightOf(w);
     }
-    [w, h] = constrained(w, h, minW, maxW, minH, maxH);
+    // the boxes the ratio is of, whose sides it scales together (WPT's
+    // css-sizing/aspect-ratio/replaced-element-042)
+    [w, h] = constrained(
+      w + ox,
+      h + oy,
+      minW + ox,
+      maxW + ox,
+      minH + oy,
+      maxH + oy,
+    );
+    w = Math.max(0, w - ox);
+    h = Math.max(0, h - oy);
   } else {
     // one axis set, or no ratio: the width, clamped, and then the height
     // from the width that was used (10.3.2's "the rules above are applied
@@ -15459,8 +15490,18 @@ function overflowLimit(
   if (containing.kind === 'inline') return null;
   const position = box.style.position;
   if (position === 'absolute') {
-    if (containing.parent && !isScroller(containing)) return null;
-    const [fromRight, fromBottom] = endOrigins(containing);
+    // a vertical container's frame, which is what places the box, is no
+    // scroller itself: its root is, whose start is on the page and turned
+    // into the frame's axes here (WPT's default-overflow-with-scroll)
+    const root = framed.any ? FRAME_ROOTS.get(containing) : undefined;
+    const port = root ?? containing;
+    if (port.parent && !isScroller(port)) return null;
+    let [fromRight, fromBottom] = endOrigins(port);
+    if (root) {
+      [fromRight, fromBottom] = turnsUp(frameTurn(containing))
+        ? [!fromBottom, fromRight]
+        : [fromBottom, !fromRight];
+    }
     return (down ? fromBottom : fromRight)
       ? { lo: -Infinity, hi: -Infinity }
       : { lo: Infinity, hi: Infinity };

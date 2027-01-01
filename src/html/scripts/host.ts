@@ -17936,9 +17936,14 @@ export class DomHost {
       'requestResize',
       function (op, a, b, c, d) {
         this.flush();
-        if (!a) return this._handle.requestResize?.() ? '1' : '';
+        // at the size the frame is now, which its mount may not have yet
+        if (!a) {
+          this._sizeFrame(this.document);
+          return this._handle.requestResize?.() ? '1' : '';
+        }
         const frame = this._element(a);
         const doc = this._s.frames.get(frame);
+        if (doc) this._sizeFrame(doc as Document);
         const view = doc
           ? (this._s.drawn.get(doc) as
               { requestResize?(): boolean } | undefined)
