@@ -44,7 +44,7 @@ import {
   withDeclaration,
 } from './resizer.js';
 import type { Resizes } from './resizer.js';
-import { drawsGapRules } from './gap-rules.js';
+import { drawsGapRules, ruled } from './gap-rules.js';
 import type { FieldRangeRects } from './widgets.js';
 import {
   frameSizingIntrinsic,
@@ -226,6 +226,7 @@ import {
   scrollMarkersOf,
   setScrollMarkerFocus,
   setScrollMarkerGroupFocus,
+  setScrollPartPointed,
   scrollTargetGroups,
   setScrollMarkerPseudoState,
   setScrollMarkerState,
@@ -301,6 +302,7 @@ import {
   readsFace,
   readsRootFace,
   highlightKey,
+  logicalScrollButton,
   setResponseLanguage,
   UNRENDERED,
   INHERITS_EXPLICITLY,
@@ -316,6 +318,7 @@ import type {
   MatchedRule,
   MetricFace,
   OwnScrollbars,
+  ScrollButton,
   ShadowSheets,
   SiblingPair,
   SiblingReach,
@@ -460,7 +463,9 @@ import {
   FIRST_LINE,
   GENERATED_FROM,
   SCROLL_BUTTON_OF,
+  markerGroupSide,
   scrollMarkerGroupBoxes,
+  mayHoldScrollControls,
   scrollMarkerGroupsIn,
   COLUMN_BOXES,
   GENERATED_ON,
@@ -625,6 +630,8 @@ import {
   maxScroll,
   ownScroll,
   scrollMoves,
+  pageScrollInFrame,
+  pageScrollOf,
   scrollInFrame,
   scrollOnPage,
   scrollElementOf,
@@ -638,10 +645,12 @@ import {
 import type {
   ScrollBar,
   ScrollOffset,
+  ScrollState,
   ElementScroll,
   Viewport,
 } from './layout/scroll.js';
 import {
+  areasFor,
   initialPlace,
   lineUp,
   linesUp,
@@ -898,7 +907,12 @@ import {
   precedes,
   tabindexStays,
 } from './focus.js';
-import { markerPlace, markerStandIn, standInOf } from './marker-stand-ins.js';
+import {
+  buttonStandIn,
+  markerPlace,
+  markerStandIn,
+  standInOf,
+} from './marker-stand-ins.js';
 import type { MarkerPlace } from './marker-stand-ins.js';
 import { noteFocusGroupFocus } from './focusgroup.js';
 import type { FlowOf } from './focusgroup.js';
@@ -8002,6 +8016,10 @@ export class HtmlViewNode extends Node {
     // scrolls
     if (this._markers.size || this._cascade?.markerSensitive) {
       void Promise.resolve().then(() => this._noteScrollMarkers());
+    }
+    // and the root element's buttons, which scroll it
+    if (this._tree?.scrollButtons) {
+      void Promise.resolve().then(() => this._noteScrollButtons());
     }
     this._placeAgainstPane();
   }
@@ -15548,37 +15566,84 @@ export class HtmlViewNode extends Node {
     return found;
   }
 
+  /**
+   * The style of a scroll container's `::scroll-marker-group` or
+   * `::scroll-button()`, or of an element's `::scroll-marker` (CSS Overflow
+   * 5), as a page reads it: what its rules make of it whether or not it has
+   * a box. Null for a direction that is none, and for a marker of an element
+   * in no group, which there is none of.
+   */
+  private _scrollPartStyle(
+    element: Element,
+    pseudo: string,
+    style: ComputedStyle,
+  ): ComputedStyle | null {
+    const cascade = this._cascade!;
+    const button = /^scroll-button\((.*)\)$/.exec(pseudo);
+    if (!button) {
+      if (pseudo === 'scroll-marker' && !this._inMarkerGroup(element)) {
+        return null;
+      }
+      return this._atNow(element, () =>
+        cascade.scrollMarkerStyleFor(
+          element,
+          pseudo as 'scroll-marker' | 'scroll-marker-group',
+          style,
+          true,
+        ),
+      );
+    }
+    const named = button[1].trim();
+    if (!SCROLL_DIRECTION.test(named)) return null;
+    const direction = logicalScrollButton(
+      named,
+      style.writingMode,
+      style.direction,
+    );
+    return this._atNow(element, () =>
+      cascade.scrollButtonStyleFor(
+        element,
+        `scroll-button-${direction}` as ScrollButton,
+        style,
+        true,
+      ),
+    );
+  }
+
+  /** Whether an element is in a scroll container with a marker group, whose
+   *  group holds its `::scroll-marker`. */
+  private _inMarkerGroup(element: Element): boolean {
+    for (let at = flatParentOf(element); at; at = flatParentOf(at)) {
+      const style = this._styleOf(at);
+      if (style && markerGroupSide(at, style)) return true;
+    }
+    return false;
+  }
+
   /** The logical direction a `::scroll-button()`'s argument comes to in
    *  its scroller's writing mode and direction: `left` is `inline-start`
    *  from left to right, `inline-end` from right to left, and `block-end`
    *  in `vertical-rl`. */
   private _logicalScrollButton(element: Element, named: string): string {
-    if (!['up', 'down', 'left', 'right'].includes(named)) return named;
     const style = this._styleOf(element);
-    const mode = style?.writingMode ?? 'horizontal-tb';
-    const rtl = style?.direction === 'rtl';
-    if (mode === 'horizontal-tb') {
-      if (named === 'up') return 'block-start';
-      if (named === 'down') return 'block-end';
-      return (named === 'left') !== rtl ? 'inline-start' : 'inline-end';
-    }
-    const lr = mode === 'vertical-lr' || mode === 'sideways-lr';
-    if (named === 'up') return rtl ? 'inline-end' : 'inline-start';
-    if (named === 'down') return rtl ? 'inline-start' : 'inline-end';
-    return (named === 'left') === lr ? 'block-start' : 'block-end';
+    return logicalScrollButton(
+      named,
+      style?.writingMode ?? 'horizontal-tb',
+      style?.direction ?? 'ltr',
+    );
   }
 
-  /**
-   * The pseudo-element a logical window point is on, as `pseudoElementRect`
-   * names it, with the element it is of: a `::before`, an `::after`, a
-   * `::scroll-marker`, a `::scroll-button()` or a customizable select's
-   * `::picker(select)`, the innermost around what
-   * is drawn there. Null where the point is on none.
-   */
-  pseudoAtPoint(
-    x: number,
-    y: number,
-  ): { element: Element; which: string } | null {
+  /** The box at a logical window point (`_boxAtPoint`), in a tree that may
+   *  hold a scroll control: null, with no hit test, in any other. */
+  private _scrollControlBox(x: number, y: number): Box | null {
+    this._prepare(this._width);
+    const tree = this._tree;
+    if (!tree || !mayHoldScrollControls(tree)) return null;
+    return this._boxAtPoint(x, y);
+  }
+
+  /** The box of what is drawn at a logical window point, or null. */
+  private _boxAtPoint(x: number, y: number): Box | null {
     this._prepare(this._width);
     const tree = this._tree;
     if (!tree || this._suppressed()) return null;
@@ -15596,12 +15661,23 @@ export class HtmlViewNode extends Node {
       undefined,
       this._fonts(),
     );
-    for (
-      let box: Box | null =
-        hit.box ?? (hit.run >= 0 ? textBoxAt(tree.textBoxes, hit.run) : null);
-      box;
-      box = box.parent
-    ) {
+    return (
+      hit.box ?? (hit.run >= 0 ? textBoxAt(tree.textBoxes, hit.run) : null)
+    );
+  }
+
+  /**
+   * The pseudo-element a logical window point is on, as `pseudoElementRect`
+   * names it, with the element it is of: a `::before`, an `::after`, a
+   * `::scroll-marker`, a `::scroll-button()` or a customizable select's
+   * `::picker(select)`, the innermost around what
+   * is drawn there. Null where the point is on none.
+   */
+  pseudoAtPoint(
+    x: number,
+    y: number,
+  ): { element: Element; which: string } | null {
+    for (let box = this._boxAtPoint(x, y); box; box = box.parent) {
       // a text names the element it is of, and is no box of its own
       if (box.el && box.kind !== 'text') return null;
       const pseudo = box.pseudo;
@@ -16742,6 +16818,18 @@ export class HtmlViewNode extends Node {
         null,
       );
     }
+    if (pseudo?.startsWith('scroll-')) {
+      const own = this._scrollPartStyle(element, pseudo, style);
+      if (!own) return null;
+      const drawn = this._pseudoBoxNamed(tree, element, pseudo);
+      return cssomStyle(
+        own,
+        this._scale,
+        drawn ? this._usedBox(drawn, own) : null,
+        computed || (!!drawn && isItem(drawn)),
+        !drawn,
+      );
+    }
     if (pseudo === 'backdrop') {
       // an element's in the top layer, before its box: placed by a position
       // option, it has the option's style (CSS Anchor Positioning 1, 6.2)
@@ -17507,7 +17595,9 @@ export class HtmlViewNode extends Node {
               : (pseudo === 'first-line' || pseudo === 'first-letter') &&
                   this._cascade
                 ? this._firstPseudoStyle(this._cascade, element, style, pseudo)
-                : null;
+                : pseudo.startsWith('scroll-')
+                  ? this._scrollPartStyle(element, pseudo, style)
+                  : null;
     return own ? (own.custom?.get(name) ?? '') : null;
   }
 
@@ -19192,6 +19282,9 @@ export class HtmlViewNode extends Node {
   setHover(x: number, y: number, over: Element | null = null): boolean {
     this._dropHeldHover();
     const cascade = this._cascade;
+    if (cascade?.partsPointed) {
+      this._pointParts('hover', over ? [] : this._scrollPartsAt(x, y));
+    }
     if (!cascade || !cascade.hoverSensitive) return false;
     // the element under the pointer and every element around it in the
     // flat tree (Selectors 4, 9.2): a host and a slot are hovered over
@@ -19220,6 +19313,7 @@ export class HtmlViewNode extends Node {
    * (`_restyleHover`). True where it moved.
    */
   setActive(el: Element | null, alone = false): boolean {
+    this._pointParts('active', el && !alone ? this._pointed.hover : []);
     const chain: Element[] = [];
     const add = (from: Element | null): void => {
       for (let at = from; at; at = alone ? null : userActionParentOf(at)) {
@@ -19240,6 +19334,58 @@ export class HtmlViewNode extends Node {
     this._restyleHover(was, chain, before);
     this._askUses(was, chain);
     return true;
+  }
+
+  /** The scroll controls the pointer is over, and those it holds. */
+  private readonly _pointed: Record<'hover' | 'active', ScrollPart[]> = {
+    hover: [],
+    active: [],
+  };
+
+  /** The scroll controls at a logical window point (CSS Overflow 5): a
+   *  `::scroll-button()`, or a `::scroll-marker` and its group. */
+  private _scrollPartsAt(x: number, y: number): ScrollPart[] {
+    const out: ScrollPart[] = [];
+    for (let box = this._scrollControlBox(x, y); box; box = box.parent) {
+      if (box.el && box.kind !== 'text') break;
+      const el = GENERATED_FROM.get(box);
+      if (!el) continue;
+      if (box.pseudo === 'scroll-button') {
+        out.push({ el, part: `scroll-button ${SCROLL_BUTTON_OF.get(box)}` });
+      } else if (
+        box.pseudo === 'scroll-marker' ||
+        box.pseudo === 'scroll-marker-group'
+      ) {
+        out.push({ el, part: box.pseudo });
+      }
+    }
+    return out;
+  }
+
+  /** The pointer came to be over these scroll controls, or to hold them:
+   *  told as a change of an attribute nothing has, as their other states
+   *  are, which a rule's `:hover` or `:active` after one reads. */
+  private _pointParts(state: 'hover' | 'active', now: ScrollPart[]): void {
+    const was = this._pointed[state];
+    if (!was.length && !now.length) return;
+    this._pointed[state] = now;
+    const changes: HtmlChange[] = [];
+    const tell = (from: ScrollPart[], other: ScrollPart[], on: boolean) => {
+      for (const { el, part } of from) {
+        if (other.some((p) => p.el === el && p.part === part)) continue;
+        setScrollPartPointed(el, part, state, on);
+        changes.push({
+          type: 'attributes',
+          target: el,
+          attributeName: part.startsWith('scroll-button')
+            ? '-rx-scroll-buttons'
+            : '-rx-scroll-marker',
+        });
+      }
+    };
+    tell(was, now, false);
+    tell(now, was, true);
+    if (changes.length) this.touchDocument(changes);
   }
 
   /** A `<use>` came under the pointer or left it, and what it copies is
@@ -19321,6 +19467,7 @@ export class HtmlViewNode extends Node {
 
   clearHover(): boolean {
     this._dropHeldHover();
+    this._pointParts('hover', []);
     if (!this._hovered.length) return false;
     const was = this._hovered;
     this._hovered = [];
@@ -20855,7 +21002,8 @@ export class HtmlViewNode extends Node {
     const changes: HtmlChange[] = [];
     for (const el of hosts) {
       const box = this._boxOf(tree, el);
-      const bits = box ? scrollButtonBits(box) : 0;
+      const state = box && this._scrollOfScroller(el);
+      const bits = state ? scrollButtonBits(box.style, state) : 0;
       if (setScrollButtonsEnabled(el, bits)) {
         changes.push({
           type: 'attributes',
@@ -20975,6 +21123,8 @@ export class HtmlViewNode extends Node {
     const first = this._firstBoxesOf(tree);
     const geometry: MarkerGeometry = {
       boxOf: (el) => first.get(el) ?? null,
+      placeOf: (box) => this._borderRect(box),
+      aimOf: (scroller) => this._aimOf(scroller),
       viewport,
       documentWidth: this._documentWidth,
       documentHeight: this._documentHeight,
@@ -22006,6 +22156,9 @@ export class HtmlViewNode extends Node {
         const box = stack.pop()!;
         const el = box.el;
         if (el && of.get(el) === undefined) of.set(el, box);
+        // the text of a marker is its slide's element's, and may stand
+        // before the slide
+        if (box.pseudo === 'scroll-marker-group') continue;
         const children = (aside && aside.get(box)) || box.children;
         for (let i = children.length - 1; i >= 0; i -= 1) {
           stack.push(children[i]);
@@ -28196,32 +28349,12 @@ export class HtmlViewNode extends Node {
    * window point does what it does (CSS Overflow 5, 3.1.5 and 4), and
    * answers whether it was one. A marker scrolls its element into view,
    * `start` on both axes, in the scroll container its group is of; a
-   * button scrolls its element a page its way, as Page Up and Page Down
-   * do (`scrollForKey`), where it is enabled. A marker in `tabs` mode
-   * answers its stand-in, which takes the focus; a button takes none yet,
-   * and its direction is read as a horizontal flow from left to right has
-   * it.
+   * button scrolls its element a page its way where it is enabled
+   * (`activateScrollButton`). A marker in `tabs` mode, and an enabled
+   * button, answers its stand-in, which takes the focus.
    */
   activateScrollControlAt(x: number, y: number): boolean | Element {
-    this._prepare(this._width);
-    const tree = this._tree;
-    if (!tree || this._suppressed()) return false;
-    const origin = this._scrolledOrigin();
-    const local = this._toDocument(x, y, origin);
-    const hit = selectionHit(local);
-    deepestAt(
-      tree,
-      local.x,
-      local.y,
-      undefined,
-      this._fixedShift(origin),
-      hit,
-      this._capturedHoles(tree),
-      undefined,
-      this._fonts(),
-    );
-    let box: Box | null =
-      hit.box ?? (hit.run >= 0 ? textBoxAt(tree.textBoxes, hit.run) : null);
+    let box = this._scrollControlBox(x, y);
     while (
       box &&
       box.pseudo !== 'scroll-marker' &&
@@ -28232,9 +28365,13 @@ export class HtmlViewNode extends Node {
     const el = box ? GENERATED_FROM.get(box) : undefined;
     if (!box || !el) return false;
     if (box.pseudo === 'scroll-button') {
+      // one of what scrolls nothing is no control: the click is of what its
+      // element is in, a link's
+      if (!this._scrollOfScroller(el)) return false;
       const direction = SCROLL_BUTTON_OF.get(box);
-      if (direction) this.activateScrollButton(el, direction);
-      return true;
+      if (!direction || !scrollButtonEnabled(el, direction)) return true;
+      this.activateScrollButton(el, direction);
+      return buttonStandIn(el, direction) ?? true;
     }
     const group = box.parent;
     const scroller = group ? GENERATED_FROM.get(group) : undefined;
@@ -28249,15 +28386,74 @@ export class HtmlViewNode extends Node {
     return true;
   }
 
+  /** Whether a click at a logical window point is a scroll marker's, or a
+   *  `::scroll-button()`'s of what scrolls, which handles it: a link around
+   *  the scroller is not followed. */
+  scrollControlAt(x: number, y: number): boolean {
+    return this._scrollPartsAt(x, y).some(
+      ({ el, part }) =>
+        part === 'scroll-marker' ||
+        (part.startsWith('scroll-button') && !!this._scrollOfScroller(el)),
+    );
+  }
+
   /**
    * A `::scroll-button()` activated, by a click or a key on it where it has
-   * the focus: its element scrolled a page its way, as Page Up and Page Down
-   * do (`scrollForKey`), where it is enabled (CSS Overflow 5, 4).
+   * the focus: its element scrolled a page its way, 85% of the scrollport,
+   * where it is enabled (CSS Overflow 5, 4). It scrolls as a script does, a
+   * container no wheel scrolls too, and glides only where the element's
+   * `scroll-behavior` says so.
    */
   activateScrollButton(el: Element, direction: string): void {
     if (!scrollButtonEnabled(el, direction)) return;
-    const axis = direction.startsWith('block') ? 'y' : 'x';
-    this.scrollForKey(axis, 'page', direction.endsWith('start') ? -1 : 1, el);
+    const style = this._styleOf(el);
+    const scrolled = this._scrollOfScroller(el);
+    if (!style || !scrolled) return;
+    const box = this._scrollerOf(el);
+    const key = box ? el : this._source.document;
+    const state = { ...scrolled, ...this._keyGoing(key) };
+    const { axis, sign } = scrollButtonWay(style, direction);
+    const at = { x: state.x, y: state.y };
+    const page = axis === 'x' ? state.clientWidth : state.clientHeight;
+    at[axis] = Math.min(
+      maxScroll(state, axis),
+      Math.max(0, at[axis] + sign * page * 0.85),
+    );
+    const way = { from: { x: state.x, y: state.y }, page: true };
+    const to = box
+      ? this._snapScroll(box, at.x, at.y, way)
+      : this._snapViewportAt(at.x, at.y, way);
+    if (style.passive['scroll-behavior'] === 'smooth') {
+      this._keyScrollTo(key, box, to, false);
+      return;
+    }
+    const s = this._scale;
+    this._scrolledBy.add(key);
+    if (box) {
+      this._toPlace(false, () => this._scrollBox(box, to.x / s, to.y / s));
+    } else this.scrollViewport(to.x / s, to.y / s, null, true);
+  }
+
+  /** How far a scroll container's element is scrolled and can be, in device
+   *  pixels: the viewport's for the root element. Null for one that scrolls
+   *  nothing. */
+  private _scrollOfScroller(el: Element): ScrollState | null {
+    const box = this._scrollerOf(el);
+    if (box) return scrollStateOf(box);
+    const view = isRootElement(el) ? this._viewportInDocument() : null;
+    if (!view) return null;
+    return {
+      x: view.x,
+      y: view.y,
+      clientWidth: view.width,
+      clientHeight: view.height,
+      clientLeft: 0,
+      clientTop: 0,
+      width: Math.max(view.width, this._documentWidth),
+      height: Math.max(view.height, this._documentHeight),
+      originX: 0,
+      originY: 0,
+    } as ScrollState;
   }
 
   /**
@@ -28274,7 +28470,19 @@ export class HtmlViewNode extends Node {
     const port = this._scrollerOf(scroller);
     const target = this._rectOf(el);
     const around = this._rectOf(scroller);
-    if (!port || !target || !around) return;
+    if (!target || !around) return;
+    if (!port) {
+      // the root element's group scrolls the viewport
+      const box = this._tree && this._boxOf(this._tree, el);
+      if (!box || !isRootElement(scroller)) return;
+      const [mt, , , ml, pt, , , pl] = this.scrollInsets(el, scroller);
+      this.scrollViewport(
+        box.x / this._scale - ml - pl,
+        box.y / this._scale - mt - pt,
+        el,
+      );
+      return;
+    }
     const s = this._scale;
     const state = scrollStateOf(port);
     const [mt, , , ml, pt, , , pl] = this.scrollInsets(el, scroller);
@@ -28349,6 +28557,7 @@ export class HtmlViewNode extends Node {
         : { named },
       target,
     );
+    this._aimAt(element, target, at);
     // a scroll into view of what the container shows as it is moves
     // nothing, and costs nothing
     if (Math.abs(at.x - state.x) < 0.5 && Math.abs(at.y - state.y) < 0.5) {
@@ -28362,6 +28571,61 @@ export class HtmlViewNode extends Node {
       this._scrollBox(box, at.x / s, at.y / s),
     );
     return vertical ? scrollOnPage(box, moved) : moved;
+  }
+
+  /** Each scroller's current scroll target (CSS Overflow 5, 3.1.6): the
+   *  element the last scroll of it brought into view, and where that left
+   *  it, in device pixels. It is the target until the scroller is anywhere
+   *  else, and its marker the active one whatever its place says. */
+  private readonly _aims = new WeakMap<
+    Element | Document,
+    { target: Element; x: number; y: number }
+  >();
+  private _aimAt(
+    key: Element | Document,
+    target: Element | null,
+    to: { x: number; y: number },
+  ): void {
+    // where a scroll past the end stops
+    const scroller = key instanceof Element ? key : this._scrolledRoot();
+    const state = target && scroller && this._scrollOfScroller(scroller);
+    const at = state
+      ? {
+          x: Math.min(maxScroll(state, 'x'), Math.max(0, to.x)),
+          y: Math.min(maxScroll(state, 'y'), Math.max(0, to.y)),
+        }
+      : to;
+    if (this._aims.get(key)?.target === (target ?? undefined)) {
+      if (target) this._aims.set(key, { target, x: at.x, y: at.y });
+      return;
+    }
+    if (target) this._aims.set(key, { target, x: at.x, y: at.y });
+    else this._aims.delete(key);
+    // a scroll that moves nothing still names another target
+    this._markersAt = '';
+    if (this._markers.size || this._pseudoMarkers.size) {
+      void Promise.resolve().then(() => {
+        if (!this.destroyed) this._noteScrollMarkers();
+      });
+    }
+  }
+  /** A scroller's current scroll target, null for the viewport's. */
+  private _aimOf(scroller: Box | null): Element | null {
+    const key = scroller ? scroller.el : this._source.document;
+    const aim = key && this._aims.get(key);
+    if (!aim) return null;
+    const state = scroller
+      ? scrollStateOf(scroller)
+      : this._viewportInDocument();
+    if (
+      state &&
+      Math.abs(state.x - aim.x) <= 1.5 &&
+      Math.abs(state.y - aim.y) <= 1.5
+    ) {
+      return aim.target;
+    }
+    this._aims.delete(key);
+    return null;
   }
 
   /**
@@ -28380,13 +28644,34 @@ export class HtmlViewNode extends Node {
   ): { x: number; y: number } {
     const aim = this._targetBox(target);
     const snap = box.style.scrollSnapType && this._snapContainerOf(box);
-    if (snap && box.el) {
-      const at = aim ? lineUp(snap, aim, x, y) : snapTo(snap, x, y, scroll);
-      this._snapped.set(box.el, snapKeysOf(at, this._focus.element ?? null));
-      return at;
+    const lone =
+      !(snap && box.el) &&
+      aim &&
+      !scroll.named &&
+      this._snapContainerOf(box, aim);
+    if (!(snap && box.el) && !lone) return { x, y };
+    // a snap container is the page's, and the scroll its frames'
+    const framed = !!this._tree?.vertical && frameOfBox(box) !== null;
+    const state = framed ? scrollStateOf(box) : null;
+    if (state) {
+      ({ x, y } = pageScrollOf(box, { ...state, x, y }));
+      if (scroll.from) {
+        scroll = {
+          ...scroll,
+          from: pageScrollOf(box, { ...state, ...scroll.from }),
+        };
+      }
     }
-    const lone = aim && !scroll.named && this._snapContainerOf(box, aim);
-    return lone ? lineUp(lone, aim, x, y) : { x, y };
+    const at =
+      snap && box.el
+        ? aim
+          ? lineUp(snap, aim, x, y)
+          : snapTo(snap, x, y, scroll)
+        : lineUp(lone as SnapContainer, aim!, x, y);
+    if (snap && box.el) {
+      this._snapped.set(box.el, snapKeysOf(at, this._focus.element ?? null));
+    }
+    return state ? pageScrollInFrame(box, state, at) : at;
   }
 
   /** The first box of the element a scroll brings into view, which is the
@@ -28426,38 +28711,65 @@ export class HtmlViewNode extends Node {
     initial = false,
   ): SnapContainer | null {
     if (!only && !box.style.scrollSnapType) return null;
-    const state = scrollStateOf(box);
-    const left = box.x + box.borderLeft;
-    const top = box.y + box.borderTop;
+    const state = pageScrollOf(box, scrollStateOf(box));
+    const inside = {
+      x: box.x + box.borderLeft,
+      y: box.y + box.borderTop,
+      width: box.width - box.borderLeft - box.borderRight,
+      height: box.height - box.borderTop - box.borderBottom,
+    };
+    const port = frameOfBox(box) ? onPage(box, inside) : inside;
     const at = (child: Box, rect: SnapRect) =>
       scrollMoves(box, child)
-        ? { x: rect.x - left + state.x, y: rect.y - top + state.y }
+        ? { x: rect.x - port.x + state.x, y: rect.y - port.y + state.y }
         : null;
     const areas = only ? areaIn(box, only, at, initial) : snapAreasIn(box, at);
     if (!areas) return null;
     if (!only && this._cascade?.styledColumns) {
-      areas.push(...this._columnAreas(box));
+      areas.push(...this._columnAreas(box, at));
     }
     return {
       style: box.style,
-      areas,
-      width: state.clientWidth,
-      height: state.clientHeight,
-      maxX: maxScroll(state, 'x'),
-      maxY: maxScroll(state, 'y'),
+      areas: areasFor(box.style, areas),
+      width: state.width,
+      height: state.height,
+      maxX: state.maxX,
+      maxY: state.maxY,
       focused: this._snapFocused,
       targeted: this._snapTargeted,
     };
   }
 
   /**
-   * A multicol scroll container's columns as its snap areas, where its
-   * `::column` style has a `scroll-snap-align` (CSS Overflow 5, 5.1): each
-   * column box its last layout set, where it is at no scroll from the
-   * scrollport's corner. A column is no element's, so a snap to one keeps
-   * no key, and a snap event names none.
+   * The columns that are snap areas of a container, where their `::column`
+   * style has a `scroll-snap-align` (CSS Overflow 5, 5.1): its own, and on
+   * the axis one in it does not scroll, those of a multicol scroll
+   * container that scrolls on one axis alone. Each is a column box the last
+   * layout set. A column is no element's, so a snap to one keeps no key,
+   * and a snap event names none.
    */
-  private _columnAreas(box: Box): SnapArea[] {
+  private _columnAreas(container: Box, at: SnapPlace): SnapArea[] {
+    const out = isScroller(container) ? this._columnsOf(container, at) : [];
+    const walk = (b: Box): void => {
+      for (const child of b.children) {
+        if (
+          isScroller(child) &&
+          scrollsAlong(child.style, 'x') !== scrollsAlong(child.style, 'y')
+        ) {
+          for (const area of this._columnsOf(child, at)) {
+            const held = holdsArea(container, area.box);
+            if (held) out.push(held === 'xy' ? area : { ...area, ...held });
+          }
+        }
+        walk(child);
+      }
+    };
+    walk(container);
+    return out;
+  }
+
+  /** A multicol scroll container's columns, each where `at` has it. */
+  private _columnsOf(box: Box, at: SnapPlace): SnapArea[] {
     const el = box.el;
     // in a vertical writing mode the columns are the frame's, laid out in
     // its turned axes and moved with what the container scrolls
@@ -28469,27 +28781,21 @@ export class HtmlViewNode extends Node {
     const style = this._cascade.columnStyleFor(el, box.style);
     if (!style || style.scrollSnapAlign === NO_SNAP_ALIGN) return [];
     const state = scrollStateOf(box);
-    const inFrameOf = holder === box ? null : ({ parent: holder } as Box);
-    const left0 = box.x + box.borderLeft;
-    const top0 = box.y + box.borderTop;
+    // the container's own columns are where its layout put them, and a
+    // frame's where the scroll moved them
+    const byX = holder === box ? state.x - state.originX : 0;
+    const byY = holder === box ? state.y - state.originY : 0;
+    const inFrame = this._tree?.vertical ? ({ parent: holder } as Box) : null;
     const out: SnapArea[] = [];
     for (const row of rows) {
       for (const left of row.lefts) {
         let rect = {
-          x: holder.contentX + left,
-          y: holder.contentY + row.top,
+          x: holder.contentX + left - byX,
+          y: holder.contentY + row.top - byY,
           width: row.width,
           height: row.height,
         };
-        // where it is at no scroll: the container's own columns are where
-        // its layout put them, and a frame's where the scroll moved them
-        if (inFrameOf) rect = onPage(inFrameOf, rect);
-        const x = inFrameOf
-          ? rect.x - left0 + state.x
-          : rect.x - left0 + state.originX;
-        const y = inFrameOf
-          ? rect.y - top0 + state.y
-          : rect.y - top0 + state.originY;
+        if (inFrame) rect = onPage(inFrame, rect);
         const column = {
           style,
           el: null,
@@ -28497,10 +28803,12 @@ export class HtmlViewNode extends Node {
           parent: box,
           children: [],
         } as unknown as Box;
+        const place = at(column, rect);
+        if (!place) continue;
         out.push({
           box: column,
-          x,
-          y,
+          x: place.x,
+          y: place.y,
           width: rect.width,
           height: rect.height,
         });
@@ -28581,9 +28889,12 @@ export class HtmlViewNode extends Node {
       ? areaIn(root, only, at, initial)
       : snapAreasIn(root, at);
     if (!areas) return null;
+    if (!only && this._cascade?.styledColumns) {
+      areas.push(...this._columnAreas(root, at));
+    }
     return {
       style,
-      areas,
+      areas: areasFor(style, areas),
       width: port.width,
       height: port.height,
       maxX: Math.max(0, this._documentWidth - port.width),
@@ -29471,6 +29782,7 @@ export class HtmlViewNode extends Node {
       relative === true && began ? { from: began, named } : { named },
       target,
     );
+    this._aimAt(this._source.document, target, at);
     // one that follows a scroll to a place in one pass of the pane is
     // moved with it there, so the way it goes is noted here
     if (relative && began && this._placedFrom !== null) {
@@ -29654,7 +29966,9 @@ export class HtmlViewNode extends Node {
     const snap = box?.style.scrollSnapType && this._snapContainerOf(box);
     if (!box || !snap) return undefined;
     const state = scrollStateOf(box);
-    return snapKeysOf(snapTo(snap, state.x, state.y, scroll), focus);
+    const now = pageScrollOf(box, state);
+    const from = pageScrollOf(box, { ...state, ...gesture.from });
+    return snapKeysOf(snapTo(snap, now.x, now.y, { from }), focus);
   }
 
   /** What the viewport was snapped to, as `_snapped` keeps it. */
@@ -29786,8 +30100,9 @@ export class HtmlViewNode extends Node {
       const area = lone?.areas[0];
       if (!lone || !area) continue;
       const place = initialPlace(lone, area);
-      const at = this._snapScroll(scroller, place.x, place.y, {});
       const state = scrollStateOf(scroller);
+      const to = pageScrollInFrame(scroller, state, place);
+      const at = this._snapScroll(scroller, to.x, to.y, {});
       if (Math.abs(at.x - state.x) >= 0.5 || Math.abs(at.y - state.y) >= 0.5) {
         this._layoutScroll(scroller, at.x / s, at.y / s);
       }
@@ -29861,7 +30176,8 @@ export class HtmlViewNode extends Node {
       }
       const snap = box && this._snapContainerOf(box);
       if (!box || !snap) continue;
-      const state = scrollStateOf(box);
+      const scrolled = scrollStateOf(box);
+      const state = pageScrollOf(box, scrolled);
       if (lostOnly && !lost(snap, keys, state.x, state.y)) continue;
       const at = resnap(
         snap,
@@ -29874,7 +30190,10 @@ export class HtmlViewNode extends Node {
       const moves =
         Math.abs(at.x - state.x) >= 0.5 || Math.abs(at.y - state.y) >= 0.5;
       this._noteSnapLaidOut(el, was, moves);
-      if (moves) this._layoutScroll(box, at.x / s, at.y / s);
+      if (moves) {
+        const to = pageScrollInFrame(box, scrolled, at);
+        this._layoutScroll(box, to.x / s, to.y / s);
+      }
     }
     // a mandatory container must be at rest at a snap position, whether or
     // not a script scrolled it — the viewport too, where the root is one
@@ -29902,12 +30221,14 @@ export class HtmlViewNode extends Node {
       }
       const snap = this._snapContainerOf(box);
       if (!snap) continue;
-      const state = scrollStateOf(box);
+      const scrolled = scrollStateOf(box);
+      const state = pageScrollOf(box, scrolled);
       const at = snapTo(snap, state.x, state.y);
       this._snapped.set(el, snapKeysOf(at, this._focus.element ?? null));
       this._seedSnapTold(el);
       if (Math.abs(at.x - state.x) >= 0.5 || Math.abs(at.y - state.y) >= 0.5) {
-        this._layoutScroll(box, at.x / s, at.y / s);
+        const to = pageScrollInFrame(box, scrolled, at);
+        this._layoutScroll(box, to.x / s, to.y / s);
       }
     }
   }
@@ -31687,7 +32008,8 @@ export class HtmlViewNode extends Node {
    *  has been still for `HOVER_REST_MS`. One timer a wait, put off by
    *  being armed again when it finds the content moved since. */
   private _holdHover(): void {
-    if (!this._cascade?.hoverSensitive) return;
+    const cascade = this._cascade;
+    if (!cascade?.hoverSensitive && !cascade?.partsPointed) return;
     this._heldSince = hoverClock.now();
     if (this._heldHover !== null) return;
     const rest = (): void => {
@@ -40434,6 +40756,16 @@ function hoverChange(
     // but a float's area, which a box its `shape-outside` names takes its
     // corners' shape into (CSS Shapes 1, 3.2), lays out what goes round it
     if (key === 'cornerShape' && shapedByCorners(now)) return false;
+    // and the rules in a flex box's gaps go by its lines, which a layout
+    // notes only of one that draws them (`FLEX_LINES`)
+    if (
+      (key === 'columnRule' || key === 'rowRule') &&
+      !now.grid &&
+      (now.display === 'flex' || now.display === 'inline-flex') &&
+      ruled(was[key]) !== ruled(now[key])
+    ) {
+      return false;
+    }
     if (PAINT_ONLY.has(key)) continue;
     if (key === 'opacity') {
       // a group to fade before and after, or none either time: the order
@@ -42099,7 +42431,7 @@ function snapAreasIn(container: Box, at: SnapPlace): SnapArea[] {
       if (canBeArea(child)) {
         const axes = holdsArea(container, child);
         const area = axes && areaAt(child, at);
-        if (area) out.push(axes === 'xy' ? area : { ...area, only: axes });
+        if (area) out.push(axes === 'xy' ? area : { ...area, ...axes });
       }
       walk(child);
     }
@@ -42125,7 +42457,7 @@ function areaIn(
   if (!axes) return null;
   const area = areaAt(box, at);
   if (!area) return null;
-  return [axes === 'xy' ? area : { ...area, only: axes }];
+  return [axes === 'xy' ? area : { ...area, ...axes }];
 }
 
 /** Whether a box can be a snap area: an element's or a pseudo-element's,
@@ -42147,18 +42479,26 @@ function canBeArea(box: Box, anyAlign = false): boolean {
  * its own. A scroll container between them that scrolls on one axis alone
  * — the other `clip` — takes the box on that axis and leaves it the outer
  * one's on the other (CSS Overflow 4, single-axis scroll containers; CSS
- * Scroll Snap 1, 5.1). Null where it is none of the container's.
+ * Scroll Snap 1, 5.1), lined up by its own writing mode. Null where it is
+ * none of the container's.
  */
-function holdsArea(container: Box, box: Box): 'x' | 'y' | 'xy' | null {
+function holdsArea(
+  container: Box,
+  box: Box,
+): { only: 'x' | 'y'; flow: ComputedStyle } | 'xy' | null {
   let x = true;
   let y = true;
+  let flow: ComputedStyle | null = null;
   for (let a = box.parent; a && a !== container; a = a.parent) {
     if (!isScroller(a) || !scrollMoves(a, box)) continue;
-    if (scrollsAlong(a.style, 'x')) x = false;
-    if (scrollsAlong(a.style, 'y')) y = false;
+    flow ??= a.style;
+    // its style is in the axes of its frames, and a snap in the page's
+    const turned = turnedOnPage(a);
+    if (scrollsAlong(a.style, turned ? 'y' : 'x')) x = false;
+    if (scrollsAlong(a.style, turned ? 'x' : 'y')) y = false;
     if (!x && !y) return null;
   }
-  return x && y ? 'xy' : x ? 'x' : 'y';
+  return flow && !(x && y) ? { only: x ? 'x' : 'y', flow } : 'xy';
 }
 
 function areaAt(box: Box, at: SnapPlace): SnapArea | null {
@@ -42368,36 +42708,49 @@ function capturesInPaintOrder<
 /** Which way a box can scroll from where it is, as `SCROLL_BUTTON_BITS`:
  *  none for a box that does not scroll, and its four ends mapped to the
  *  logical directions by its writing mode and direction. */
-function scrollButtonBits(box: Box): number {
-  const style = box.style;
-  if (style.overflowX === 'visible' && style.overflowY === 'visible') return 0;
-  const state = scrollStateOf(box);
-  const left = state.x > 0.5;
-  const right = state.x < maxScroll(state, 'x') - 0.5;
-  const up = state.y > 0.5;
-  const down = state.y < maxScroll(state, 'y') - 0.5;
-  const rtl = style.direction === 'rtl';
-  const mode = style.writingMode;
-  let blockStart = up;
-  let blockEnd = down;
-  let inlineStart = rtl ? right : left;
-  let inlineEnd = rtl ? left : right;
-  if (mode !== 'horizontal-tb') {
-    // the block axis across, from the right in `vertical-rl` and
-    // `sideways-rl`, and the inline axis down, or up in `sideways-lr`
-    const fromRight = mode === 'vertical-rl' || mode === 'sideways-rl';
-    blockStart = fromRight ? right : left;
-    blockEnd = fromRight ? left : right;
-    const upward = mode === 'sideways-lr' ? !rtl : rtl;
-    inlineStart = upward ? down : up;
-    inlineEnd = upward ? up : down;
+function scrollButtonBits(style: ComputedStyle, state: ScrollState): number {
+  let bits = 0;
+  for (const direction of Object.keys(SCROLL_BUTTON_BITS)) {
+    const { axis, sign } = scrollButtonWay(style, direction);
+    const at = state[axis];
+    if (sign < 0 ? at > 0.5 : at < maxScroll(state, axis) - 0.5) {
+      bits |= SCROLL_BUTTON_BITS[direction];
+    }
   }
-  return (
-    (blockStart ? SCROLL_BUTTON_BITS['block-start'] : 0) |
-    (inlineStart ? SCROLL_BUTTON_BITS['inline-start'] : 0) |
-    (inlineEnd ? SCROLL_BUTTON_BITS['inline-end'] : 0) |
-    (blockEnd ? SCROLL_BUTTON_BITS['block-end'] : 0)
-  );
+  return bits;
+}
+
+/** The axis of the page a `::scroll-button()`'s logical direction is on, and
+ *  which way along it, by its scroller's writing mode and direction. */
+function scrollButtonWay(
+  style: ComputedStyle,
+  direction: string,
+): { axis: 'x' | 'y'; sign: 1 | -1 } {
+  for (const [named, axis, sign] of PHYSICAL_WAYS) {
+    if (
+      logicalScrollButton(named, style.writingMode, style.direction) ===
+      direction
+    ) {
+      return { axis, sign };
+    }
+  }
+  return { axis: 'y', sign: 1 };
+}
+const PHYSICAL_WAYS = [
+  ['up', 'y', -1],
+  ['down', 'y', 1],
+  ['left', 'x', -1],
+  ['right', 'x', 1],
+] as const;
+
+/** What `getComputedStyle` takes for a `::scroll-button()`'s direction. */
+const SCROLL_DIRECTION =
+  /^(?:up|down|left|right|(?:block|inline)-(?:start|end))$/;
+
+/** A scroll control the pointer is over (`scrollPartPointed`). */
+interface ScrollPart {
+  el: Element;
+  part: string;
 }
 
 /** The text a box and what is in it draw: a generated box's, for an

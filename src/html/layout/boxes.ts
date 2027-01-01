@@ -70,7 +70,7 @@ import {
   metaColorScheme,
   overflowGivenToViewport,
 } from '../css/cascade.js';
-import { outOfPlane } from '../css/transform.js';
+import { outOfPlane, transformed } from '../css/transform.js';
 import {
   expandedSeparator,
   expandSeparators,
@@ -103,6 +103,7 @@ import {
   CONTAIN_INLINE_SIZE,
   CONTAIN_SIZE,
   CONTAIN_LAYOUT,
+  CONTAIN_PAINT,
   CONTAIN_STYLE,
   FIRST_LINE_INHERITED,
   MARKER_NUMERIC,
@@ -1055,6 +1056,21 @@ export interface GridTracks {
 }
 export const GRID_TRACKS = new WeakMap<Box, GridTracks>();
 
+/** A line of a flex box that draws rules in its gaps: its items, in the
+ *  order they are laid out; how far each one's margin box starts from the
+ *  line's start across it, which an alignment there leaves room before; and
+ *  how large the line is across. */
+export interface FlexLine {
+  items: Box[];
+  leads: number[];
+  size: number;
+}
+
+/** The lines of a flex box whose gaps draw rules, in the order they are
+ *  laid out, for those rules (CSS Gap Decorations 1, 3.1): what is on a
+ *  line says nothing of how large `align-content` made it. */
+export const FLEX_LINES = new WeakMap<Box, FlexLine[]>();
+
 /** The width of the area a grid item, or an item of grid lanes, was last
  *  laid out in: its containing block's (CSS Grid 1, 6.2), which its
  *  relative offsets' percentages across are of (`relativeWidthBase`). */
@@ -1290,6 +1306,12 @@ const HAS_BESIDE = new WeakSet<Box>();
  *  document has: what keeps `insideMarkerScroller` from walking up. */
 let markerGroupsMade = false;
 
+/** Whether a tree may hold a scroll control, a `::scroll-button()` or a
+ *  `::scroll-marker`, which a page with none asks before a hit test. */
+export function mayHoldScrollControls(tree: BoxTree): boolean {
+  return markerGroupsMade || !!tree.scrollButtons;
+}
+
 /**
  * The `::scroll-marker-group`s of a tree, each with the elements whose
  * `::scroll-marker` it holds, in its order: the groups of a carousel whose
@@ -1335,13 +1357,30 @@ export function scrollMarkerGroupBoxes(root: Box): MarkerGroupBoxes[] {
 /** Which side of its box a scroll container's `::scroll-marker-group` goes
  *  on (CSS Overflow 5, 3.1), or null for an element that has none: one that
  *  asks for none, or whose overflow is `visible`. */
-function markerGroupSide(style: ComputedStyle): 'before' | 'after' | null {
+export function markerGroupSide(
+  el: Element,
+  style: ComputedStyle,
+): 'before' | 'after' | null {
   const side = style.passive['scroll-marker-group']?.split(' ')[0];
   if (side !== 'before' && side !== 'after') return null;
+  // the root element's is the viewport's, which always scrolls
+  if (isRootElement(el)) return side;
   if (style.overflowX === 'visible' && style.overflowY === 'visible') {
     return null;
   }
   return side;
+}
+
+/** Whether a box of a style is the containing block of the fixed boxes in
+ *  it, or of the absolute ones (`containsOutOfFlow`, which asks a box). */
+function placesInIt(style: ComputedStyle, fixed: boolean): boolean {
+  return (
+    (!fixed && style.position !== 'static') ||
+    (style.display !== 'inline' && transformed(style)) ||
+    (style.contain & (CONTAIN_LAYOUT | CONTAIN_PAINT)) !== 0 ||
+    style.filter !== null ||
+    style.backdropFilter !== null
+  );
 }
 
 /** Whether `el` is in a scroll container that has a `::scroll-marker-group`
@@ -5918,6 +5957,7 @@ class Builder {
       this._pseudo(el, 'before', style, into);
       this._children(el, into, style, inFlex, el, key);
       this._pseudo(el, 'after', style, into);
+      this._scrollButtons(el, style, into, into);
       return;
     }
     if (style.position !== 'static' && style.display === 'inline') {
@@ -6441,8 +6481,10 @@ class Builder {
         );
         if (icon) this._pseudo(el, 'picker-icon', style, box, icon);
       }
-      this._scrollButtons(el, style, box, into);
-      this._scrollMarkers(el, style, box, into);
+      // the root element's are in its box, as nothing is beside it
+      const beside = isRootElement(el) ? box : into;
+      this._scrollButtons(el, style, box, beside);
+      this._scrollMarkers(el, style, box, beside);
       if (
         this._options.transition &&
         ((el.parent &&
@@ -7058,9 +7100,9 @@ class Builder {
    * its `scroll-marker-group` says `before` or `after`: a box of its own,
    * the scroller's sibling before or after it, holding the
    * `::scroll-marker` of each element in the scroller that has one, in the
-   * order of the tree. Each is its element's to the pointer and to its
-   * images (`GENERATED_FROM`). A marker's `content` makes its box and no
-   * text yet, and nothing marks the marker of what is scrolled to.
+   * order of the tree, with what its `content` says in it, counted after what
+   * the scroller holds. Each is its element's to the pointer and to its
+   * images (`GENERATED_FROM`).
    */
   /**
    * An element's `::scroll-button()`s (CSS Overflow 5, 4): a box for each
@@ -7108,30 +7150,33 @@ class Builder {
       );
       this._noteReads(button);
       this._scopes.close();
-      const flow = flowOf(buttonStyle, button);
-      const around = this._ws;
-      const aroundAt = this._length;
-      if (flow === 'block') this._endLine();
-      if (flow !== 'inline') this._ws = 'start';
-      for (const piece of pieces) {
-        if (typeof piece === 'string') {
-          this._textNode(piece, button, buttonStyle, el);
-        } else if ('gradient' in piece) {
-          this._contentGradient(piece.gradient, button, buttonStyle);
-        } else {
-          this._contentImage(
-            piece.url,
-            button,
-            buttonStyle,
-            el,
-            undefined,
-            piece.density,
-          );
-        }
-      }
-      if (flow !== 'inline') this._endLine();
-      this._ws = after(flow, this._ws, around, this._length !== aroundAt);
+      this._fill(button, buttonStyle, pieces, el);
     }
+  }
+
+  /** What the `content` of a scroll container's button or marker made, put
+   *  in its box: text, gradients and images, as a `::before` holds its. */
+  private _fill(
+    box: Box,
+    style: ComputedStyle,
+    pieces: readonly GeneratedPiece[],
+    el: Element,
+  ): void {
+    const flow = flowOf(style, box);
+    const around = this._ws;
+    const aroundAt = this._length;
+    if (flow === 'block') this._endLine();
+    if (flow !== 'inline') this._ws = 'start';
+    for (const piece of pieces) {
+      if (typeof piece === 'string') this._textNode(piece, box, style, el);
+      else if ('gradient' in piece) {
+        this._contentGradient(piece.gradient, box, style);
+      } else {
+        this._contentImage(piece.url, box, style, el, undefined, piece.density);
+      }
+    }
+    if (flow !== 'inline') this._endLine();
+    this._ws = after(flow, this._ws, around, this._length !== aroundAt);
   }
 
   private _scrollMarkers(
@@ -7140,7 +7185,7 @@ class Builder {
     box: Box,
     into: Box,
   ): void {
-    const side = markerGroupSide(style);
+    const side = markerGroupSide(el, style);
     if (!side) return;
     const cascade = this._options.cascade;
     const groupStyle = cascade.scrollMarkerStyleFor(
@@ -7156,11 +7201,16 @@ class Builder {
     HAS_BESIDE.add(box);
     markerGroupsMade = true;
     if (namesImages(groupStyle)) this._backgrounds.push(group);
-    const visit = (at: Element): void => {
+    // an absolute or a fixed box placed from outside the scroller is not in
+    // it, nor is what that holds: whether anything from the scroller down
+    // to here holds one of each
+    const visit = (at: Element, absolute: boolean, fixed: boolean): void => {
       for (const child of at.children) {
         if (!('attribs' in child)) continue;
         const own = this._styles.get(child as Element)?.style;
         if (!own || own.display === 'none') continue;
+        if (own.position === 'absolute' && !absolute) continue;
+        if (own.position === 'fixed' && !fixed) continue;
         const markerStyle = cascade.scrollMarkerStyleFor(
           child as Element,
           'scroll-marker',
@@ -7171,6 +7221,8 @@ class Builder {
           blockify(markerStyle, true);
         }
         if (markerStyle && markerStyle.display !== 'none') {
+          this._scopes.open();
+          this._counterChanges(markerStyle, null);
           const marker = new Box(
             boxKindFor(markerStyle.display),
             null,
@@ -7181,19 +7233,43 @@ class Builder {
           group.append(marker);
           placeInFlow(marker, markerStyle, group);
           if (namesImages(markerStyle)) this._backgrounds.push(marker);
+          const pieces = this._generated(
+            markerStyle.content as ContentItem[],
+            markerStyle,
+            child as Element,
+          );
+          this._noteReads(marker);
+          this._scopes.close();
+          this._fill(marker, markerStyle, pieces, child as Element);
         }
         // what is in a scroll container with a group of its own is in that
         // one, the nearest, and not in this one as well
-        if (!markerGroupSide(own)) visit(child as Element);
+        if (!markerGroupSide(child as Element, own)) {
+          visit(
+            child as Element,
+            absolute || placesInIt(own, false),
+            fixed || placesInIt(own, true),
+          );
+        }
       }
     };
-    visit(el);
+    // the group's text is its own: a space before a marker is no line's of
+    // what is around the group
+    const flow = flowOf(groupStyle, group);
+    const around = this._ws;
+    const aroundAt = this._length;
+    if (flow === 'block') this._endLine();
+    if (flow !== 'inline') this._ws = 'start';
     into.append(group);
     placeInFlow(group, groupStyle, into);
+    const top = isRootElement(el);
+    visit(el, top || placesInIt(style, false), top || placesInIt(style, true));
+    if (flow !== 'inline') this._endLine();
+    this._ws = after(flow, this._ws, around, this._length !== aroundAt);
     if (side === 'before') {
-      // the scroller's sibling before it
+      // the scroller's sibling before it, or the first the root element holds
       into.children.pop();
-      into.children.splice(into.children.indexOf(box), 0, group);
+      into.children.splice(Math.max(0, into.children.indexOf(box)), 0, group);
     }
   }
 

@@ -26,10 +26,14 @@
 // put back in the other order down the frame afterwards (`reflectFrame`),
 // each moved and none mirrored, so that its glyphs stay the right way up.
 import type { Box, LineBox, TextLayoutLike } from './boxes.js';
-import { COLUMN_PIECES, RUBY_COLUMNS, columned } from './boxes.js';
+import { COLUMN_PIECES, FLEX_LINES, RUBY_COLUMNS, columned } from './boxes.js';
 import { LEGEND_PLACE, legendsPlaced } from './fieldset.js';
 import type { BoxShadow, ComputedStyle, WritingMode } from '../css/style.js';
-import { copyStyle, INLINE_BEFORE_ABSOLUTE } from '../css/style.js';
+import {
+  copyStyle,
+  INLINE_BEFORE_ABSOLUTE,
+  turnClippedAxis,
+} from '../css/style.js';
 import { AUTO } from '../css/values.js';
 import type { Len } from '../css/values.js';
 import type { Matrix, Primitive, TransformFunction } from '../css/transform.js';
@@ -541,6 +545,7 @@ export function framedStyle(
   out.containIntrinsicAutoHeight = style.containIntrinsicAutoWidth;
   out.overflowX = style.overflowY;
   out.overflowY = style.overflowX;
+  turnClippedAxis(style, out);
   // a table's spacing is across its columns and then down its rows, in its
   // own writing mode, whatever the page's (all three engines take it so):
   // a vertical one's is in the frame's axes already
@@ -661,6 +666,18 @@ function turned(shadow: BoxShadow, up: boolean): BoxShadow {
   return up
     ? { ...shadow, x: -shadow.y, y: shadow.x }
     : { ...shadow, x: shadow.y, y: -shadow.x };
+}
+
+/** Shadows of the page's as a frame `turns` quarter turns round lays them
+ *  out (`quarterTurnsOf`): a highlight's, which is no box's to turn. */
+export function turnedShadows(
+  shadows: BoxShadow[],
+  turns: number,
+): BoxShadow[] {
+  if (turns === 0) return shadows;
+  return shadows.map((s) =>
+    turns === 2 ? { ...s, x: -s.x, y: -s.y } : turned(s, turns === 3),
+  );
 }
 
 /**
@@ -887,6 +904,8 @@ export interface UprightCell {
   /** Where its middle is down the frame, from the layout's origin. */
   middle: number;
   glyph: TextLayoutLike;
+  /** Where its run starts in the layout's text, in code units. */
+  at: number;
 }
 
 /** How far a face's central baseline is above its alphabetic one: half way
@@ -930,6 +949,7 @@ export function uprightCells(layout: TextLayoutLike): UprightCell[][] | null {
           width,
           middle: own ? line.baseline - liftOf(own) : line.y + line.height / 2,
           glyph: glyphs[k],
+          at: run.start,
         });
       }
     }
@@ -1054,6 +1074,17 @@ export function reflectFrame(
       // and a multicol container's rows of columns, which its rules are
       // worked out from as `vertical-rl`'s
       if (grid || box.style.columns) ROWS_MIRRORED.set(box, bottom - top);
+      // and a flex row's lines, each of whose items is as far from the
+      // line's other end now
+      const ruled = grid ? undefined : FLEX_LINES.get(box);
+      if (ruled && !box.style.flexDirection.startsWith('column')) {
+        for (const line of ruled) {
+          line.leads = line.leads.map((lead, i) => {
+            const b = line.items[i];
+            return line.size - lead - b.height - b.marginTop - b.marginBottom;
+          });
+        }
+      }
       if (box.lines) {
         // what is on a line is moved with it (`moveLine`)
         for (const line of box.lines) {

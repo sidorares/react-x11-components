@@ -10780,10 +10780,18 @@ Bun, so the handshake carries the opener's `Origin`, the network's
 is read only where undici publishes it (`undici:websocket:open`, Node 24
 and later), and stored before the page hears `open`. **Anything new the
 adapter tells waits behind `open`** (`held`), since the cookie is stored
-a microtask after the runtime's `open` event. **And an `error` is the
+a microtask after the runtime's `open` event. And `open` is told a task
+after it, once undici has read what came in the handshake's own packet: a
+close frame there is answered as the server's, where a page that closes as
+it hears `open` had sent a close of its own first. **What waits as the
+server closes is cut** (`cut`, read as the send watch asks
+`bufferedAmount()`): undici goes on writing it, and says the close was
+clean. **And an `error` is the
 socket's end**, told as `failed` there, whatever `close` comes after it:
 Node 22's undici fires none after a refused handshake, and a socket that
-waited for one hung in CONNECTING. **A `wss:` socket goes over the
+waited for one hung in CONNECTING. But one after the page has closed an
+open socket is a close of 1006 and no error: nothing failed, the connection
+went before the server's close frame, which undici errors for too. **A `wss:` socket goes over the
 `undici` peer's `WebSocket` where it is 8.11.2 or later**
 (`loadHttp2WebSocket`, `socketsVersion`): the runtime's offers HTTP/1.1
 alone, so a socket to a server that speaks only HTTP/2 never opened, which
@@ -15414,6 +15422,15 @@ root of its chain the style says `palette`, and `paintSelection` fills the
 palette's band there, where a style with no background drew none. **Anything
 that reads a selection's colours where its style is not null asks
 `palette` first.**
+A highlight's colour of null is `currentColor`, its initial value, and that is
+the colour of the layer under it (3.6.3), which changes along the text: so the
+cascade leaves what waits for it waiting, the background, the lines and the
+shadow's colour, and `selectionPieces` cuts the text where a layer under it
+starts or ends and works each out (`inkUnder`, `withInk`). **Anything new a
+highlight draws in its text's colour joins `needsInk` and `withInk`.** The
+order is the text's own shadows, every layer's background, the highlights'
+shadows, and the text; and the text's own lines are drawn twice, clipped to
+where nothing recolours it and then in the highlight's colour (`paintRules`).
 
 **`::target-text` is a highlight like the page's, and the fragment
 directive is nobody's URL.** The text a `#:~:text=…` names
@@ -16702,7 +16719,8 @@ lines under the first column with it.
 **A gap's rules are worked out in one place and drawn in another**
 (`src/html/gap-rules.ts`, `paintGapRules`; CSS Gap Decorations 1). What a
 container's layout left — a grid's `GRID_TRACKS`, a grid lanes container's
-`lanes.stack`, a multicol container's `COLUMN_BOXES`, a flex box's items —
+`lanes.stack`, a multicol container's `COLUMN_BOXES`, a flex box's
+`FLEX_LINES` —
 comes to `RuleSegment`s: a piece of a gap, which gap of how many it is, and
 what each end meets, a junction with a gap across that is drawn there or a
 cap, with that gap's size. Paint reads the rule's lists by the gap, moves the
@@ -16725,7 +16743,26 @@ after placement keeps that record true. And **a box columns broke draws its
 rules a piece at a time** (`pieceRules`): a grid's from its tracks, which
 are the whole box's, a flex box's from its items put back through the piece
 each stands in, at its first piece's size, since a broken item's rect is a
-union across columns; a row gap a break falls in is drawn in no piece.
+union across columns; a row gap a break falls in is drawn in no piece. An end
+at a break is a cap, a grid's column rule goes on to the break through a gap
+the break cuts, and a flex box's stops where its line does. **A flex box's
+lines are noted as it is laid out, and only where it draws rules**
+(`noteRuledLines`): a line is as large as `align-content` made it, which its
+items do not say. So a restyle that gives a flex box its first rule lays it
+out (`hoverChange`), and anything new that moves a flex box's lines after
+`layoutFlex` moves `FLEX_LINES` too, as `reflectFrame` does.
+**A gap rule's list reads back as it was written** (`RuleList.written`): its
+`repeat(3, …)` is expanded for the gaps and kept beside for a page, and every
+name of the family, the insets' eight longhands and their shorthands among
+them, is in `gap-rule-specified.ts`, which `el.style` and
+`getComputedStyle` both compose from.
+**A gap a break falls in is dropped in every lane of a grid**
+(`Parallel.gaps`): the rows after it start the next column, whatever item
+goes on beside them through the gap, and are as tall there as that item makes
+them (`growToRow`). A grid's empty rows and a subgrid's are rooms of their own
+(`gridRooms`), so neither is cut through a gap as one box. A subgrid is as
+short as its rows come to, and the rows around it are as tall as though
+nothing in it were dropped (`LanePlace.within` and `reach`).
 And **a child that moves, comes or goes moves the rules its container
 draws** (`drawsGapRules`), which are where the items are and no part of
 the child's ink: both claims, an owed layout's (`_claimLaidOut`) and a
@@ -17154,6 +17191,22 @@ no bar. So **anything new asked of a scroll container at every paint asks
 `wheelScrolls` before it asks `scrollStateOf`**, and leaves a selector
 (`scrollbarHidden`) for last, as `scrollBarsOf` does.
 
+**A snap container is the page's, and a scroll state its frames'**
+(`_snapContainerOf`, `pageScrollOf`, `pageScrollInFrame`). `scrollStateOf` is in
+the axes of the vertical frames around a scroll container, where a snap's areas,
+its `scroll-snap-type` and its `scroll-padding` are the page's, so a scroller in
+a vertical flow snapped nowhere. **Anything new that asks a snap container takes
+the scroll through `pageScrollOf` and what it answers back through
+`pageScrollInFrame`.** And the axis a style was written to `clip` on is noted
+beside the style (`CLIPPED_AXIS`), so **what copies a style carries it**, turned
+for a frame (`turnClippedAxis`), or a single-axis scroll container scrolls on
+both.
+
+**A scroll method answers what it started** (`scrollDone`, CSSOM View 4): each
+smooth scroll begun inside one is waited for, and told whether another scroll
+ended it. So **anything new that ends a smooth scroll calls `endSmooth`, never
+`smoothRuns.delete`**, or the page's promise never settles.
+
 **A scroll snaps by how it moved** (`layout/snap.ts`'s `SnapScroll`): an
 absolute one to the place nearest where it went, a relative one only ahead
 of where it began (`from`) and never past a `scroll-snap-stop: always`, a
@@ -17192,6 +17245,14 @@ groups themselves are kept until the tree, its nodes or its styles change
 scroll asks at every step, so chrome.dev's two walks were some 7 ms of each
 frame. **Anything new that changes which boxes are a group without a
 restyle or a build calls `_stylesMoved`.**
+What a page's or a marker's scroll brought into view is the scroller's aim
+(`_aims`, CSS Overflow 5, 3.1.6), which names the active one over where the
+scroll is for as long as the scroller stays where that left it: **anything new
+that scrolls for an element says so through `_aimAt`**, or a slide the scroller
+cannot bring to its start never lights its marker. And **a marker's text is
+its slide's element's in the box tree, ahead of the slide where the group is
+`before`**, so anything that finds an element's box by walking the tree passes
+over a `scroll-marker-group`, as `_firstBoxesOf` does.
 
 **`float` and `clear` of `inline-start` and `inline-end` keep the keyword
 for a page and the side for layout** (CSS Logical Properties 1, 2.1):

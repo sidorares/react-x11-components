@@ -36,7 +36,8 @@ import { AUTO, gapOf, isPct, resolve, resolveOrNull } from '../css/values.js';
 import { scrolls } from '../css/style.js';
 import { tagOf } from '../dom.js';
 import type { ComputedStyle, ContentSize, SizeOf } from '../css/style.js';
-import { Box, inOrder, isBlank } from './boxes.js';
+import { Box, FLEX_LINES, inOrder, isBlank } from './boxes.js';
+import { drawsGapRules } from '../gap-rules.js';
 import {
   stretchHeight,
   selfFlips,
@@ -806,6 +807,19 @@ export function layoutFlex(
     rowGap,
     across,
   );
+  if (drawsGapRules(box)) {
+    noteRuledLines(
+      box,
+      yogaItems,
+      row,
+      row
+        ? (height ?? contentHeight)
+        : bounded
+          ? contentWidth
+          : root.getComputedWidth(),
+      row ? rowGap : columnGap,
+    );
+  }
   // The nodes this made, the root first, which leaves its children with no
   // parent to be taken out of one at a time. `freeRecursive` asked the root
   // for each child, and the engine hands a node back as a new object each
@@ -5111,6 +5125,82 @@ function noteAutoMargins(
       );
     }
   });
+}
+
+/**
+ * The lines of a flex box, for the rules in its gaps (`FLEX_LINES`): how
+ * large each is across, its share of what `align-content: stretch` hands
+ * out in it, and where it starts, from the box's start or as the lines are
+ * spaced in it.
+ */
+function noteRuledLines(
+  box: Box,
+  items: readonly YogaItem[],
+  row: boolean,
+  /** The flex box's content size across its lines. */
+  cross: number,
+  gap: number,
+): void {
+  const style = box.style;
+  if (!items.length) {
+    FLEX_LINES.delete(box);
+    return;
+  }
+  const lines = itemLines(style, items, row);
+  const outer = (b: Box) =>
+    row
+      ? b.height + b.marginTop + b.marginBottom
+      : b.width + b.marginLeft + b.marginRight;
+  let sizes: number[];
+  if (style.flexWrap === 'nowrap') sizes = [cross];
+  else if (row) sizes = rowLineSizes(style, lines, cross, gap);
+  else {
+    sizes = lines.map((line) => Math.max(...line.map((i) => outer(i.box))));
+    const free =
+      cross - sizes.reduce((a, b) => a + b, gap * (sizes.length - 1));
+    if (free > 0 && crossContent(style) === 'stretch') {
+      sizes = sizes.map((size) => size + free / sizes.length);
+    }
+  }
+  const count = lines.length;
+  let free = cross;
+  for (const size of sizes) free -= size;
+  free -= gap * (count - 1);
+  // from the lines' own start, which `wrap-reverse` has at the other side
+  let at = 0;
+  let between = gap;
+  if (style.flexWrap !== 'nowrap') {
+    const lay = crossContent(style);
+    if (lay === 'flex-end') at = free;
+    else if (lay === 'center') at = free / 2;
+    else if (free > 0 && lay === 'space-between' && count > 1) {
+      between += free / (count - 1);
+    } else if (free > 0 && lay === 'space-around') {
+      at = free / count / 2;
+      between += free / count;
+    } else if (free > 0 && lay === 'space-evenly') {
+      at = free / (count + 1);
+      between += free / (count + 1);
+    }
+  }
+  const reversed =
+    (style.flexWrap === 'wrap-reverse') !== (!row && style.direction === 'rtl');
+  const origin = row ? box.contentY : box.contentX;
+  FLEX_LINES.set(
+    box,
+    lines.map((line, k) => {
+      const size = sizes[k];
+      const start = origin + (reversed ? cross - at - size : at);
+      at += size + between;
+      return {
+        items: line.map((i) => i.box),
+        leads: line.map(({ box: b }) =>
+          row ? b.y - b.marginTop - start : b.x - b.marginLeft - start,
+        ),
+        size,
+      };
+    }),
+  );
 }
 
 /**

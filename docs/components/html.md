@@ -9557,6 +9557,8 @@ gaps the values before and after it leave; with no auto repeat the gaps take
 the list in turn, over and over, and a flex container counts its gaps on
 through every line.
 The shorthand's list is of whole rules.
+`getComputedStyle` reads each list as it was written, its repeats as they
+were, and a shorthand where its longhands' lists have one shape.
 They are painted just above the container's border and under what it holds,
 cut to its padding box where it clips its overflow and moved with its content
 as it scrolls, each on its gap's middle as wide as it says whatever the gap's
@@ -9635,6 +9637,11 @@ A grid, a flex container or a multicol container that columns break has its
 rules drawn in each piece, as the whole box has them, where its pieces stand;
 a row gap a break falls in has no rule (3.6), and nor has one a piece starts
 or ends with, since a break comes straight before or after it.
+A rule's end at a break is a cap.
+A grid's column rule runs on to the break through a gap the break falls in,
+and a flex container's ends where its line does.
+An empty grid, a grid's empty rows and a subgrid break between their rows, as
+rows with something in them do, and the gap at the break is dropped.
 A piece that clones its edges has its part of the rules inside them, where
 what the box holds stands in it.
 Not here: a grid lanes container that columns break, a container in a vertical
@@ -12482,7 +12489,12 @@ a `<span>` in a `div::selection { background: red }` is selected in red, and a
 A rule that sets one of the two leaves the other at none, so
 `::selection { color: blue }` draws no band, and text no rule reaches is drawn
 in `selectionColor`.
-Selected text keeps its own decorations and shadows.
+Selected text keeps its own shadows, under the band, and its own lines, in the
+selection's colour where it has one; a `text-shadow` of the `::selection`'s own
+is cast over the band.
+`currentColor` in it is the colour the text has under it, a custom highlight's
+where one lights the text there (3.6.3).
+A visited link's is styled with `:visited` matching, as its text is.
 A selection over glyphs taller than their line covers them, and one over a
 tall line fills it.
 An image in the selection is lit in the same colour, an opaque one at half its
@@ -13315,7 +13327,8 @@ sides' shorthands, `scroll-margin` and
 flow has, `border` and its eight edges, `outline`, `overflow`, `gap`,
 `grid-gap`, `border-spacing`, `flex`, `flex-flow`, `place-content`,
 `place-items`, `place-self`, `grid-row`, `grid-column`, `grid-area`,
-`list-style`, `background`, `columns`, `column-rule`, `row-rule`, `rule`,
+`list-style`, `background`, `columns`, `column-rule`, `row-rule`, `rule` and
+their `-break`, `-visibility-items` and `-inset` families,
 `transition`, `animation`, `animation-range`, `scroll-timeline`,
 `view-timeline`, `position-try`, `container`, `text-wrap`, `text-box`,
 `text-decoration`, `font-variant` and `font`.
@@ -14092,6 +14105,7 @@ On a container that snaps on one axis, only an area the snapport shows
 across it is a snap position, so one pushed out to the side is passed over;
 an area of no width shows where it touches the snapport.
 An area is the nearest scroll container's on each axis that container scrolls on: one inside a single-axis scroll container, `overflow: auto clip`, is that container's area across and the outer snap container's down, as Chromium has it.
+Which of the two values of its `scroll-snap-align` is for which axis is then the inner container's writing mode's to say, and its `::column`s are handed out the same way.
 On both axes a
 scroll with no direction rests at the nearest pair of places, one on each,
 at which the snapport shows both areas, which may be one area's place on
@@ -14107,7 +14121,12 @@ frame for a quarter to most of a second, eased, with one `scrollend` at its
 end. A scroll of the same scroller ends it, but for one to where it is going
 already, which goes on; nested scrollers line the element up where the
 smooth scrolls inside them will leave it; and a scroller that snaps scrolls
-at once. A scroll that brings an element into view — `scrollIntoView`, the
+at once.
+Each of those methods answers a promise of `{ interrupted }`, settled once
+every scroll it started is over (CSSOM View 4).
+`scrollParent()` is the scroll container that scrolls an element, past one in
+a shadow tree the element is not in.
+A scroll that brings an element into view — `scrollIntoView`, the
 URL's fragment — lines the element up as its
 `scroll-snap-align` says where it is an area, whatever `block` and `inline`
 asked, in a container that snaps and in one that does not; A scroll container further out lines up the
@@ -14158,7 +14177,10 @@ the right in a right-to-left line, and in `vertical-rl`, where the block
 axis runs across (CSS Scroll Snap 1, 6.2). The viewport's are the
 document's principal writing mode's, the body's `writing-mode` and
 `direction`, which a browser hands the viewport (CSS Writing Modes 4, 8),
-with the root's `scroll-snap-type`. A multicol scroll container's
+with the root's `scroll-snap-type`.
+`scroll-snap-type: pair` (Scroll Snap 2) snaps both axes to one area, and
+takes none that lines up on one axis alone.
+A multicol scroll container's
 columns are snap areas where its `::column` has a `scroll-snap-align` (CSS
 Overflow 5, 5.1): each column box its layout set, in any writing mode; the
 only properties `::column` takes here are scroll snapping's, and a snap to a
@@ -14355,7 +14377,7 @@ and under what is painted after it, a box positioned over its edge among it.
 A container in a positioned box that is no stacking context is painted with
 that box, and its bars with it, over the box's flow.
 
-**Scroll markers are built in phases: so far their boxes, where they go, which is active, and what a click on a marker or a button does** (CSS
+**A carousel's scroll markers and scroll buttons are boxes the page styles, and work with no script** (CSS
 Overflow 5, 3). A scroll container whose `scroll-marker-group` says `before`
 or `after` has a `::scroll-marker-group` box, its sibling before or after it,
 styled by the rules for it, made whether or not one reaches it, and
@@ -14363,14 +14385,21 @@ blockified, and the containing block of its markers positioned out of the
 flow, `fixed` ones as well; in it is the `::scroll-marker` of
 each element the scroller holds, in the order of the tree, where a rule gives
 the marker a `content`, an item of the group where the group is a flex box
-or a grid. A marker draws its box and no text yet: `content: ""` is all
-these read.
+or a grid, holding what its `content` says, text, counters and images, in a
+link's colour and underlined, as Chrome has one.
+A slide positioned from outside the scroller is not in it, and has no marker.
+A group is layout contained whatever the page says, so its markers are painted
+over what is in the flow, and size contained as well unless it is `absolute` or
+`fixed`, so one in the flow with no height of its own takes no room, as Chrome
+computes it.
+The root element's group and buttons are in its own box, and scroll the
+viewport.
 The group and the buttons are the scroller's, and outside it: a build of
 what is in a scroller with a group widens to the scroller, which makes the
 group again, and a tail of what holds the scroller starts after them. An element's `::scroll-button()`s are boxes too (4): one for
 each direction a rule gives a `content`, `*` naming all four and `up`,
-`left`, `right` and `down` the logical ones as a horizontal flow from left
-to right has them, siblings after the element and its `::after` and before
+`left`, `right` and `down` the logical ones in the scroller's writing mode
+and direction, siblings after the element and its `::after` and before
 a group placed after it, in the order block-start, inline-start,
 inline-end, block-end, and items blockified where what holds them is a flex
 box or a grid, each holding what its `content` says, text, counters and
@@ -14395,16 +14424,26 @@ is the marker's, kept apart from its element's own, so a slide that is an
 A click on a marker scrolls its element into view, `start` on both axes,
 in the scroller its group is of, lined up as a snap area where the scroller
 snaps (3.1.5; `activateScrollControlAt`).
-A click on an enabled button scrolls its element a page its way, as Page
-Down does, seven eighths of the scrollport, and on a disabled one does
-nothing (4); a button's direction is read as a horizontal flow from left
-to right has it.
+A click on an enabled button scrolls its element a page its way, 85% of the
+scrollport as in Chrome, at once unless its `scroll-behavior` is `smooth`,
+and on a disabled one does nothing (4).
+It takes the focus, and follows no link around the scroller; a button of an
+element that scrolls nothing is no control, and the click is the link's.
+`:hover` and `:active` after a marker, a button or the group are the
+pointer's over it, the group's over its markers as well, in an `:is()`, a
+`:where()` or a `:not()` too.
+`getComputedStyle` answers for each, whether or not it has a box: a button by
+any direction that comes to it, and nothing for the marker of an element in no
+group.
+A size query for the group or a button looks past the scroller, which it is
+beside.
 The page hears the click on the element the marker or the button is of,
 and cancelling it scrolls nothing.
 A marker takes the focus (3.1.4, 7): in `links` mode Tab reaches every
 marker of a group, and in `tabs` mode only the active one, or the first
 where none is, the left and up arrows moving the focus to the marker
-before it and the right and down ones to the one after it, round the group,
+before it and the right and down ones to the one after it, as the scroller's
+writing mode and direction run, round the group,
 each scrolling to its slide.
 Enter and Space on a focused marker scroll to its slide, and a click on a
 marker in `tabs` mode leaves the focus on it, where in `links` mode Tab goes
@@ -14434,8 +14473,9 @@ scroll-button-disabled-no-focus has it.
 Enter and Space on a focused button scroll a page its way, and the button is
 `:focus`, and `:focus-visible` where the focus shows; the page hears the
 focus at the scroller, as for a marker.
-Not yet: what is in a slide that is not active hidden from an assistive
-technology, and text `content`, such as a `counter()` or an `attr()`.
+Not yet: `::column` and its markers, a group that scrolls to keep its active
+marker in view, `interactivity`, and what is in a slide that is not active
+hidden from an assistive technology.
 
 **A scroll marker group of links lights the one scrolled to** (CSS Overflow
 5, 3.1.2 and 3.1.7):
@@ -14454,17 +14494,18 @@ them all, a target in a scroll container of its own reached through that
 container, each target's place the scroll that brings it to the scrollport's
 start, the places no scroll reaches spread through the first and last
 eighth of the scrollport, and the last at or before the scroll, or one whose
-start is in the first half of the scrollport where the one before it is
-more than half a scrollport behind.
+start is in the first half of the scrollport and nearer the scroll than the
+one before it.
+What the last scroll brought into view, a marker's slide or a
+`scrollIntoView()`'s target, is the active one wherever that left it, until
+the scroller is anywhere else (3.1.6).
 The view works it out after each layout and each scroll, the pane's
 included, and tells a change as one of `-rx-scroll-marker`, an attribute
 nothing has (`noteScrollMarkers`), and only a document with a rule that
 tests one of the three pays for it. The ids and the names a fragment finds
 are indexed once a tree, each hash link keeps the element it named, and a
 scroll that moved nothing the markers read leaves them as they were.
-Not here: the scroller's current scroll target, so a link pressed is active
-where its target ends up rather than at once, a smooth scroll's eventual
-place, and the axes of a vertical writing mode, which are read as the page
+Not here: a smooth scroll's eventual place, and the axes of a vertical writing mode, which are read as the page
 has them.
 Pressing a link scrolls to its target where the page's scripts run, which
 scroll every container around it into view; where none run, that is the

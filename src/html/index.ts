@@ -1014,6 +1014,12 @@ export interface HtmlProps {
   'data-testname'?: string;
 }
 
+/** A scroll control as a pseudo-element's name (CSS Overflow 5): a
+ *  `::scroll-button()` by its direction, a `::scroll-marker` and the
+ *  `::scroll-marker-group`. */
+export type ScrollPseudo =
+  'scroll-marker' | 'scroll-marker-group' | `scroll-button(${string})`;
+
 /** A highlight pseudo-element as `HtmlHandle.computedStyle` names it,
  *  without its colons: a custom highlight's by its name, unescaped. */
 export type HighlightPseudo =
@@ -1204,6 +1210,7 @@ export interface HtmlHandle {
       | 'picker(select)'
       | 'checkmark'
       | 'picker-icon'
+      | ScrollPseudo
       | HighlightPseudo
       | `view-transition${string}`
       | null,
@@ -1224,6 +1231,7 @@ export interface HtmlHandle {
       | 'marker'
       | 'first-line'
       | 'first-letter'
+      | ScrollPseudo
       | HighlightPseudo
       | null,
   ): string | null;
@@ -2292,7 +2300,11 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
           viewNode.current?.activateScrollControlAt(ev.x, ev.y);
         if (activated) {
           // a marker in `tabs` mode keeps the focus (CSS Overflow 5, 3.1.5)
-          if (activated !== true) stops.focus(activated);
+          // and scrolls nothing: what it scrolled the page to stands
+          if (activated !== true) {
+            forms.scriptFocus(activated, undefined, true);
+            stops.focus(activated);
+          }
           return;
         }
         links.onMouseUp(ev);
@@ -2675,12 +2687,14 @@ export function makeHtmlHandle(
     innerText: (element) => nodeRef.current?.innerText(element) ?? null,
     computedStyle: (
       element: Element,
-      pseudo?: 'before' | 'after' | 'marker' | HighlightPseudo | null,
+      pseudo?:
+        'before' | 'after' | 'marker' | ScrollPseudo | HighlightPseudo | null,
     ) => nodeRef.current?.computedStyle(element, pseudo ?? null) ?? null,
     customProperty: (
       element: Element,
       name: string,
-      pseudo?: 'before' | 'after' | 'marker' | HighlightPseudo | null,
+      pseudo?:
+        'before' | 'after' | 'marker' | ScrollPseudo | HighlightPseudo | null,
     ) => nodeRef.current?.customProperty(element, name, pseudo ?? null) ?? null,
     matchMedia: (query: string) => nodeRef.current?.matchMedia(query) ?? false,
     renderBlocked: () => nodeRef.current?.renderBlocked() ?? false,
@@ -3079,7 +3093,7 @@ function documentInteraction(
       forms?.letGo();
     },
     activeElement: () =>
-      live.current?.forms.owed() ?? owner(focusedNode(view.current)),
+      activeOf(live.current?.forms.owed() ?? owner(focusedNode(view.current))),
     focusLost: () => live.current?.forms.lost() ?? null,
     focusOwed: () => live.current?.forms.owed() ?? null,
     // a stop's element, where the page's focus is the stop's: not the
@@ -3908,6 +3922,7 @@ function useDocumentEvents(
           downPseudo === releasedPseudo.current
             ? downPseudo
             : undefined,
+        ...(view.current?.scrollControlAt(ev.x, ev.y) && { scrolls: true }),
       };
       const go = fire('click', target, init);
       if (init.detail === 2) fire('dblclick', target, init);

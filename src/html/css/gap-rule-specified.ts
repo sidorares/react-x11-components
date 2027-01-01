@@ -8,12 +8,14 @@
 // back from them where those have one shape.
 import {
   colorSpecified,
+  lengthSpecified,
   lineOf,
   lineText,
   styleSpecified,
   widthSpecified,
 } from './borders-specified.js';
-import { splitCommas } from './values.js';
+import { repeatCount } from './gap-rule.js';
+import { splitCommas, splitValue } from './values.js';
 
 /** An entry of a list: a value, or a repeat of some. */
 type Entry<T> = { count: null; one: T } | { count: number | 'auto'; of: T[] };
@@ -46,9 +48,11 @@ function entriesOf<T>(
       autos += 1;
       if (autos > 1) return null;
       count = 'auto';
-    } else if (/^\+?\d+$/.test(word) && Number(word) >= 1) {
-      count = Number(word);
-    } else return null;
+    } else {
+      const times = repeatCount(word);
+      if (times === null) return null;
+      count = times;
+    }
     const of: T[] = [];
     for (const inner of splitCommas(repeat[2])) {
       const t = inner.trim();
@@ -86,6 +90,73 @@ const ITEMS: Record<string, (t: string) => string | null> = {
   color: colorSpecified,
 };
 
+/** An end of a rule moved along its gap (3.3): a length, a percentage or
+ *  `overlap-join`; null for none. */
+function insetSpecified(token: string): string | null {
+  const t = token.trim();
+  if (/^overlap-join$/i.test(t)) return 'overlap-join';
+  if (!/^-[\d.]/.test(t)) return lengthSpecified(t, true);
+  const v = lengthSpecified(t.slice(1), true);
+  return v && (parseFloat(v) ? `-${v}` : v);
+}
+
+/** The ends each `-inset` property sets, of `INSET_ENDS`. */
+const INSET_ENDS = ['cap-start', 'cap-end', 'junction-start', 'junction-end'];
+const INSET_SETS: Record<string, readonly number[]> = {
+  '': [0, 1, 2, 3],
+  '-cap': [0, 1],
+  '-junction': [2, 3],
+  '-start': [0, 2],
+  '-end': [1, 3],
+  '-cap-start': [0],
+  '-cap-end': [1],
+  '-junction-start': [2],
+  '-junction-end': [3],
+};
+const INSET =
+  /^(column-|row-)?rule-inset((?:-cap|-junction)?(?:-start|-end)?)$/;
+const WORD = /^(column-|row-)?rule-(break|visibility-items)$/;
+const WORDS: Record<string, readonly string[]> = {
+  break: ['none', 'normal', 'intersection'],
+  'visibility-items': ['normal', 'all', 'around', 'between'],
+};
+
+/** What an `-inset` property sets each of its ends to; null for no value
+ *  of it: one or two values, and for `-inset` itself two such pairs, the
+ *  caps' and after a slash the junctions', which are the caps' where left
+ *  out. */
+function insetValues(part: string, value: string): string[] | null {
+  const pair = (text: string): string[] | null => {
+    const values = splitValue(text.trim()).map(insetSpecified);
+    if (!values.length || values.length > 2 || values.includes(null)) {
+      return null;
+    }
+    const [start, end = start] = values as string[];
+    return [start, end];
+  };
+  if (part === '') {
+    const halves = value.split('/');
+    if (halves.length > 2) return null;
+    const cap = pair(halves[0]);
+    const junction = halves.length > 1 ? pair(halves[1]) : cap;
+    return cap && junction && [...cap, ...junction];
+  }
+  if (part === '-cap' || part === '-junction') return pair(value);
+  const one = insetSpecified(value);
+  return one === null ? null : INSET_SETS[part].map(() => one);
+}
+
+/** An `-inset` property read from its ends' values, '' where it cannot say
+ *  them. */
+function insetText(part: string, values: readonly string[]): string {
+  const same = values.every((v) => v === values[0]);
+  if (same) return values[0];
+  if (part === '') {
+    return `${values[0]} ${values[1]} / ${values[2]} ${values[3]}`;
+  }
+  return part === '-cap' || part === '-junction' ? values.join(' ') : '';
+}
+
 /** A gap rule property as `el.style` keeps it; undefined for a name this
  *  is not. CSS-wide keywords are left to the caller. */
 export function gapRuleSpecified(
@@ -96,6 +167,18 @@ export function gapRuleSpecified(
   if (part) {
     const entries = entriesOf(value, ITEMS[part[2]]);
     return entries && listText(entries, (v) => v);
+  }
+  const inset = INSET.exec(name);
+  if (inset) {
+    const values = insetValues(inset[2], value);
+    return values && insetText(inset[2], values);
+  }
+  const word = WORD.exec(name);
+  if (word) {
+    const v = value.toLowerCase();
+    // the name an earlier draft gave `normal`
+    if (word[2] === 'break' && v === 'spanning-item') return 'normal';
+    return WORDS[word[2]].includes(v) ? v : null;
   }
   if (!SHORTHAND.test(name)) return undefined;
   const entries = entriesOf(value, lineOf);
@@ -115,6 +198,29 @@ export function gapRuleLonghands(
     return [
       [`column-rule-${part[2]}`, value],
       [`row-rule-${part[2]}`, value],
+    ];
+  }
+  const inset = INSET.exec(name);
+  if (inset) {
+    const ends = INSET_SETS[inset[2]];
+    if (inset[1] && ends.length === 1) return null;
+    const values = insetValues(inset[2], value);
+    return (inset[1] ? [inset[1]] : ['column-', 'row-']).flatMap((side) =>
+      ends.map(
+        (end, i) =>
+          [`${side}rule-inset-${INSET_ENDS[end]}`, values?.[i] ?? value] as [
+            string,
+            string,
+          ],
+      ),
+    );
+  }
+  const word = WORD.exec(name);
+  if (word) {
+    if (word[1]) return null;
+    return [
+      [`column-rule-${word[2]}`, value],
+      [`row-rule-${word[2]}`, value],
     ];
   }
   const short = SHORTHAND.exec(name);
@@ -143,6 +249,28 @@ export function gapRuleComposed(
     const a = longhand(`column-rule-${part[2]}`);
     const b = longhand(`row-rule-${part[2]}`);
     return a === null || a !== b ? '' : a;
+  }
+  const inset = INSET.exec(name);
+  if (inset) {
+    const ends = INSET_SETS[inset[2]];
+    if (inset[1] && ends.length === 1) return null;
+    const [column, row] = (inset[1] ? [inset[1]] : ['column-', 'row-']).map(
+      (side) => {
+        const values = ends.map((end) =>
+          longhand(`${side}rule-inset-${INSET_ENDS[end]}`),
+        );
+        return values.includes(null)
+          ? ''
+          : insetText(inset[2], values as string[]);
+      },
+    );
+    return row === undefined || row === column ? column : '';
+  }
+  const word = WORD.exec(name);
+  if (word) {
+    if (word[1]) return null;
+    const a = longhand(`column-rule-${word[2]}`);
+    return a === null || a !== longhand(`row-rule-${word[2]}`) ? '' : a;
   }
   const short = SHORTHAND.exec(name);
   if (!short) return null;
@@ -183,3 +311,30 @@ export function gapRuleComposed(
   const column = side('column-');
   return column && column === side('row-') ? column : '';
 }
+
+const AXES = ['column-', 'row-'];
+/** The ends of a rule's inset, by longhand: the axis and its slot of
+ *  `GapRule.inset`. */
+export const RULE_INSET_LONGHANDS: readonly (readonly [
+  string,
+  0 | 1,
+  number,
+])[] = AXES.flatMap((side, axis) =>
+  INSET_ENDS.map(
+    (end, slot) => [`${side}rule-inset-${end}`, axis as 0 | 1, slot] as const,
+  ),
+);
+/** Every gap rule property that is a shorthand of others. */
+export const GAP_RULE_SHORTHANDS: readonly string[] = [
+  ...['', ...AXES].map((side) => `${side}rule`),
+  'rule-width',
+  'rule-style',
+  'rule-color',
+  'rule-break',
+  'rule-visibility-items',
+  ...['', ...AXES].flatMap((side) =>
+    Object.keys(INSET_SETS)
+      .filter((part) => !side || INSET_SETS[part].length > 1)
+      .map((part) => `${side}rule-inset${part}`),
+  ),
+];
