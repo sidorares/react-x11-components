@@ -6686,9 +6686,9 @@ export function applyDeclaration(
       return;
     }
     case 'white-space': {
-      // its three longhands' keywords (`white-space.ts`); `white-space-trim`
-      // lays nothing out, and `preserve-spaces` keeps the spaces as
-      // `preserve` does
+      // its three longhands' keywords (`white-space.ts`), `white-space-trim`
+      // one that does not inherit (`_openTrim` in layout/boxes.ts);
+      // `preserve-spaces` keeps the spaces as `preserve` does
       const parts = parseWhiteSpace(value);
       if (!parts) return;
       const collapse =
@@ -6699,6 +6699,14 @@ export function applyDeclaration(
       // `pre-wrap` whose spaces take room at a line's end rather than
       // hanging past it (`breakSpaces`)
       style.breakSpaces = parts.collapse === 'break-spaces';
+      if (parts.trims.length) {
+        const trims = parts.trims.join(' ');
+        style.passive = { ...style.passive, 'white-space-trim': trims };
+      } else if (style.passive['white-space-trim'] !== undefined) {
+        const passive = { ...style.passive };
+        delete passive['white-space-trim'];
+        style.passive = passive;
+      }
       return;
     }
     // a word is cut inside itself only where the style says it may be:

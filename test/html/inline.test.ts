@@ -22,6 +22,7 @@ import {
   metric,
   render,
   renderWithBytes,
+  rulesIn,
   textRunsOf,
   view,
 } from './harness.js';
@@ -2369,7 +2370,9 @@ test('text-fit scales each line’s text to fill it, by one factor or a line’s
   near(end(grow.spans[1]), 200, 'grow fills its line');
   const f = grow.spans[0].width / base.spans[0].width;
   assert.ok(f > 4, `scaled by ${f}`);
-  near(grow.spans[0].height, base.spans[0].height * f, 'a span’s height', 2);
+  const large = await measure(`font-size:${f}em;white-space:nowrap`, short);
+  near(grow.spans[0].width, large.spans[0].width, 'the size it is set in');
+  near(grow.spans[0].height, large.spans[0].height, 'a span’s height');
   // and no more than its percentage
   const capped = await measure('text-fit:grow 150%', short);
   near(capped.spans[0].width, base.spans[0].width * 1.5, 'grow 150%');
@@ -2413,6 +2416,197 @@ test('text-fit scales each line’s text to fill it, by one factor or a line’s
   assert.deepEqual(
     (await measure('text-fit:grow', floated)).spans,
     (await measure('', floated)).spans,
+  );
+});
+
+test('text-fit sets each scaled line in its own size: its height, its spacing in percentages, what it raises and its rules, in a vertical line as well', async () => {
+  const open = async (css: string, html: string) => {
+    const { node } = await render(
+      `<style>body{margin:0}#c{width:200px;font:10px/2 monospace;white-space:pre;${css}}</style><div id=c>${html}</div>`,
+      400,
+    );
+    return view(node);
+  };
+  const rect = (el: HtmlViewNode, id: string) =>
+    el.elementRect(findById(el.document, id)!)!;
+  const near = (a: number, b: number, what: string, by = 0.5) =>
+    assert.ok(Math.abs(a - b) <= by, `${what}: ${a} against ${b}`);
+  // `same` in the size text-fit comes to, the widths of `ab` and `a` in it
+  const em = rect(await open('', '<span id=s>aaaaaaaaaa</span>'), 's').width;
+  const two = 200 / (em / 5);
+
+  // a line height that is a number is of each line's own size
+  const lines = await open(
+    'text-fit:grow per-line-all',
+    '<span id=a>aa</span>\n<span id=b>aaaa</span>',
+  );
+  near(rect(lines, 'a').width, 200, 'the first line fills its box');
+  near(rect(lines, 'c').height, 10 * two * 2 * 1.5, 'the lines’ heights', 1.5);
+  // and one that is a length is not
+  const fixed = await open(
+    'text-fit:grow per-line-all;line-height:20px',
+    'aa\naa',
+  );
+  near(rect(fixed, 'c').height, 40, 'two lines of 20px');
+
+  // letter spacing of a percentage grows with the text, and a length's does
+  // not: in a line of two letters the one is an em each of the larger size
+  const spaced = await open(
+    'text-fit:grow;letter-spacing:100%',
+    '<span id=a>a</span><span id=b>a</span>',
+  );
+  const px = await open(
+    'text-fit:grow;letter-spacing:10px',
+    '<span id=a>a</span><span id=b>a</span>',
+  );
+  near(rect(spaced, 'b').x, 100, 'half way along');
+  near(rect(px, 'b').x, 100, 'half way along');
+  assert.ok(
+    rect(spaced, 'a').height < rect(px, 'a').height / 1.5,
+    'the text beside a spacing that grows is smaller',
+  );
+
+  // a line with no text to scale has no say in the others' factor
+  const blank = await open('text-fit:grow', '<span id=a>aa</span>\n\naa');
+  near(rect(blank, 'a').width, 200, 'past a blank line');
+
+  // `super` is raised by the scaled font
+  const size = (10 * 200) / (em / 10) / 2.5;
+  // at sizes whose ascent rounds both ways, which was scaled with the text
+  for (const small of [3, 5, 7, 9, 11]) {
+    const sup = 'aa<sup id=a style="font-size:.5em">a</sup>';
+    const up = await open(`text-fit:grow;font-size:${small}px`, sup);
+    const like = await open(`font-size:${size}px`, sup);
+    near(rect(up, 'c').height, rect(like, 'c').height, 'the raised line', 1.5);
+    near(rect(up, 'a').y, rect(like, 'a').y, `the raise of ${small}px`, 1.5);
+  }
+
+  // a vertical line fills its height
+  const down = await open(
+    'text-fit:grow;writing-mode:vertical-rl;height:150px;width:auto',
+    '<span id=a>aa</span>',
+  );
+  near(rect(down, 'a').height, 150, 'a vertical line');
+});
+
+test('text-fit draws an underline of auto thickness, a percentage offset and an overline at the scaled size', async () => {
+  const rules = (css: string, line: string) =>
+    rulesIn(
+      `<div style="width:200px;font:10px/2 monospace;white-space:pre;` +
+        `text-decoration:${line} #00ff00;text-decoration-skip-ink:none;${css}">aa</div>`,
+      '#00ff00',
+    );
+  const em = (await rules('', 'underline'))[0][2] / 2;
+  const size = (10 * 100) / em;
+  for (const [line, more] of [
+    ['underline', ''],
+    ['underline', 'text-underline-offset:50%;'],
+    ['overline', ''],
+    ['overline', 'text-decoration-thickness:4px;'],
+    ['underline', 'text-decoration-thickness:20%;'],
+  ]) {
+    const fitted = await rules(`${more}text-fit:grow`, line);
+    const plain = await rules(`${more}font-size:${size}px`, line);
+    assert.strictEqual(fitted.length, plain.length);
+    for (const k of [0, 1, 2, 3]) {
+      assert.ok(
+        Math.abs(fitted[0][k] - plain[0][k]) <= 1,
+        `${line} ${more}: ${fitted[0]} against ${plain[0]}`,
+      );
+    }
+  }
+  // and the same under an inline box it comes down to
+  const shared = await rulesIn(
+    '<div style="width:200px;font:10px/2 monospace;white-space:pre;text-fit:grow;' +
+      'text-decoration:underline #00ff00;text-decoration-skip-ink:none">aa<b style="font-weight:400">aa</b></div>',
+    '#00ff00',
+  );
+  for (const rule of shared) {
+    assert.ok(rule[3] >= 5, `${rule} is as thick as the text is large`);
+    assert.strictEqual(rule[3], shared[0][3]);
+  }
+});
+
+test('each line of a pre is ruled, a line that ends on a kept break too', async () => {
+  // the break was a hole from there to the next line's start, which was the
+  // whole of the line: only the last of a <pre>'s lines was underlined
+  const rules = await rulesIn(
+    '<pre style="margin:0;font:10px/20px monospace;text-decoration:underline #00ff00;text-decoration-skip-ink:none">aaaa\naaaa\naaaa</pre>',
+    '#00ff00',
+  );
+  assert.strictEqual(rules.length, 3);
+  assert.deepStrictEqual(
+    rules.map(([x, , w]) => [x, w]),
+    Array(3).fill([rules[2][0], rules[2][2]]),
+  );
+});
+
+test('white-space-trim discards the white space before, after and inside a box', async () => {
+  const text = async (source: string) =>
+    (
+      view((await render(source, 600)).node) as unknown as {
+        _tree: { text: string };
+      }
+    )._tree.text;
+  const span = (trim: string, inner = ' b ', more = '') =>
+    text(
+      `<p>a <span style="white-space-trim:${trim};${more}">${inner}</span> c</p>`,
+    );
+  assert.strictEqual(await span('none'), 'a b c');
+  assert.strictEqual(await span('discard-before', 'b'), 'ab c');
+  assert.strictEqual(await span('discard-after', 'b'), 'a bc');
+  assert.strictEqual(await span('discard-before discard-after', 'b'), 'abc');
+  // inside an inline box all of it goes, kept or not
+  assert.strictEqual(
+    await span('discard-inner', '  b  ', 'white-space-collapse:preserve'),
+    'a b c',
+  );
+  // and through the boxes that start or end there
+  assert.strictEqual(
+    await span('discard-inner', '<b> </b> b <i> </i>'),
+    'a b c',
+  );
+  // a block container loses up to its first segment break, and from its last
+  const block = (inner: string) =>
+    text(
+      `<div style="white-space:pre;white-space-trim:discard-inner">${inner}</div>`,
+    );
+  assert.strictEqual(await block('<i></i>\n  b  \n'), '  b  ');
+  assert.strictEqual(await block('  b  '), '  b  ');
+  // `white-space` is its shorthand, which sets it back, wherever it stands
+  assert.strictEqual(
+    await text(
+      '<style>b{white-space-trim:discard-before;white-space:normal}</style><p>a <b>b</b></p>',
+    ),
+    'a b',
+  );
+  assert.strictEqual(
+    await text('<p>a <b style="white-space:collapse discard-before">b</b></p>'),
+    'ab',
+  );
+  // a change of it alone is drawn
+  const { node } = await render(
+    '<style>.t{white-space-trim:discard-before}</style><p>a <b id=b>b</b></p>',
+  );
+  const el = view(node);
+  const b = findById(el.document, 'b')!;
+  b.attribs.class = 't';
+  await act(() =>
+    el.touchDocument([
+      { type: 'attributes', target: b, attributeName: 'class' },
+    ]),
+  );
+  await act();
+  assert.strictEqual(
+    (el as unknown as { _tree: { text: string } })._tree.text,
+    'ab',
+  );
+  // it is the element's alone
+  assert.strictEqual(
+    await text(
+      '<p>a <b style="white-space-trim:discard-before"><i>b</i> <i>c</i></b></p>',
+    ),
+    'ab c',
   );
 });
 

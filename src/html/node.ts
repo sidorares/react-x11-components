@@ -500,7 +500,6 @@ import {
   anonymousMade,
   awaitedIntrinsics,
   columned,
-  fittedFace,
   intrinsicsOf,
   hasGround,
   laidApart,
@@ -760,6 +759,7 @@ import type { SurfaceLike } from './surfaces.js';
 import {
   bidiControls,
   contentAreaOf,
+  fittedOn,
   faceExtentOf,
   faceLineHeight,
   fadeRun,
@@ -37974,7 +37974,6 @@ function fragmentHeights(box: Box, bands: Rect[], fonts: FontsLike): void {
   let block = box.parent;
   while (block && !block.lines) block = block.parent;
   if (!block?.lines?.length) return;
-  const face = contentAreaOf(fonts, box.style);
   const byTop = new Map<number, LineBox>();
   for (const line of block.lines) byTop.set(line.y, line);
   for (let i = 0; i < bands.length; i += 1) {
@@ -37986,7 +37985,7 @@ function fragmentHeights(box: Box, bands: Rect[], fonts: FontsLike): void {
     // with nothing on the line to say it of
     const raised = !band.width || SHIFTED_LINES.has(line);
     const baseline = line.y + line.baseline - (raised ? raiseOn(line, box) : 0);
-    const fitted = fittedFace(face, line);
+    const fitted = contentAreaOf(fonts, fittedOn(box.style, line));
     const top = baseline - fitted.ascent - box.padTop - box.borderTop;
     const bottom = baseline + fitted.descent + box.padBottom + box.borderBottom;
     bands[i] = { x: band.x, y: top, width: band.width, height: bottom - top };
@@ -39072,7 +39071,7 @@ function fragmentRows(
   line: LineBox,
   fonts: FontsLike,
 ): { top: number; bottom: number } {
-  const face = fittedFace(faceExtentOf(fonts, box.style), line);
+  const face = faceExtentOf(fonts, fittedOn(box.style, line));
   const raise = SHIFTED_LINES.has(line) ? raiseOn(line, box) : 0;
   const baseline = line.y + line.baseline - raise;
   return {
