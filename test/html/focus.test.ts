@@ -630,7 +630,7 @@ metric(
         // item holds goes as the markup has it, inside where the item goes
         '<div style="reading-flow:source-order">' +
         '<p><a id="k" href="#">k</a><a id="l" href="#">l</a></p>' +
-        '<p style="reading-order:-1"><a id="j" href="#">j</a></p></div>' +
+        '<p style="reading-order:calc(-.6)"><a id="j" href="#">j</a></p></div>' +
         // a flex flow's, by `order`
         '<div style="display:flex;reading-flow:flex-flow">' +
         '<a id="n" href="#" style="order:2">n</a>' +
