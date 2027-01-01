@@ -643,3 +643,13 @@ test('an animation put back while it repeats goes on telling its repeats', async
   );
   assert.deepEqual(out, [3, 'rgb(0, 255, 0)']);
 });
+
+test('an animation of pathLength is read as the property it presents', async () => {
+  const out = await atLoad(
+    `<path id="p" d="M0,0 L100,0" pathLength="100"><animate attributeName="pathLength" from="100" to="200" dur="4s" fill="freeze"/></path>`,
+    `var out = [];
+     [0, 1, 4].forEach(function (t) { at(t); out.push(getComputedStyle($('p')).getPropertyValue('path-length')); });
+     return out;`,
+  );
+  assert.deepEqual(out, ['100px', '125px', '200px']);
+});

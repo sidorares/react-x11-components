@@ -969,7 +969,7 @@ function mixClips(a: string, b: string, q: number, ctx: ShapeContext): string {
 
 /** A matrix as an SVG transform attribute has it. */
 function matrixText(m: Matrix): string {
-  return `matrix(${m.map((n) => +n.toFixed(6)).join(' ')})`;
+  return `matrix(${m.map((n) => +n.toFixed(10)).join(' ')})`;
 }
 
 /** A number as SVG's transform list writes one: a sign, digits with a

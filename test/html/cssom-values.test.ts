@@ -2100,6 +2100,35 @@ test('a vertical tab after a selector makes it none, for selectorText and a quer
   assert.deepEqual(out, ['p', 'SyntaxError', 'q']);
 });
 
+test('white-space is the shorthand of its collapse, wrap and trim, in el.style and as it computes', async () => {
+  const out = await inPage(
+    '<p id="t"></p>',
+    `const s = t.style, read = () =>
+       [getComputedStyle(t).whiteSpace, getComputedStyle(t).whiteSpaceTrim];
+     const out = [];
+     s.whiteSpace = 'nowrap discard-inner';
+     out.push(read());
+     // set again, it takes back the longhands before it
+     s.whiteSpace = 'pre';
+     out.push(read());
+     s.whiteSpaceTrim = 'discard-before';
+     out.push(read());
+     s.whiteSpace = 'normal';
+     out.push(read());
+     s.whiteSpaceTrim = 'discard-after';
+     out.push(read());
+     return out;`,
+  );
+  assert.deepEqual(out, [
+    ['nowrap discard-inner', 'discard-inner'],
+    ['pre', 'none'],
+    // a trim stands beside the two longhands' own keywords alone
+    ['preserve nowrap discard-before', 'discard-before'],
+    ['normal', 'none'],
+    ['discard-after', 'discard-after'],
+  ]);
+});
+
 test("a gap rule's inset is held to its grammar as el.style sets it", async () => {
   const out = await inPage(
     '<div id="t"></div>',

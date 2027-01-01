@@ -24,7 +24,7 @@
 import type { Len } from './values.js';
 import { resolve } from './values.js';
 import type { BasicShape } from './basic-shape.js';
-import { shapeEllipse, shapeRoundedRect } from './basic-shape.js';
+import { polygonAt, shapeEllipse, shapeRoundedRect } from './basic-shape.js';
 import { shapePathData } from './shape-function.js';
 import type { Matrix } from './transform.js';
 
@@ -380,13 +380,9 @@ export function shapeSubpaths(
       return [closedOf(pieces)];
     }
     case 'polygon': {
-      const pts: number[] = [];
-      for (let i = 0; i + 1 < shape.points.length; i += 2) {
-        pts.push(
-          x + resolve(shape.points[i], w),
-          y + resolve(shape.points[i + 1], h),
-        );
-      }
+      const pts = polygonAt(shape.points, shape.round, w, h, 0.001).map(
+        (v, i) => v + (i % 2 ? y : x),
+      );
       if (pts.length < 2) return null;
       const sub: Subpath = {
         start: [pts[0], pts[1]],

@@ -59,6 +59,7 @@ import { paintKeyOf } from './paint-image.js';
 import { firstOf, mapList, ruleInset, ruleList, single } from './gap-rule.js';
 import type { RuleInset, RuleList } from './gap-rule.js';
 import { cornerShapeOf } from './corner-shape.js';
+import { CORNER_SIDE_NAMES, cornerSideLonghands } from './corner-sides.js';
 import { parseCursor } from './cursor.js';
 import { textIndentParts } from './text-indent.js';
 import { CALC_SIZE, calcSizeOf } from './calc-size.js';
@@ -138,7 +139,7 @@ import {
   hueArc,
 } from './color.js';
 import { svgPaint } from './shapes.js';
-import { parseBasicShape } from './basic-shape.js';
+import { parseBasicShape, polygonHead } from './basic-shape.js';
 import { parseObjectViewBox } from './object-view-box.js';
 import {
   parseTextTransform,
@@ -601,7 +602,7 @@ export type ClipBox =
  * it does.
  */
 export interface ClipPath {
-  box: ClipBox;
+  box: ShapeBox;
   /** The box as named, where that is one of SVG's, which computes to its
    *  own name. */
   named?: string;
@@ -619,6 +620,8 @@ export interface ClipPath {
   points: readonly Len[] | null;
   /** Which of a polygon's points are inside where its edges cross. */
   fillRule: 'nonzero' | 'evenodd';
+  /** How far a polygon's corners are rounded, where they are. */
+  round?: number;
   /** `round`: the corners' radii across, and down where they differ, as
    *  `border-radius` has them — a percentage is of the box, and not of the
    *  rectangle in it. Null for square corners. */
@@ -672,6 +675,7 @@ export function shapeAsClip(part: BorderShapePart): ClipPath {
       shape: 'polygon',
       points: shape.points,
       fillRule: shape.rule,
+      ...(shape.round ? { round: shape.round } : null),
     };
   }
   if ('lengths' in shape) {
@@ -685,7 +689,12 @@ export function shapeAsClip(part: BorderShapePart): ClipPath {
 export function clipAsShape(clip: ClipPath): BasicShape | null {
   if (clip.shape === 'basic') return clip.basic ?? null;
   if (clip.shape === 'polygon') {
-    return { kind: 'polygon', points: clip.points!, rule: clip.fillRule };
+    return {
+      kind: 'polygon',
+      points: clip.points!,
+      rule: clip.fillRule,
+      ...(clip.round ? { round: clip.round } : null),
+    };
   }
   if (!clip.shape || clip.shape === 'url') return null;
   const { shape: kind, lengths, radii, radiiY } = clip;
@@ -800,11 +809,12 @@ function parseClipPath(
 ): ClipPath | null | undefined {
   const v = value.trim();
   if (/^none$/i.test(v)) return null;
-  let box: ClipBox | null = null;
+  let box: ShapeBox | null = null;
   let svg: { named?: string } = {};
   let shape: Omit<ClipPath, 'box'> | null | undefined;
   for (const part of splitValue(v)) {
-    const named = CLIP_BOXES[part.toLowerCase()];
+    const named =
+      CLIP_BOXES[part.toLowerCase()] ?? SHAPE_BOXES[part.toLowerCase()];
     if (named) {
       if (box) return undefined;
       box = named;
@@ -822,7 +832,10 @@ function parseClipPath(
       // a reference is the whole value, with no box beside it, and one into
       // another document names a `<clipPath>` there
       if (box || splitValue(v).length > 1) return undefined;
-      const m = /^url\(\s*(["']?)([^"')\s#]*)#([^"')\s]+)\1\s*\)$/i.exec(part);
+      // an address in quotes may have parentheses in it
+      const m =
+        /^url\(\s*(["'])([^"'#]*)#([^"']+)\1\s*\)$/i.exec(part) ??
+        /^url\(\s*()([^"')\s#]*)#([^"')\s]+)\s*\)$/i.exec(part);
       if (!m) return null;
       return {
         box: 'border-box',
@@ -892,10 +905,9 @@ export function clipPathOf(value: string, ctx: UnitContext): ClipPath | null {
 }
 
 /**
- * `polygon()` (CSS Shapes 1, 3.1): a fill rule and a comma, or neither,
- * then one vertex or more, each a pair of lengths or percentages; undefined
- * for anything else. `round`, which Chrome alone reads, is not read, as
- * Firefox and Safari read none.
+ * `polygon()` (CSS Shapes 1, 3.1): a fill rule, how far its corners are
+ * rounded, or both, and a comma, or none of it, then one vertex or more,
+ * each a pair of lengths or percentages; undefined for anything else.
  */
 function polygonShape(
   text: string,
@@ -904,13 +916,8 @@ function polygonShape(
   const m = /^polygon\((.*)\)$/is.exec(text);
   if (!m) return undefined;
   const args = splitCommas(m[1]).map((arg) => arg.trim());
-  let fillRule: ClipPath['fillRule'] = 'nonzero';
-  const rule = args[0]?.toLowerCase();
-  if (rule === 'nonzero' || rule === 'evenodd') {
-    fillRule = rule;
-    args.shift();
-  }
-  if (!args.length) return undefined;
+  const head = polygonHead(args, ctx);
+  if (!head || !args.length) return undefined;
   const points: Len[] = [];
   for (const arg of args) {
     const pair = splitValue(arg);
@@ -927,7 +934,8 @@ function polygonShape(
     radii: null,
     radiiY: null,
     points,
-    fillRule,
+    fillRule: head.rule,
+    ...(head.round ? { round: head.round } : null),
   };
 }
 
@@ -1016,6 +1024,14 @@ export interface SizeOf {
    *  to the device's. */
   calc?: string;
   scale?: number;
+  /** Its calculation where it was written, a basis that needs no box written
+   *  in for `size`: what an interpolation runs it as. */
+  flat?: string;
+  /** Whether its basis is a percentage, which runs with no keyword. */
+  percent?: true;
+  /** What an interpolation made it of, which says how it reads: the two `q`
+   *  of the way between, or with no `q` one added to the other. */
+  of?: { a: SizeOf; b: SizeOf; q: number | null };
 }
 
 /** Each corner's superellipse parameter (`ComputedStyle.cornerShape`). */
@@ -3402,7 +3418,11 @@ function zoomClip(c: ClipPath, r: number): ClipPath {
         };
         break;
       case 'polygon':
-        basic = { ...basic, points: all(basic.points) };
+        basic = {
+          ...basic,
+          points: all(basic.points),
+          ...(basic.round ? { round: basic.round * r } : null),
+        };
         break;
       case 'path':
         basic = {
@@ -3425,6 +3445,7 @@ function zoomClip(c: ClipPath, r: number): ClipPath {
     ...c,
     lengths: four(c.lengths)!,
     points: c.points && all(c.points),
+    ...(c.round ? { round: c.round * r } : null),
     radii: four(c.radii),
     radiiY: four(c.radiiY),
     ...(c.basic !== undefined ? { basic } : null),
@@ -3959,6 +3980,8 @@ export const APPEARANCE_KEYWORDS: ReadonlySet<string> = new Set([
   // a customizable select's (CSS UI 4): its own look, the base one, where
   // the element is a select (`Cascade._baseSelect`), and `auto` elsewhere
   'base-select',
+  // and every control's base look (CSS Forms 1, `Cascade._baseLook`)
+  'base',
 ]);
 
 /** The standard name of a property a `-webkit-` alias names, which a
@@ -4055,6 +4078,17 @@ export function applyDeclaration(
   if (value.charCodeAt(0) === 45) {
     const keyword = systemFontOf(value);
     if (keyword !== null) value = systemLonghand(name, keyword, ctx);
+  }
+  // a side's corners, or a corner's radius and its shape, as their longhands
+  if (name.startsWith('corner') || name.endsWith('-radius')) {
+    const sides = cornerSideLonghands(
+      name,
+      value.replace(/\s*!\s*important$/i, ''),
+    );
+    if (sides) {
+      for (const [n, v] of sides) applyDeclaration(style, parent, n, v, ctx);
+      return;
+    }
   }
   // a logical property is the physical one it stands for, the CSS-wide
   // keywords and a stray `!important` included, so it is read first
@@ -5143,7 +5177,9 @@ export function applyDeclaration(
       return;
     }
     case 'opacity': {
-      const a = parseAlpha(value, lengthIn(ctx));
+      // `auto` is 1 but for a highlight's
+      const a =
+        value.toLowerCase() === 'auto' ? 1 : parseAlpha(value, lengthIn(ctx));
       if (a !== null) style.opacity = a;
       return;
     }
@@ -6652,9 +6688,9 @@ export function applyDeclaration(
       return;
     }
     case 'white-space': {
-      // its three longhands' keywords (`white-space.ts`); `white-space-trim`
-      // lays nothing out, and `preserve-spaces` keeps the spaces as
-      // `preserve` does
+      // its three longhands' keywords (`white-space.ts`), `white-space-trim`
+      // one that does not inherit (`_openTrim` in layout/boxes.ts);
+      // `preserve-spaces` keeps the spaces as `preserve` does
       const parts = parseWhiteSpace(value);
       if (!parts) return;
       const collapse =
@@ -6665,6 +6701,14 @@ export function applyDeclaration(
       // `pre-wrap` whose spaces take room at a line's end rather than
       // hanging past it (`breakSpaces`)
       style.breakSpaces = parts.collapse === 'break-spaces';
+      if (parts.trims.length) {
+        const trims = parts.trims.join(' ');
+        style.passive = { ...style.passive, 'white-space-trim': trims };
+      } else if (style.passive['white-space-trim'] !== undefined) {
+        const passive = { ...style.passive };
+        delete passive['white-space-trim'];
+        style.passive = passive;
+      }
       return;
     }
     // a word is cut inside itself only where the style says it may be:
@@ -13968,6 +14012,7 @@ export function transitionableFields(): ReadonlySet<keyof ComputedStyle> {
 let TRANSITIONABLE: ReadonlySet<keyof ComputedStyle> | null = null;
 
 const NOT_TRANSITIONABLE: readonly (keyof ComputedStyle)[] = [
+  'interpolateSize',
   'contain',
   'willChange',
   'animationTimeline',
@@ -15100,6 +15145,14 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
   'corner-right-shape': ['cornerShape'],
   'corner-bottom-shape': ['cornerShape'],
   'corner-left-shape': ['cornerShape'],
+  ...Object.fromEntries(
+    CORNER_SIDE_NAMES.map((name) => [
+      name,
+      name.endsWith('-radius')
+        ? (['borderRadius', 'borderRadiusY'] as const)
+        : (['borderRadius', 'borderRadiusY', 'cornerShape'] as const),
+    ]),
+  ),
   'border-shape': ['borderShape'],
   inset: ['top', 'right', 'bottom', 'left'],
   background: [
@@ -15508,8 +15561,7 @@ const UNASKED = new Set([
  * comment, a math function
  * (whose ranges a property clamps at computed-value time, and which
  * `specifiedMath` answers for where it is the whole value), CSS Color 5's
- * `alpha()` and `color-layers()`, a `color-mix()` of other than two colours
- * or with a calculation in it, the `display` values no box here is, and
+ * `alpha()` and `color-layers()`, a `color-mix()` with a calculation in it, the `display` values no box here is, and
  * `font`'s system fonts.
  */
 function unreadValue(prop: string, value: string): boolean {
@@ -15539,7 +15591,7 @@ function unreadValue(prop: string, value: string): boolean {
       );
     }
   }
-  return prop === 'opacity' && v === 'auto';
+  return false;
 }
 
 /** A word of `text-emphasis-style`, which `text-emphasis` tells from its
@@ -15558,7 +15610,7 @@ const LIST_ITEM_WITH = new Set([
   'run-in',
 ]);
 
-/** Whether every `color-mix()` in a value mixes two colours, with no
+/** Whether every `color-mix()` in a value mixes colours with no
  *  calculation, and percentages that come to more than nothing. */
 function plainMixes(value: string): boolean {
   let at = value.indexOf('color-mix(');
@@ -15579,7 +15631,6 @@ function plainMixes(value: string): boolean {
     }
     parts.push(value.slice(from, i - 1).trim());
     const colours = parts[0]?.startsWith('in ') ? parts.slice(1) : parts;
-    if (colours.length !== 2) return false;
     const shares = colours.map((p) => /(-?[\d.]+)%$/.exec(p));
     if (shares.every(Boolean) && shares.every((m) => Number(m![1]) === 0)) {
       return false;

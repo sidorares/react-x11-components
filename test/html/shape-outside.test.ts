@@ -359,6 +359,44 @@ nodeTest(
   },
 );
 
+test('a clip path names its box before its shape or after it, a half-border box among them, and a polygon says how its corners are rounded', async () => {
+  // CSS Masking 1, 5.1, CSS Shapes 1, 3.1; WPT clip-path-valid,
+  // clip-path-half-border-box-valid and clip-path-computed
+  const out = await inPage(
+    `var v = ['border-box circle(7% at 8% 9%)', 'half-border-box',
+       'half-border-box circle(7% at 8% 9%)', 'inset(0px) half-border-box',
+       'polygon(evenodd round 1em, 1px 2px, 1em 6%)', 'polygon(round 0px, 1px 2px)',
+       'circle(calc(5px - 1em) at 50% -50%)', 'circle(-5px)'];
+     return [v.map(function (v) { return spec('clip-path', v); }),
+       v.map(function (v) { return comp('clip-path', v); }),
+       comp('shape-outside', v[4]), comp('offset-path', v[4])];`,
+  );
+  assert.deepEqual(out, [
+    [
+      'circle(7% at 8% 9%)',
+      'half-border-box',
+      'circle(7% at 8% 9%) half-border-box',
+      'inset(0px) half-border-box',
+      'polygon(evenodd round 1em, 1px 2px, 1em 6%)',
+      'polygon(1px 2px)',
+      'circle(calc(-1em + 5px) at 50% -50%)',
+      '',
+    ],
+    [
+      'circle(7% at 8% 9%)',
+      'half-border-box',
+      'circle(7% at 8% 9%) half-border-box',
+      'inset(0px) half-border-box',
+      'polygon(evenodd round 10px, 1px 2px, 10px 6%)',
+      'polygon(1px 2px)',
+      'circle(0px at 50% -50%)',
+      'none',
+    ],
+    'polygon(evenodd round 10px, 1px 2px, 10px 6%)',
+    'polygon(evenodd round 10px, 1px 2px, 10px 6%)',
+  ]);
+});
+
 test('a clip-path circle says no centre it was not given, and its radius run below nought is nought', async () => {
   // CSS Shapes 1, 4.1: an easing that overshoots takes a radius past its
   // ends, and one below nought is nought; and a centre the value did not

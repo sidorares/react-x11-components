@@ -10,6 +10,7 @@
 // padding — are the used values a layout came to, where the element has a
 // box, and the computed ones where it has none; and a colour is `rgb()` or
 // `rgba()`, as a browser serializes every one.
+import { parseWhiteSpace, whiteSpaceText } from './css/white-space.js';
 import { corsOfKey } from './url.js';
 import {
   PAGE_BREAKS,
@@ -24,6 +25,7 @@ const PASSIVE_NAMES = Object.keys(PASSIVE);
 const PASSIVE_COLORS = new Set(['accent-color', 'text-emphasis-color']);
 import { paintOf } from './css/paint-image.js';
 import { insetEdges } from './css/basic-shape.js';
+import { madeSizeText } from './css/calc-size.js';
 import type { BasicShape, Radius } from './css/basic-shape.js';
 import type { ObjectViewBox } from './css/object-view-box.js';
 import { pathSegments, pathText } from './css/shape-outside.js';
@@ -118,6 +120,7 @@ import {
   RULE_INSET_LONGHANDS,
   gapRuleComposed,
 } from './css/gap-rule-specified.js';
+import { CORNER_SIDE_NAMES, cornerSideComposed } from './css/corner-sides.js';
 import { listText, mapList } from './css/gap-rule.js';
 import { gradientText } from './css/image-text.js';
 import { listStyleText } from './css/list-specified.js';
@@ -363,6 +366,7 @@ function calcSizeText(
   scale: number,
 ): string {
   if (sized.text) return sized.text;
+  const made = madeSizeText(sized, scale);
   const of = typeof sized.plus === 'object' ? sized.plus : null;
   const px = of ? (of.px ?? 0) : (sized.plus as number);
   const pct = of ? of.pct : 0;
@@ -372,6 +376,7 @@ function calcSizeText(
       : value === 'content'
         ? value
         : 'auto';
+  if (made !== null) return `calc-size(${basis}, ${made})`;
   // the sum an interpolation made has both its terms, as Chrome writes
   // one, a size of none or all of the keyword's among them: `150px +
   // (0 * size)`, `0px + size` (WPT's interpolate-size-*-interpolation)
@@ -1102,6 +1107,18 @@ function counterStyleText(name: string): string {
   return `symbols(${type}${strings.map(stringText).join(' ')})`;
 }
 
+/** `white-space` of its three longhands, `white-space-trim` of them. */
+function whiteSpaceRead(style: ComputedStyle): string {
+  const trims = style.passive['white-space-trim'];
+  const text =
+    style.breakSpaces && style.whiteSpace === 'pre-wrap'
+      ? 'break-spaces'
+      : style.whiteSpace;
+  if (trims === undefined || trims === 'none') return text;
+  const parts = parseWhiteSpace(text)!;
+  return whiteSpaceText({ ...parts, trims: trims.split(' ') });
+}
+
 /** `display` as the author wrote it, where the box tree reads it as
  *  another: a grid and a `flow-root` are kept apart from what they lay
  *  out as. */
@@ -1186,6 +1203,16 @@ function pair(start: string, end: string): string {
  * shape's positions are its lengths and percentages from the box's corner,
  * as CSS Shapes 2 computes them.
  */
+/** What a `polygon()` says ahead of its vertices: a fill rule that is not
+ *  the initial one, and how far its corners are rounded. */
+function polygonLead({ fillRule, round }: ClipPath, scale: number): string {
+  const lead = [
+    ...(fillRule === 'evenodd' ? ['evenodd'] : []),
+    ...(round ? [`round ${len(round, scale)}`] : []),
+  ];
+  return lead.length ? `${lead.join(' ')}, ` : '';
+}
+
 export function clipPathText(path: ClipPath | null, scale: number): string {
   if (!path) return 'none';
   if (path.shape === 'url' && path.url) {
@@ -1200,8 +1227,7 @@ export function clipPathText(path: ClipPath | null, scale: number): string {
     for (let i = 0; i + 1 < path.points.length; i += 2) {
       points.push(`${L(path.points[i])} ${L(path.points[i + 1])}`);
     }
-    const rule = path.fillRule === 'evenodd' ? 'evenodd, ' : '';
-    shape = `polygon(${rule}${points.join(', ')})`;
+    shape = `polygon(${polygonLead(path, scale)}${points.join(', ')})`;
   } else if (
     path.shape === 'inset' ||
     path.shape === 'rect' ||
@@ -1283,8 +1309,7 @@ export function shapeOutsideText(
     for (let i = 0; i + 1 < shape.points.length; i += 2) {
       points.push(`${L(shape.points[i])} ${L(shape.points[i + 1])}`);
     }
-    const rule = shape.fillRule === 'evenodd' ? 'evenodd, ' : '';
-    text = `polygon(${rule}${points.join(', ')})`;
+    text = `polygon(${polygonLead(shape, scale)}${points.join(', ')})`;
   } else if (shape.shape === 'basic' && shape.basic) {
     const basic = shape.basic;
     const at = (c: readonly [Len, Len]): string[] =>
@@ -1353,7 +1378,8 @@ function basicShapeText(
         ? pathShapeText(basic.shape, scale, false)
         : shapeText(basic.shape, scale);
     case 'path':
-      return `path(${basic.rule === 'evenodd' ? 'evenodd, ' : ''}${JSON.stringify(basic.d)})`;
+      // its commands as they are written, in Chromium's spacing
+      return `path(${basic.rule === 'evenodd' ? 'evenodd, ' : ''}"${pathText(pathSegments(basic.d) ?? [], false)}")`;
     case 'circle':
       return `circle(${radius(basic.r)} at ${at(basic.at)})`;
     case 'ellipse':
@@ -1898,10 +1924,7 @@ function cssomAt(
           )
           .join(', ')
       : 'none',
-    'white-space':
-      style.breakSpaces && style.whiteSpace === 'pre-wrap'
-        ? 'break-spaces'
-        : style.whiteSpace,
+    'white-space': whiteSpaceRead(style),
     direction: style.direction,
     'writing-mode': style.writingMode,
     'text-orientation': style.textOrientation,
@@ -3509,6 +3532,16 @@ for (const [name, axis, slot] of RULE_INSET_LONGHANDS) {
     const inset = (axis ? style.rowRule : style.columnRule).inset[slot];
     return inset === 'join' ? 'overlap-join' : len(inset, scale);
   };
+}
+// a logical corner's shape, by the writing mode and the direction
+for (const block of ['start', 'end'] as const) {
+  for (const inline of ['start', 'end'] as const) {
+    SHORTHANDS[`corner-${block}-${inline}-shape`] = (_, style) =>
+      cornerShapeText(style.cornerShape[cornerAt(style, block, inline)]);
+  }
+}
+for (const name of CORNER_SIDE_NAMES) {
+  SHORTHANDS[name] = (all) => cornerSideComposed(name, (n) => all[n] ?? null)!;
 }
 for (const name of GAP_RULE_SHORTHANDS) {
   SHORTHANDS[name] = (all) => gapRuleComposed(name, (n) => all[n] ?? null)!;

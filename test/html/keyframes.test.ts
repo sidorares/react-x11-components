@@ -653,6 +653,42 @@ test("a CSS animation's keyframe composites as its animation-composition says", 
   assert.deepEqual(out, ['120px']);
 });
 
+test('a size adds onto a keyword as a calc-size() of it where interpolate-size lets the two meet, and interpolate-size itself does not animate', async () => {
+  // WPT's css-values/calc-size/animation/interpolate-size-*-composition
+  const page = await scriptedPage(
+    `<div id="w" style="width: 600px"><div id="t" style="height: fit-content"><div style="height: 100px"></div></div></div><script>
+      var t = document.getElementById('t'), w = document.getElementById('w'), r = [];
+      var at = (frames, name) => {
+        var a = t.animate(frames, { duration: 1000, composite: 'add' });
+        a.pause();
+        a.currentTime = 500;
+        r.push(getComputedStyle(t)[name]);
+        a.cancel();
+      };
+      for (var allow of ['numeric-only', 'allow-keywords']) {
+        w.style.interpolateSize = allow;
+        at({ height: ['20px', '40px'] }, 'height');
+        at({ height: ['20px', 'min-content'] }, 'height');
+      }
+      t.style.maxHeight = 'fit-content';
+      at({ maxHeight: ['20px', '40px'] }, 'maxHeight');
+      w.style.interpolateSize = '';
+      at({ interpolateSize: ['allow-keywords', 'allow-keywords'] }, 'interpolateSize');
+      console.log('out ' + JSON.stringify(r));
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    '30px',
+    '100px',
+    '130px',
+    '100px',
+    'calc-size(fit-content, (0.5 * (20px + size)) + (0.5 * (40px + size)))',
+    'numeric-only',
+  ]);
+});
+
 test("a keyframe sets no container's name or type, which are not animatable, from a sheet or a script", async () => {
   // CSS Conditional 5, 3.1 and 3.2; WPT's container-longhand-animation-type
   const page = await scriptedPage(
