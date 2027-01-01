@@ -3577,6 +3577,10 @@ const STORED_SHORTHANDS: Record<string, readonly string[]> = {
   'scroll-margin': SIDES.map((side) => `scroll-margin-${side}`),
   'scroll-padding': SIDES.map((side) => `scroll-padding-${side}`),
 };
+/** The shorthands of a width and a height, which a block reads as their
+ *  longhands and never writes back: markup copied from one is read by a
+ *  browser with no `size` (CSS Sizing 4, 3.1; csswg-drafts#820). */
+const SIZE_PAIRS = new Set(['size', 'min-size', 'max-size']);
 const ALIGN_SHORTHANDS: Record<string, readonly string[]> = {
   ...ALIGN_ONLY_SHORTHANDS,
   ...STORED_SHORTHANDS,
@@ -3848,7 +3852,11 @@ function declarationsIn(
     // what a block says of box alignment, the gaps and flex layout is
     // held to their grammars and its shorthands read as their longhands,
     // as `el.style` sets them (`align-specified.ts`)
-    if (!ALIGN_SPECIFIED.has(decl.prop) && !(decl.prop in STORED_SHORTHANDS)) {
+    if (
+      !ALIGN_SPECIFIED.has(decl.prop) &&
+      !(decl.prop in STORED_SHORTHANDS) &&
+      !SIZE_PAIRS.has(decl.prop)
+    ) {
       return [decl];
     }
     const specified = specifiedValue(decl.prop, value);

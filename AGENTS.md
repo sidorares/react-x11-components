@@ -15775,6 +15775,17 @@ A replaced box is laid out at what its `calc-size()` makes of its natural size
 (`sizeReplaced`), so **what reads one's width back from its layout applies no
 `SizeOf` to it again**, or a box that shrinks to fit an image is twice as wide.
 
+**A `stretch()` is the length it comes to, in the size's own field**
+(`css/stretch.ts`): its argument less the edges between the margin box and the
+box the size is of, taken off once the style is whole (`settleStretch`), with
+what it was written as beside it (`SizeOf.stretch`) for a page's read, a zoom
+and an animation. So layout reads a length and knows nothing of it. An edge
+that is a percentage is known only in a box, which then has a style of its own
+(`ownStretch`), its sizes set as its edges are (`resolveEdges`). **Anything
+new that is between a box's margin box and its content box joins `edgesOf`**,
+and **anything that compares a box's style with its element's allows for that
+one**, as it does for a turned or a visited one.
+
 **A clip goes inside a group that holds something it does not cut**
 (`escapedFrom`, `PaintOptions.within`). An opacity, a mask, a `clip-path` and a
 blend are of all an element holds, and an overflow clip only of what is in it
