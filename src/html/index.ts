@@ -2482,6 +2482,8 @@ export function makeHtmlHandle(
     contentKey: () => nodeRef.current?.contentKey() ?? '',
     layoutPending: () => nodeRef.current?.layoutPending() ?? false,
     barRoom: (element: Element) => nodeRef.current?.barRoomOf(element) ?? null,
+    frameFit: (element: Element) =>
+      nodeRef.current?.frameFitOf(element) ?? null,
     effectiveZoom: (element: Element) =>
       nodeRef.current?.effectiveZoomOf(element) ?? 1,
     pointerElement: () => nodeRef.current?.pointerElement() ?? null,
@@ -2722,6 +2724,10 @@ export function makeHtmlHandle(
     canvasText: () => nodeRef.current?.canvasText() ?? null,
     systemColors: () => nodeRef.current?.systemColors(),
     foreignRect: (element) => nodeRef.current?.foreignRect(element) ?? null,
+    readerPreferences: () => nodeRef.current?.readerPreferences() ?? false,
+    preference: (name: string) => nodeRef.current?.preference(name) ?? null,
+    overridePreference: (name: string, value: string | null) =>
+      nodeRef.current?.overridePreference(name, value),
     mediaEnvironment: () => nodeRef.current?.mediaEnvironment() ?? '',
     pictureOf: (element: Element) =>
       nodeRef.current?.pictures?.pictureOf(element),

@@ -2611,6 +2611,92 @@ test('white-space-trim discards the white space before, after and inside a box',
 });
 
 metric(
+  'hanging-punctuation hangs a quote ahead of a first line and past a last, and a stop past a line that has no room for it',
+  async () => {
+    const open = async (css: string, html: string, width = 400) => {
+      const { node } = await render(
+        `<style>body{margin:0 50px}#c{font:20px/1 monospace;${css}}</style><div id=c>${html}</div>`,
+        width,
+      );
+      return view(node);
+    };
+    const rect = (el: HtmlViewNode, id: string) =>
+      el.elementRect(findById(el.document, id)!)!;
+    const near = (a: number, b: number, what: string) =>
+      assert.ok(Math.abs(a - b) <= 0.6, `${what}: ${a} against ${b}`);
+    const ch = rect(await open('', '<span id=a>a</span>'), 'a').width;
+    const quote =
+      '<span id=q>“</span><span id=w>word</span><span id=e>”</span>';
+
+    // one at each end is out of the box, which is as wide as the word
+    const both = await open('hanging-punctuation:first last;float:left', quote);
+    near(rect(both, 'c').width, 4 * ch, 'the box');
+    near(rect(both, 'w').x, 50, 'the word at its edge');
+    near(rect(both, 'q').x, 50 - ch, 'the quote ahead of it');
+    near(rect(both, 'e').x, 50 + 4 * ch, 'the quote after it');
+    near(rect(both, 'e').width, ch, 'as wide as it is');
+    const plain = await open('float:left', quote);
+    near(rect(plain, 'c').width, 6 * ch, 'with none');
+    // and from the right, its ends the other way round
+    const rtl = await open(
+      `hanging-punctuation:first last;direction:rtl;width:${8 * ch}px`,
+      '<span id=w>(אבגד)</span>',
+    );
+    near(rect(rtl, 'w').x + rect(rtl, 'w').width, 50 + 9 * ch, 'the first');
+    // a border between it and the edge keeps it in
+    const kept = await open(
+      'hanging-punctuation:first',
+      '<span id=q style="border-left:5px solid">“</span>word',
+    );
+    near(rect(kept, 'q').x, 50, 'a quote with a border ahead of it');
+
+    // a comma hangs where its word fits but for it, and one that fits stays
+    const lines = async (value: string, width: number, text: string) =>
+      lineTextsOf(
+        await open(
+          `hanging-punctuation:${value};width:${width * ch + 1}px`,
+          text,
+        ),
+        'c',
+      ).map((line) => line.trim());
+    const two = 'ab cd, efgh, ij';
+    assert.deepStrictEqual(await lines('none', 5, two), [
+      'ab',
+      'cd,',
+      'efgh,',
+      'ij',
+    ]);
+    assert.deepStrictEqual(await lines('allow-end', 5, two), [
+      'ab cd,',
+      'efgh,',
+      'ij',
+    ]);
+    // no more than one, and none the line goes on after
+    assert.deepStrictEqual(await lines('allow-end', 5, 'ab cd,, e'), [
+      'ab',
+      'cd,,',
+      'e',
+    ]);
+    assert.deepStrictEqual(await lines('allow-end', 5, 'ab cd,ef'), [
+      'ab',
+      'cd,ef',
+    ]);
+    // `force-end` hangs one that fits as well, and a right-aligned line
+    // stands as though it were not there
+    const end = async (value: string) =>
+      rect(
+        await open(
+          `hanging-punctuation:${value};text-align:right;width:${8 * ch}px`,
+          '<span id=w>word</span>,',
+        ),
+        'w',
+      ).x;
+    near(await end('force-end'), 50 + 4 * ch, 'force-end');
+    near(await end('allow-end'), 50 + 3 * ch, 'allow-end');
+  },
+);
+
+metric(
   'an inline box that closes right after a forced break ends on the line it ends',
   async () => {
     // its padding and border with its last content, as Blink and Gecko

@@ -65,7 +65,7 @@ import type { Box, BoxTree, LineBox } from './boxes.js';
 import { GUTTERS, NO_GUTTER, gutters } from './gutters.js';
 import type { Gutter } from './gutters.js';
 import { lanesAreRows } from './css-grid.js';
-import { uncutLine } from './inline.js';
+import { hungReach, uncutLine } from './inline.js';
 import { clipsOverflow, containingBlockOf, hasRect, holds } from '../paint.js';
 
 /** Where a scroll container is scrolled to, in CSS pixels from the start
@@ -1216,6 +1216,12 @@ function reachOf(
         if (natural) {
           x1 = Math.min(x1, text.drawX + natural.x);
           x2 = Math.max(x2, text.drawX + natural.x + natural.width);
+        }
+        // and what `hanging-punctuation` has past the line
+        const hung = hungReach(text);
+        if (hung) {
+          x1 = Math.min(x1, hung.from);
+          x2 = Math.max(x2, hung.to);
         }
       }
       take(

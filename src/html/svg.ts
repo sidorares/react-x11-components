@@ -4140,7 +4140,7 @@ function strokeStyle(
 /** A math function, which a geometry property takes as its value (SVG 2,
  *  "Geometry Properties": a `<length-percentage>`) and `SvgView` reads as
  *  no number at all: `width="calc(100% - 1px)"` drew nothing. */
-const MATH_FUNCTION = /^(?:calc|min|max|clamp)\(/i;
+const MATH_FUNCTION = /^(?:calc(?:-mix)?|min|max|clamp)\(/i;
 
 /** What one of an absolute length's units is in user units, a CSS pixel
  *  each (CSS Values 4, 6.2). */

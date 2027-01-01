@@ -67,7 +67,7 @@ export function quirkyLength(prop: string, value: string): string {
 /** What leaves its numbers alone in `svgAttributeLengths`: a math
  *  function, whose bare number is a number, and what holds no lengths. */
 const NOT_LENGTHS =
-  /^(?:calc|min|max|clamp|round|mod|rem|abs|sign|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp|path|url|src|var|env|attr|if)$/i;
+  /^(?:calc(?:-mix)?|min|max|clamp|round|mod|rem|abs|sign|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp|path|url|src|var|env|attr|if)$/i;
 
 /**
  * A presentation attribute's value with its lengths read as SVG reads

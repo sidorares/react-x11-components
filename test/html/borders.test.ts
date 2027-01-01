@@ -17,9 +17,11 @@ import type {
 import { SurfaceCache } from '../../src/html/surfaces.js';
 import {
   halfCorner,
+  oppositeScale,
   shapeAtHalfCorner,
 } from '../../src/html/css/corner-shape.js';
 import { interpolateField } from '../../src/html/css/interpolate.js';
+import { roundedSubpath } from '../../src/html/css/motion.js';
 import {
   dashPolygons,
   parseBasicShape,
@@ -960,6 +962,162 @@ test('one border shape is a stroke along it, as wide as the border, over a backg
   const square = await shapedAt('inset(0) border-box', 'border-radius:50px');
   assert.strictEqual(square(42, 42), blue);
   assert.strictEqual(square(55, 55), red);
+});
+
+test('a border shape’s stroke takes its side’s style, and its background its clip', async () => {
+  // WPT border-shape-border-style and -background-clip: the circle of 45
+  // about 90,90, stroked from 40 to 50
+  const red = parseColor('#ff0000');
+  const blue = parseColor('#0000ff');
+  const ring = (ink: (x: number, y: number) => unknown, r: number) =>
+    Array.from({ length: 72 }, (_, i) => ink(...around(r, i * 5)));
+  const double = await shapedAt('circle()', 'border-style:double');
+  assert.strictEqual(double(...around(41)), blue, 'the inner line');
+  assert.strictEqual(double(...around(49)), blue, 'the outer one');
+  assert.notStrictEqual(double(...around(45)), blue, 'and between them');
+  const dashed = ring(
+    await shapedAt('circle()', 'border-style:dashed;background:none'),
+    45,
+  );
+  assert.ok(dashed.includes(blue) && dashed.includes(null), 'dashes');
+  const groove = await shapedAt(
+    'circle()',
+    'border-style:groove;border-color:#008000',
+  );
+  assert.strictEqual(groove(...around(48)), 'rgba(0, 44, 0, 1)');
+  assert.strictEqual(groove(...around(42)), 'rgba(0, 212, 0, 1)');
+  const clip = async (box: string) =>
+    shapedAt('circle()', `border-color:transparent;background-clip:${box}`);
+  const border = await clip('border-box');
+  assert.strictEqual(border(...around(48)), red, 'out to the stroke’s edge');
+  assert.strictEqual(border(...around(52)), null);
+  const padding = await clip('padding-box');
+  assert.strictEqual(padding(...around(38)), red, 'in to its inner edge');
+  assert.strictEqual(padding(...around(42)), null);
+  // one that reaches past the border box is painted there
+  const out = await shapedAt(
+    'polygon(0 0, 140px 50px, 0 100px) border-box',
+    'border-width:0',
+  );
+  assert.strictEqual(out(160, 90), red);
+});
+
+test('an outline along a border shape takes an inset’s shade and its like', async () => {
+  // WPT border-shape-outline-inset, -outset, -groove and -ridge
+  const at = async (style: string) => {
+    const ink = await shapedAt(
+      'circle(50px at 50px 50px) border-box',
+      `border-width:0;outline:10px ${style} #008000`,
+    );
+    return [57, 53].map((r) => ink(...around(r)));
+  };
+  const dark = 'rgba(0, 44, 0, 1)';
+  const light = 'rgba(0, 212, 0, 1)';
+  assert.deepStrictEqual(await at('inset'), [dark, dark]);
+  assert.deepStrictEqual(await at('outset'), [light, light]);
+  assert.deepStrictEqual(await at('groove'), [dark, light]);
+  assert.deepStrictEqual(await at('ridge'), [light, dark]);
+});
+
+test('opposite corners curving in are reduced until they touch', () => {
+  // CSS Borders 4, 3.9.3; WPT corner-shape-opposite-scale-*, whose
+  // references say the radii each comes to
+  const notch = -Infinity;
+  const near = (
+    shape: [number, number],
+    r: [number, number],
+    box: [number, number],
+    want: number,
+  ) => {
+    const corners = { x: [r[0], 0, r[0], 0], y: [r[1], 0, r[1], 0] };
+    const f = oppositeScale(corners, [shape[0], 1, shape[1], 1], ...box);
+    assert.ok(Math.abs(f * r[0] - want) < 0.01, `${shape}: ${f * r[0]}`);
+  };
+  near([-1, -1], [220, 220], [240, 240], 169.706);
+  near([notch, notch], [220, 220], [240, 240], 120);
+  near([-2, -2], [220, 220], [240, 240], 142.705);
+  near([-1, 2], [220, 220], [240, 240], 198.823);
+  near([-1, -1], [280, 180], [300, 200], 216.097);
+  // two that curve out never meet, nor two with room
+  near([2, 2], [220, 220], [240, 240], 220);
+  near([-1, -1], [100, 100], [240, 240], 100);
+});
+
+metric(
+  'a shaped corner is hit by its shape, and clips what the box holds where two of them meet',
+  async () => {
+    // WPT corner-shape-hittest and corner-shape-img-border
+    const { node } = await render(
+      '<style>body{margin:0}div{width:100px;height:100px;box-sizing:border-box;' +
+        'border-radius:50px}</style><div id="b" style="corner-shape:bevel">' +
+        '</div><div id="s" style="corner-shape:scoop;overflow:hidden;' +
+        'border:20px solid #0000ff"><p style="margin:0;height:60px;' +
+        'background:#ff0000"></p></div>',
+    );
+    const el = view(node);
+    const { abs } = el;
+    const at = (x: number, y: number) =>
+      el.elementAtPoint(abs.x + x, abs.y + y)?.attribs.id;
+    assert.notStrictEqual(at(20, 20), 'b', 'cut off by the bevel');
+    assert.strictEqual(at(30, 30), 'b', 'where a round corner is too');
+    assert.notStrictEqual(at(30, 130), 's', 'cut off by the scoop');
+    assert.strictEqual(at(50, 104), 's');
+    const ink = await inkAt(el, { x: 0, y: 0, width: 100, height: 200 });
+    const red = parseColor('#ff0000');
+    assert.notStrictEqual(ink(28, 128), red, 'what two corners both cut off');
+  },
+);
+
+test('a shaped corner’s shadow and outline follow it however far they are moved', async () => {
+  const { node } = await render(
+    '<style>body{margin:0}div{position:absolute;left:40px;top:40px;' +
+      'box-sizing:border-box}</style>' +
+      // WPT corner-shape-box-shadow-spread-bevel: each corner's cut moved
+      // out along its normal, to (36.5, 25), its radius of 8 under the 15
+      '<div style="width:80px;height:80px;background:#ff0000;' +
+      'box-shadow:0 0 0 15px #008000;border-radius:8px/30px;' +
+      'corner-shape:bevel"></div>' +
+      // WPT corner-shape-outline-negative-offset-notch002: an outline moved
+      // in past where a notched box has anything to go round
+      '<div style="top:200px;width:200px;height:200px;border-radius:60px;' +
+      'corner-shape:notch;outline:10px solid #0000ff;outline-offset:-60px">' +
+      '</div>',
+  );
+  const ink = await inkAt(view(node), { x: 0, y: 0, width: 300, height: 420 });
+  const green = parseColor('#008000');
+  assert.strictEqual(ink(38, 26), green);
+  assert.strictEqual(ink(34, 27), null, 'outside the cut moved out');
+  const blue = parseColor('#0000ff');
+  for (const [x, y] of [
+    [140, 255],
+    [100, 300],
+    [140, 300],
+  ] as const) {
+    assert.notStrictEqual(ink(x, y), blue, `${x},${y}`);
+  }
+});
+
+test('a motion path along a box goes round its shaped corners', () => {
+  const box = { x: 0, y: 0, w: 100, h: 100 };
+  const r = [20, 20, 20, 20];
+  const points = (k: number) =>
+    roundedSubpath(box, r, r, [k, k, k, k]).segments.map((s) => s.p.slice(2));
+  assert.deepStrictEqual(points(0).slice(0, 3), [
+    [80, 0],
+    [100, 20],
+    [100, 80],
+  ]);
+  assert.deepStrictEqual(points(-Infinity).slice(0, 4), [
+    [80, 0],
+    [80, 20],
+    [100, 20],
+    [100, 80],
+  ]);
+  const scoop = points(-1);
+  assert.ok(
+    scoop.some(([x, y]) => Math.hypot(x - 85.86, y - 14.14) < 0.1),
+    'through the point nearest the middle',
+  );
 });
 
 test("a border shape's stroke and its shadow's spread are mitred at a corner", async () => {

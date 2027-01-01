@@ -84,6 +84,7 @@ import {
   anchorsImplicitly,
   scrolls,
   scrollsAlong,
+  ROUND_CORNERS,
 } from '../css/style.js';
 import { viewBoxIn } from '../css/object-view-box.js';
 import type { ObjectViewBox } from '../css/object-view-box.js';
@@ -17948,6 +17949,9 @@ function placeOnPath(
       ref: refRect,
       radii: cbStyle?.borderRadius ?? [0, 0, 0, 0],
       radiiY: cbStyle?.borderRadiusY ?? null,
+      ...(cbStyle && cbStyle.cornerShape !== ROUND_CORNERS
+        ? { shape: cbStyle.cornerShape }
+        : null),
       scale: motionScale,
       url: (id) => {
         const el = box.el && elementById(box.el, id);

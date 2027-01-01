@@ -23,6 +23,8 @@
 
 import type { Len } from './values.js';
 import { resolve } from './values.js';
+import { cornerCurve, oppositeScale } from './corner-shape.js';
+import type { CornerShapes } from './style.js';
 import type { BasicShape } from './basic-shape.js';
 import { polygonAt, shapeEllipse, shapeRoundedRect } from './basic-shape.js';
 import { shapePathData } from './shape-function.js';
@@ -425,6 +427,7 @@ export function roundedSubpath(
   r: Rect,
   rx: readonly number[] | null,
   ry: readonly number[] | null,
+  shape?: CornerShapes,
 ): Subpath {
   const { x, y, w, h } = r;
   const ax = rx ?? [0, 0, 0, 0];
@@ -438,6 +441,20 @@ export function roundedSubpath(
   };
   const corner = (cx: number, cy: number, i: number, from: number) => {
     if (!(ax[i] > 0 && ay[i] > 0)) return;
+    if (shape && shape[i] !== 1) {
+      // from the side it is reached along, a top or a bottom one into the
+      // right top corner and the left bottom one
+      const ox = i === 0 || i === 3 ? x : x + w;
+      const oy = i < 2 ? y : y + h;
+      for (const [u, v] of cornerCurve(shape[i])) {
+        const [across, down] = i % 2 ? [u, v] : [v, u];
+        to(
+          ox + Math.sign(cx - ox) * across * ax[i],
+          oy + Math.sign(cy - oy) * down * ay[i],
+        );
+      }
+      return;
+    }
     for (const p of ellipseCubics(cx, cy, ax[i], ay[i], 0, from, Math.PI / 2)) {
       segments.push({ line: false, p });
       at = [p[6], p[7]];
@@ -624,6 +641,8 @@ export interface MotionFrame {
    *  box for `<coord-box>` alone. */
   radii: readonly [Len, Len, Len, Len];
   radiiY: readonly [Len, Len, Len, Len] | null;
+  /** And their shapes (`corner-shape`), where they are not all round. */
+  shape?: CornerShapes;
   /** The path of a `url()`, in the reference box; null for none. */
   url?: (id: string) => Subpath[] | null;
   /** Device pixels per CSS pixel, for a path's own numbers. */
@@ -683,7 +702,11 @@ export function offsetMatrix(motion: Motion, frame: MotionFrame): Matrix {
       const ry = (frame.radiiY ?? frame.radii).map((r) =>
         Math.max(0, resolve(r, ref.h)),
       );
-      subpaths = [roundedSubpath(ref, ...fitRadii(ref, rx, ry))];
+      const [x, y] = fitRadii(ref, rx, ry);
+      const { shape } = frame;
+      const f = shape ? oppositeScale({ x, y }, shape, ref.w, ref.h) : 1;
+      const scaled = (r: number[]) => (f < 1 ? r.map((v) => v * f) : r);
+      subpaths = [roundedSubpath(ref, scaled(x), scaled(y), shape)];
     } else {
       let shape = path.shape;
       if (
