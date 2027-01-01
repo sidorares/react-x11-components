@@ -1712,6 +1712,12 @@ export class ShadowRoot extends DomDocument {
    *  element registry is null until a page's script initializes one
    *  (HTML 4.13.4, scoped registries), where any other is the document's. */
   registryNull = false;
+  /** `shadowrootadoptedstylesheets`, as written: the CSS modules a
+   *  declarative root adopts, by their specifiers, or null where it names
+   *  none. */
+  adopts: string | null = null;
+  /** Whether they are still to be asked for (`adoptsDeclared`). */
+  adoptsOwed = false;
   /** `clonable` and `serializable` (DOM 4.2.2.4, 4.9): whether a clone of
    *  the host takes a copy of this tree, and whether `getHTML()` writes
    *  it. A declarative root is clonable where its template said so. */
@@ -1892,6 +1898,20 @@ export function markParsedRegistry(el: Element): void {
  *  element with `customelementregistry` or a root with
  *  `shadowrootcustomelementregistry` — in any document. */
 let nullRegistriesParsed = false;
+/** How many roots have been made that adopt what their template named
+ *  (`shadowrootadoptedstylesheets`), in any document: what asks for them
+ *  looks again only once this has moved. */
+let adoptsMade = 0;
+export function adoptsDeclared(): number {
+  return adoptsMade;
+}
+/** A root adopts the CSS modules its template, or the root it is a copy of,
+ *  named. */
+export function declareAdopts(root: ShadowRoot, names: string): void {
+  root.adopts = names;
+  root.adoptsOwed = true;
+  adoptsMade += 1;
+}
 export function parsedNullRegistries(): boolean {
   return nullRegistriesParsed;
 }
@@ -4765,6 +4785,8 @@ class Handler extends TreeHandler {
     if (attribs.shadowrootslotassignment?.toLowerCase() === 'manual') {
       root.slotAssignment = 'manual';
     }
+    const adopts = attribs.shadowrootadoptedstylesheets;
+    if (adopts !== undefined) declareAdopts(root, adopts);
     root.declarative = true;
     SHADOW_ROOTS.set(host, root);
     treesChanged();

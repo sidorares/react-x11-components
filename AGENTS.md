@@ -2786,6 +2786,17 @@ its body, and the document whose view heard it hears nothing (`_keyedFrame`).
 Esc is a close request in the focused document's window so, where it was the
 window of whichever view held core's focus.
 
+**A reading flow container and each of its items are focus scopes as well**
+(`inFlow` in `tabOrder`, CSS Display 4, 4.1), so a positive `tabindex` in one
+orders nothing outside it and no item among the others.
+But they hold no focus back: a negative `tabindex` on one passes over what it
+holds only where it is a scope for another reason.
+What order its items go in is `itemOrder`'s (`reading.ts`), which reads the
+layout's tracks and never the boxes' rects, since columns may have cut those;
+a grid lanes item's place is `stack.seen`.
+An element of `display: contents` is read as one unit, but a slot, whose
+assigned elements are the container's items.
+
 **A radio button group is one stop for Tab** (`radiosPassed`, HTML
 4.10.5.1.18): its checked button where that is a focusable area, else its
 first in tree order, whichever way Tab goes, as Chromium and Gecko have it.
@@ -15818,6 +15829,17 @@ reads back are as written, with only the text the cascade is handed resolved
 (the `cssAbsolute` op). So **anything new that hands the host a constructed
 sheet's rules goes through `hostSheetText`**, or its images are looked for
 beside the page.
+
+**What a declarative shadow root adopts by name is asked for once the page is
+told of what the parser made** (`_adoptDeclared`), and not as the template is
+read: only the realm has the import map and makes a sheet.
+It walks the document only where a root has named any since (`adoptsDeclared`),
+and no further than an import map nothing has registered yet.
+So **anything new that parses declarative roots outside the document's parser,
+or copies one, calls `_adoptDeclared` with what it made**, or the root adopts
+nothing until the next script.
+A module's sheet reaches the facade by `hand`, a slot each, since an entry is
+handed text alone.
 
 **A sheet a shadow root adopts is the tree's last sheet, and the host has it
 once.** `root.adoptedStyleSheets` is the document's array (`adoptedArray`,

@@ -4478,6 +4478,8 @@ reaches each, and a change builds the host and what it holds and leaves the
 rest of the document as it was.
 A frame's document keeps its own the same way, and a document or a shadow
 root takes only the sheets its own window's `CSSStyleSheet` made.
+A declarative root adopts the CSS modules its `<template shadowrootadoptedstylesheets>` names, by specifier and through the page's import map.
+One that is in already, or is a `data:` URL, is there at once; any other has an empty sheet in its place until it comes, and keeps it where it does not.
 
 Four decisions that look like gaps and are not:
 
@@ -7632,6 +7634,8 @@ lines and along each from the start of the line, in a `row-reverse` row
 right to left as drawn; `flex-flow`, along its flex flow, by `order`;
 `grid-rows` and `grid-columns`, a grid's by the row and then the column
 each is placed in, or the other way round; `grid-order`, a grid's by
+`order`; `grid-lanes-track`, a grid lanes container's a lane after another,
+`grid-lanes-flow`, across its lanes in rows, and `grid-lanes-order`, by
 `order`; and `source-order`, a flex, grid or block container's in the
 markup's order — and under any of them, `reading-order` on an item puts it
 before those of a higher one, its equals keeping that order. What an item
