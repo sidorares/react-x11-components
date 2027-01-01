@@ -6734,8 +6734,9 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
     // and one before the last, whose foot the room a break left runs on to,
     // has none of the box's bottom border, which no break falls in
     if (!clone && pieces.length > 1 && box.borderBottom > 0) {
-      const end = pieces.findLastIndex((p) => p.height > EPS);
-      for (const piece of pieces.slice(0, Math.max(0, end))) {
+      let end = pieces.length - 1;
+      while (end > 0 && pieces[end].height <= EPS) end -= 1;
+      for (const piece of pieces.slice(0, end)) {
         piece.wholeHeight = Math.max(
           piece.wholeHeight,
           piece.y + piece.height - piece.wholeY + box.borderBottom,
