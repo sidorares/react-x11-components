@@ -9833,7 +9833,13 @@ export function clampWidth(
         ctx,
         style.maxWidthKeyword,
         style.maxWidthSize,
-        containingWidth,
+        // one of a percentage of no width, as its container's narrowest is
+        // measured, holds the box to its content's widest
+        !containingWidth &&
+          typeof style.maxWidthKeyword === 'object' &&
+          isPct(style.maxWidthKeyword.fit)
+          ? Infinity
+          : containingWidth,
         room,
       ),
     );
@@ -10075,6 +10081,7 @@ function fitRoom(
   percentBase: number,
 ): number {
   if (typeof size !== 'object') return available;
+  if (!Number.isFinite(percentBase) && isPct(size.fit)) return Infinity;
   const fit = resolve(size.fit, percentBase, 0);
   return Math.max(box.setExtraX, fit - box.marginLeft - box.marginRight);
 }
@@ -10668,9 +10675,15 @@ function itemWithin(
     size: ContentSize | null,
     sized: SizeOf | null,
     squeezed = compressed,
+    limit = false,
   ): number | null => {
     if (size === null || size === 'stretch' || ctx === null) return null;
     if (squeezed) return edges;
+    // and one of a percentage, which waits for the width being found, is
+    // the content's: at its widest, and a limit of it at its narrowest too
+    if (typeof size === 'object' && isPct(size.fit) && (widest || limit)) {
+      size = 'max-content';
+    }
     // `fit-content` at its widest has all the room it wants, and needs
     // only the one size of its content
     const width = widest
@@ -10701,7 +10714,8 @@ function itemWithin(
     through === null ? transferredWidth(child, width) : width;
   const most = Math.min(
     typeof style.maxWidth === 'number' ? style.maxWidth + extra : Infinity,
-    ofContent(style.maxWidthKeyword, style.maxWidthSize, false) ?? Infinity,
+    ofContent(style.maxWidthKeyword, style.maxWidthSize, false, true) ??
+      Infinity,
   );
   const basis = along ? lengthBasis(style) : null;
   const base = basis === null ? NaN : Math.max(basis + extra, edges);

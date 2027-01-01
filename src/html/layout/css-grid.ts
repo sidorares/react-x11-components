@@ -2912,7 +2912,9 @@ export function layoutItem(
     const [narrowest, widest] = content();
     const fit =
       typeof keyword === 'object'
-        ? resolve(keyword.fit, area, Infinity) - child.marginLeft - child.marginRight
+        ? resolve(keyword.fit, area, Infinity) -
+          child.marginLeft -
+          child.marginRight
         : room;
     width =
       keyword === 'stretch'

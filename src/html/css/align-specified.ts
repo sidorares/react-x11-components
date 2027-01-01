@@ -288,6 +288,10 @@ const flexPart = (
   token: string,
   specify: Specify,
 ): string | null => {
+  // a `fit-content()` and a `stretch()` are sizes and no numbers
+  if (/^(?:fit-content|stretch)\(/i.test(token) && name === 'flex-grow') {
+    return null;
+  }
   const out = isFunction(token)
     ? specify(name, token)
     : longhandOf(name, token, specify);

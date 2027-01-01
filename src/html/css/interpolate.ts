@@ -163,7 +163,11 @@ export function interpolateField(
   if (key === 'borderImage' && (q === 0 || q === 1)) {
     return interpolateBorderImage(a, b, q) ?? (q === 0 ? a : b);
   }
-  if (!MIXED_AT_ENDS.has(key) && !addedAtEnd(key, a, b)) {
+  // a `stretch()` of a length run to one of a percentage is one of a sum
+  const stretches =
+    (a as SizeOf | null)?.stretch !== undefined &&
+    (b as SizeOf | null)?.stretch !== undefined;
+  if (!MIXED_AT_ENDS.has(key) && !stretches && !addedAtEnd(key, a, b)) {
     if (q === 0) return a;
     if (q === 1) return b;
   }

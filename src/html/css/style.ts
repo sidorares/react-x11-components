@@ -7228,13 +7228,6 @@ export function applyDeclaration(
           calc.len ?? (calc.keyword === 'content' ? 'content' : AUTO);
         return;
       }
-      const stretch = stretchArgument(value, ctx);
-      if (stretch !== null) {
-        stretches.any = true;
-        setFlexBasis(style, { flexBasis: stretch, flexBasisKeyword: null });
-        style.flexBasisSize = { size: 0, plus: 0, stretch };
-        return;
-      }
       const basis = flexBasisOf(value, ctx);
       if (basis) setFlexBasis(style, basis);
       return;
@@ -11931,7 +11924,8 @@ function flexFactorOf(value: string, ctx: UnitContext): number | null {
   return isMathFunction(value) ? 0 : null;
 }
 
-type FlexBasis = Pick<ComputedStyle, 'flexBasis' | 'flexBasisKeyword'>;
+type FlexBasis = Pick<ComputedStyle, 'flexBasis' | 'flexBasisKeyword'> &
+  Partial<Pick<ComputedStyle, 'flexBasisSize'>>;
 
 /** The keywords a `flex-basis` takes as they are, which is none of the
  *  prefixed ones a size takes. */
@@ -11957,6 +11951,15 @@ function flexBasisOf(value: string, ctx: UnitContext): FlexBasis | null {
     const fit = contentSizeOf(word, ctx);
     return fit && { flexBasis: AUTO, flexBasisKeyword: fit };
   }
+  const stretch = stretchArgument(value, ctx);
+  if (stretch !== null) {
+    stretches.any = true;
+    return {
+      flexBasis: stretch,
+      flexBasisKeyword: null,
+      flexBasisSize: { size: 0, plus: 0, stretch },
+    };
+  }
   const len = parseLength(value, ctx);
   if (len === null) return null;
   // a calculation of a percentage alone has a `px` of nought, and one of
@@ -11974,7 +11977,7 @@ function flexBasisOf(value: string, ctx: UnitContext): FlexBasis | null {
 function setFlexBasis(style: ComputedStyle, basis: FlexBasis): void {
   style.flexBasis = basis.flexBasis;
   style.flexBasisKeyword = basis.flexBasisKeyword;
-  style.flexBasisSize = null;
+  style.flexBasisSize = basis.flexBasisSize ?? null;
 }
 
 /**

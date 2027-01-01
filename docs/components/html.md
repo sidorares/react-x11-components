@@ -9136,7 +9136,8 @@ its `align-self` (CSS Flexbox 1, 4.1), as Chrome, Firefox and Safari set it:
 mode's, which they do not; `space-between` is `flex-start`, `space-around` and
 `space-evenly` centre it; `left` and `right` are the page's sides across it,
 the top and the bottom along a row that runs down, and the start along a
-column that does; `flow-start` and `flow-end` are `flex-start` and `flex-end`;
+column that does; `flow-start` and `flow-end` are `flex-start` and `flex-end`,
+and what those two compute to, wherever they are written;
 `self-start` is the child's own start; and a `safe` alignment sets it at the
 axis's start where it would overflow.
 A flex box in a vertical writing mode is laid out in a frame of its own, as a
@@ -10423,6 +10424,20 @@ of lengths (`size * (1px / 1px)`) and `clamp(none, size, 10px)` are refused;
 `size` and reads `16px + 2px + size`.
 One running in an animation reads the two ends mixed, as in Blink, but for a
 basis that is a `calc-size()` itself, which is written into the calculation.
+
+**`stretch()` and `fit-content()`** (CSS Sizing 4, 6.2): `width`, `height`,
+their `min-` and `max-` limits, `flex-basis` and `flex` take both of a length
+or a percentage.
+`width: stretch(200px)` makes the box's margin box 200px wide, whatever its
+`box-sizing`, an `auto` margin counted as none and given what is left.
+`width: fit-content(200px)` is its content's width, no more than what its
+margins leave of 200px and no less than its narrowest.
+A percentage of a width that waits for the box's own is no limit.
+A height of `fit-content()` is its content's.
+A `stretch()` runs in an animation with another, by its argument, and goes
+over at the half-way point with any other size.
+`size`, `min-size` and `max-size` set a width and a height, and a block
+writes them back as those two.
 
 **Intrinsic sizes:**
 
