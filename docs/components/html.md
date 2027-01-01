@@ -15621,6 +15621,24 @@ image or an inline-block. An inline box in a font or a line height of its
 own, or a `text-indent`, has its lines made a piece at a time, and they are
 scored and made again with the breaks asked for.
 
+**`hanging-punctuation` hangs quotes, brackets, stops and commas past a
+line.**
+`first` puts an opening bracket or quote, or an ideographic space, ahead of a
+block's first line, and `last` a closing one past its last.
+`force-end` hangs a stop or a comma at any line's end, and `allow-end` one the
+line has no room for where it has room for the rest of its word.
+What hangs takes no room: lines break, are aligned and are justified, and a
+block shrinks to fit, as though it were not there.
+It is drawn and can be scrolled to, and its element's background and rect
+cover it.
+An inline box's border, padding or margin between it and the line's edge keeps
+it in.
+Which stops hang is found a line at a time, each by laying the paragraph out
+again, so a long paragraph under `allow-end` or `force-end` costs a layout for
+each line that ends on one; the other two cost nothing more.
+A box squeezed to its narrowest still counts an `allow-end` stop, where the
+specification leaves it out.
+
 **`text-fit` scales a line's text to fill it, as Chrome 158 does.**
 CSS Text 5's `grow` and `shrink` set each line's text at its size times the
 factor that makes the line as wide as its box.
