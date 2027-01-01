@@ -4816,6 +4816,11 @@ its attributes', a CSS transform's too, and a run of text is measured in the
 element's font.
 Each element has its interface, `createSVGMatrix` and `createSVGPoint` among
 what an `<svg>` makes.
+`getBBox()` takes `{ fill, stroke }`, the stroke's box being around its caps
+and joins as drawn; its `markers` and `clipped` are not read.
+A shape in a `<defs>` or under `display: none` has the box it would have if it
+were rendered, and a `<symbol>` itself, or a shape that is `display: none`, one
+of nothing.
 A negative width, height or radius is `auto`, so a shape with one has a box of
 nothing, an ellipse's `auto` radius is its other one, and an `<image>`'s `auto`
 or negative size is its image's natural size, or of its other side through its
@@ -4886,6 +4891,7 @@ it down.
 A character's length has the `letter-spacing` and `word-spacing` after it, one
 that reads from right to left starts at its right, a point is looked for in
 each character's cell as it is turned, and `selectSubString()` selects.
+`caretPositionFromPoint()` finds the nearer side of the character at the point.
 What a `<textPath>` holds is on its path, its own `path`'s or that of the
 shape its `href` names, from its `startOffset`, on its `side`, and what falls
 past the path's end is not drawn.

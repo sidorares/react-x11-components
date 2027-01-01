@@ -13958,10 +13958,11 @@ export function installDom(
     const at = String(
       call('textAt', x, y, range ? 'range' : '', pointDocumentId(doc)),
     );
-    if (!at) return null;
+    const drawn = at ? null : svgCaretAt(doc, x, y);
+    if (!at && !drawn) return null;
     const [id, said] = at.split(',');
-    let node = wrap(Number(id));
-    let offset = Number(said);
+    let node = drawn ? drawn[0] : wrap(Number(id));
+    let offset = drawn ? drawn[1] : Number(said);
     // out of each shadow tree it is in that holds none of the roots asked
     // for, to its host's place in the host's parent (step 6)
     const holds = (root: Any, inner: Any): boolean => {
@@ -17749,8 +17750,13 @@ export function installDom(
         ? (this.parentElement?.closest('svg') ?? null)
         : this.closest('svg');
     }
-    getBBox(): Any {
-      const n = svgNumbers(this, 'bbox');
+    getBBox(options: Any = undefined): Any {
+      // of its fill where nothing says otherwise; markers and a clip are
+      // asked for in vain
+      const said = Object(options ?? {});
+      const fill = said.fill;
+      const of = (fill === undefined || fill ? 1 : 0) + (said.stroke ? 2 : 0);
+      const n = svgNumbers(this, 'bbox', of);
       return n ? SVG.rect(n[0], n[1], n[2], n[3]) : SVG.rect(0, 0, 0, 0);
     }
     getCTM(): Any {
@@ -17905,6 +17911,65 @@ export function installDom(
     for (let i = 0; i + 18 < n.length; i += 19) out.push(n.slice(i, i + 19));
     return out;
   };
+  /** Which of a text's characters a point in its user units is in the cell
+   *  of, which a path or a `rotate` turns, the last drawn first, and how far
+   *  along it; -1 for none. */
+  const svgCharUnder = (
+    chars: number[][],
+    x: number,
+    y: number,
+  ): [index: number, along: number] => {
+    for (let i = chars.length - 1; i >= 0; i -= 1) {
+      const c = chars[i];
+      const rad = (c[13] * Math.PI) / 180;
+      const quarter = c[13] % 90 === 0;
+      const cos = quarter ? Math.round(Math.cos(rad)) : Math.cos(rad);
+      const sin = quarter ? Math.round(Math.sin(rad)) : Math.sin(rad);
+      const along = (x - c[11]) * cos + (y - c[12]) * sin;
+      const across = (y - c[12]) * cos - (x - c[11]) * sin;
+      if (along >= 0 && along < c[2] && across >= -c[14] && across < c[15]) {
+        return [i, along];
+      }
+    }
+    return [-1, 0];
+  };
+  /** The texts a drawing's text element holds, in tree order, which its
+   *  characters name by their index. */
+  const svgTextsOf = (el: Any): Any[] => {
+    const texts: Any[] = [];
+    const collect = (at: Any): void => {
+      for (let kid = at.firstChild; kid; kid = kid.nextSibling) {
+        if (kid instanceof Text) texts.push(kid);
+        else collect(kid);
+      }
+    };
+    collect(el);
+    return texts;
+  };
+  /** The caret's place in a drawing's text at a point of a document's
+   *  viewport, which is in no line of the document's: the nearer side of the
+   *  character there. */
+  const svgCaretAt = (doc: Any, x: number, y: number): [Any, number] | null => {
+    let text = elementFromPointIn(doc, x, y);
+    if (!(text instanceof SVGTextContentElement)) return null;
+    while (text.parentNode instanceof SVGTextContentElement)
+      text = text.parentNode;
+    const ctm = text.getScreenCTM();
+    if (!ctm || !(ctm.a * ctm.d - ctm.b * ctm.c)) return null;
+    const m = ctm.inverse();
+    const chars = svgChars(text);
+    const [i, along] = svgCharUnder(
+      chars,
+      m.a * x + m.c * y + m.e,
+      m.b * x + m.d * y + m.f,
+    );
+    if (i < 0) return null;
+    const c = chars[i];
+    // one that reads from right to left starts at its right
+    const first = along < c[2] / 2;
+    const starts = Math.abs(c[0] - c[11]) + Math.abs(c[1] - c[12]) < 1e-6;
+    return [svgTextsOf(text)[c[16]], c[17] + (first === starts ? 0 : c[18])];
+  };
   /** A character's index, an `unsigned long`, that is one of the element's
    *  (SVG 2, 11.13.1), or an `IndexSizeError`. */
   const svgCharAt = (el: Any, what: string, n: Any): number[] => {
@@ -17952,35 +18017,14 @@ export function installDom(
     getCharNumAtPosition(point: Any = undefined): number {
       const x = +(point?.x ?? 0);
       const y = +(point?.y ?? 0);
-      const chars = svgChars(this);
-      for (let i = chars.length - 1; i >= 0; i -= 1) {
-        const c = chars[i];
-        // in its cell, which a path or a `rotate` turns
-        const rad = (c[13] * Math.PI) / 180;
-        const quarter = c[13] % 90 === 0;
-        const cos = quarter ? Math.round(Math.cos(rad)) : Math.cos(rad);
-        const sin = quarter ? Math.round(Math.sin(rad)) : Math.sin(rad);
-        const along = (x - c[11]) * cos + (y - c[12]) * sin;
-        const across = (y - c[12]) * cos - (x - c[11]) * sin;
-        if (along >= 0 && along < c[2] && across >= -c[14] && across < c[15]) {
-          return i;
-        }
-      }
-      return -1;
+      return svgCharUnder(svgChars(this), x, y)[0];
     }
     selectSubString(charnum: Any, nchars: Any): void {
       const first = svgCharAt(this, 'selectSubString', charnum);
       const chars = svgChars(this);
       const from = Number(charnum) >>> 0;
       const to = Math.min(chars.length, from + (Number(nchars) >>> 0));
-      const texts: Any[] = [];
-      const collect = (at: Any): void => {
-        for (let kid = at.firstChild; kid; kid = kid.nextSibling) {
-          if (kid instanceof Text) texts.push(kid);
-          else collect(kid);
-        }
-      };
-      collect(this);
+      const texts = svgTextsOf(this);
       const last = chars[to - 1];
       const selection = selectionOf(this.ownerDocument);
       if (to <= from) {

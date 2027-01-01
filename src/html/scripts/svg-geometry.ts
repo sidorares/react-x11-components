@@ -482,7 +482,27 @@ function firstMove(d: string): [number, number] | null {
  *  finer, and curves up to four. A length a dash pattern is laid along
  *  needs the finer: a circle's arcs cut at 15° come 0.3% short of its
  *  `<circle>`'s, and a `pathLength`'s dashes drift round it. */
-export function pathLines(d: string, fine = 1): number[][] {
+/** The lines that are closed, whose ends are joined rather than capped: an
+ *  open subpath whose ends meet has two caps there (SVG 2, 13.5.3). */
+const CLOSED = new WeakSet<number[]>();
+
+/** Whether a line of a shape's outline is closed (`CLOSED`). */
+const closes = (el: Element, line: number[]): boolean =>
+  tag(el) === 'path' ? CLOSED.has(line) : !/^(line|polyline)$/.test(tag(el));
+
+/** Where a path's last subpath starts, which is all of one that draws
+ *  nothing: its bounding box (SVG 2, 8.10). */
+function lastMove(d: string): [number, number] | null {
+  let at: [number, number] | null = null;
+  pathLines(d, 1, (x, y) => (at = [x, y]));
+  return at;
+}
+
+export function pathLines(
+  d: string,
+  fine = 1,
+  moved?: (x: number, y: number) => void,
+): number[][] {
   const lines: number[][] = [];
   let line: number[] = [];
   let i = 0;
@@ -525,6 +545,10 @@ export function pathLines(d: string, fine = 1): number[][] {
     ey: number,
   ): void => {
     const [x0, y0] = [x, y];
+    // one whose points are all one place is that place, to the last digit
+    if (x1 === x0 && x2 === x0 && ex === x0 && y1 === y0) {
+      if (y2 === y0 && ey === y0) return to(ex, ey);
+    }
     const cuts = 24 * Math.min(fine, 4);
     for (let s = 1; s <= cuts; s += 1) {
       const t = s / cuts;
@@ -621,6 +645,7 @@ export function pathLines(d: string, fine = 1): number[][] {
         line.push(startX, startY);
         x = startX;
         y = startY;
+        CLOSED.add(line);
         lines.push(line);
         line = [x, y];
         break;
@@ -633,6 +658,7 @@ export function pathLines(d: string, fine = 1): number[][] {
         y = b + Y;
         startX = x;
         startY = y;
+        moved?.(x, y);
         line = [x, y];
         command = rel ? 'l' : 'L';
         break;
@@ -1084,6 +1110,7 @@ export function pointInStroke(
     // whole turn, and it is joined there as anywhere
     const closed =
       n >= 6 &&
+      closes(el, line) &&
       Math.abs(line[0] - line[n - 2]) < 1e-9 &&
       Math.abs(line[1] - line[n - 1]) < 1e-9;
     // the line's steps, those of no length left out, each with where it
@@ -3158,6 +3185,115 @@ function spaces(el: Element, measure: SvgMeasure): boolean {
   );
 }
 
+/** Whether an element has a box of nothing for being no part of the
+ *  rendering. What is around it does not count: a shape in a `<defs>` or under
+ *  `display: none` has the box it would have if it were rendered (SVG 2,
+ *  8.10), and a `<symbol>` itself, or a shape that is `display: none`, has
+ *  none in any engine. */
+function unboxed(el: Element, measure: SvgMeasure): boolean {
+  if (isSvg(el)) return unrendered(el, measure);
+  if (passedOver(el) || NEVER_DRAWN.test(tag(el))) return true;
+  const said =
+    /(?:^|;)\s*display\s*:\s*([^;!]+)/i.exec(attr(el, 'style') ?? '')?.[1] ??
+    measure.shape?.(el)?.display ??
+    attr(el, 'display');
+  return said?.trim().toLowerCase() === 'none';
+}
+
+/** An element's box as `getBBox()` is asked for it: of its fill, of its
+ *  stroke, or of both (SVG 2, 4.6.3). */
+function askedBox(el: Element, measure: SvgMeasure, of: number): Box | null {
+  const fill = of & 1 ? bboxOf(el, measure) : null;
+  // a path that only moves is a box of no size where it came to
+  const moved =
+    of & 3 && tag(el) === 'path' && !bboxOf(el, measure)
+      ? lastMove(measure.pathData?.(el) ?? attr(el, 'd') ?? '')
+      : null;
+  if (moved) return { x: moved[0], y: moved[1], width: 0, height: 0 };
+  return of & 2 ? union(fill, strokedBox(el, measure)) : fill;
+}
+
+/** The box around an element's stroke as it is drawn, its caps and joins
+ *  counted, or null where nothing of it is stroked. */
+function strokedBox(el: Element, measure: SvgMeasure): Box | null {
+  if (!STROKED.test(tag(el))) {
+    if (!/^(g|a|switch|svg)$/.test(tag(el))) return null;
+    let box: Box | null = null;
+    for (const kid of kids(el)) {
+      if (unrendered(kid, measure)) continue;
+      const inner = strokedBox(kid, measure);
+      if (inner) box = union(box, through(ownTransform(kid, measure), inner));
+    }
+    return box;
+  }
+  const property = (name: string): string | undefined =>
+    styledProperty(el, name, (at) => measure.shape?.(at));
+  const stroke = property('stroke');
+  if (!stroke || stroke.toLowerCase() === 'none') return null;
+  const fill = bboxOf(el, measure);
+  const half =
+    length(property('stroke-width') ?? '1', measure.fontSize(el), 0) / 2;
+  if (!fill || !(half > 0)) return null;
+  const cap = property('stroke-linecap') ?? 'butt';
+  const join = property('stroke-linejoin') ?? 'miter';
+  const limit = Math.max(1, Number(property('stroke-miterlimit') ?? 4) || 4);
+  let box: Box | null = null;
+  const at = (x: number, y: number, r = 0): void => {
+    box = union(box, { x: x - r, y: y - r, width: 2 * r, height: 2 * r });
+  };
+  for (const line of shapeLines(el, measure)) {
+    const steps: [x0: number, y0: number, ux: number, uy: number][] = [];
+    const n = line.length;
+    for (let i = 2; i + 1 < n; i += 2) {
+      const dx = line[i] - line[i - 2];
+      const dy = line[i + 1] - line[i - 1];
+      const len = Math.hypot(dx, dy);
+      if (!(len > 0)) continue;
+      const [ux, uy] = [dx / len, dy / len];
+      steps.push([line[i - 2], line[i - 1], ux, uy]);
+      for (const side of [half, -half]) {
+        at(line[i - 2] - uy * side, line[i - 1] + ux * side);
+        at(line[i] - uy * side, line[i + 1] + ux * side);
+      }
+    }
+    if (!steps.length) {
+      // a line of no length is a dot where its cap is round or square
+      if (n >= 4 && cap !== 'butt') at(line[0], line[1], half);
+      continue;
+    }
+    const joined = closes(el, line);
+    if (!joined && cap !== 'butt') {
+      const last = steps[steps.length - 1];
+      for (const [x, y, ux, uy] of [
+        [steps[0][0], steps[0][1], -steps[0][2], -steps[0][3]],
+        [line[n - 2], line[n - 1], last[2], last[3]],
+      ]) {
+        if (cap === 'round') at(x, y, half);
+        else {
+          for (const side of [half, -half])
+            at(x + ux * half - uy * side, y + uy * half + ux * side);
+        }
+      }
+    }
+    for (let i = 0; i < steps.length - (joined ? 0 : 1); i += 1) {
+      const [, , aux, auy] = steps[i];
+      const [x, y, bux, buy] = steps[(i + 1) % steps.length];
+      if (join === 'round') {
+        at(x, y, half);
+        continue;
+      }
+      if (join === 'bevel') continue;
+      const cross = aux * buy - auy * bux;
+      const cosHalf = Math.sqrt(Math.max(0, (1 + aux * bux + auy * buy) / 2));
+      if (!cross || !(cosHalf > 0) || 1 / cosHalf > limit) continue;
+      const out = (cross > 0 ? half : -half) / 2 / (cosHalf * cosHalf);
+      at(x + (auy + buy) * out, y - (aux + bux) * out);
+    }
+  }
+  return box;
+}
+const STROKED = /^(path|rect|circle|ellipse|line|polyline|polygon)$/;
+
 /** What the facade asks of a drawing, as the numbers it reads back. */
 export function svgAnswer(
   question: string,
@@ -3170,7 +3306,10 @@ export function svgAnswer(
     b && [b.x, b.y, b.width, b.height];
   switch (question) {
     case 'bbox': {
-      const b = unrendered(el, measure) ? null : bboxOf(el, measure);
+      // `distance` is what the page asked the box of: 1 the fill, 2 the
+      // stroke (`SVGBoundingBoxOptions`)
+      if (unboxed(el, measure)) return null;
+      const b = askedBox(el, measure, distance);
       // a foreignObject of no area is rendered as nothing, whose box is
       // nothing (svgwg#1018)
       const none =
@@ -3221,6 +3360,7 @@ export function svgAnswer(
     case 'textLength': {
       // what its characters advance by, a stretch of their glyphs in it and
       // room `textLength` puts between them not (SVG 2, 11.13.1)
+      if (unrendered(el, measure)) return [0];
       const root = textRootOf(el);
       if (root && (placesText(root, measure) || spaces(el, measure))) {
         let sum = 0;
@@ -3236,6 +3376,8 @@ export function svgAnswer(
     // it reaches over and under its baseline — and the text node it is in,
     // by its place among the element's, with where in it
     case 'chars': {
+      // text that is not rendered has no characters (SVG 2, 11.9)
+      if (unrendered(el, measure)) return null;
       const out: number[] = [];
       const nodes = new Map<AnyNode, number>();
       const number = (at: Element): void => {
