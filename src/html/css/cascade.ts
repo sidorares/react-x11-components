@@ -329,6 +329,7 @@ import {
   resolveIdentFunctions,
   ANIMATION_TAINT,
   ATTR_TAINT,
+  STYLE_QUERY,
   substituteIn,
   substituteUnmoved,
   customReadsOf,
@@ -7133,7 +7134,19 @@ export class Cascade {
         this.display,
       );
     },
-    supports: (condition) => supportsCondition(condition) !== false,
+    supports: (condition) =>
+      supportsCondition(
+        // a length's unit may be left out in quirks mode
+        this.quirks && this._inQuirks()
+          ? condition.replace(
+              /([a-z-]+)\s*:\s*([+-]?[\d.]+)(?=\s*(?:\)|$))/gi,
+              (all, prop: string, n: string) =>
+                QUIRKY.has(prop.toLowerCase())
+                  ? `${prop}: ${quirkyLength(prop.toLowerCase(), n)}`
+                  : all,
+            )
+          : condition,
+      ) !== false,
     environment: (name, indices) =>
       this.displaySource
         ? segmentEnvironment(this.display, name, indices)
@@ -10941,7 +10954,10 @@ export class Cascade {
     );
     // what a registered property's value computes to waits for the
     // element's font (`_computedCustom`), which may have read the set
-    if (this._registered && this._setsRegistered(own)) {
+    // and so does an `if()`'s `style()`, which compares in its units
+    let queries = false;
+    for (const value of own.values()) queries ||= STYLE_QUERY.test(value);
+    if (queries || (this._registered && this._setsRegistered(own))) {
       DECLARED.set(made, {
         own,
         parent,
@@ -10987,6 +11003,13 @@ export class Cascade {
     for (const [name, value] of raw.own) {
       if (value && this._registered?.get(name)?.syntax) read += `${value} `;
     }
+    // and an `if()`'s `style()` compares any value in the element's units
+    let queries = false;
+    for (const value of declared.own.values()) {
+      if (!STYLE_QUERY.test(value)) continue;
+      read += `${value} `;
+      queries = true;
+    }
     let key: string | null = '';
     // the ones in a cycle with the element's font come to their initial
     // values (`_unitCycle`), which no other element's set shares
@@ -10995,7 +11018,7 @@ export class Cascade {
       ? new Set([...noted.values()].flatMap((names) => [...names]))
       : null;
     if (ELEMENT_UNITS.test(read) || cycles) key = null;
-    else if (FONT_UNITS.test(read)) {
+    else if (queries || FONT_UNITS.test(read)) {
       key = [
         ctx.em,
         ctx.rem,
@@ -11010,7 +11033,8 @@ export class Cascade {
         style.writingMode,
       ].join('|');
     }
-    if (key !== null && LIGHT_DARK.test(read)) key += `|${style.colorScheme}`;
+    if (key !== null && (queries || LIGHT_DARK.test(read)))
+      key += `|${style.colorScheme}`;
     // and a system colour the palette's or a browser's
     if (key !== null && style.webColors) key += '|web';
     // and `AccentColor` the element's own
@@ -11032,7 +11056,10 @@ export class Cascade {
     const made = customProperties(
       own,
       declared.parent,
-      declared.env,
+      {
+        ...(declared.env ?? this._ifEnv),
+        asker: this._styleAsker(units, declared.parent),
+      },
       this._registered,
       declared.tainted,
       // a tree-counting function is a number of the element that holds
@@ -11055,6 +11082,25 @@ export class Cascade {
       kept.set(key, made);
     }
     return made;
+  }
+
+  /** What an `if()`'s `style()` reads of an element: its units, its
+   *  properties' registrations, and `parent`'s properties for what it
+   *  inherits (`IfEnvironment.asker`). */
+  private _styleAsker(
+    units: RegisteredContext,
+    parent: CustomProps | null,
+  ): NonNullable<IfEnvironment['asker']> {
+    return {
+      registered: (name) => this._registered?.get(name) ?? null,
+      inherited: (name) => parent?.get(name),
+      length: (text) => {
+        const len = parseLength(text, units);
+        return typeof len === 'number' ? len : null;
+      },
+      compute: (text, syntax) => computeRegistered(text, syntax, units),
+      settle: (text) => (hasTreeCounting(text) ? this._counted(text) : text),
+    };
   }
 
   /** The registered properties that do not inherit and that `parent`
@@ -15352,7 +15398,7 @@ export class Cascade {
       // an `attr()` reads what its attribute holds, and a fallback is read
       // only where it is taken
       if ((cyclic || ATTR_IN.test(d.value)) && style.custom) {
-        const env = this._declarationEnv(d, parentStyle);
+        const env = this._declarationEnv(d, parentStyle, style, ctx);
         const read = customReadsOf(d.value, style.custom, env);
         cyclic = read.size
           ? this._unitCycle(
@@ -15393,7 +15439,7 @@ export class Cascade {
     let value = (moves ? substituteUnmoved : substituteIn)(
       d.value,
       style.custom,
-      this._declarationEnv(d, parentStyle),
+      this._declarationEnv(d, parentStyle, style, ctx),
     );
     // after the `var()`s, so one that brings a tree-counting function in
     // counts the element that reads it and not the one that set it
@@ -15450,10 +15496,21 @@ export class Cascade {
   private _declarationEnv(
     d: Declaration,
     parentStyle: ComputedStyle,
+    style: ComputedStyle,
+    ctx: UnitContext,
   ): IfEnvironment {
     let env = hasInherit(d.value)
       ? this._inheritEnv(parentStyle, d.prop)
       : this._ifEnv;
+    if (STYLE_QUERY.test(d.value)) {
+      env = {
+        ...env,
+        asker: this._styleAsker(
+          { ...ctx, colorScheme: style.colorScheme },
+          parentStyle.custom ?? this._registeredBase,
+        ),
+      };
+    }
     if (ATTR_IN.test(d.value)) {
       env = {
         ...env,

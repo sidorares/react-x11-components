@@ -27,6 +27,7 @@
 
 import { parseMathNumber } from './calc.js';
 import { evaluateCondition, styleQuery } from './conditions.js';
+import type { StyleAsker } from './conditions.js';
 import { environmentValue } from './environment.js';
 import { lengthZero, matchesSyntax, validSyntax } from './syntax.js';
 import {
@@ -383,7 +384,8 @@ export function substituteIn(
   // what a `media()` answers is the viewport's, which the properties do
   // not say
   // nor what an `inherit()` finds, which is the parent's
-  // nor what an `attr()` reads, which is the element's
+  // nor what an `attr()` reads, which is the element's, as what a
+  // `style()` compares by is
   if (
     !props ||
     (env &&
@@ -391,6 +393,7 @@ export function substituteIn(
         INHERIT_CALL.test(value) ||
         (env.attribute && ATTR_CALL.test(value)) ||
         (env.randomItem && ITEM_CALL.test(value)) ||
+        (env.asker && STYLE_QUERY.test(value)) ||
         (env.environment && SEGMENT_ENV.test(value)) ||
         (env.functionsReadMedia && DASHED_CALL.test(value))))
   ) {
@@ -556,6 +559,10 @@ const URL_STRINGS = new Set(['image', 'image-set', '-webkit-image-set']);
 const SUBSTITUTED = new WeakMap<CustomProps, Map<string, string | null>>();
 
 const MEDIA = /(?:^|[^\w-])media\(/i;
+
+/** An `if()`'s `style()`, which is answered in the units, the types and the
+ *  inheritance of the element it is on. */
+export const STYLE_QUERY = /(?<![\w-])style\(/i;
 
 /** An `env()` of a viewport segment, which the display says and not the
  *  custom properties, so it is no value kept by them. */
@@ -775,6 +782,14 @@ export interface IfEnvironment {
    *  it is null; undefined where it has none. Absent, an `attr()` is
    *  left as it is written, for what reads it to answer (`content`'s). */
   attribute?(name: string, namespace?: string | null): string | undefined;
+  /** What an `if()`'s `style()` reads of the element the value is on: its
+   *  units, what its properties are registered as and what it inherits
+   *  (`STYLE_QUERY`). Absent, values compare as they are written. */
+  asker?: StyleAsker & {
+    /** A value compared with, its tree-counting functions and its
+     *  `random()`s the element's. */
+    settle?(text: string): string | null;
+  };
   /** How many `random()`s the declaration's typed `attr()`s have brought
    *  in, each keyed early by its place (`earlyRandoms`): one count across
    *  the declaration. */
@@ -1469,15 +1484,26 @@ function chooseBranch(
 ): string | null {
   const fill = (text: string): string | null =>
     hasVar(text) ? substitute(text, get, env, calls) : text;
+  const { settle, ...asker } = env?.asker ?? {};
+  const style: StyleAsker = {
+    ...asker,
+    strict: true,
+    value: (text) => {
+      const out = fill(text);
+      return out !== null && settle ? settle(out) : out;
+    },
+  };
   for (const branch of topLevelSplit(inner, ';')) {
     if (!branch.trim()) continue;
     const colon = topLevel(branch, ':');
     if (colon < 0) return null;
-    const test = branch.slice(0, colon).trim();
+    let test = branch.slice(0, colon).trim();
+    // the whole of a condition may be a `var()`, `else` among what it is
+    if (/^var\(/i.test(test)) test = fill(test)?.trim() ?? '';
     const holds = /^else$/i.test(test)
       ? true
       : evaluateCondition(test, (name, query) => {
-          if (name === 'style') return styleQuery(query, get, fill);
+          if (name === 'style') return styleQuery(query, get, style);
           if (name === 'media') {
             if (!env) return undefined;
             const condition =
@@ -1496,27 +1522,21 @@ function chooseBranch(
           }
           return undefined;
         });
-    if (holds === null) return null;
+    // what is no condition holds nowhere, and the next is asked
     if (holds) return fill(branch.slice(colon + 1));
   }
   return '';
 }
 
-/** Whether an `if()`'s branches are ones as it is parsed: each a
- *  condition, or `else`, a `:` and a value, and the `var()`s in them
- *  ones. Which branch holds is the element's to say. */
+/** Whether an `if()`'s branches are ones as it is parsed: each something,
+ *  a `:` and a value, with no `!` of its own, and the `var()`s in them ones.
+ *  What is a condition, and which holds, is known once it is substituted. */
 function validIf(inner: string): boolean {
   for (const branch of topLevelSplit(inner, ';')) {
     if (!branch.trim()) continue;
     const colon = topLevel(branch, ':');
-    if (colon < 0) return false;
-    const test = branch.slice(0, colon).trim();
-    if (
-      !/^else$/i.test(test) &&
-      evaluateCondition(test, () => undefined) === null
-    ) {
-      return false;
-    }
+    if (colon < 0 || !branch.slice(0, colon).trim()) return false;
+    if (topLevel(branch, '!') >= 0) return false;
   }
   return !hasVar(inner) || validVars(inner);
 }
