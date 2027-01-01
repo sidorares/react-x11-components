@@ -5,6 +5,7 @@
 // kept as it was written, as it always was here, so a value a page sets and
 // reads back is never lost to a grammar this has not got.
 
+import { counterStyleName } from './counter-styles.js';
 import { clampComposed, clampLonghands } from './line-clamp.js';
 import { maskComposed, maskLonghands, maskTakes } from './mask-shorthand.js';
 import {
@@ -676,11 +677,16 @@ export function specifiedValue(
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
     return passive.take(word);
   }
-  // `symbols()` with its default type left out; any other counter style as it
-  // is written
-  if (name === 'list-style-type' && /^\s*symbols\(/i.test(value)) {
-    // no engine takes an image in one here (WPT's list-style-type-invalid)
-    return symbolsText(value.trim(), () => false) ?? undefined;
+  // `symbols()` with its default type left out, and a counter style by the
+  // name it is found by: lower-cased where it is predefined, and no alias
+  if (name === 'list-style-type') {
+    const word = value.trim();
+    if (/^symbols\(/i.test(word)) {
+      // no engine takes an image in one here (WPT's list-style-type-invalid)
+      return symbolsText(word, () => false) ?? undefined;
+    }
+    const found = counterStyleName(word);
+    if (found !== word) return found;
   }
   // a list item's marker (`list-specified.ts`)
   if (name === 'list-style' || name === 'list-style-image') {

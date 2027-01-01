@@ -8351,8 +8351,10 @@ An `inline list-item` counts too, and has its marker inside it, at the start
 of its text, whatever `list-style-position` says.
 A `list-style-type` is any counter style of CSS Counter Styles 3 — the numeric
 ones of twenty-odd scripts, the kana, the Chinese, Japanese and Korean
-longhands to 10¹⁶, `ethiopic-numeric` — one an `@counter-style` rule defines, over
-them or extending them, or `symbols()`; the marker is the style's prefix,
+longhands to 10¹⁶, `ethiopic-numeric`, `nko-ordinal` — one of the W3C's
+[Ready-made Counter Styles](https://w3c.github.io/predefined-counter-styles/),
+134 more for the scripts and languages of the world, one an `@counter-style`
+rule defines, over them or extending them, or `symbols()`; the marker is the style's prefix,
 number and suffix, set off by the suffix's space in its own face, or against
 the text where the suffix has none, as `、` does, and its direction is its own.
 A `@counter-style`'s integers may be calculations, a relative length in one of
