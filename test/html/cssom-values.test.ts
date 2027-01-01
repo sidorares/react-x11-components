@@ -2416,7 +2416,7 @@ test('a script that sets a line clamp sets its longhands, whichever name it was 
     ['line-clamp: 1 no-ellipsis -webkit-legacy;', '', '1', ''],
     ['-webkit-line-clamp: 2;', '2', '2', '2'],
     ['line-clamp: 3;', '', '3', ''],
-    ['-webkit-line-clamp: none;', 'none', 'auto', 'none'],
+    ['line-clamp: none;', 'none', 'auto', 'none'],
     ['', 'none', 'auto', ''],
     ['-webkit-line-clamp: var(--n); --n: 4;', '4', '4', 'var(--n)'],
   ]);

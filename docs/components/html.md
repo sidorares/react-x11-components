@@ -3913,6 +3913,8 @@ positioned box is `auto`, a margin of `10%` is `10%`, and an inset `anchor()`
 the length its layout came to.
 So a `line-height` of a number is the number, and a border's width what it says
 whatever its style.
+So is a colour of `currentcolor` the keyword, and a caret's `auto`.
+`append()` takes a `filter` for a list, which it writes with spaces.
 A custom property's value is a `CSSUnparsedValue` where it is not
 registered, or is registered as `*`, and otherwise each item of what its
 syntax matches is reified as that component's type is, a `<length>` a
@@ -14113,6 +14115,10 @@ style rule take no value of it but a keyword every property takes.
 A page-margin rule, `@top-left` and its kin, is a `CSSMarginRule` in its `@page`'s
 `cssRules`, with a `style` of its own, and `insertRule` refuses one anywhere
 else and anything else there. No page is laid out, so it is drawn nowhere.
+
+A sheet an `@import` brought in is its rule's `styleSheet`, and what a script
+edits of its rules styles the page, however deep the import.
+A rule put into a `<style>` stays until what the element itself holds changes.
 
 `@import` goes through the resource seam, its media queries kept as the
 conditions of what it imports, and a `<link>`'s or a `<style>`'s `media`

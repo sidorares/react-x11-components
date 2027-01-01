@@ -5688,7 +5688,8 @@ offset moves what is placed in it and not the lines it could be worked out from
 again, so `positionedIn` notes where a box stands in one (`PLACED_IN_INLINE`).
 **An inline box reads as it computes** (`UsedBox.inline`,
 `resolvedInsets`), a percentage as a percentage, as Chrome answers for a box
-with no rectangle of its own. **What takes the computed value asks a box for
+with no rectangle of its own, but for a relative one's insets, which are its
+used offsets (WPT's getComputedStyle-insets-relpos-inline-002). **What takes the computed value asks a box for
 its edges at most**: the frame `getKeyframes()` makes up reads margins and
 padding as Chrome does in either read of them, a length as the style under the
 animation has it and anything else off the box as the animation has moved it
@@ -15934,6 +15935,14 @@ rule's text goes through `cssRulesOf`**, or a rule with a broken string holds
 every rule after it with no error anywhere: emotion inserts Grafana's global
 styles a rule at a time, one had a form feed in a string, and the 246 rules
 after it were lost, `.grafana-app` among them, so no dashboard had a height.
+What the element held before its rules were written there is kept
+(`_sheetsWritten`), and put back before a page changes its children
+(`_unwritten`): so **anything new that changes a `<style>`'s children goes
+through `_put` or `_replaceAll`**, or the rules a page inserted outlive the
+text that replaced them.
+And an imported sheet's edits are kept by the element whose sheet imports it
+and its URL (`EDITED_IMPORTS`), which `_importedSheet` reads over what was
+fetched, so anything new that reads an import's text goes through that.
 
 **A rule's place is part of whether it is one** (`keptRules`,
 `checkPlacement`). An `@import` stands only before every rule but other
