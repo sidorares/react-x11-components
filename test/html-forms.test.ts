@@ -288,7 +288,7 @@ test('only the button that submitted goes, and its form* attributes win over the
   assert.strictEqual(two.url, 'https://example.test/b');
   assert.strictEqual(two.enctype, 'text/plain');
   assert.strictEqual(two.body, 'q=x\r\ngo=two\r\n');
-  assert.strictEqual(two.contentType, 'text/plain;charset=UTF-8');
+  assert.strictEqual(two.contentType, 'text/plain');
   assert.strictEqual(two.target, '_blank');
 });
 

@@ -5177,6 +5177,7 @@ const PSEUDO_READS: Record<string, readonly string[]> = {
   default: ['a:checked', 'a:selected', 'a:type', 'a:form', 'a:-rx-form'],
   indeterminate: [
     'a:type',
+    'a:switch',
     'a:checked',
     'a:name',
     'a:form',

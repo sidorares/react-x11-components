@@ -22,7 +22,9 @@ import {
   parseLength,
   splitValue,
   trimValue,
+  splitCommas,
 } from './values.js';
+import { corsKeyed } from '../url.js';
 import type { UnitContext } from './values.js';
 
 /**
@@ -149,7 +151,10 @@ const URL_DOCUMENT =
  * or as the rules give it: the document's URL as it is written, and the id
  * its fragment names (CSS Masking 1, 5.1; SVG 2, 13.3: a paint server, a
  * marker, a clip path, a mask or a filter may be in another document). A
- * `data:` URL is read where it stands, and names no document to fetch.
+ * `data:` URL is read where it stands, and names no document to fetch. The URL
+ * is a store's key for a CORS request, which is how a browser asks for one:
+ * another origin's is the document's to draw only where its response says so
+ * to a request that asked.
  */
 export function urlDocuments(
   attribs: Readonly<Record<string, string>>,
@@ -158,7 +163,7 @@ export function urlDocuments(
   const read = (value: string | undefined): void => {
     if (!value || !value.includes('url(')) return;
     for (const m of value.matchAll(URL_DOCUMENT)) {
-      if (!/^data:/i.test(m[2])) each(m[2], m[3]);
+      if (!/^data:/i.test(m[2])) each(corsKeyed(m[2], 'anonymous'), m[3]);
     }
   };
   for (const prop of REFERRING) read(attribs[prop]);
@@ -191,6 +196,8 @@ const PROPS: Record<string, boolean> = {
   // are mixed in (14.2.4), which the copy draws them by
   'paint-order': true,
   'color-interpolation': true,
+  // a text's shadows (CSS Text Decoration 3, 4), which the copy casts
+  'text-shadow': true,
   // the markers a rule gives a shape (SVG 2, 11.6.2), which may be in
   // another document: a rule's were never drawn, nor asked for
   'marker-start': true,
@@ -357,7 +364,25 @@ export const ROOT_BOX_PROPS: ReadonlySet<string> = new Set([
   'word-spacing',
   'text-transform',
   'white-space',
+  'text-shadow',
 ]);
+
+/** Whether a value is a `text-shadow`: `none`, or shadows of two or three
+ *  lengths and a colour at most. */
+function isTextShadow(value: string): boolean {
+  if (value.toLowerCase() === 'none') return true;
+  const units = { em: 16, rem: 16, vw: 1, vh: 1, scale: 1 };
+  return splitCommas(value).every((part) => {
+    let lengths = 0;
+    let colours = 0;
+    for (const word of splitValue(part.trim())) {
+      if (typeof parseLength(word, units) === 'number') lengths += 1;
+      else if (parseColor(word) !== null) colours += 1;
+      else return false;
+    }
+    return lengths >= 2 && lengths <= 3 && colours <= 1;
+  });
+}
 
 /** Each at its initial value (SVG 2, 13; CSS Color 4; CSS Display 3). */
 const INITIAL: Record<string, string> = {
@@ -374,6 +399,7 @@ const INITIAL: Record<string, string> = {
   'stroke-opacity': '1',
   'clip-rule': 'nonzero',
   'paint-order': 'normal',
+  'text-shadow': 'none',
   'color-interpolation': 'sRGB',
   visibility: 'visible',
   opacity: '1',
@@ -744,6 +770,9 @@ export function shapeValue(
       const v = value.toLowerCase();
       return paintOrderOf(v) ? v : null;
     }
+    case 'text-shadow':
+      // as written, which the copy reads (`shadowsOf` in svg.ts)
+      return isTextShadow(value) ? value : null;
     case 'color-interpolation': {
       const v = value.toLowerCase();
       return v === 'auto' || v === 'srgb' || v === 'linearrgb' ? v : null;

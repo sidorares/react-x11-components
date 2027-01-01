@@ -13099,7 +13099,7 @@ function parseAspectRatio(
 /** `box-shadow`'s shadows, or with `text` `text-shadow`'s, which have no
  *  spread and are never inset (CSS Text Decoration 3, 4): null for none,
  *  and undefined for a value that is not one. */
-function parseBoxShadow(
+export function parseBoxShadow(
   value: string,
   ctx: UnitContext,
   text = false,
@@ -14856,7 +14856,8 @@ function columnRows(style: ComputedStyle, ctx: UnitContext | null): void {
   if (height === undefined || height === 'auto') style.columnHeight = null;
   else if (ctx) {
     const len = parseLength(height, ctx);
-    style.columnHeight = typeof len === 'number' && len >= 0 ? len : null;
+    // a calculation under nought is held at it, and nothing else is one
+    style.columnHeight = typeof len === 'number' ? Math.max(0, len) : null;
   }
   const wrap = style.passive['column-wrap'];
   style.columnWrap = wrap === 'nowrap' || wrap === 'wrap' ? wrap : 'auto';
@@ -15917,7 +15918,6 @@ const UNASKED = new Set([
   'text-align-all',
   'text-decoration',
   'text-decoration-line',
-  'text-group-align',
   'text-overflow',
   'text-spacing',
   'word-break',

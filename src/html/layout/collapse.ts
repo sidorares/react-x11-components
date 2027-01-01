@@ -202,20 +202,19 @@ export function collapseTable(table: Box): CollapsedTable {
   const R = rows.length;
   const C = columnCount;
   const owner: (Cell | null)[] = new Array<Cell | null>(R * C).fill(null);
-  // the segments inside a cell that spans them, which no border is drawn
-  // along: where two cells overlap, a `rowspan` and a `colspan` crossing,
-  // the one that owns the slot says nothing of the other (WPT's css-tables/
-  // tentative/border-collapse-spanning-cells-004)
-  const insideRow = new Set<number>();
-  const insideColumn = new Set<number>();
+  // the segments inside a cell that spans them, which carry no border: two
+  // cells may overlap, and a slot has one owner (WPT's
+  // border-collapse-spanning-cells-004)
+  const insideRows = new Set<number>();
+  const insideColumns = new Set<number>();
   for (const cell of cells) {
     const lastRow = Math.min(R, cell.row + cell.rowSpan);
     const lastColumn = Math.min(C, cell.column + cell.colSpan);
     for (let r = cell.row; r < lastRow; r += 1) {
       for (let c = cell.column; c < lastColumn; c += 1) {
         owner[r * C + c] = cell;
-        if (r > cell.row) insideRow.add(r * C + c);
-        if (c > cell.column) insideColumn.add(r * (C + 1) + c);
+        if (r > cell.row) insideRows.add(r * C + c);
+        if (c > cell.column) insideColumns.add(r * (C + 1) + c);
       }
     }
   }
@@ -250,7 +249,7 @@ export function collapseTable(table: Box): CollapsedTable {
     for (let c = 0; c < C; c += 1) {
       const above = at(line - 1, c);
       const below = at(line, c);
-      if (insideRow.has(line * C + c)) continue;
+      if (insideRows.has(line * C + c)) continue;
       candidates.length = 0;
       if (above && above.row + above.rowSpan === line) {
         offer(above.box, 'Bottom', Origin.Cell);
@@ -281,7 +280,7 @@ export function collapseTable(table: Box): CollapsedTable {
     for (let line = 0; line <= C; line += 1) {
       const left = at(r, line - 1);
       const right = at(r, line);
-      if (insideColumn.has(r * (C + 1) + line)) continue;
+      if (insideColumns.has(r * (C + 1) + line)) continue;
       candidates.length = 0;
       // of two alike the one at the inline start wins (17.6.2.1): the one
       // on the left, or on the right where the table runs right to left,

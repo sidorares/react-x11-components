@@ -191,7 +191,11 @@ import {
   cutClipColumns,
   REPEATED,
 } from './layout/multicol.js';
-import { LEGEND_PLACE, legendsPlaced } from './layout/fieldset.js';
+import {
+  LEGEND_PLACE,
+  legendPlacedIn,
+  legendsPlaced,
+} from './layout/fieldset.js';
 import { paintOrder } from './layout/planes.js';
 import type { Corner, Piece, Plane } from './layout/planes.js';
 import { ownBorders } from './layout/gutters.js';
@@ -341,7 +345,9 @@ import {
   svgImagePlace,
   blendsUnder,
   textInherited,
+  urlFrom,
 } from './svg.js';
+import { corsKeyed } from './url.js';
 import type {
   DrawingCut,
   ForeignBox,
@@ -1128,6 +1134,27 @@ function boundsOf(
     y1 -= out.top;
     x2 += out.right;
     y2 += out.bottom;
+  }
+  // and so are collapsed borders wider than what they are centred in
+  if (box.collapsed) {
+    const { rows, columns, lineX, lineY, horizontal, vertical } = box.collapsed;
+    const laid = lineX.length === columns + 1 && lineY.length === rows + 1;
+    const reach = (x: number, y: number, by: number): void => {
+      x1 = Math.min(x1, box.x + x - by);
+      y1 = Math.min(y1, box.y + y - by);
+      x2 = Math.max(x2, box.x + x + by);
+      y2 = Math.max(y2, box.y + y + by);
+    };
+    horizontal.forEach((b, i) => {
+      if (!b || !laid) return;
+      const c = i % columns;
+      reach(lineX[c], lineY[(i - c) / columns], b.width / 2);
+    });
+    vertical.forEach((b, i) => {
+      if (!b || !laid) return;
+      const c = i % (columns + 1);
+      reach(lineX[c], lineY[(i - c) / (columns + 1)], b.width / 2);
+    });
   }
   // and so is what an inline drawing that shows its overflow paints past
   // its box: a flow editor's edges, each in an `<svg>` of the default size
@@ -8301,7 +8328,7 @@ function pushOwnClips(
   const style = box.style;
   // nothing is shown while the document its `<clipPath>` is in is on its way
   const url = style.clipPath?.url;
-  const doc = url?.id ? url.doc : undefined;
+  const doc = url?.id && url.doc ? corsKeyed(url.doc, 'anonymous') : undefined;
   if (
     doc &&
     pathClips(box) &&
@@ -12414,9 +12441,24 @@ function flowFlex(parent: Box, child: Box, options: PaintOptions): boolean {
 /** Whether a table's captions are outside what it clips: `overflow` clips
  *  the table box (the CSS 2.1 errata, 11.1.1), and paint containment the
  *  table wrapper box, its principal box, captions and all (CSS Containment
- *  2, 3.4). */
+ *  2, 3.4). A fieldset's legend is outside what it clips the same way. */
 function captionsOutside(box: Box): boolean {
-  return box.kind === 'table' && !contained(box, CONTAIN_PAINT);
+  return (
+    (box.kind === 'table' || legendPlacedIn(box) !== undefined) &&
+    !contained(box, CONTAIN_PAINT)
+  );
+}
+
+/** Whether a child is outside what its parent's `overflow` clips: a table's
+ *  caption, and a fieldset's rendered legend, whose `overflow` is its
+ *  anonymous content box's (HTML 15.3.13). */
+function outsideClip(child: Box): boolean {
+  return (
+    child.kind === 'table-caption' ||
+    (legendsPlaced.any &&
+      child.parent !== null &&
+      LEGEND_PLACE.get(child.parent)?.legend === child)
+  );
 }
 
 /** Which of a box's children a pass over its flow takes: all of them, or,
@@ -12540,10 +12582,7 @@ function layersIn(group: Box): Box[] {
 
 /** Whether a pass takes a child (`Part`). */
 function takes(part: Part, child: Box): boolean {
-  return (
-    part === ALL_PARTS ||
-    (child.kind === 'table-caption') === (part === CAPTIONS)
-  );
+  return part === ALL_PARTS || outsideClip(child) === (part === CAPTIONS);
 }
 
 /**
@@ -14652,7 +14691,7 @@ export function clipFor(
   let below = box;
   for (let at = box.parent; at?.parent; below = at, at = at.parent) {
     const applies =
-      !(captionsOutside(at) && below.kind === 'table-caption') &&
+      !(captionsOutside(at) && outsideClip(below)) &&
       escaping.every((o) => holds(at, containingBlockOf(o)));
     if (applies) {
       if (clipsOverflow(at)) {
@@ -15567,14 +15606,16 @@ export function drawnClipOf(box: Box): ClipSource | null {
 function externalClipOf(box: Box, options: PaintOptions): ClipSource | null {
   const url = box.style.clipPath?.url;
   if (!url?.doc || !url.id) return null;
-  const loaded = options.backgroundImageFor?.(url.doc, box);
+  // by CORS, as what a drawing names of another document (`urlDocuments`)
+  const doc = corsKeyed(url.doc, 'anonymous');
+  const loaded = options.backgroundImageFor?.(doc, box);
   if (!(loaded?.image instanceof SvgDrawing)) {
-    if (!loaded && !options.imageFailed?.(url.doc)) {
-      options.askImage?.(url.doc, box, true);
+    if (!loaded && !options.imageFailed?.(doc)) {
+      options.askImage?.(doc, box, true);
     }
     return null;
   }
-  if (!options.imageReadable?.(url.doc)) return null;
+  if (!options.imageReadable?.(doc)) return null;
   const ids = loaded.image.ids();
   const clip = ids.get(url.id);
   return clip?.name.toLowerCase() === 'clippath' ? { clip, ids } : null;
@@ -18489,12 +18530,7 @@ function flexItem(box: Box): boolean {
 export function clipsFor(box: Box, context: Box): Box[] {
   let from: Box | null = box.parent;
   // a caption is outside the table box that clips (`paintContent`)
-  if (
-    box.kind === 'table-caption' &&
-    from &&
-    from !== context &&
-    captionsOutside(from)
-  ) {
+  if (outsideClip(box) && from && from !== context && captionsOutside(from)) {
     from = from.parent;
   }
   if (box.outOfFlow) {
@@ -24968,7 +25004,10 @@ function paintMaskStack(
 function drawingImagePainter(box: Box, options: PaintOptions): PicturePainter {
   return (picture, on, object) => {
     const ctx = on as unknown as PaintContext;
-    const url = imageUrlOf(picture.element);
+    // one in another document names its image from there
+    const { element, from } = picture;
+    const href = element.attribs.href ?? element.attribs['xlink:href'] ?? '';
+    const url = from ? urlFrom(from, href.trim()) : imageUrlOf(element);
     if (!url) return;
     const loaded = options.backgroundImageFor?.(url, box);
     if (!loaded) {
@@ -25276,7 +25315,7 @@ function drawingFilterPainter(
     const made = (as: string, run: FilterStep[]) => {
       const kept = store.at(
         job.element,
-        `drawing filter${as}`,
+        `drawing filter${as}${job.shadow ?? ''}`,
         box,
         r.width,
         tall,

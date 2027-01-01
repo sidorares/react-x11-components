@@ -363,6 +363,7 @@ import { BROWSER_PROPERTIES } from '../css/property-names.js';
 import {
   SHORTHAND_NAMES,
   COMPOSED_NAMES,
+  LISTED_PASSIVE,
   comesFromBox,
   cssomShorthands,
   cssomStyle,
@@ -547,6 +548,7 @@ import {
   selectOf,
   selectedDefault,
   selectednessSettles,
+  selectedStays,
   selectedTakenOut,
   setSelectedAttribute,
   setSelectedness,
@@ -18077,6 +18079,12 @@ export class DomHost {
       },
     ],
     [
+      'computedPassive',
+      function (op, a, b, c, d) {
+        return JSON.stringify(LISTED_PASSIVE);
+      },
+    ],
+    [
       'computedSvg',
       function (op, a, b, c, d) {
         return JSON.stringify([...Object.keys(SVG_PROPERTIES), 'marker']);
@@ -23714,7 +23722,10 @@ export class DomHost {
     if (removed.length) {
       this._toldSelectedness(selectedTakenOut(parent, removed, previous));
     }
-    if (added.length) this._optionsInserted(added);
+    if (added.length) {
+      this._toldSelectedness(selectedStays(parent, added, next));
+      this._optionsInserted(added);
+    }
     if (
       removed.length &&
       parent instanceof Element &&

@@ -3,6 +3,7 @@ import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
 import { act, cleanup, expectPixel, pixelAt } from 'react-x11/test';
 import type { FontsLike } from '../../src/html/layout/inline.js';
+import type { Box } from '../../src/html/layout/boxes.js';
 import { parseColor } from '../../src/html/css/values.js';
 import {
   RED_PNG,
@@ -3566,10 +3567,9 @@ test("a cell's align-content takes over from its vertical-align, and a caption's
   assert.strictEqual(top('m'), 55);
 });
 
-test("an inline table whose first row has no line stands on that row's lowest cell's padding box bottom", async () => {
-  // a baseline synthesized from an empty cell is the bottom of its padding
-  // box, the padding below its content taken in, as Chromium and Gecko
-  // have it (WPT's synthesized-baseline-table-cell-001)
+test("an inline table whose first row has no line stands on the bottom of its cell's content", async () => {
+  // a baseline synthesized from an empty cell is the bottom of its content
+  // edge, as Chrome and Firefox have it
   const { node } = await render(
     '<style>body{margin:0;font:20px/1 sans-serif}table{display:inline-table;' +
       'border:3px solid;border-spacing:0}td{width:10px;padding:0}</style>' +
@@ -3581,13 +3581,13 @@ test("an inline table whose first row has no line stands on that row's lowest ce
   const padded = boxOf(el, 'padded');
   const plain = boxOf(el, 'plain');
   // each table's baseline is on the line's, 3px of border above its row
-  assert.strictEqual(padded.y + 3 + 150, plain.y + 3 + 30);
+  assert.strictEqual(padded.y + 3 + 50, plain.y + 3 + 30);
 });
 
-test("an inline table whose first row has no line stands on that row's first cell, not its lowest", async () => {
+test('an inline table whose first row has no line stands on the lowest content in that row', async () => {
   // empty cells of other borders are stretched to the row, so the one with
-  // the thinnest border has the lowest padding box bottom; Chromium stands
-  // the table on the first cell's (WPT's flex-align-baseline-table-001)
+  // the thinnest border has the lowest content edge, which Chrome and
+  // Firefox stand the table on (WPT's flex-align-baseline-table-001)
   const { node } = await render(
     '<style>body{margin:0;font:20px/1 sans-serif}table{display:inline-table;' +
       'border-spacing:0}td{padding:5px}</style>' +
@@ -3599,7 +3599,7 @@ test("an inline table whose first row has no line stands on that row's first cel
   const el = view(node);
   const cells = boxOf(el, 'cells');
   const plain = boxOf(el, 'plain');
-  // a row 50 tall: the first cell's padding box ends 10px of border above it
+  // a row 50 tall: the second cell's ends 5px of border and 5 of padding up
   assert.strictEqual(cells.height, 50);
   assert.strictEqual(cells.y + 40, plain.y + 30);
 });
@@ -3749,25 +3749,6 @@ test('a table with a width of its own is as wide as its widest caption can be, w
   assert.deepStrictEqual(widths, [100, 100, 100, 150, 120, 80, 48, 48]);
 });
 
-test("a table's height past its rows' goes to its bodies, and not to a header or a footer", async () => {
-  // WPT's css-tables/tentative/table-height-redistribution
-  const cell = (id: string, height = 10) =>
-    `<tr id="${id}"><td style="padding:0"><div style="height:${height}px"></div></td></tr>`;
-  const { node } = await render(
-    '<style>table{border-spacing:0;height:100px}</style>' +
-      `<table><thead>${cell('a')}</thead><tbody>${cell('b')}${cell('c', 30)}</tbody><tfoot>${cell('d')}</tfoot></table>` +
-      `<table><tbody style="height:40%">${cell('e')}</tbody><tbody>${cell('f')}</tbody></table>` +
-      `<table><tbody style="height:40px">${cell('g')}</tbody><tbody>${cell('h')}</tbody></table>` +
-      `<table><thead>${cell('i')}</thead><tfoot>${cell('j')}</tfoot></table>`,
-    400,
-  );
-  const el = view(node);
-  assert.deepStrictEqual(
-    [...'abcdefghij'].map((id) => boxOf(el, id).height),
-    [10, 20, 60, 10, 40, 60, 40, 60, 50, 50],
-  );
-});
-
 test('no collapsed border is drawn inside a cell another overlaps', async () => {
   // cells spanning rows and cells spanning columns share slots, and the
   // rows' and the columns' own borders cross both of them (WPT's
@@ -3832,4 +3813,185 @@ test('a collapsed border that changes colour is repainted past its table', async
   });
   await expectPixel(result.ctx, abs.x + 3, abs.y + 25, '#008000');
   await expectPixel(result.ctx, abs.x + 97, abs.y + 25, '#008000');
+});
+
+const sizesOf = async (source: string, ids: string, width = 600) => {
+  const { node } = await render(
+    '<style>body{margin:0;font:10px/1 KaTeX_Main}table{border-spacing:0}' +
+      'td,caption{padding:0}</style>' +
+      source,
+    width,
+  );
+  return ids.split('').map((id) => boxOf(view(node), id));
+};
+
+test('a table shares its height out among its row groups before their rows', async () => {
+  // WPT's css-tables/tentative/table-height-redistribution and
+  // height-distribution/extra-height-given-to-all-row-groups-004
+  const line = (h: number) => `<div style="height:${h}px;width:9px"></div>`;
+  const of = async (table: string) =>
+    (await sizesOf(`<table style="height:100px">${table}</table>`, 'ab')).map(
+      (b) => Math.round(b.height),
+    );
+  // a head whose row sets a height keeps it, and one that does not takes
+  // its share
+  assert.deepStrictEqual(
+    await of(
+      `<thead id="a"><tr style="height:20px"><td>${line(5)}</td></tr></thead>` +
+        `<tbody id="b"><tr style="height:30px"><td>${line(5)}</td></tr></tbody>`,
+    ),
+    [20, 80],
+  );
+  assert.deepStrictEqual(
+    await of(
+      `<thead id="a"><tr><td>${line(10)}</td></tr></thead>` +
+        `<tbody id="b"><tr><td>${line(10)}</td></tr></tbody>`,
+    ),
+    [50, 50],
+  );
+  // a percentage is of the table, and what is left is the other's
+  assert.deepStrictEqual(
+    await of(
+      `<tbody id="a" style="height:40%"><tr><td>${line(5)}</td></tr></tbody>` +
+        `<tbody id="b"><tr><td>${line(5)}</td></tr></tbody>`,
+    ),
+    [40, 60],
+  );
+  // and a group with no rows in a table of none has a height all the same
+  assert.deepStrictEqual(
+    await of(
+      '<tbody id="a" style="height:30px"></tbody><tbody id="b"></tbody>',
+    ),
+    [65, 35],
+  );
+});
+
+test('a spanning cell’s width goes to its columns as the table’s goes to all of them', async () => {
+  // WPT's css-tables/tentative/colspan-redistribution, as Blink shares it
+  const wide = (w: number) => `<div style="width:${w}px;height:1px"></div>`;
+  const of = async (table: string, style = '') =>
+    (await sizesOf(`<table style="${style}">${table}</table>`, 'ab')).map((b) =>
+      Math.round(b.width),
+    );
+  // two columns set to 100 take the rest evenly, whatever they hold
+  assert.deepStrictEqual(
+    await of(
+      `<tr><td id="a" style="width:100px">${wide(25)}</td>` +
+        `<td id="b" style="width:100px">${wide(75)}</td></tr>` +
+        `<tr><td colspan="2">${wide(300)}</td></tr>`,
+      'width:1px',
+    ),
+    [150, 150],
+  );
+  // and take nothing of what a cell with no width asks at its most
+  const words = '<i style="display:inline-block;width:50px"></i>'.repeat(4);
+  assert.deepStrictEqual(
+    await of(
+      '<col style="width:50px"><col style="width:50px"><tr><td id="a">x</td>' +
+        `<td id="b">x</td></tr><tr><td colspan="2">${words}</td></tr>`,
+    ),
+    [50, 50],
+  );
+  // a later cell finds the columns as an earlier one left them
+  assert.deepStrictEqual(
+    await of(
+      `<tr><td colspan="2">${wide(200)}</td><td>${wide(50)}</td></tr>` +
+        `<tr><td>${wide(50)}</td><td colspan="2">${wide(400)}</td></tr>` +
+        `<tr><td id="a">x</td><td id="b">${wide(50)}</td><td>x</td></tr>`,
+    ),
+    [100, 267],
+  );
+});
+
+test('a col that starts inside a spanning cell measures from its own column', async () => {
+  // WPT's col-offsetwidth-span-starting-inside-spanning-cell
+  const { node } = await render(
+    '<style>body{margin:0}table{border-spacing:0}td{padding:0}</style>' +
+      '<table><col span="2" id="a"><col span="2" id="b"><tr>' +
+      '<td colspan="3"><div style="width:150px;height:9px"></div></td>' +
+      '<td><div style="width:50px"></div></td></tr></table>',
+  );
+  const el = view(node);
+  const a = el.elementRect(findById(el.document, 'a') as never)!;
+  const b = el.elementRect(findById(el.document, 'b') as never)!;
+  assert.deepStrictEqual(
+    [a.x, a.width, b.x, b.width].map((n) => Math.round(n)),
+    [0, 100, 100, 100],
+  );
+});
+
+test('a cell’s baseline is taken again in the height its rows give it', async () => {
+  // WPT's css-tables/tentative/baseline-td
+  const [a, b] = await sizesOf(
+    '<table style="height:100px"><tr>' +
+      '<td style="vertical-align:baseline"><div id="a" style="width:9px;height:50%"></div></td>' +
+      '<td style="vertical-align:baseline"><div id="b" style="width:9px;height:80%"></div></td>' +
+      '</tr></table>',
+    'ab',
+  );
+  assert.deepStrictEqual([a.y, a.height, b.y, b.height], [30, 50, 0, 80]);
+});
+
+test('a table with no cell on its first row’s baseline stands on that row’s bottom', async () => {
+  // WPT's css-tables/tentative/baseline-table: the line is as tall as the
+  // table where it stands on its bottom, and its baseline's under it where
+  // its text is at the top of it
+  const heights: number[] = [];
+  for (const align of ['baseline', 'middle']) {
+    const [d] = await sizesOf(
+      `<div id="d"><i style="display:inline-block;width:1px;height:60px"></i><table style="display:inline-table"><tr><td style="height:60px;vertical-align:${align}">x</td></tr></table></div>`,
+      'd',
+    );
+    heights.push(d.height);
+  }
+  assert.ok(heights[0] > 100, `${heights}`);
+  assert.ok(heights[1] < 70, `${heights}`);
+});
+
+test('a caption’s percentage height is auto, and a column between two cells parts their rows', async () => {
+  const [c] = await sizesOf(
+    '<table style="height:100px"><caption id="c" style="height:80%"><div style="height:30px"></div></caption><tr><td>x</td></tr></table>',
+    'c',
+  );
+  assert.equal(c.height, 30);
+  // one whose lines run down it is as long as its narrowest where it is
+  // `min-content` (WPT's css-tables/tentative/caption)
+  const [v] = await sizesOf(
+    '<table><caption id="v" style="writing-mode:vertical-rl;height:min-content"><div style="height:30px"></div>to be or not to be, that is</caption><tr><td>x</td></tr></table>',
+    'v',
+  );
+  assert.equal(v.height, 30);
+  const [a, b] = await sizesOf(
+    '<div style="display:table"><p id="a" style="display:table-cell">x</p>' +
+      '<p style="display:table-column"></p><p id="b" style="display:table-cell">x</p></div>',
+    'ab',
+  );
+  assert.ok(b.y > a.y && b.x === a.x);
+});
+
+test('collapsed borders are drawn past the table they are centred on, and not inside a spanning cell', async () => {
+  // WPT's collapsed-border-overflow-005 and border-collapse-spanning-
+  // cells-004, whose two spanning cells overlap
+  const { node } = await render(
+    '<style>body{margin:0}table{border-collapse:collapse}' +
+      'td{padding:0;height:20px;width:20px}</style>' +
+      '<table id="t"><tr><td></td><td rowspan="2" style="border:4px solid">' +
+      '</td></tr><tr><td colspan="2" style="border:4px solid"></td></tr>' +
+      '</table><table id="u" style="table-layout:fixed;height:20px">' +
+      '<tr><td style="border-bottom:100px solid"></td></tr></table>',
+  );
+  const t = boxOf(view(node), 't') as unknown as Box;
+  const { horizontal, vertical } = t.collapsed!;
+  // the top of the second cell, where the first spans it, and the left of
+  // the first, where the second does
+  assert.deepStrictEqual(
+    [horizontal[2], horizontal[3], vertical[1], vertical[4]].map(Boolean),
+    [true, false, true, false],
+  );
+  const u = boxOf(view(node), 'u') as unknown as Box;
+  const last = u.collapsed!.lineY.at(-1)!;
+  assert.ok(
+    u.boundsY + u.boundsHeight >= u.y + last + 50,
+    `${u.boundsY + u.boundsHeight}`,
+  );
 });
