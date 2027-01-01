@@ -20,6 +20,7 @@ import type { PlacedMark } from './inline.js';
 import { initialLetterOf } from '../css/initial-letter.js';
 import { frameSizingIntrinsic } from '../frame-sizing.js';
 import { VISITED_PAINT, visitedSeen } from '../css/visited.js';
+import { columnElement, stylingColumn } from '../scroll-marker-state.js';
 import type { ChildNode, ParentNode, Text } from 'domhandler';
 import { Document, Element } from 'domhandler';
 
@@ -593,6 +594,8 @@ export class Box {
     | 'scroll-marker'
     | 'scroll-marker-group'
     | 'scroll-button'
+    // a column of a multicol container, which is in no tree
+    | 'column'
     | 'details-content'
     | 'default-summary'
     | 'view-transition'
@@ -1282,6 +1285,22 @@ const MARKER_GROUPS = new WeakMap<Box, Box>();
  *  `::scroll-button()`s or its `::scroll-marker-group`, which a build of the
  *  element alone would leave where they are (`canRebuild`). */
 const HAS_BESIDE = new WeakSet<Box>();
+/** The column a `::column::scroll-marker`'s box is of, by its stand-in
+ *  (`columnElement`): everything else has it for its container's. */
+const COLUMN_MARKERS = new WeakMap<Box, Element>();
+/** The multicol containers whose columns have markers, each with the scroll
+ *  container whose group holds them, as the last build found them. */
+export const COLUMN_MARKED = new WeakMap<Element, Element>();
+/** How many columns the last layout of each of them came to, which is how
+ *  many markers a build makes: none before there is one. */
+export const COLUMN_COUNTS = new WeakMap<Element, number>();
+
+/** The element a `::scroll-marker`'s box is the marker of, a column's being
+ *  its column's stand-in. */
+export function markerOrigin(marker: Box): Element | undefined {
+  return COLUMN_MARKERS.get(marker) ?? GENERATED_FROM.get(marker);
+}
+
 /** Whether any build has made a `::scroll-marker-group`, which nearly no
  *  document has: what keeps `insideMarkerScroller` from walking up. */
 let markerGroupsMade = false;
@@ -1300,7 +1319,7 @@ export function mayHoldScrollControls(tree: BoxTree): boolean {
  */
 export function scrollMarkerGroupsIn(root: Box): Element[][] {
   return scrollMarkerGroupBoxes(root).map((g) =>
-    g.markers.map((m) => GENERATED_FROM.get(m)!),
+    g.markers.map((m) => markerOrigin(m)!),
   );
 }
 
@@ -7120,7 +7139,7 @@ class Builder {
       GENERATED_FROM.set(button, el);
       into.append(button);
       placeInFlow(button, buttonStyle, into);
-      if (namesImages(buttonStyle)) this._backgrounds.push(button);
+      this._noteControl(button);
       // what its `content` says, text and images, as a `::before` holds
       // its (`_pseudo`; WPT's scroll-buttons-contents-appearance)
       const pieces = this._generated(
@@ -7132,6 +7151,16 @@ class Builder {
       this._scopes.close();
       this._fill(button, buttonStyle, pieces, el);
     }
+  }
+
+  /** What a tree notes of a scroll control's box, as of an element's: its
+   *  images, and whether an offset or a transform moves it after the flow
+   *  (WPT's column-scroll-marker-013). */
+  private _noteControl(box: Box): void {
+    const { style } = box;
+    if (namesImages(style)) this._backgrounds.push(box);
+    if (isRelative(style) || transformed(style)) this._relative = true;
+    if (style.anchorNames !== null) this._anchors = true;
   }
 
   /** What the `content` of a scroll container's button or marker made, put
@@ -7180,7 +7209,54 @@ class Builder {
     MARKER_GROUPS.set(box, group);
     HAS_BESIDE.add(box);
     markerGroupsMade = true;
-    if (namesImages(groupStyle)) this._backgrounds.push(group);
+    this._noteControl(group);
+    const mark = (
+      of: Element,
+      markerStyle: ComputedStyle | null,
+      column: Element | null = null,
+    ): void => {
+      // an item of a flex or grid group is blockified, as a child's is
+      if (markerStyle && holdsItems(groupStyle)) blockify(markerStyle, true);
+      if (!markerStyle || markerStyle.display === 'none') return;
+      this._scopes.open();
+      this._counterChanges(markerStyle, null);
+      const marker = new Box(
+        boxKindFor(markerStyle.display),
+        null,
+        markerStyle,
+      );
+      marker.pseudo = 'scroll-marker';
+      GENERATED_FROM.set(marker, of);
+      if (column) COLUMN_MARKERS.set(marker, column);
+      group.append(marker);
+      placeInFlow(marker, markerStyle, group);
+      this._noteControl(marker);
+      const pieces = this._generated(
+        markerStyle.content as ContentItem[],
+        markerStyle,
+        of,
+      );
+      this._noteReads(marker);
+      this._scopes.close();
+      this._fill(marker, markerStyle, pieces, of);
+    };
+    // and a multicol container's columns', as many as its last layout came
+    // to (`COLUMN_COUNTS`), each inheriting from its column
+    const columns = (of: Element, own: ComputedStyle): void => {
+      if (!cascade.markedColumns || !own.columns) return;
+      const column = cascade.columnStyleFor(of, own) ?? own;
+      const styleOf = (at: Element | null): ComputedStyle | null =>
+        stylingColumn(at, () =>
+          cascade.scrollMarkerStyleFor(of, 'column-marker', column),
+        );
+      if (!styleOf(null)) return;
+      COLUMN_MARKED.set(of, el);
+      const count = COLUMN_COUNTS.get(of) ?? 0;
+      for (let i = 0; i < count; i += 1) {
+        const at = columnElement(of, i);
+        mark(of, styleOf(at), at);
+      }
+    };
     // an absolute or a fixed box placed from outside the scroller is not in
     // it, nor is what that holds: whether anything from the scroller down
     // to here holds one of each
@@ -7191,37 +7267,11 @@ class Builder {
         if (!own || own.display === 'none') continue;
         if (own.position === 'absolute' && !absolute) continue;
         if (own.position === 'fixed' && !fixed) continue;
-        const markerStyle = cascade.scrollMarkerStyleFor(
+        mark(
           child as Element,
-          'scroll-marker',
-          own,
+          cascade.scrollMarkerStyleFor(child as Element, 'scroll-marker', own),
         );
-        // an item of a flex or grid group is blockified, as a child's is
-        if (markerStyle && holdsItems(groupStyle)) {
-          blockify(markerStyle, true);
-        }
-        if (markerStyle && markerStyle.display !== 'none') {
-          this._scopes.open();
-          this._counterChanges(markerStyle, null);
-          const marker = new Box(
-            boxKindFor(markerStyle.display),
-            null,
-            markerStyle,
-          );
-          marker.pseudo = 'scroll-marker';
-          GENERATED_FROM.set(marker, child as Element);
-          group.append(marker);
-          placeInFlow(marker, markerStyle, group);
-          if (namesImages(markerStyle)) this._backgrounds.push(marker);
-          const pieces = this._generated(
-            markerStyle.content as ContentItem[],
-            markerStyle,
-            child as Element,
-          );
-          this._noteReads(marker);
-          this._scopes.close();
-          this._fill(marker, markerStyle, pieces, child as Element);
-        }
+        columns(child as Element, own);
         // what is in a scroll container with a group of its own is in that
         // one, the nearest, and not in this one as well
         if (!markerGroupSide(child as Element, own)) {
@@ -7243,6 +7293,7 @@ class Builder {
     into.append(group);
     placeInFlow(group, groupStyle, into);
     const top = isRootElement(el);
+    columns(el, style);
     visit(el, top || placesInIt(style, false), top || placesInIt(style, true));
     if (flow !== 'inline') this._endLine();
     this._ws = after(flow, this._ws, around, this._length !== aroundAt);

@@ -1307,6 +1307,8 @@ type PseudoElement =
   // selector in its parentheses, which a node is matched against
   | 'cue-node'
   | 'scroll-marker'
+  // a `::column::scroll-marker`, by the multicol container
+  | 'column-marker'
   | 'scroll-marker-group'
   | ScrollButton
   | 'details-content'
@@ -1946,6 +1948,18 @@ function splitPseudoElement(rule: StyleRule): {
           ':hover:not(:has(> summary:first-of-type:hover))',
       },
     };
+  }
+  // a column's scroll marker is filed as its container's, apart from the
+  // container's own (CSS Overflow 5, 5.1)
+  const column = /::column(?=::scroll-marker(?![\w-]))/i.exec(rule.selector);
+  if (column) {
+    const selector =
+      rule.selector.slice(0, column.index) +
+      rule.selector.slice(column.index + '::column'.length);
+    const of = splitPseudoElement({ ...rule, selector });
+    return of?.which === 'scroll-marker'
+      ? { ...of, which: 'column-marker' }
+      : null;
   }
   const m = PSEUDO_ELEMENT.exec(rule.selector);
   if (!m) return null;
@@ -6333,6 +6347,7 @@ export class Cascade {
     cue: new RuleIndex(true),
     'cue-node': new RuleIndex(true),
     'scroll-marker': new RuleIndex(true),
+    'column-marker': new RuleIndex(true),
     'scroll-marker-group': new RuleIndex(true),
     'scroll-button-block-start': new RuleIndex(true),
     'scroll-button-inline-start': new RuleIndex(true),
@@ -7903,6 +7918,7 @@ export class Cascade {
     return (
       SCROLL_BUTTONS.some((which) => this._pseudo[which].partsPointed) ||
       this._pseudo['scroll-marker'].partsPointed ||
+      this._pseudo['column-marker'].partsPointed ||
       this._pseudo['scroll-marker-group'].partsPointed
     );
   }
@@ -11834,6 +11850,12 @@ export class Cascade {
     return this._pseudo.column.size > 0;
   }
 
+  /** Whether any rule styles a `::column::scroll-marker`: what a layout asks
+   *  before it counts any columns (`HtmlViewNode._columnsMoved`). */
+  get markedColumns(): boolean {
+    return this._pseudo['column-marker'].size > 0;
+  }
+
   /**
    * A multicol container's `::column` style (CSS Overflow 5, 5.1): what its
    * columns take, of which only the scroll snapping properties do anything
@@ -11843,6 +11865,8 @@ export class Cascade {
   columnStyleFor(
     el: Element,
     elementStyle: ComputedStyle,
+    /** Whether it is made where no rule styles one too. */
+    made = false,
   ): ComputedStyle | null {
     const index = this._pseudo.column;
     const candidates: Candidate[] = [];
@@ -11852,7 +11876,7 @@ export class Cascade {
     if (this._scoped && this._scopedPseudos.has('column')) {
       this._scopedInto(el, 'column', candidates);
     }
-    if (!candidates.length) return null;
+    if (!candidates.length && !made) return null;
     candidates.sort(byCascade);
     return this._computeStyle(el, elementStyle, false, candidates, false, null);
   }
@@ -11867,19 +11891,21 @@ export class Cascade {
    */
   scrollMarkerStyleFor(
     el: Element,
-    which: 'scroll-marker' | 'scroll-marker-group',
+    which: 'scroll-marker' | 'scroll-marker-group' | 'column-marker',
     elementStyle: ComputedStyle,
     /** Whether a page asks (`getComputedStyle`), which is answered of a
      *  marker no `content` makes a box of too. */
     read = false,
   ): ComputedStyle | null {
     const make = () => this._scrollMarkerStyle(el, which, elementStyle, read);
-    return which === 'scroll-marker' ? make() : this._styledBeside(el, make);
+    return which === 'scroll-marker-group'
+      ? this._styledBeside(el, make)
+      : make();
   }
 
   private _scrollMarkerStyle(
     el: Element,
-    which: 'scroll-marker' | 'scroll-marker-group',
+    which: 'scroll-marker' | 'scroll-marker-group' | 'column-marker',
     elementStyle: ComputedStyle,
     read: boolean,
   ): ComputedStyle | null {
@@ -11894,7 +11920,7 @@ export class Cascade {
     // the group is made whether or not a rule styles it, of the initial
     // style, blockified (WPT's scroll-marker-group-015); a marker only where
     // a rule gives it a `content`
-    if (which === 'scroll-marker' && !read) {
+    if (which !== 'scroll-marker-group' && !read) {
       if (!candidates.length || !candidates.some(setsContent)) return null;
     }
     candidates.sort(byCascade);
@@ -11906,7 +11932,7 @@ export class Cascade {
       false,
       null,
     );
-    if (which === 'scroll-marker') {
+    if (which !== 'scroll-marker-group') {
       if (read) return style;
       if (style.content === 'normal' || style.content === 'none') return null;
       // text a stylesheet made up, as a `::before`'s (`_pseudoStyle`)

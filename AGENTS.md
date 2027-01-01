@@ -17142,7 +17142,18 @@ that scrolls for an element says so through `_aimAt`**, or a slide the scroller
 cannot bring to its start never lights its marker. And **a marker's text is
 its slide's element's in the box tree, ahead of the slide where the group is
 `before`**, so anything that finds an element's box by walking the tree passes
-over a `scroll-marker-group`, as `_firstBoxesOf` does.
+over a `scroll-marker-group`, as `_firstBoxesOf` does, and the index a build of
+subtrees carries over (`_subtreeBuild`).
+**A column has an element of its own where a marker goes by element**
+(`columnElement`, `scroll-marker-state.ts`), in no list of children and seen by
+nothing of a page's: a `::column::scroll-marker`'s state, its aim and its place
+are that stand-in's, while its box is generated from the container
+(`GENERATED_FROM`). So **marker code asks a box `markerOrigin`, never
+`GENERATED_FROM`, and tells a change of `markerSubject`**, or every column of a
+container is one marker. A build does not know how many columns there are:
+`_columnsMoved` counts them after a layout and has the group built again, once
+an `_update`, since an out-of-flow group an `anchor-size()` measures can move
+the columns its markers are of.
 
 **`float` and `clear` of `inline-start` and `inline-end` keep the keyword
 for a page and the side for layout** (CSS Logical Properties 1, 2.1):

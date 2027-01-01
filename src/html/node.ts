@@ -231,6 +231,11 @@ import {
   setScrollMarkerPseudoState,
   setScrollMarkerState,
 } from './scroll-target-group.js';
+import {
+  columnElement,
+  columnOf,
+  markerSubject,
+} from './scroll-marker-state.js';
 import type {
   MarkerGeometry,
   ScrollMarkerState,
@@ -467,6 +472,9 @@ import {
   scrollMarkerGroupBoxes,
   mayHoldScrollControls,
   scrollMarkerGroupsIn,
+  markerOrigin,
+  COLUMN_MARKED,
+  COLUMN_COUNTS,
   COLUMN_BOXES,
   GENERATED_ON,
   GRID_TRACKS,
@@ -1732,6 +1740,9 @@ function viewAround(node: Node): HtmlViewNode | null {
  *  not nest deep, and never more — an answer that keeps changing its
  *  container's size is a cycle size containment is there to rule out. */
 const CONTAINER_PASSES = 4;
+
+/** The boxes that stand for a column (`HtmlViewNode._columnBox`). */
+const COLUMN_BOX = new WeakSet<Box>();
 
 /** How many passes past `CONTAINER_PASSES` a layout may take while each
  *  answers otherwise only inside the containers the pass before answered
@@ -9418,6 +9429,8 @@ export class HtmlViewNode extends Node {
     /** The elements the last pass's container queries answered otherwise
      *  for (`DESCENDING_PASSES`). */
     let lastQueried: Set<Element> | null = null;
+    /** Whether columns were counted again for their markers. */
+    let columnsCounted = false;
     /** How many times they have, and what the document was styled as before
      *  the first of the builds (`_previousStyle`). */
     let requeried = 0;
@@ -9887,6 +9900,16 @@ export class HtmlViewNode extends Node {
       if (decided) {
         if (queried) for (const el of decided) queried.add(el);
         else queried = decided;
+      }
+      // and the scroll containers whose group has a marker for each column of
+      // another number of them than this layout came to: once a layout, so
+      // that columns the markers themselves move settle at the second
+      const recounted =
+        !question && !columnsCounted ? this._columnsMoved(this._tree) : null;
+      if (recounted) {
+        columnsCounted = true;
+        if (queried) for (const el of recounted) queried.add(el);
+        else queried = recounted;
       }
       if (!chose && !queried) {
         // and the text areas sized by their content, whose lines wrap at
@@ -13670,7 +13693,7 @@ export class HtmlViewNode extends Node {
       ).split(' ');
       const after = side !== 'before';
       const tabs = mode === 'tabs';
-      const origins = markers.map((m) => GENERATED_FROM.get(m)!);
+      const origins = markers.map((m) => markerOrigin(m)!);
       const found = origins.findIndex(
         (el) => scrollMarkerPseudoState(el) === 'current',
       );
@@ -15574,6 +15597,11 @@ export class HtmlViewNode extends Node {
     style: ComputedStyle,
   ): ComputedStyle | null {
     const cascade = this._cascade!;
+    if (pseudo === 'column') {
+      return this._atNow(element, () =>
+        cascade.columnStyleFor(element, style, true),
+      );
+    }
     const button = /^scroll-button\((.*)\)$/.exec(pseudo);
     if (!button) {
       if (pseudo === 'scroll-marker' && !this._inMarkerGroup(element)) {
@@ -16813,7 +16841,7 @@ export class HtmlViewNode extends Node {
         null,
       );
     }
-    if (pseudo?.startsWith('scroll-')) {
+    if (pseudo === 'column' || pseudo?.startsWith('scroll-')) {
       const own = this._scrollPartStyle(element, pseudo, style);
       if (!own) return null;
       const drawn = this._pseudoBoxNamed(tree, element, pseudo);
@@ -17590,7 +17618,7 @@ export class HtmlViewNode extends Node {
               : (pseudo === 'first-line' || pseudo === 'first-letter') &&
                   this._cascade
                 ? this._firstPseudoStyle(this._cascade, element, style, pseudo)
-                : pseudo.startsWith('scroll-')
+                : pseudo === 'column' || pseudo.startsWith('scroll-')
                   ? this._scrollPartStyle(element, pseudo, style)
                   : null;
     return own ? (own.custom?.get(name) ?? '') : null;
@@ -19351,7 +19379,7 @@ export class HtmlViewNode extends Node {
         box.pseudo === 'scroll-marker' ||
         box.pseudo === 'scroll-marker-group'
       ) {
-        out.push({ el, part: box.pseudo });
+        out.push({ el: markerOrigin(box) ?? el, part: box.pseudo });
       }
     }
     return out;
@@ -19371,7 +19399,7 @@ export class HtmlViewNode extends Node {
         setScrollPartPointed(el, part, state, on);
         changes.push({
           type: 'attributes',
-          target: el,
+          target: markerSubject(el),
           attributeName: part.startsWith('scroll-button')
             ? '-rx-scroll-buttons'
             : '-rx-scroll-marker',
@@ -21117,8 +21145,12 @@ export class HtmlViewNode extends Node {
     };
     const first = this._firstBoxesOf(tree);
     const geometry: MarkerGeometry = {
-      boxOf: (el) => first.get(el) ?? null,
-      placeOf: (box) => this._borderRect(box),
+      boxOf: (el) => this._columnBox(el) ?? first.get(el) ?? null,
+      placeOf: (box) => (COLUMN_BOX.has(box) ? box : this._borderRect(box)),
+      columnHolding: (el, columns) => {
+        const index = this._columnAt(el, columnOf(columns[0])!.container);
+        return columns.find((c) => columnOf(c)!.index === index) ?? null;
+      },
       aimOf: (scroller) => this._aimOf(scroller),
       viewport,
       documentWidth: this._documentWidth,
@@ -21170,11 +21202,7 @@ export class HtmlViewNode extends Node {
     }
     const tellPseudo = (el: Element, state: ScrollMarkerState | null): void => {
       if (setScrollMarkerPseudoState(el, state)) {
-        changes.push({
-          type: 'attributes',
-          target: el,
-          attributeName: '-rx-scroll-marker',
-        });
+        changes.push(markerChange(el));
       }
     };
     for (const el of this._pseudoMarkers) {
@@ -26806,6 +26834,8 @@ export class HtmlViewNode extends Node {
     while (stack.length) {
       const box = stack.pop()!;
       if (box.el && !first.has(box.el)) first.set(box.el, box);
+      // as `_firstBoxesOf` passes over one: its text is its slide's
+      if (box.pseudo === 'scroll-marker-group') continue;
       for (let i = box.children.length - 1; i >= 0; i -= 1) {
         stack.push(box.children[i]);
       }
@@ -28371,13 +28401,14 @@ export class HtmlViewNode extends Node {
     const group = box.parent;
     const scroller = group ? GENERATED_FROM.get(group) : undefined;
     if (!scroller) return true;
-    this._scrollToMarker(el, scroller);
+    const origin = markerOrigin(box) ?? el;
+    this._scrollToMarker(origin, scroller);
     // where the focus goes after (3.1.5): in `tabs` mode the marker keeps
     // it, which the stops give it, and in `links` mode Tab goes on from the
     // element it scrolled to
-    const standIn = standInOf(el);
+    const standIn = standInOf(origin);
     if (standIn && markerPlace(standIn)?.tabs) return standIn;
-    this._start = el;
+    this._start = this._columnStart(origin, scroller) ?? el;
     return true;
   }
 
@@ -28463,6 +28494,26 @@ export class HtmlViewNode extends Node {
 
   private _scrollToMarker(el: Element, scroller: Element): void {
     const port = this._scrollerOf(scroller);
+    const column = this._columnBox(el);
+    if (column && port) {
+      // a column's, by its box, which is no element's to measure
+      const s = this._scale;
+      const state = scrollStateOf(port);
+      const { scrollMarginLeft, scrollMarginTop } = column.style;
+      const [, , , , pt, , , pl] = this.scrollInsets(scroller, scroller);
+      const x = column.x - scrollMarginLeft - port.x - port.borderLeft;
+      const y = column.y - scrollMarginTop - port.y - port.borderTop;
+      this.scrollElementTo(
+        scroller,
+        {
+          x: (state.x - state.originX + x) / s - pl,
+          y: (state.y - state.originY + y) / s - pt,
+        },
+        false,
+        el,
+      );
+      return;
+    }
     const target = this._rectOf(el);
     const around = this._rectOf(scroller);
     if (!target || !around) return;
@@ -28653,7 +28704,9 @@ export class HtmlViewNode extends Node {
   private _targetBox(target: Element | null): Box | null {
     const tree = this._tree;
     return target && tree
-      ? (this._firstBoxesOf(tree).get(target) ?? null)
+      ? (this._columnBox(target) ??
+          this._firstBoxesOf(tree).get(target) ??
+          null)
       : null;
   }
 
@@ -28718,54 +28771,111 @@ export class HtmlViewNode extends Node {
    */
   private _columnAreas(box: Box): SnapArea[] {
     const el = box.el;
-    // in a vertical writing mode the columns are the frame's, laid out in
-    // its turned axes and moved with what the container scrolls
-    const holder = COLUMN_BOXES.has(box)
-      ? box
-      : box.children.find((c) => COLUMN_BOXES.has(c));
-    const rows = holder && COLUMN_BOXES.get(holder);
-    if (!el || !holder || !rows?.length || !this._cascade) return [];
+    if (!el || !this._cascade || !columnHolder(box)) return [];
     const style = this._cascade.columnStyleFor(el, box.style);
     if (!style || style.scrollSnapAlign === NO_SNAP_ALIGN) return [];
     const state = scrollStateOf(box);
-    const inFrameOf = holder === box ? null : ({ parent: holder } as Box);
-    const left0 = box.x + box.borderLeft;
-    const top0 = box.y + box.borderTop;
     const out: SnapArea[] = [];
-    for (const row of rows) {
-      for (const left of row.lefts) {
-        let rect = {
-          x: holder.contentX + left,
-          y: holder.contentY + row.top,
-          width: row.width,
-          height: row.height,
-        };
-        // where it is at no scroll: the container's own columns are where
-        // its layout put them, and a frame's where the scroll moved them
-        if (inFrameOf) rect = onPage(inFrameOf, rect);
-        const x = inFrameOf
-          ? rect.x - left0 + state.x
-          : rect.x - left0 + state.originX;
-        const y = inFrameOf
-          ? rect.y - top0 + state.y
-          : rect.y - top0 + state.originY;
-        const column = {
-          style,
-          el: null,
-          pseudo: null,
-          parent: box,
-          children: [],
-        } as unknown as Box;
-        out.push({
-          box: column,
-          x,
-          y,
-          width: rect.width,
-          height: rect.height,
-        });
-      }
+    for (const index of columnRects(box).keys()) {
+      const column = this._columnBox(columnElement(el, index))!;
+      out.push({
+        box: column,
+        x: column.x - box.x - box.borderLeft + state.x,
+        y: column.y - box.y - box.borderTop + state.y,
+        width: column.width,
+        height: column.height,
+      });
     }
     return out;
+  }
+
+  /**
+   * A column as a box, where it is now and in its container, of the
+   * container's `::column` style: what a scroll lines up (`lineUp`), and
+   * where a column's marker points. One object a column, as a snap asks by
+   * the box, and of no element. Null for an element that is no column's
+   * stand-in, and for a column its container no longer has.
+   */
+  private _columnBox(el: Element): Box | null {
+    const at = columnOf(el);
+    const tree = this._tree;
+    const cascade = this._cascade;
+    const box = at && tree && this._firstBoxesOf(tree).get(at.container);
+    const rect = box && columnRects(box)[at.index];
+    if (!rect || !cascade) return null;
+    let column = this._columnBoxes.get(el);
+    if (!column) {
+      column = { el: null, pseudo: 'column', children: [] } as never as Box;
+      this._columnBoxes.set(el, column);
+      COLUMN_BOX.add(column);
+    }
+    return Object.assign(column, rect, {
+      parent: box,
+      style: cascade.columnStyleFor(at.container, box.style, true)!,
+    });
+  }
+  private readonly _columnBoxes = new WeakMap<Element, Box>();
+
+  /** Which of a multicol container's columns an element in it starts in, by
+   *  index, or -1 for none. */
+  private _columnAt(el: Element, container: Element): number {
+    const tree = this._tree;
+    const first = tree && this._firstBoxesOf(tree);
+    const box = first?.get(el);
+    const around = first?.get(container);
+    if (!box || !around) return -1;
+    const at =
+      (box.kind === 'inline' && this._fragmentsOf(tree!, box)?.first) ||
+      this._borderRect(box);
+    return columnRects(around).findIndex(
+      (r) =>
+        at.x > r.x - 1 &&
+        at.x < r.x + r.width &&
+        at.y > r.y - 1 &&
+        at.y < r.y + r.height,
+    );
+  }
+
+  /** Where Tab goes on from after a column's marker is activated (CSS
+   *  Overflow 5, 3.1.5): before the first thing it stops at that starts in
+   *  the column or a later one, or past the scroll container and its group.
+   *  Null for an element that is no column's stand-in. */
+  private _columnStart(el: Element, scroller: Element): FocusPlace | null {
+    const at = columnOf(el);
+    if (!at) return null;
+    const next = this._stops.find(({ element, tabbable }) => {
+      if (!tabbable || markerPlace(element)) return false;
+      let up = flatParentOf(element);
+      while (up && up !== at.container) up = flatParentOf(up);
+      return !!up && this._columnAt(element, at.container) >= at.index;
+    });
+    return next
+      ? { parent: at.container, next: next.element }
+      : { parent: scroller.parent as Element, next: scroller.next };
+  }
+
+  /**
+   * The scroll containers whose group holds the markers of another number
+   * of columns than the last layout came to, which are built again with one
+   * for each (`COLUMN_COUNTS`), or null for none. Only a document with a
+   * rule for a `::column::scroll-marker` is looked through.
+   */
+  private _columnsMoved(tree: BoxTree): Set<Element> | null {
+    if (!this._cascade?.markedColumns) return null;
+    let moved: Set<Element> | null = null;
+    for (const [el, box] of this._firstBoxesOf(tree)) {
+      const scroller = COLUMN_MARKED.get(el);
+      if (!scroller) continue;
+      const holder = columnHolder(box);
+      let count = 0;
+      for (const row of (holder && COLUMN_BOXES.get(holder)) || []) {
+        count += row.lefts.length;
+      }
+      if (count === (COLUMN_COUNTS.get(el) ?? 0)) continue;
+      COLUMN_COUNTS.set(el, count);
+      (moved ??= new Set()).add(scroller);
+    }
+    return moved;
   }
 
   /** Whether a snap area is the focused element or holds it: the first a
@@ -35477,7 +35587,42 @@ function asTabPanel<T extends AccessibleElement | null>(
 
 /** A change of a scroll marker's state, told of its element. */
 function markerChange(el: Element): HtmlChange {
-  return { type: 'attributes', target: el, attributeName: '-rx-scroll-marker' };
+  return {
+    type: 'attributes',
+    target: markerSubject(el),
+    attributeName: '-rx-scroll-marker',
+  };
+}
+
+/** The box whose layout set a multicol container's columns: its own, or in a
+ *  vertical writing mode its frame's. Null for one with none. */
+function columnHolder(box: Box): Box | null {
+  return COLUMN_BOXES.has(box)
+    ? box
+    : (box.children.find((c) => COLUMN_BOXES.has(c)) ?? null);
+}
+
+/** Where each column of a multicol container is now, in the coordinates its
+ *  layout has its content in: its own columns are where no scroll has them
+ *  (`COLUMN_BOXES`), and a frame's where the scroll moved them. */
+function columnRects(box: Box): Rect[] {
+  const holder = columnHolder(box);
+  if (!holder) return [];
+  const inFrameOf = holder === box ? null : ({ parent: holder } as Box);
+  const state = inFrameOf || !isScroller(box) ? null : scrollStateOf(box);
+  const out: Rect[] = [];
+  for (const row of COLUMN_BOXES.get(holder)!) {
+    for (const left of row.lefts) {
+      const rect = {
+        x: holder.contentX + left + (state ? state.originX - state.x : 0),
+        y: holder.contentY + row.top + (state ? state.originY - state.y : 0),
+        width: row.width,
+        height: row.height,
+      };
+      out.push(inFrameOf ? onPage(inFrameOf, rect) : rect);
+    }
+  }
+  return out;
 }
 
 /** A document's stops with its scroll markers' among them, each where the

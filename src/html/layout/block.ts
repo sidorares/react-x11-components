@@ -13756,8 +13756,8 @@ function indexAnchors(ctx: LayoutContext): boolean {
   const found = new Map<string, Box[]>();
   // an element's first box with its names, which is its own: the boxes
   // inside it that carry its style — a button's label, an anonymous block
-  // — are not the anchor; and a `::before`'s or an `::after`'s, which is
-  // one too (CSS Anchor Positioning 1, 2.1)
+  // — are not the anchor; and a `::before`'s, an `::after`'s or a scroll
+  // control's, which is one too (CSS Anchor Positioning 1, 2.1)
   const seen = new Set<object>();
   // and the first of all, what the element is as an implicit anchor
   const elements = new Map<Element, Box>();
@@ -13773,7 +13773,9 @@ function indexAnchors(ctx: LayoutContext): boolean {
     const own =
       at.pseudo === null
         ? !!at.el && !seen.has(at.el)
-        : (at.pseudo === 'before' || at.pseudo === 'after') &&
+        : (at.pseudo === 'before' ||
+            at.pseudo === 'after' ||
+            at.pseudo.startsWith('scroll-')) &&
           at.parent?.pseudo !== at.pseudo;
     if (names && own) {
       if (at.el) seen.add(at.el);

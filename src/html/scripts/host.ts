@@ -2461,6 +2461,7 @@ function computedPseudo(b: Primitive): ComputedPseudo {
     b === 'picker(select)' ||
     b === 'checkmark' ||
     b === 'picker-icon' ||
+    b === 'column' ||
     b === 'scroll-marker' ||
     b === 'scroll-marker-group'
   )
@@ -29336,7 +29337,7 @@ export class DomHost {
       return this._drawing(el)?.computedStyle(el, pseudo) ?? null;
     }
     // and a carousel's controls, which are its scroller's as it is drawn
-    if (pseudo?.startsWith('scroll-')) {
+    if (pseudo === 'column' || pseudo?.startsWith('scroll-')) {
       return this._drawing(el)?.computedStyle(el, pseudo) ?? null;
     }
     const style = this._frameComputed(el, pseudo);
