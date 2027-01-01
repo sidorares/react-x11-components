@@ -24581,8 +24581,6 @@ export function installDom(
           // the origin a message is meant for is the window's it is posted
           // to (HTML 9.4.3), which another origin's frame is not this one's
           allowed: originAllowed(options, str(global.__origin())),
-          // the ports and the tracks: a canvas or a bitmap is no other
-          // realm's to make
           listed: transfersOf(windowTransfer(options, transfer)),
         };
       });
@@ -24632,6 +24630,14 @@ export function installDom(
             }
           },
           by,
+          listed.filter((item) => item instanceof OffscreenCanvas),
+          // one as it crosses, given up once the message has been copied
+          (canvas: Any) =>
+            serializeClone(canvas, undefined, {
+              across: realmAcross(name),
+              moving: [canvas],
+              later: [],
+            }),
         );
       } catch (error) {
         for (const out of outs) out.abort();
@@ -24642,6 +24648,8 @@ export function installDom(
       // 9.4.7)
       for (const item of listed) {
         if (webCodecsOf?.transferable(item)) webCodecsOf.close(item);
+        // and a bitmap, which went over as a copy
+        else if (item instanceof ImageBitmap) detachBitmap(item);
       }
       const across = realmAcross(name);
       streamOuts.forEach((out, i) => {
@@ -55142,6 +55150,7 @@ export function installDom(
           w: v._width,
           h: v._height,
           k: token,
+          c: agentCluster(),
           lg: now ? (now[2] ?? '') : v._inherited?.language,
           dr: now ? now[1] : v._inherited?.direction,
         };
@@ -55570,9 +55579,21 @@ export function installDom(
         case 'Y':
           out = CRYPTO.fromSealed(str(v.s));
           break;
-        case 'K':
+        case 'K': {
           // a canvas the message transferred, whose frames go back across
-          // to where it shows
+          // to where it shows, made only in its agent cluster, as a track is
+          // (`T`; whatwg/html's OffscreenCanvas transfer steps)
+          const mine = agentCluster();
+          const ours =
+            !!across &&
+            mine !== 'x' &&
+            (across.key.startsWith('r') ? str(v.c) === mine : str(v.c) !== 'x');
+          if (!ours) {
+            throw new DOMException(
+              'An OffscreenCanvas cannot be received outside its agent cluster.',
+              'DataCloneError',
+            );
+          }
           out = new OffscreenCanvas(Number(v.w) || 0, Number(v.h) || 0);
           canvasesMoved?.push(out);
           if (across && typeof v.k === 'string') {
@@ -55582,6 +55603,7 @@ export function installDom(
             out._inherited = { language: str(v.lg ?? ''), direction: v.dr };
           }
           break;
+        }
         case 'I': {
           const bytes = bytesOfBase64(v.b);
           out = makeBitmap(
@@ -85431,9 +85453,18 @@ export function installDom(
       /** What this realm calls the window it is from, where that is not
        *  the one that hands it over. */
       by?: Any,
+      /** The canvases it transfers, and one as it crosses (`K`). */
+      canvases?: Any,
+      canvasText?: Any,
     ) => {
       const across = realmAcross(Number(from));
       const seen = new Map<Any, Any>();
+      // each canvas it transfers, made once the message is copied: one that
+      // cannot be is thrown before any is given up
+      const shells: [Any, Any][] = Array.isArray(canvases)
+        ? canvases.map((foreign: Any) => [foreign, new OffscreenCanvas(0, 0)])
+        : [];
+      for (const [foreign, shell] of shells) seen.set(foreign, shell);
       // a stream it transfers, made here over ports at the end of the wires
       // the channel it is piped through goes on along
       if (
@@ -85492,6 +85523,12 @@ export function installDom(
         foreignCodecs = beforeCodecs;
         foreignCloned = beforeCloned;
       }
+      for (const [foreign, shell] of shells) {
+        moveOffscreen(
+          deserializeWith(str(canvasText(foreign)), across).data,
+          shell,
+        );
+      }
       tellMessage(
         data,
         str(origin),
@@ -85510,7 +85547,12 @@ export function installDom(
     value: (from: Any, text: Any) => {
       const across = realmAcross(Number(from));
       const said = str(text);
-      setTimer(() => wireMessage(across, said), 0, [], false);
+      setTimer(
+        () => wireMessage(across, said) || canvasFrame(across, said),
+        0,
+        [],
+        false,
+      );
     },
     writable: false,
     configurable: false,

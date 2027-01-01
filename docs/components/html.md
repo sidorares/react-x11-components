@@ -2324,8 +2324,13 @@ them, and to another peer the host can reach.
   through (see "A canvas keeps `origin-clean`"), and one still on its way
   draws nothing, as HTML has it.
   An SVG image is drawn from a raster of it at its natural size, made before
-  its `load` in a document whose script has made a canvas or that holds one,
-  and for an `<img>` in no document; elsewhere it draws nothing.
+  its `load` where the page has made a canvas by then or the document holds one,
+  and for an `<img>` in no document.
+  One that came in before the page made its first canvas draws nothing the first
+  time, which has its raster made for the draws after, and `createImageBitmap`
+  waits for it.
+  The raster is of what the element shows: the fragment of its URL, a `blob:`
+  URL's too, and the parameters its `link-parameters` or its URL hands it.
   Its `:target` is the fragment its request carried to where it landed, a
   redirect's own where its `Location` had one (Fetch 4.4).
   Drawn larger than its natural size it is that raster scaled.
@@ -2575,6 +2580,10 @@ them, and to another peer the host can reach.
   face not loaded yet is asked for and drawn in what the list has until it
   lands, as a browser draws it.
   A string of two directions is drawn as its runs are, side by side.
+  A `direction` of `inherit` is the canvas's own `dir` where it is in no
+  document, and a null character takes no room.
+  `getContext` reads its options at every call and before it asks what the
+  canvas is, so a getter of theirs that gives it a context has given it that one.
   `strokeText` is a band along the glyphs'
   edges, so its joins are round and it draws no dash, and a worker has no
   fonts, so an `OffscreenCanvas` there draws no text and measures it as a

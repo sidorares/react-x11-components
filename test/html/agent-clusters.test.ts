@@ -94,6 +94,13 @@ const FRAME = `<!doctype html><script>
   onmessage = (e) => {
     if (e.data instanceof WebAssembly.Module) {
       e.source.postMessage('module ' + (e.data.constructor === WebAssembly.Module), '*');
+    } else if (e.data instanceof OffscreenCanvas) {
+      const x = e.data.getContext('2d');
+      x.fillStyle = '#00ff00';
+      x.fillRect(0, 0, 4, 2);
+      e.source.postMessage('canvas ' + e.data.width + 'x' + e.data.height, '*');
+    } else if (e.data instanceof ImageBitmap) {
+      e.source.postMessage('bitmap ' + e.data.width + 'x' + e.data.height, '*');
     } else if (e.data === 'cluster?') {
       e.source.postMessage('cluster ' + self.originAgentCluster, '*');
     } else if (e.data[0] === 'domain') {
@@ -216,6 +223,51 @@ test('a module crosses to a realm of its own origin as a module of that realm, t
   assert.equal(await s.until('copy'), 'true true');
   // the constructor keeps what it was made of, as compile does
   assert.equal(await s.until('constructed'), 'cloned');
+});
+
+/** A page that transfers a canvas's control, and a bitmap, to a frame. */
+const SEND = (
+  src: string,
+) => `<canvas width="4" height="2"></canvas><iframe src="${src}"></iframe><script>
+  const f = document.querySelector('iframe'), shown = document.querySelector('canvas');
+  const post = (value) => new Promise((done) => {
+    addEventListener('message', (e) => done(e.data), { once: true });
+    f.contentWindow.postMessage(value, '*', [value]);
+  });
+  f.onload = async () => {
+    const oc = shown.transferControlToOffscreen();
+    let thrown = 'posted';
+    try { f.contentWindow.postMessage([oc, () => {}], '*', [oc]); } catch (e) { thrown = e.name; }
+    console.log('thrown ' + thrown + ' ' + oc.width);
+    console.log('canvas ' + await post(oc) + ' ' + oc.width);
+    const bitmap = await createImageBitmap(new ImageData(3, 2));
+    console.log('bitmap ' + await post(bitmap) + ' ' + bitmap.width);
+    const c = document.createElement('canvas'), x = c.getContext('2d');
+    for (let i = 0; i < 200; i++) {
+      x.drawImage(shown, 0, 0);
+      const d = Array.from(x.getImageData(1, 1, 1, 1).data).join();
+      if (d !== '0,0,0,0') { console.log('shows ' + d); break; }
+      await new Promise(requestAnimationFrame);
+    }
+  };
+</script>`;
+
+test('an OffscreenCanvas and a bitmap go to a frame of the page’s own cluster, and the canvas shows what the frame draws', async () => {
+  // of its origin, whose realm is linked to this one, and of its site, which
+  // is reached by a string: WPT's offscreencanvas.transferrable.agent-cluster
+  for (const src of [`${APP}frame`, SUB]) {
+    const s = await page(SEND(src), { [src]: [] });
+    assert.equal(await s.until('thrown'), 'DataCloneError 4', src);
+    assert.equal(await s.until('canvas'), 'canvas 4x2 0', src);
+    assert.equal(await s.until('bitmap'), 'bitmap 3x2 0', src);
+    assert.equal(await s.until('shows'), '0,255,0,255', src);
+    await cleanup();
+  }
+});
+
+test("an OffscreenCanvas sent to another cluster's frame is a messageerror there", async () => {
+  const s = await page(SEND(SUB), { [SUB]: [['origin-agent-cluster', '?1']] });
+  assert.equal(await s.until('canvas'), 'messageerror 0');
 });
 
 /** A page that logs whether it and its frame have the `SharedArrayBuffer`

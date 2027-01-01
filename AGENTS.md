@@ -9077,7 +9077,11 @@ closes a way out a DOM binding opens by accident:
   natural size, and its `load` and the document's wait for it
   (`_svgRastersWaiting`). A page that makes its canvas only once the image is
   in finds the raster there only in those cases. **Anything new that hands
-  a page an `<img>`'s pixels at once reads `imagePixels`.**
+  a page an `<img>`'s pixels at once reads `imagePixels`.** The raster is
+  kept by the drawing the element shows, whose `link-parameters` make it one of
+  its own (`_drawingOf`), so **anything new that reads an image element's
+  drawing for a page asks `_drawingOf`**, and not the store by its URL. An image
+  there before the canvas has its raster made at the first draw that asks.
 - **A WebGL context answers whatever is asked, and draws what the host
   draws for it** (`webgl.ts`, source text handed to `installDom`). Chrome
   has WebGL wherever it has a canvas, in software where there is no GPU, so a
