@@ -17,7 +17,13 @@ import {
   fireEvent,
   act,
 } from 'react-x11/test';
-import { XK_DOWN, XK_RETURN, XK_RIGHT, XK_UP } from 'react-x11/keysyms';
+import {
+  keysymOf,
+  XK_DOWN,
+  XK_RETURN,
+  XK_RIGHT,
+  XK_UP,
+} from 'react-x11/keysyms';
 import type { Node as RetainedNode } from 'react-x11/node';
 import type { DrawnNode, KeyboardEvent, ScrollableNode } from 'react-x11';
 
@@ -505,6 +511,25 @@ test('shift on the keyboard extends, space toggles, ctrl+a takes all', async () 
   assert.deepStrictEqual(selectedRows(), ['banana']);
 
   fireEvent.char('a', { modifiers: ['Control'] });
+  await act();
+  assert.deepStrictEqual(selectedRows(), ['banana', 'apple', 'cherry']);
+});
+
+test('ctrl+a takes all under a Cyrillic layout', async () => {
+  const { server, app } = (await mount({ selectionMode: 'multiple' })) as {
+    server: { keymap: { syms: number[][] } };
+    app: { X: { keycode2keysyms: number[][] } };
+  };
+  await settle();
+  await userEvent.click(rowFor('banana'));
+
+  // `ru,us`: the A key types `ф`, and Latin is the second group
+  const syms = [keysymOf('ф'), keysymOf('Ф'), keysymOf('a'), keysymOf('A')];
+  const keycode = server.keymap.syms.findIndex((s) => s?.[0] === keysymOf('a'));
+  server.keymap.syms[keycode] = syms;
+  app.X.keycode2keysyms[keycode] = syms;
+
+  fireEvent.key(syms[0], { modifiers: ['Control'] });
   await act();
   assert.deepStrictEqual(selectedRows(), ['banana', 'apple', 'cherry']);
 });

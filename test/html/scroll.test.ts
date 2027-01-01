@@ -4024,3 +4024,41 @@ test('a layout that leaves a scroll container less to scroll keeps it where that
   await act();
   assert.deepEqual(told, ['s'], 'nothing more to tell');
 });
+
+test('a scroll container snaps again where its anchor would take it back, and anchors where it has no area', async () => {
+  // css-scroll-snap/snap-after-relayout/resnap-equidistant-snap-positions
+  // and instant-resnap-to-target
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}.s{height:100px;overflow:auto;position:relative}' +
+      '.b{height:100px}.t{scroll-snap-align:start}' +
+      '#n{scroll-snap-type:y mandatory}</style>' +
+      '<div id="s" class="s"><div class="b t"></div><div class="b t"></div>' +
+      '<div class="b t"></div></div>' +
+      '<div id="n" class="s"><div id="grow" class="b"></div>' +
+      '<div class="b"></div><div class="b"></div></div>',
+    400,
+  );
+  const list = el(node, 's');
+  assert.equal(node.scrollElementTo(list, { y: 50 })?.y, 50);
+  const set = async (
+    at: ReturnType<typeof el>,
+    style: string,
+  ): Promise<void> => {
+    at.attribs.style = style;
+    node.touchDocument([
+      {
+        type: 'attributes',
+        target: at,
+        attributeName: 'style',
+        oldValue: null,
+      },
+    ]);
+    await act();
+  };
+  await set(list, 'scroll-snap-type:y mandatory');
+  assert.equal(node.scrollStateOf(list)?.y, 0, 'the earlier of two as near');
+  const none = el(node, 'n');
+  assert.equal(node.scrollElementTo(none, { y: 120 })?.y, 120);
+  await set(el(node, 'grow'), 'height:130px');
+  assert.equal(node.scrollStateOf(none)?.y, 150, 'no area: what it showed');
+});
