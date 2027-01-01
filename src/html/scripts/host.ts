@@ -144,6 +144,9 @@ import {
   applyPatchesIn,
   shadowRootOf,
   adoptedBy,
+  isModuleLink,
+  moduleSheetOf,
+  setModuleSheet,
   adoptsDeclared,
   declareAdopts,
   setAdoptedBy,
@@ -662,7 +665,7 @@ import {
   reportedUrl,
   upgradedUrl,
 } from '../csp.js';
-import type { CspPolicy } from '../csp.js';
+import type { CspPolicy, CspRequest } from '../csp.js';
 import type { PaintAnswer, PaintAsk } from '../painted.js';
 import { PageWorklets } from './worklet-host.js';
 import type { CookieListItem, HtmlDocumentCookies } from '../cookies.js';
@@ -1275,6 +1278,15 @@ const NOT_MODULE_DESTINATIONS = new Set([
 ]);
 
 /** The attributes of a `<link>` that say what it preloads or prefetches. */
+/** And those a change of which has a CSS module's link processed again. */
+const MODULE_LINK_ATTRIBUTES = new Set([
+  'rel',
+  'import',
+  'href',
+  'disabled',
+  'crossorigin',
+]);
+
 const LINK_FETCH_ATTRIBUTES = new Set([
   'rel',
   'href',
@@ -1717,6 +1729,8 @@ export interface HandleInternals {
   /** Where a `<link>`'s stylesheet came from (`HtmlViewNode.sheetResponse`),
    *  which a page reads its rules by. */
   sheetResponse?(element: Element): ImageResponse | null;
+  /** Whether it has yet to come (`HtmlViewNode.sheetPending`). */
+  sheetPending?(element: Element): boolean;
   /** What the document's media queries are answered from, as a key that
    *  moves where an answer may (`HtmlViewNode.mediaEnvironment`). */
   mediaEnvironment(): string;
@@ -5150,6 +5164,8 @@ export interface Entries {
     type?: ModuleType,
     options?: ModuleOptions,
   ): Promise<boolean>;
+  /** The URL a module specifier names (`ScriptEngine.resolveModule`). */
+  resolveModule?(specifier: string, base: string): string | null;
   /** The CSS modules a declarative shadow root adopts (`ScriptEngine`). */
   adoptModules?(
     root: number,
@@ -8492,7 +8508,15 @@ export class DomHost {
       if (node.name === 'link') {
         if (this._linksAsked.has(node)) continue;
         this._linksAsked.add(node);
-        this._preloadLink(node, true);
+        if (isModuleLink(node)) {
+          // one the parser made holds the document's `load`, and is asked for
+          // once an import map ahead of it is in
+          this.onLoadDelayed?.(true);
+          setTimeout(() => {
+            if (this._disposed) return;
+            this._moduleLink(node, null, () => this.onLoadDelayed?.(false));
+          }, 0);
+        } else this._preloadLink(node, true);
       } else this._parsedLinks(node.children);
     }
   }
@@ -15932,7 +15956,26 @@ export class DomHost {
         }
         sheet.text = text(b);
         for (const root of sheet.roots) this._tellAdopted(root);
+        for (const link of sheet.links ?? []) this._tellLinkSheet(link);
         return null;
+      },
+    ],
+    // a CSS module's sheet was made, at its URL in the module map; and the
+    // number of the one a `<link import>` has, or 0, which an `href`'s has
+    // until it comes, and -1 from then on
+    [
+      'moduleSheet',
+      function (op, a, b, c, d) {
+        this._moduleSheets.set(text(a), Number(b));
+        return null;
+      },
+    ],
+    [
+      'linkSheet',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        if (!isModuleLink(el)) return this._sheetPending(el) ? 0 : -1;
+        return moduleSheetOf(el) ? (this._moduleAsks.get(el)?.sheet ?? 0) : 0;
       },
     ],
     // the sheets a shadow root, or a frame's document, adopted, by those
@@ -16085,8 +16128,10 @@ export class DomHost {
                   el.attribs.rel ?? '',
                 ) &&
                 // a disabled one has no sheet (HTML 4.6.7), and an
-                // alternate one has one that styles nothing
-                el.attribs.disabled === undefined),
+                // alternate one has one that styles nothing; a module's has
+                // one once it is in
+                el.attribs.disabled === undefined &&
+                (!isModuleLink(el) || !!moduleSheetOf(el))),
             root.children,
           )
             // what a `<template>` holds is no part of the document
@@ -22384,6 +22429,9 @@ export class DomHost {
         ) {
           this._preloadLink(target, true);
         }
+        if (target.name === 'link' && MODULE_LINK_ATTRIBUTES.has(name!)) {
+          this._moduleLink(target, name);
+        }
       }
       // a frame's `name` set is its navigable's name (HTML 4.8.5)
       if (
@@ -23198,6 +23246,14 @@ export class DomHost {
     if (removed.length && !this._moving && anyPickerOpen()) {
       for (const el of DomUtils.findAll(isPickerOpen, [...removed])) {
         this._shutPicker(el, parent);
+      }
+    }
+    if (removed.length && !this._moving && this._moduleAsks.size) {
+      for (const el of DomUtils.findAll(
+        (n) => this._moduleAsks.has(n),
+        [...removed],
+      )) {
+        this._moduleLink(el);
       }
     }
     // an invoker or its target taken out shows interest no more, and hears
@@ -28398,8 +28454,10 @@ export class DomHost {
         }
         if (this._disposed) return;
         if (el.name === 'script') this._prepareScript(el);
-        else if (el.name === 'link') this._preloadLink(el);
-        else {
+        else if (el.name === 'link') {
+          if (isModuleLink(el)) this._moduleLink(el);
+          else this._preloadLink(el);
+        } else {
           this._framesPending.delete(el);
           frameInserted(el);
           this._frameIn(el, true);
@@ -28859,6 +28917,130 @@ export class DomHost {
         params.referrerpolicy,
       );
     }
+  }
+
+  /** The number of each CSS module's sheet, by its URL in the module map,
+   *  and what each connected `<link import>` last asked for: its specifier,
+   *  the sheet it came to, and whether it is yet to hear of it. */
+  private readonly _moduleSheets = new Map<string, number>();
+  private readonly _moduleAsks = new Map<
+    Element,
+    { for: string; sheet: number; pending: boolean }
+  >();
+
+  /**
+   * A `<link rel=stylesheet import>`, put in, taken out or changed (the CSS
+   * module links proposal): its specifier is resolved by the import map, and
+   * the module map's sheet for it is the link's, at once where the map has
+   * it and else once it is in, with `load` or `error` in a task. What was
+   * asked for it before is let go of, and tells nothing. One disabled as it
+   * waits has no sheet, and hears what it asked for all the same.
+   */
+  private _moduleLink(
+    el: Element,
+    changed: string | null = null,
+    settled?: () => void,
+  ): void {
+    const last = this._moduleAsks.get(el);
+    const off = el.attribs.disabled !== undefined;
+    const wanted = `${el.attribs.crossorigin ?? '-'} ${el.attribs.import}`;
+    if (
+      !this._isDocument(shadowIncludingRoot(el) as Document) ||
+      !isModuleLink(el) ||
+      // an `expect` link blocks the rendering, and brings in no sheet
+      relTokens(el.attribs.rel).includes('expect') ||
+      (off && !(last?.pending && last.for === wanted))
+    ) {
+      this._moduleAsks.delete(el);
+      this._linkSheet(el, 0);
+      settled?.();
+      return;
+    }
+    if (off || (changed === 'disabled' && last?.pending)) {
+      this._linkSheet(el, off ? 0 : last!.sheet);
+      settled?.();
+      return;
+    }
+    const ask = { for: wanted, sheet: 0, pending: true };
+    this._moduleAsks.set(el, ask);
+    const current = (): boolean =>
+      !this._disposed && this._moduleAsks.get(el) === ask;
+    const done = (url: string | null): void => {
+      ask.sheet = (url && this._moduleSheets.get(url)) || 0;
+      this._linkSheet(el, el.attribs.disabled === undefined ? ask.sheet : 0);
+      // what it came to is heard in a task, where the link may have changed
+      // since, and told in another, where it is told whatever has
+      setTimeout(() => {
+        settled?.();
+        if (!current()) return;
+        ask.pending = false;
+        setTimeout(() => {
+          if (this._disposed) return;
+          const type = ask.sheet ? 'load' : 'error';
+          this.entries?.call('__fire', [this.idOf(el), type]);
+        }, 0);
+      }, 0);
+    };
+    const { entries } = this;
+    const url =
+      this._inShownDocument(el) && entries?.preloadModule
+        ? (entries.resolveModule?.(
+            el.attribs.import,
+            this._resolve('', el, true) || this.documentBaseUrl(),
+          ) ?? null)
+        : null;
+    if (!url) return done(null);
+    const integrity = el.attribs.integrity ?? '';
+    const request: CspRequest = {
+      url,
+      destination: 'style',
+      nonce: this.nonceOf(el),
+      integrity,
+      parserInserted: false,
+    };
+    // held to the policies of the document it is in: a frame's has its own,
+    // and the realm's own asks them as it fetches, but of one the map has
+    const doc = shadowIncludingRoot(el) as Document;
+    const frames = doc === this.document ? null : this.frameStylePolicies(doc);
+    const has = this._moduleSheets.has(url);
+    if (
+      frames?.policesFetch(el)
+        ? !frames.csp.request(request, el)
+        : has && !this.csp.request(request, el)
+    ) {
+      return done(null);
+    }
+    if (has) return done(url);
+    this._linkSheet(el, 0);
+    const came = (ok: boolean): void => {
+      if (current()) done(ok ? url : null);
+      else settled?.();
+    };
+    entries!.preloadModule!(url, 'css', {
+      element: el,
+      policy: '',
+      integrity,
+    }).then(came, () => came(false));
+  }
+
+  /** Whether an `href`'s sheet has yet to come. */
+  private _sheetPending(el: Element): boolean {
+    return this._imageDrawn(el)?.sheetPending?.(el) ?? false;
+  }
+
+  /** A module link's sheet is the one of a number, or none. */
+  private _linkSheet(el: Element, id: number): void {
+    if (setModuleSheet(el, this._adoptedSheets.get(id) ?? null)) {
+      this._tellLinkSheet(el);
+    }
+  }
+
+  private _tellLinkSheet(el: Element): void {
+    this._tell(el, {
+      type: 'attributes',
+      target: el,
+      attributeName: '-rx-sheet-edited',
+    });
   }
 
   /** What each `<link>` last fetched here (`_preloadLink`). */
@@ -29683,14 +29865,18 @@ export class DomHost {
         (e.name === 'link' &&
           !isForeign(e) &&
           relTokens(e.attribs.rel).includes('stylesheet') &&
-          linkApplies(e, relTokens(e.attribs.rel)) === 'yes' &&
-          !sheetDisabled(e)),
+          (moduleSheetOf(e) !== null ||
+            (linkApplies(e, relTokens(e.attribs.rel)) === 'yes' &&
+              !sheetDisabled(e)))),
       doc.children,
     ).flatMap((s) => {
       const media = DomUtils.getAttributeValue(s, 'media') ?? '';
       const under = sheetConditions(media);
       if (under === false) return [];
-      const text = s.name === 'link' ? linkedText(s) : childTextOf(s);
+      const text =
+        s.name === 'link'
+          ? (moduleSheetOf(s)?.text ?? linkedText(s))
+          : childTextOf(s);
       return text === null ? [] : [{ text, media, under }];
     });
     for (const { text } of adoptedBy(doc)) {

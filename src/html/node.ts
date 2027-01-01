@@ -4506,7 +4506,10 @@ export class HtmlViewNode extends Node {
       // for, or a preload where it is no sheet's link, asked for as what it
       // preloads (`preloadKind`)
       const applies =
-        href && rels.includes('stylesheet') && linkApplies(el, rels);
+        href &&
+        rels.includes('stylesheet') &&
+        el.attribs.import === undefined &&
+        linkApplies(el, rels);
       // and not a sheet that styles nothing as it is: one whose `media`
       // holds nowhere here, `print`, or an alternate one, which the parse
       // asks for once it gets there, as a browser's preload scanner leaves
@@ -6143,6 +6146,13 @@ export class HtmlViewNode extends Node {
       }
     }
     return null;
+  }
+
+  /** Whether a `<link>`'s stylesheet has yet to come, where it has none for
+   *  a page to read. */
+  sheetPending(el: Element): boolean {
+    const state = this._resources.state(attr(el, 'href') ?? '');
+    return state === 'pending' || state === null;
   }
 
   /**
@@ -38892,7 +38902,7 @@ function changesCascade(
       );
     case 'link':
       return (
-        (name === 'rel' && !isForeign(el)) ||
+        ((name === 'rel' || name === 'import') && !isForeign(el)) ||
         ((name === '-rx-sheet-disabled' || name === '-rx-sheet-edited') &&
           isSheetLink(el)) ||
         ((name === 'href' ||

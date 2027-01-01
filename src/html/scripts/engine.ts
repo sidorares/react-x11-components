@@ -1060,7 +1060,7 @@ export class ScriptEngine {
    *  with what it had before page code ran: null where it has no
    *  `CSSStyleSheet`, a worker's. */
   private readonly _makeSheet:
-    ((text: string, baseURL: string) => unknown) | null;
+    ((text: string, baseURL: string, url: string) => unknown) | null;
   private readonly _handSheet: ((slot: number, sheet: unknown) => void) | null;
   /** Each CSS module's sheet, by its key in the module map, once it is
    *  there. */
@@ -1182,14 +1182,17 @@ export class ScriptEngine {
         if (typeof Sheet !== 'function') return null;
         const replace = Sheet.prototype.replaceSync;
         const call = Function.prototype.call.bind(replace);
-        return (text, baseURL) => {
+        const made = globalThis.__moduleSheetMade;
+        delete globalThis.__moduleSheetMade;
+        return (text, baseURL, url) => {
           const sheet = new Sheet({ baseURL });
           call(sheet, text);
+          made(sheet, url);
           return sheet;
         };
       })()`,
       FACADE,
-    ) as ((text: string) => unknown) | null;
+    ) as ((text: string, base: string, url: string) => unknown) | null;
     // what hands the facade a module's sheet, which no entry's input can
     this._handSheet = run(
       `(() => {
@@ -1588,6 +1591,16 @@ export class ScriptEngine {
     return this._came(this._fetch(url, type, false, { url: '', options }));
   }
 
+  /** The URL a specifier of the document's names, by its import map, or null
+   *  where it names none. */
+  resolveModule(specifier: string, base: string): string | null {
+    try {
+      return resolveSpecifier(specifier, base, this._importMap, this._resolved);
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * The CSS modules a declarative shadow root adopts
    * (`shadowrootadoptedstylesheets`), in order: each that is in the module
@@ -1728,7 +1741,7 @@ export class ScriptEngine {
         'TypeError',
       );
     }
-    const sheet = this._makeSheet(code, base);
+    const sheet = this._makeSheet(code, base, url);
     this._sheets.set(`css ${url}`, sheet);
     return sheet;
   }

@@ -15808,6 +15808,14 @@ property's range is held in it as it computes, a percentage alone as much as a
 length (`nonNegativeLen`, CSS Values 4, 10.12), so **anything new that parses a
 value with a range asks it, and never drops a calculation for its sign**.
 
+**A `<link import>`'s sheet is its module's, and belongs to no link**
+(`setModuleSheet` in `dom.ts`, `_moduleLink` in the host). The scan reads it
+as a sheet the tree adopted, where the link stands, so it is `constructed`:
+it has no title, tells no `load` of the element's own, and its edits reach it
+through `AdoptedSheet.links`. So **anything that reads a `<link>`'s `href` for
+a sheet asks `isModuleLink` first**, and a page's `link.sheet` goes through
+`sheetOf`, which answers a module's and, of an `href`'s yet to come, none.
+
 **A rule list is kept, and its rules with it** (`syncRules`, `detachRule`).
 Rules are their texts, made into objects as a page reads them, and a list
 of rules is `[SameObject]`: a sheet's `cssRules` and a group rule's are the

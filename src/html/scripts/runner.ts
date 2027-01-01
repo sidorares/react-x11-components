@@ -75,6 +75,7 @@ import {
   blobModuleAllowed,
   corsSetting,
   judgeScript,
+  moduleTypeAllows,
 } from './script-origin.js';
 import type { LoadedScript, ModuleType, ValueModule } from './script-origin.js';
 import type { CspRequest } from '../csp.js';
@@ -3325,6 +3326,14 @@ export class ScriptRunner {
     }
     const judged = judgeScript(loaded, sent, origin, mode, module, type);
     if (!judged) return null;
+    // a `data:` URL says what it is itself, with no response to
+    if (
+      (type === 'css' || type === 'json') &&
+      /^data:/i.test(sent) &&
+      !moduleTypeAllows(readDataUrl(sent)?.type ?? '', type)
+    ) {
+      return null;
+    }
     // a body that is not what its element's `integrity` says is a network
     // error (SRI 3.3.5), as is one that cannot be checked, another origin's
     // with no CORS; a script's that is is reported by hash where a policy
