@@ -2027,6 +2027,14 @@ const TEXT_DECORATION_LONGHANDS = [
   'text-decoration-color',
 ];
 
+/** The longhands `columns` sets (CSS Multi-column 2, 3.3). */
+const COLUMNS = [
+  'column-width',
+  'column-count',
+  'column-height',
+  'column-wrap',
+];
+
 /** The shorthands of a width and a height (CSS Sizing 4, 3.1). */
 const SIZE_PAIRS = new Set(['size', 'min-size', 'max-size']);
 
@@ -2050,6 +2058,25 @@ export function expandShorthand(
   if (align) return align;
   const clamp = clampLonghands(name, value);
   if (clamp !== undefined) return clamp;
+  if (name === 'columns') {
+    const v = value.trim();
+    const wide = CSS_WIDE.test(v.toLowerCase()) ? v.toLowerCase() : null;
+    if (wide) return COLUMNS.map((n) => [n, wide]);
+    // as `specifiedValue` has it: a width before a count, and a height after
+    // a slash, whatever it leaves out `auto`
+    const said = specifiedValue(name, v);
+    if (!said) return COLUMNS.map((n) => [n, value]);
+    const [head, height = 'auto'] = said.split(' / ');
+    const words = splitValue(head);
+    const count = words.find((w) => /^\d+$/.test(w)) ?? 'auto';
+    const width = words.find((w) => w !== count) ?? 'auto';
+    return [
+      ['column-width', width],
+      ['column-count', count],
+      ['column-height', height],
+      ['column-wrap', 'auto'],
+    ];
+  }
   if (SIZE_PAIRS.has(name)) {
     const v = value.trim();
     const of = name.slice(0, -4);
@@ -2260,6 +2287,17 @@ export function composeShorthand(
   if (clamp !== null) return clamp;
   const list = listStyleShorthand(name, longhand);
   if (list !== null) return list;
+  if (name === 'columns') {
+    const said = COLUMNS.map(longhand);
+    if (said.some((v) => v === null || /var\(/i.test(v))) return '';
+    if (said.some((v) => CSS_WIDE.test(v!))) {
+      return said.every((v) => v === said[0]) ? said[0] : '';
+    }
+    const [width, count, height, wrap] = said;
+    if (wrap !== 'auto') return '';
+    const head = [width, count].filter((v) => v !== 'auto').join(' ') || 'auto';
+    return height === 'auto' ? head : `${head} / ${height}`;
+  }
   if (SIZE_PAIRS.has(name)) {
     const w = longhand(`${name.slice(0, -4)}width`);
     const h = longhand(`${name.slice(0, -4)}height`);

@@ -3552,6 +3552,7 @@ const LISTED_SHORTHANDS: Record<string, boolean> = Object.assign(
     'scroll-margin-inline': true,
     'scroll-padding-block': true,
     'scroll-padding-inline': true,
+    columns: true,
     'animation-range': false,
     'scroll-timeline': false,
     'view-timeline': false,

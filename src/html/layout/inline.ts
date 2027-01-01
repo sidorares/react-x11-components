@@ -48,6 +48,7 @@ import {
   INLINE_BEFORE_ABSOLUTE,
   masked,
   scrolls,
+  scrollsAlong,
   THICKNESS_FROM_FONT,
   undecorated,
   lineEdgeOf,
@@ -7532,7 +7533,7 @@ function ownBaseline(box: Box): number | null {
     // whole height on the baseline, the line under it the strut's descent
     // taller. Nor a `<button>`, which sits on its label clipped or not
     (source === 'auto' &&
-      scrolls(box.style) &&
+      scrollsAlong(box.style, 'y') &&
       box.kind !== 'flex' &&
       !button) ||
     // layout containment keeps its baseline in (CSS Containment 2, 3.3)
@@ -8310,7 +8311,7 @@ function childBaseline(
   if (
     inside === lastBaselineIn &&
     child.kind !== 'flex' &&
-    scrolls(child.style) &&
+    scrollsAlong(child.style, 'y') &&
     !isButton(child)
   ) {
     return child.y + child.height + child.marginBottom;

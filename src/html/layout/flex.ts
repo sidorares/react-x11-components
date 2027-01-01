@@ -33,12 +33,13 @@ import { Yoga, layoutLoaded } from 'react-x11/yoga';
 import type { Config as YogaConfig, Node as YogaNode } from 'react-x11/yoga';
 
 import { AUTO, gapOf, isPct, resolve, resolveOrNull } from '../css/values.js';
-import { scrolls } from '../css/style.js';
+import { copyComputedStyle, scrollsAlong } from '../css/style.js';
 import { tagOf } from '../dom.js';
 import type { ComputedStyle, ContentSize, SizeOf } from '../css/style.js';
 import { Box, FLEX_LINES, inOrder, isBlank } from './boxes.js';
 import { drawsGapRules } from '../gap-rules.js';
 import {
+  forgetSizes,
   stretchHeight,
   selfFlips,
   FLEXED_HEIGHT,
@@ -178,6 +179,9 @@ export function layoutFlex(
   box: Box,
   ctx: LayoutContext,
   contentWidth: number,
+  /** Its collapsed items, each with how large its line was across with it
+   *  there; `'lines'` while that is found (`layoutCollapsed`). */
+  struts?: ReadonlyMap<Box, number> | 'lines',
 ): number {
   // a grid container is one of these to the box tree, and laid out apart
   if (box.style.gridLanes) return layoutGridLanes(box, ctx, contentWidth);
@@ -192,6 +196,10 @@ export function layoutFlex(
 
   const kept = keptRow(box, ctx);
   if (kept !== null) return kept;
+
+  if (struts === undefined && box.children.some(isCollapsedItem)) {
+    return layoutCollapsed(box, ctx, contentWidth);
+  }
 
   const inLine = lineNodes && onOneLine(box.style);
   const root = flexNode(inLine);
@@ -222,11 +230,18 @@ export function layoutFlex(
   // the limits on its content box's height where it has none of its own
   let floor = 0;
   let ceiling = Infinity;
+  // the one line of a box that does not wrap is as large across as its
+  // collapsed items leave it
+  const gone = typeof struts === 'object' && box.style.flexWrap === 'nowrap';
+  const strut = gone ? Math.max(0, ...struts.values()) : 0;
   if (height !== null) root.setHeight(height);
   else {
     root.setHeightAuto();
     const extra = box.verticalExtra;
-    const min = clampHeight(box, extra) - extra;
+    const min = Math.max(
+      clampHeight(box, extra) - extra,
+      box.style.flexDirection.startsWith('row') ? strut : 0,
+    );
     if (min > 0) {
       floor = min;
       root.setMinHeight(min);
@@ -247,6 +262,7 @@ export function layoutFlex(
       continue;
     }
     if (child === legend) continue;
+    if (gone && isCollapsedItem(child)) continue;
     flowing.push(child);
   }
   // in `order`: Yoga places its children in the order they were given
@@ -557,9 +573,9 @@ export function layoutFlex(
           SHARES_ROOM.has(crossContent(box.style)),
         ask,
       );
-    } else if (crossed && box.style.flexBalance) {
+    } else if (!row && box.style.flexBalance) {
       const breaksAt = height ?? ceiling;
-      if (breaksAt < Infinity) {
+      if (breaksAt < Infinity || leastLines(box.style) > 1) {
         breakNodes = breakBalanced(
           box,
           yogaRoot,
@@ -807,7 +823,7 @@ export function layoutFlex(
     rowGap,
     across,
   );
-  if (drawsGapRules(box)) {
+  if (drawsGapRules(box) || struts === 'lines') {
     noteRuledLines(
       box,
       yogaItems,
@@ -830,6 +846,93 @@ export function layoutFlex(
   const content = Math.max(contentHeight, bottom - box.contentY);
   noteRow(box, ctx, flowing, content);
   return content;
+}
+
+/** Whether a flex item is collapsed (CSS Flexbox 1, 4.4). */
+function isCollapsedItem(child: Box): boolean {
+  return (
+    child.style.visibility === 'collapse' &&
+    !child.outOfFlow &&
+    child.kind !== 'text'
+  );
+}
+
+/**
+ * Lay out a flex box some of whose items are `visibility: collapse` (CSS
+ * Flexbox 1, 4.4): each is gone from its line, the gap beside it with it,
+ * and holds its line as large across as it was with the item there, so that
+ * a menu whose items come and go stays as tall. So the lines are found with
+ * every item in them, and the box laid out again with each such item a
+ * strut of that size: no item at all in a box of one line, and in one that
+ * wraps an item of no size along it, which may come to be on another line.
+ */
+function layoutCollapsed(
+  box: Box,
+  ctx: LayoutContext,
+  contentWidth: number,
+): number {
+  layoutFlex(box, ctx, contentWidth, 'lines');
+  const struts = new Map<Box, number>();
+  for (const line of FLEX_LINES.get(box) ?? []) {
+    for (const item of line.items) {
+      if (isCollapsedItem(item)) struts.set(item, line.size);
+    }
+  }
+  FLEX_LINES.delete(box);
+  const row = box.style.flexDirection.startsWith('row');
+  const own = new Map<Box, ComputedStyle>();
+  for (const [item, size] of struts) {
+    own.set(item, item.style);
+    const gap = row
+      ? gapOf(box.style.columnGap, contentWidth)
+      : gapOf(box.style.rowGap, percentBaseInside(box));
+    item.style = strutStyle(item.style, row, size, gap);
+    forgetSizes(item);
+  }
+  try {
+    return layoutFlex(box, ctx, contentWidth, struts);
+  } finally {
+    for (const [item, style] of own) {
+      if (box.style.flexWrap === 'nowrap') {
+        // out of its line, where the line starts
+        moveTo(item, box.contentX, box.contentY);
+        item[row ? 'width' : 'height'] = 0;
+      }
+      item.style = style;
+      forgetSizes(item);
+    }
+  }
+}
+
+/** A collapsed item's style as it is laid out on a line: `size` across it
+ *  and nothing along it, less the gap beside it. */
+function strutStyle(
+  style: ComputedStyle,
+  row: boolean,
+  size: number,
+  gap: number,
+): ComputedStyle {
+  const out = copyComputedStyle(style);
+  out.width = out.minWidth = row ? 0 : size;
+  out.height = out.minHeight = row ? size : 0;
+  out.maxWidth = out.maxHeight = 'none';
+  out.widthKeyword = out.minWidthKeyword = out.maxWidthKeyword = null;
+  out.heightKeyword = out.minHeightKeyword = out.maxHeightKeyword = null;
+  out.widthSize = out.minWidthSize = out.maxWidthSize = null;
+  out.heightSize = out.minHeightSize = out.maxHeightSize = null;
+  out.flexBasis = AUTO;
+  out.flexBasisKeyword = out.flexBasisSize = null;
+  out.flexGrow = out.flexShrink = 0;
+  out.aspectRatio = null;
+  out.alignSelf = 'flex-start';
+  out.alignSelfText = 'flex-start';
+  out.marginTop = out.marginLeft = 0;
+  out.marginRight = row ? -gap : 0;
+  out.marginBottom = row ? 0 : -gap;
+  out.paddingTop = out.paddingRight = out.paddingBottom = out.paddingLeft = 0;
+  out.borderTopWidth = out.borderRightWidth = 0;
+  out.borderBottomWidth = out.borderLeftWidth = 0;
+  return out;
 }
 
 /**
@@ -2274,7 +2377,12 @@ function applyItem(
         ? through
         : widest
           ? content()
-          : innerWidth(width, wm, content, narrowest);
+          : innerWidth(
+              alongRow ? width : shareOfLines(box, width, extra),
+              wm,
+              content,
+              narrowest,
+            );
     // Across a column, no wider than its maximum: Yoga hands the measure
     // a room within it, but holds the answer's width to it only after,
     // and keeps the height measured at the wider — an image `max-width:
@@ -3072,7 +3180,7 @@ function heldAtMinContent(box: Box): boolean {
     style.minWidth === AUTO &&
     !style.minWidthKeyword &&
     style.maxWidth === 'none' &&
-    !scrolls(style) &&
+    !scrollsAlong(style, 'x') &&
     !boxRatio(box)
   );
 }
@@ -3192,10 +3300,10 @@ function autoMinimums(
     // it is not definite (CSS Sizing 4, 6.1): no automatic minimum either
     // way (WPT's `css-sizing/stretch/indefinite-4`)
     if (!row && style.minHeightKeyword === 'stretch') continue;
-    // a box that scrolls or clips has none, but for one that asks for its
+    // a box that scrolls along the line has none, but for one that asks for its
     // content's height
     const asked = !row && style.minHeightKeyword !== null;
-    if (!asked && scrolls(style)) {
+    if (!asked && scrollsAlong(style, row ? 'x' : 'y')) {
       continue;
     }
     // a replaced item's content along a row is its natural width
@@ -4305,6 +4413,59 @@ const SHARES_ROOM = new Set([
   'space-evenly',
 ]);
 
+/** How many lines `flex-line-count` asks a flex box for at the least. */
+function leastLines(style: ComputedStyle): number {
+  const least = Number(style.passive['flex-line-count'] ?? 1);
+  return Number.isFinite(least) ? least : 1;
+}
+
+/** The room an item down a balanced column is measured in, `width` of it
+ *  its content's: its share of the column, among the least number of lines
+ *  it has. */
+function shareOfLines(box: Box, width: number, extra: number): number {
+  const style = box.parent?.style;
+  if (!style?.flexBalance || !Number.isFinite(width)) return width;
+  const lines = leastLines(style);
+  if (lines < 2) return width;
+  const edges = extra + box.marginLeft + box.marginRight;
+  const gaps = gapOf(style.columnGap, NaN) * (lines - 1);
+  return Math.max(0, (width + edges - gaps) / lines - edges);
+}
+
+/** Whether the room a row has past its lines is shared out to them, and a
+ *  strut at the start of each moves nothing along it. */
+function stretchesLines(
+  style: ComputedStyle,
+  items: readonly { box: Box }[],
+): boolean {
+  return (
+    crossContent(style) === 'stretch' &&
+    (style.justifyContent === 'normal' ||
+      style.justifyContent === 'flex-start') &&
+    !items.some(({ box }) => hasAutoMargin(box.style))
+  );
+}
+
+/**
+ * How wide a row of `flex-wrap: balance` is at its widest where it has a
+ * least number of lines: as narrow as its items come to on that many, and
+ * all of them side by side otherwise (`widths`, margins and all).
+ */
+export function balancedWidest(
+  style: ComputedStyle,
+  widths: readonly number[],
+  gap: number,
+): number {
+  let widest = 0;
+  let i = 0;
+  for (const n of balancedLines(widths, Infinity, gap, leastLines(style))) {
+    let wide = gap * (n - 1);
+    for (const end = i + n; i < end; i += 1) wide += widths[i];
+    widest = Math.max(widest, wide);
+  }
+  return widest;
+}
+
 /**
  * The lines of a row of `flex-wrap: balance` (`balancedLines`), where they
  * break otherwise than Yoga's, which breaks them greedily: a node as wide
@@ -4316,10 +4477,11 @@ const SHARES_ROOM = new Set([
  * reads (`itemLines`). The items' hypothetical sizes are what Yoga makes of
  * them with none flexing, as `cappedLines` reads them.
  *
- * Not where the row has room across that `align-content` shares out among
- * its lines (`SHARES_ROOM`): a node's line would take a share of it, and
- * the lines come out at other heights. Such a row's lines are broken
- * greedily, as `wrap` breaks them, and so are a column's.
+ * Where the row has room across that `align-content` shares out among its
+ * lines (`SHARES_ROOM`), a node's line would take a share of it, and the
+ * lines come out at other heights: stretched ones are given their share
+ * here (`stretchesLines`), and ones it spaces are broken greedily, as
+ * `wrap` breaks them.
  */
 function breakBalanced(
   box: Box,
@@ -4363,13 +4525,7 @@ function breakBalanced(
     node.setFlexGrow(factors[i][0]);
     node.setFlexShrink(factors[i][1]);
   });
-  const least = Number(box.style.passive['flex-line-count'] ?? 1);
-  const counts = balancedLines(
-    sizes,
-    room,
-    gap,
-    Number.isFinite(least) ? least : 1,
-  );
+  const counts = balancedLines(sizes, room, gap, leastLines(box.style));
   const greedy = linesOf(
     items,
     items.map(({ node }) => along(node)),
@@ -4401,12 +4557,16 @@ function breakBalanced(
   // across a row as wide as it and as tall as the gap between lines, and
   // down a column as tall as it and of no width, a line of its own
   const made: YogaNode[] = [];
+  let past = 1;
+  for (const size of sizes) past -= Math.min(0, size);
   let at = items.length;
   for (let k = counts.length - 1; k > 0; k -= 1) {
     at -= counts[k];
     const node = flexNode(false) as YogaNode;
-    node.setWidth(row ? room : 0);
-    node.setHeight(row ? lineGap : breaksAt);
+    // wide enough that neither an item of a negative margin box nor a strut
+    // of no width fits beside it
+    node.setWidth(row ? room + past : 0);
+    node.setHeight(row ? lineGap : breaksAt + past);
     node.setFlexGrow(0);
     node.setFlexShrink(0);
     node.setAlignSelf(Y.ALIGN_FLEX_START);
@@ -4428,7 +4588,36 @@ function breakBalanced(
         node.getComputedTop() + node.getComputedHeight() + child.marginBottom,
       );
     }
-    if (root.getComputedHeight() - reach > NEAR) {
+    const spare = root.getComputedHeight() - reach;
+    if (spare > NEAR && stretchesLines(box.style, items)) {
+      // each line given its share by a strut as tall as it comes to, of no
+      // width and with the gap after it taken back
+      const ends = [...made].reverse();
+      const share = spare / counts.length;
+      const lines = counts.map((_, k) => {
+        const top = k
+          ? ends[k - 1].getComputedTop() + ends[k - 1].getComputedHeight()
+          : 0;
+        return (k < ends.length ? ends[k].getComputedTop() : reach) - top;
+      });
+      let index = items.length + made.length;
+      for (let k = counts.length - 1; k >= 0; k -= 1) {
+        index -= counts[k];
+        const strut = flexNode(false) as YogaNode;
+        strut.setWidth(0);
+        strut.setHeight(lines[k] + share);
+        strut.setMargin(Y.EDGE_RIGHT, -gap);
+        strut.setFlexGrow(0);
+        strut.setFlexShrink(0);
+        strut.setAlignSelf(Y.ALIGN_FLEX_START);
+        root.insertChild(strut, index);
+        made.push(strut);
+        index -= 1;
+      }
+      root.setAlignContent(Y.ALIGN_FLEX_START);
+      return made;
+    }
+    if (spare > NEAR) {
       for (const node of made) {
         root.removeChild(node);
         node.free();

@@ -47,7 +47,9 @@ import {
   serializeIdent,
   specifiedValue,
 } from './css/specified.js';
+import { lineText } from './css/grid-specified.js';
 import {
+  fixedTrack,
   CONTAIN_INLINE_SIZE,
   CONTAIN_LAYOUT,
   CONTAIN_PAINT,
@@ -2103,13 +2105,13 @@ function cssomAt(
       ? resolvedTracks(tracks.cols, tracks.colLines.names, scale)
       : style.gridColumns?.subgrid && box?.subgrid
         ? subgridAxisText(style.gridColumns.subgrid, box.subgrid.cols)
-        : templateText(style.gridColumns, scale);
+        : unlaidText(style.gridColumns, scale);
   out['grid-template-rows'] =
     tracks && resolves(style, style.gridRows, true, lanesRows, tracks)
       ? resolvedTracks(tracks.rows, tracks.rowLines.names, scale)
       : style.gridRows?.subgrid && box?.subgrid
         ? subgridAxisText(style.gridRows.subgrid, box.subgrid.rows)
-        : templateText(style.gridRows, scale);
+        : unlaidText(style.gridRows, scale);
   out['grid-lanes-direction'] = style.gridLanesDirection;
   out['grid-lanes-pack'] = style.gridLanesPack;
   out['fit-tolerance'] =
@@ -2605,26 +2607,12 @@ function cornerShapeText(k: number): string {
   return `superellipse(${num(k)})`;
 }
 
-function gridLineText(line: GridLine): string {
-  if (line === null) return 'auto';
-  if ('span' in line) {
-    if (!line.name) return `span ${line.span}`;
-    return line.span === 1
-      ? `span ${line.name}`
-      : `span ${line.span} ${line.name}`;
-  }
-  if ('line' in line) {
-    return line.name ? `${line.line} ${line.name}` : String(line.line);
-  }
-  return line.name;
-}
-
 /** Whether a grid placement can leave `next` out after `first`: what it
  *  would stand for then is `first` where that is a name and `auto` where
  *  not (CSS Grid 2, 8.4). */
 function followsFrom(first: GridLine, next: GridLine): boolean {
   const named = first !== null && !('span' in first) && !('line' in first);
-  return named ? gridLineText(next) === gridLineText(first) : next === null;
+  return named ? lineText(next) === lineText(first) : next === null;
 }
 
 /** Whether a grid lanes container's lanes are rows: `row`, or at `normal`
@@ -2754,6 +2742,16 @@ function subgridAxisText(
   return ['subgrid', ...groups].join(' ');
 }
 
+/** A template of an element that is no grid as a page reads it: one that
+ *  repeats tracks its content sizes as often as they fit counts nothing
+ *  with no content, and is `none` (WPT's
+ *  grid-template-columns-intrinsic-auto-repeat-computed-nogrid). */
+function unlaidText(template: GridTemplate | null, scale: number): string {
+  return template?.repeat && !template.repeat.tracks.every(fixedTrack)
+    ? 'none'
+    : templateText(template, scale);
+}
+
 /** A template as it computes, where no layout's tracks stand for it. */
 function templateText(template: GridTemplate | null, scale: number): string {
   if (!template) return 'none';
@@ -2857,8 +2855,8 @@ function autoTracksText(
 
 function gridAxisText(start: GridLine, end: GridLine): string {
   return followsFrom(start, end)
-    ? gridLineText(start)
-    : `${gridLineText(start)} / ${gridLineText(end)}`;
+    ? lineText(start)
+    : `${lineText(start)} / ${lineText(end)}`;
 }
 
 /** `grid-area`, its last value left off where it can be, then the one
@@ -2870,7 +2868,7 @@ function gridAreaText(style: ComputedStyle): string {
     gridRowEnd: rowEnd,
     gridColumnEnd: columnEnd,
   } = style;
-  const parts = [rowStart, columnStart, rowEnd, columnEnd].map(gridLineText);
+  const parts = [rowStart, columnStart, rowEnd, columnEnd].map(lineText);
   let count = 4;
   if (followsFrom(columnStart, columnEnd)) {
     count = 3;
@@ -3390,10 +3388,10 @@ const SHORTHANDS: Record<string, Composer> = {
   'grid-area': (_, style) => gridAreaText(style),
   // and the longhands a style holds that a page seldom reads, composed as
   // they are read (the background longhands' comment above says why)
-  'grid-row-start': (_, style) => gridLineText(style.gridRowStart),
-  'grid-row-end': (_, style) => gridLineText(style.gridRowEnd),
-  'grid-column-start': (_, style) => gridLineText(style.gridColumnStart),
-  'grid-column-end': (_, style) => gridLineText(style.gridColumnEnd),
+  'grid-row-start': (_, style) => lineText(style.gridRowStart),
+  'grid-row-end': (_, style) => lineText(style.gridRowEnd),
+  'grid-column-start': (_, style) => lineText(style.gridColumnStart),
+  'grid-column-end': (_, style) => lineText(style.gridColumnEnd),
   'grid-auto-rows': (_, style, scale) =>
     autoTracksText(style.gridAutoRowsWritten, scale),
   'grid-auto-columns': (_, style, scale) =>
@@ -3469,13 +3467,19 @@ const SHORTHANDS: Record<string, Composer> = {
       ? 'auto'
       : `${cssomColor(style.scrollbarThumbColor, null, style.color, style.colorSource)} ${cssomColor(style.scrollbarTrackColor, null, style.color, style.colorSource)}`,
   'grid-lanes': (all, style) => lanesText(all, style),
-  columns: (_, style, scale) =>
-    [
-      style.columnWidth === null ? '' : px(style.columnWidth, scale),
-      style.columnCount === null ? '' : String(style.columnCount),
-    ]
-      .filter(Boolean)
-      .join(' ') || 'auto',
+  columns: (all, style, scale) => {
+    // none of them says `column-wrap`, which the shorthand sets back
+    if (all['column-wrap'] !== 'auto') return '';
+    const head =
+      [
+        style.columnWidth === null ? '' : px(style.columnWidth, scale),
+        style.columnCount === null ? '' : String(style.columnCount),
+      ]
+        .filter(Boolean)
+        .join(' ') || 'auto';
+    const height = all['column-height'];
+    return height === 'auto' ? head : `${head} / ${height}`;
+  },
   // each kind whose longhand is `auto`, in the order CSS Fonts 4, 7.6
   // lists them, and `oblique-only` for the style's own
   'font-synthesis': (all) => {

@@ -2115,6 +2115,9 @@ interface Filled {
   cut: boolean[];
   /** The least any break missed fitting what came after it by. */
   shortage: number;
+  /** Whether a break was made where one is avoided, with none other to
+   *  make. */
+  shunned?: boolean;
   /** Whether something stands in a column it is taller than. */
   over: boolean;
   /** How far down each column its content starts, for the start edges of
@@ -2206,6 +2209,7 @@ function fill(
     clones?.trimStart && at < groups.length ? clones.trimStart(at) : 0;
   const trims = [trimStart(0)];
   let shortage = Infinity;
+  let broke = false;
   let over = false;
   let head = 0;
   let columnTop = top + trims[0];
@@ -2284,6 +2288,7 @@ function fill(
   };
   const next = (at: number, from: number, inside: boolean, y = from): void => {
     if (!inside) {
+      if (groups[at].avoid && from !== groups[at].forced) broke = true;
       const foot = columnTop + height;
       // what of the strip is between what the column holds, or its foot, and
       // the break: a margin or a gap the break drops
@@ -2915,6 +2920,7 @@ function fill(
     tops,
     cut,
     shortage,
+    shunned: broke,
     over,
     lifts,
     trims,
@@ -3746,7 +3752,15 @@ export function layoutColumns(
       }
     }
     for (let pass = 0; pass < 4096 && !tried; pass += 1) {
-      if (filled.starts.length <= columns.count && !filled.over) break;
+      // columns that break where a break is avoided are taller for it, as
+      // Blink balances them (WPT's balance-break-avoidance-001)
+      if (
+        filled.starts.length <= columns.count &&
+        !filled.over &&
+        !filled.shunned
+      ) {
+        break;
+      }
       if (height >= limit || !Number.isFinite(filled.shortage)) break;
       height = Math.min(limit, height + filled.shortage);
       filled = fill(groups, from, height, height >= limit, clones?.edges);
@@ -6881,15 +6895,30 @@ function rowsIn(
 /**
  * Whether a box is set across all the columns of the multicol container it
  * is a child of (`column-span: all`, CSS Multi-column 1, 6): a block-level
- * box in its flow.
+ * box in its flow, and in no inline box that holds the fixed boxes in it, as
+ * a filtered one does, whose picture is of it in its column (WPT's
+ * css-multicol/spanner-in-inline-filter-001).
  */
 export function spansColumns(box: Box): boolean {
   return (
     box.style.columnSpan &&
     flows(box) &&
     // block-level: on an inline-block it does nothing
-    !box.style.display.startsWith('inline')
+    !box.style.display.startsWith('inline') &&
+    !inHoldingInline(box)
   );
+}
+
+/** Whether a block broke an inline box that holds the fixed boxes in it. */
+function inHoldingInline(box: Box): boolean {
+  for (
+    let at: Box | null | undefined = BROKEN_BY.get(box);
+    at?.kind === 'inline';
+    at = at.parent
+  ) {
+    if (containsOutOfFlow(at, true)) return true;
+  }
+  return false;
 }
 
 /**
