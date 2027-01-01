@@ -4546,6 +4546,11 @@ export function addressSpaceOf(
   return 'public';
 }
 
+/** The bytes a string is in UTF-8. */
+function utf8Length(text: string): number {
+  return new TextEncoder().encode(text).length;
+}
+
 /** A runtime's socket in its closing handshake (`readyState`). */
 const CLOSING = 2;
 
@@ -4734,6 +4739,10 @@ function runtimeSocket(
   });
   return {
     send(data) {
+      // one the server has closed drops it with no word: it waits for good
+      if (!closed && ws && ws.readyState >= CLOSING) {
+        cut += typeof data === 'string' ? utf8Length(data) : data.byteLength;
+      }
       ws?.send(data);
     },
     bufferedAmount() {

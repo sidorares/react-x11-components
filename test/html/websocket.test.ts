@@ -736,7 +736,8 @@ test('a server that closes with bytes still waiting to go to it has not closed c
       queueMicrotask(() => this.onopen?.());
     }
     send(data: string): void {
-      this.bufferedAmount += data.length;
+      // undici drops what is sent once the server has closed
+      if (this.readyState === 1) this.bufferedAmount += data.length;
     }
     close(): void {
       this.readyState = 2;
@@ -749,7 +750,9 @@ test('a server that closes with bytes still waiting to go to it has not closed c
     runtime.WebSocket = before;
   });
   const url = 'ws://a.test/';
-  const run = async (close: 'server' | 'page'): Promise<unknown[]> => {
+  const run = async (
+    close: 'server' | 'page' | 'before',
+  ): Promise<unknown[]> => {
     const told: unknown[] = [];
     let opened!: () => void;
     const open = new Promise<void>((go) => (opened = go));
@@ -764,6 +767,7 @@ test('a server that closes with bytes still waiting to go to it has not closed c
     );
     await open;
     const socket = Closing.made.at(-1)!;
+    if (close === 'before') socket.readyState = 2;
     conn.send('12345');
     if (close === 'page') conn.close(1000, '');
     socket.readyState = 2;
@@ -775,6 +779,8 @@ test('a server that closes with bytes still waiting to go to it has not closed c
     return told;
   };
   assert.deepEqual(await run('server'), [5, 5, 1000, '', false]);
+  // nor is what is sent after its close, which the page has yet to hear of
+  assert.deepEqual(await run('before'), [5, 5, 1000, '', false]);
   // what waits as the page closes goes before its close frame
   assert.deepEqual(await run('page'), [5, 0, 1000, '', true]);
 });
