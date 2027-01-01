@@ -1759,6 +1759,9 @@ export function computedOver(
     'column-height',
     style.columnHeight === null ? 'auto' : px(style.columnHeight, at),
   );
+  // as far as it was worked out, which a page's text rounds
+  const turn = style.passive['offset-rotate'];
+  if (turn) set('offset-rotate', turn);
   const stretch = Object.keys(STRETCHES).find(
     (name) => STRETCHES[name] === style.fontStretch,
   );

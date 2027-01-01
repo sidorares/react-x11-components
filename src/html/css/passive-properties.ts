@@ -735,13 +735,9 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     // lays the columns out again as any other does
     'break-after': own('auto', BREAKS),
     'break-before': own('auto', BREAKS),
-    'column-height': {
-      ...own('auto', (v) =>
-        /^auto$/i.test(v.trim()) ? 'auto' : lengthOf(v.trim(), false, true),
-      ),
-      computed: (v: string, ctx: UnitContext) =>
-        v === 'auto' ? v : (lengthText(parseLength(v, ctx), ctx.scale) ?? v),
-    },
+    'column-height': own('auto', (v) =>
+      /^auto$/i.test(v.trim()) ? 'auto' : lengthOf(v.trim(), false, true),
+    ),
     'column-wrap': own('auto', keyword('auto', 'nowrap', 'wrap')),
     // CSS Flexbox 2, 6.1: how many lines `flex-wrap: balance` makes at
     // least
