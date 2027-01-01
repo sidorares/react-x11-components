@@ -292,6 +292,7 @@ import type { SvgUnits } from './css/svg-properties.js';
 import { hasVar } from './css/vars.js';
 import type { UsedBox } from './computed.js';
 import { compositionsOf } from './css/cascade.js';
+import type { SelectionStyle } from './css/cascade.js';
 import {
   Cascade,
   CHANGES_BELOW,
@@ -820,6 +821,7 @@ import {
   outsideShapedBorder,
   coverersAfter,
   coverersOver,
+  clipRectangle,
   drawnAtViewport,
   scaleAround,
   drawnInkOf,
@@ -856,6 +858,7 @@ import {
   paintCover,
   recolouredRuns,
   imageObjectPainter,
+  paintCrossFade,
   drawsPaint,
   paintDocument,
   rootScheme,
@@ -878,6 +881,7 @@ import {
   glyphRunOf,
 } from './paint.js';
 import { cornersOf as boxCorners } from './paint.js';
+import { cutByCorner } from './css/corner-shape.js';
 import type {
   MarginLength,
   PaintContext,
@@ -2494,8 +2498,30 @@ export class HtmlViewNode extends Node {
     (this._liftedTargets.get(el as Element)?.has(pseudo as Pseudo) ?? false) ||
     (!!this._tree &&
       (this._tree.styles.has(el as Element)
-        ? this._drawsNothing(this._tree, el as Element, pseudo)
+        ? this._drawsNothing(this._tree, el as Element, pseudo) ||
+          this._setAsideNow(this._tree, el as Element, pseudo)
         : inSkipped(this._tree, el)));
+
+  /**
+   * Whether an element's box, or its pseudo-element's, is one a drag's
+   * layout set aside (`heldBack`): below what can be seen, drawn by no
+   * paint and laid out again only once the drag rests. A frame of its
+   * animation has nothing to show until then, and one that moves a
+   * font's weight built and repainted the window twenty-five times a second
+   * while a hand held an edge still.
+   */
+  private _setAsideNow(tree: BoxTree, el: Element, pseudo: string): boolean {
+    if (!this._partial) return false;
+    // the index's box, which a walk from the root does not reach once it is
+    // set aside (`_boxOf`)
+    const box =
+      pseudo === ''
+        ? this._firstBoxesOf(tree).get(el)
+        : pseudo === 'before' || pseudo === 'after'
+          ? this._pseudoBoxOf(tree, el, pseudo)
+          : null;
+    return !!box && heldBack(tree, box);
+  }
 
   /**
    * Whether an element's animations, or a pseudo-element's (`pseudo`, ''
@@ -3113,6 +3139,7 @@ export class HtmlViewNode extends Node {
       this._lifecycle();
     };
     this._resources.imageDocument = (svg) => this._imageDocument(svg);
+    this._resources.fadePainter = paintCrossFade;
 
     this._resources.takesPreload = (url, request) =>
       this._props().takesPreload?.({ ...request, url }) ?? true;
@@ -9320,6 +9347,14 @@ export class HtmlViewNode extends Node {
       }
       follow = true;
     };
+    // what a restyle in place gave up on with its runs ended
+    // (`_unapplied`), styled by this build, or by the whole restyle owed
+    if (this._unapplied.size && this._stale >= Stale.Boxes) {
+      const tree = this._tree;
+      const left = [...this._unapplied].filter((el) => tree?.styles.has(el));
+      this._unapplied.clear();
+      if (left.length && this._stale === Stale.Boxes) seedWith(new Set(left));
+    }
     // what is owed that this frame or this read asks for (`_settleOwed`)
     if (this._owedAsk) {
       // but none of it under a drag's layout: what a box measures of what
@@ -15029,7 +15064,8 @@ export class HtmlViewNode extends Node {
       const ms = typeof rate === 'number' && rate > 0 ? rate : CARET_BLINK_MS;
       const blink = (): void => {
         this._caretTimer = caretClock.arm(blink, ms);
-        this._caretOn = !this._caretOn;
+        // and never where its `caret-animation` is the page's
+        this._caretOn = !this._caretOn || this._caretManual();
         this._repaintCaret();
       };
       this._caretTimer = caretClock.arm(blink, ms);
@@ -15148,8 +15184,14 @@ export class HtmlViewNode extends Node {
    * where the boxes around it cut what they hold. Null where it is drawn
    * nowhere, or in a colour that shows nothing. Of the document as it was
    * last laid out.
+   *
+   * A block caret (`caret-shape: block`) is the character after it, lit as a
+   * highlight lights it (`_litRanges`), and half the text's colour at
+   * `caret-color: auto`, so that the character is read through it; an
+   * underscore is under that character. With none to cover, at a line's end
+   * or before an image, either is as wide as a `0`.
    */
-  private _caretPlace(): { rect: Rect; color: string } | null {
+  private _caretPlace(): CaretPlace | null {
     const point = this._caretPoint;
     if (!point) return null;
     const tree = this._tree;
@@ -15157,7 +15199,11 @@ export class HtmlViewNode extends Node {
     if (!tree || !el) return null;
     const style = this._styleOf(el);
     if (!style) return null;
-    const color = inkColor(style.caretColor ?? 'currentColor', style.color);
+    const shape = style.passiveInherited['caret-shape'] ?? 'auto';
+    const asBlock = shape === 'block';
+    const wide = asBlock || shape === 'underscore';
+    let color = inkColor(style.caretColor ?? 'currentColor', style.color);
+    if (asBlock && style.caretColor === null) color = fadeColor(color, 0.5);
     if (isTransparent(color)) return null;
     // the nearest box of the element or of one around it, and the block
     // whose lines hold its text
@@ -15174,6 +15220,7 @@ export class HtmlViewNode extends Node {
     if (!block) return null;
     const shift = this._fixedShift();
     const s = this._scale;
+    const width = wide ? this._zeroWidth(style) : CARET_WIDTH * s;
     let found: { x: number; y: number; height: number } | null = null;
     if (block.subtreeTextEnd > block.subtreeTextStart) {
       // before a `<br>`, the caret is on the line the break ends, where
@@ -15189,6 +15236,25 @@ export class HtmlViewNode extends Node {
       // where the block is in a box fixed to the viewport, the shift its
       // line is drawn at is its own and not a child's
       const fixed = drawnAtViewport(block);
+      const next = wide ? this._afterCaret(tree, block, units) : null;
+      if (next) {
+        const { bands, end } = next;
+        const text = style.caretTextColor;
+        return {
+          rect: asBlock ? around(bands) : underscoreOf(around(bands), block, s),
+          color,
+          ...(asBlock && {
+            lit: {
+              start: units,
+              end,
+              style: {
+                color: text === null ? null : inkColor(text, style.color),
+                background: color,
+              },
+            },
+          }),
+        };
+      }
       found = caretAt(block, units, fixed ? null : shift);
       if (found && fixed && shift) {
         found = { ...found, x: found.x + shift.x, y: found.y + shift.y };
@@ -15217,7 +15283,7 @@ export class HtmlViewNode extends Node {
       // at the right edge, inside it, as Blink keeps an empty block's
       // caret within its content box (WPT's
       // css-ui/caret-shape-underscore-empty-001, `direction: rtl`)
-      const inside = x === right ? Math.max(left, right - CARET_WIDTH * s) : x;
+      const inside = x === right ? Math.max(left, right - width) : x;
       const at = throughTransforms(
         {
           x: inside,
@@ -15237,9 +15303,10 @@ export class HtmlViewNode extends Node {
     let rect: Rect = {
       x: found.x,
       y: found.y,
-      width: CARET_WIDTH * s,
+      width,
       height: found.height,
     };
+    if (shape === 'underscore') rect = underscoreOf(rect, block, s);
     // what the boxes around it cut it to, as they cut the line it is on
     const cut = contentClipFor(block, rect, s);
     if (cut) {
@@ -15261,6 +15328,60 @@ export class HtmlViewNode extends Node {
     };
   }
 
+  /** The character a block caret is over: where it ends in the document's
+   *  text, and its bands in the window. Null with none on the caret's line:
+   *  the block's end, a line feed, an image. */
+  private _afterCaret(
+    tree: BoxTree,
+    block: Box,
+    units: number,
+  ): { end: number; bands: Rect[] } | null {
+    if (units >= block.subtreeTextEnd) return null;
+    const ahead = tree.text.slice(
+      units,
+      Math.min(units + 32, block.subtreeTextEnd),
+    );
+    const [first] = new Intl.Segmenter().segment(ahead);
+    if (!first || /^[\n\uFFFC]/.test(first.segment)) return null;
+    const end = units + first.segment.length;
+    const bands: Rect[] = [];
+    const { x, y } = this.abs;
+    const shift = this._fixedShift();
+    collectBands(tree.root, units, end, x, y, bands, true, shift);
+    return bands.length ? { end, bands } : null;
+  }
+
+  /** How wide a `0` is in a style's font, in device pixels. */
+  private _zeroWidth(style: ComputedStyle): number {
+    const fonts = this._fonts();
+    const face = {
+      family: style.fontFamily,
+      size: style.textSize,
+      weight: style.fontWeight,
+      style: style.fontStyle,
+      stretch: style.fontStretch,
+    };
+    return (fonts && zeroWidthOf(fonts, face)) ?? style.textSize / 2;
+  }
+
+  /** Whether the caret holds still: `caret-animation: manual`, which leaves
+   *  its blink to the page. */
+  private _caretManual(): boolean {
+    const el = this._caretPoint && caretElement(this._caretPoint);
+    const style = el && this._styleOf(el);
+    return style?.passiveInherited['caret-animation'] === 'manual';
+  }
+
+  /** A block caret over a character, while it shows: the last highlight to
+   *  paint (`_litRanges`). */
+  private _caretLit(): NonNullable<PaintOptions['highlights']>[number] | null {
+    if (!this._caretOn || !this._caretPoint || !this._caretShown()) return null;
+    const lit = this._caretPlace()?.lit;
+    if (!lit) return null;
+    const { start, end, style } = lit;
+    return { selection: { start, end }, styler: () => style };
+  }
+
   /** The caret, over the document as it was painted (`_paintContent`). */
   private _paintCaret(ctx: Context2D): void {
     if (!this._caretShown()) {
@@ -15269,7 +15390,8 @@ export class HtmlViewNode extends Node {
     }
     const place = this._caretPlace();
     this._caretDrawn = place?.rect ?? null;
-    if (!place || !this._caretOn) return;
+    // a block caret over a character was painted with its text
+    if (!place || !this._caretOn || place.lit) return;
     ctx.fillStyle = place.color;
     ctx.fillRect(
       place.rect.x,
@@ -15291,6 +15413,13 @@ export class HtmlViewNode extends Node {
     // in (`_dropSprites`)
     this._relitFrom(was);
     this.invalidate();
+  }
+
+  /** The highlights to paint, a block caret over them all. */
+  private _litWithCaret(): PaintOptions['highlights'] {
+    const lit = this._litRanges();
+    const caret = this._caretLit();
+    return caret ? [...(lit ?? []), caret] : lit;
   }
 
   /** The custom highlights to paint, the lowest priority first and in the
@@ -17274,7 +17403,7 @@ export class HtmlViewNode extends Node {
           ((style ? cascade.unitLength(style, 'ch') : null) ?? 8) / scale,
         color,
         colorText: (c) => cssomColor(c, null, color, null),
-        inScheme: (c) => cascade.inScheme(c, style?.colorScheme ?? null),
+        inScheme: (c) => cascade.inScheme(c, style ?? null),
       };
       // a declaration's value as it is kept, a CSS-wide keyword marked
       const parse = (
@@ -20242,6 +20371,56 @@ export class HtmlViewNode extends Node {
    *  (`_restyleInPlace`'s `lengths`), which a layout is owed for. */
   private _resizedInPlace: readonly Box[] = [];
 
+  /** The elements a restyle in place worked a style out for, ending an
+   *  animation or a transition of theirs, and then gave up on: the build
+   *  that follows styles them again, or the next frame, which a frame's
+   *  build put off for the pane's scroll (`_scrollOwesFrame`) waits for. */
+  private readonly _unapplied = new Set<Element>();
+
+  /**
+   * What `_restyleBoxes` does, noting what it ended if it gives up. A run
+   * that is over is gone from the timeline once the style at its end is
+   * worked out, so a walk given up on part way left each element it had
+   * reached at its last frame for good, with nothing to style it again: a
+   * build keeps the style of what no change reached and no animation runs
+   * on, and a card that faded in stayed at an opacity of 0.92.
+   */
+  private _restyleInPlace(
+    given: ReadonlySet<Element>,
+    ownChanged: (el: Element) => boolean,
+    pseudoRules: 0 | 1 | 2,
+    limit = HOVER_RESTYLE_LIMIT,
+    from: ReadonlySet<Element> | null = null,
+    lengths = 0,
+  ): boolean {
+    const ended: Element[] = [];
+    const done = this._restyleBoxes(
+      given,
+      ownChanged,
+      pseudoRules,
+      limit,
+      from,
+      lengths,
+      ended,
+    );
+    if (!done) for (const el of ended) this._unapplied.add(el);
+    return done;
+  }
+
+  /** A style worked out by `make`, noting `el` in `ended` where that ended
+   *  what ran on it, or on its `pseudo`. */
+  private _endingRuns<T>(
+    el: Element,
+    pseudo: string,
+    ended: Element[],
+    make: () => T,
+  ): T {
+    const ran = this._timeline.isLive(el, pseudo);
+    const made = make();
+    if (ran && !this._timeline.isLive(el, pseudo)) ended.push(el);
+    return made;
+  }
+
   /**
    * A pointer move restyled where it happened, when all it changed is ink.
    *
@@ -20282,23 +20461,25 @@ export class HtmlViewNode extends Node {
    * whether its animations run. `pseudoRules` is which pseudo-elements'
    * rules test the state that changed.
    */
-  private _restyleInPlace(
+  private _restyleBoxes(
     given: ReadonlySet<Element>,
     ownChanged: (el: Element) => boolean,
     pseudoRules: 0 | 1 | 2,
     /** The most elements it restyles, past which a build is the cheaper. */
-    limit = HOVER_RESTYLE_LIMIT,
+    limit: number,
     /** The elements a change restyles, followed down from where it is to
      *  each child whose parent's style came out other than it was, in
      *  place of `given`, a reach worked out before: what a change to the
      *  root reaches is everything, and what it changes, mostly nothing. */
-    from: ReadonlySet<Element> | null = null,
+    from: ReadonlySet<Element> | null,
     /** Which changes of lengths alone a layout follows, as one does at a
      *  new width (`BOX_LENGTHS`, `FONT_LENGTHS`, `INDENT_LENGTHS`): a
      *  block's width, its
      *  margins, its offsets — or its text's size — taken in place, and laid
      *  out again from them, where they build the boxes otherwise. */
-    lengths = 0,
+    lengths: number,
+    /** Noted with each element a style worked out here ended a run of. */
+    ended: Element[],
   ): boolean {
     this._geometry += 1;
     this._resizedInPlace = [];
@@ -20425,10 +20606,12 @@ export class HtmlViewNode extends Node {
           !cascade.readsAContainer(el)
         );
       if (parentMoved || flipped(el)) {
-        const made = cascade.styleFor(
-          el,
-          slotStyleAbove(cascade, el, parentStyle, this._drawnPicker),
-          kept.inFlex,
+        const made = this._endingRuns(el, '', ended, () =>
+          cascade.styleFor(
+            el,
+            slotStyleAbove(cascade, el, parentStyle, this._drawnPicker),
+            kept.inFlex,
+          ),
         );
         const diff = hoverChange(kept.style, made, lengths);
         // under `display: none` before and after, a change of any kind
@@ -20647,7 +20830,10 @@ export class HtmlViewNode extends Node {
         // styled by its own rules over its element's style, as the builder
         // styled it, in its element's box
         if (!parent || parent.style !== kept || box.marker) return false;
-        const made = cascade.pseudoStyleFor(from, box.pseudo, inherits);
+        const which = box.pseudo;
+        const made = this._endingRuns(from, which, ended, () =>
+          cascade.pseudoStyleFor(from, which, inherits),
+        );
         if (!made || made.display === 'none') return false;
         const diff = hoverChange(box.style, made, lengths);
         if (diff === false) return false;
@@ -20932,17 +21118,24 @@ export class HtmlViewNode extends Node {
     // shown at every frame for no pixel
     const inks: Rect[] = [];
     const unseen = new Set<Box>();
+    // a box whose `clip-path` rectangle is all that changed shows what it
+    // did where the two rectangles meet: only where one has what the other
+    // has not is drawn again (`_clippedDifference`)
+    const clipped = clipsAlone(inked, next);
     for (const box of inked) {
       if (drawsNothing(box)) {
         unseen.add(box);
         continue;
       }
+      if (clipped?.has(box)) continue;
       this._inksOf(box, inks);
     }
 
     // and only now, all of it
     if (passedAside) this._asideOwed = true;
     const moved: [Box, ComputedStyle][] = [];
+    // and the boxes whose `clip-path` changed, whose ink did with it
+    const recut: Box[] = [];
     const kept = !!this._sprites?.size || !!this._filtered?.size;
     let reoffer = false;
     // a container whose snap type changed, which may have to come to rest
@@ -20959,6 +21152,14 @@ export class HtmlViewNode extends Node {
     for (const [box, style] of restyled) {
       const was = box.style;
       box.style = style;
+      if (
+        style.clipPath !== was.clipPath &&
+        box.kind !== 'text' &&
+        box.kind !== 'break' &&
+        !sameValue(style.clipPath, was.clipPath)
+      ) {
+        recut.push(box);
+      }
       if (
         style.backgroundImage !== was.backgroundImage ||
         style.backgroundImages !== was.backgroundImages
@@ -21129,12 +21330,15 @@ export class HtmlViewNode extends Node {
     // list walked all 13,000 elements of the page at every frame, and, on
     // its layer, at every turn of the wheel
     const done = new Set<Box>();
+    const walked = recut.length
+      ? [...moved.map(([box]) => box), ...recut]
+      : moved.map(([box]) => box);
     if (
       reaches ||
       reorders ||
       restuck ||
-      moved.length > MOST_MOVED_APART ||
-      !moved.every(([box]) => inkAfterMove(box, tree.movedInline, done))
+      walked.length > MOST_MOVED_APART ||
+      !walked.every((box) => inkAfterMove(box, tree.movedInline, done))
     ) {
       computePaintBounds(tree.root, tree.movedInline);
       if (tree.negative) hoistNegative(tree.root);
@@ -21159,7 +21363,7 @@ export class HtmlViewNode extends Node {
       moved.length ||
       restuck ||
       widgets ||
-      ((covers || passes) && tree.controls.length)
+      ((covers || passes || recut.length) && tree.controls.length)
     ) {
       this._reportControls();
     }
@@ -21174,8 +21378,10 @@ export class HtmlViewNode extends Node {
     }
     for (const box of inked) {
       if (unseen.has(box) && drawsNothing(box)) continue;
+      if (clipped?.has(box)) continue;
       this._inksOf(box, inks);
     }
+    if (clipped) this._clippedDifference(clipped, inks);
     // a player or a frame over what moved, faded or came over it, or a
     // box of one that moved: where nothing the restyle repainted meets one
     // and no layer changed place, what covers it is what covered it.
@@ -21183,7 +21389,11 @@ export class HtmlViewNode extends Node {
     // videos, placed every one of them again at each frame of its
     // translation
     const near = (boxes: readonly Box[]): boolean =>
-      reorders || reaches || passes || boxesMeet(boxes, inks);
+      reorders ||
+      reaches ||
+      passes ||
+      recut.length > 0 ||
+      boxesMeet(boxes, inks);
     if (tree.media.length && near(tree.media)) this._reportMedia();
     if (tree.embedded.length && near(tree.embedded)) this._reportEmbedded();
     // an anchor `visibility` hid or showed hides or shows what
@@ -22617,6 +22827,43 @@ export class HtmlViewNode extends Node {
     return fixedHeld(fixed).get(box) ?? NO_BOXES;
   }
 
+  /**
+   * What the boxes `clipsAlone` found draw otherwise: where the rectangle
+   * each was cut to before and the one it is cut to now differ, with a pixel
+   * around for its edges, and nothing where the two meet. A comparison
+   * slider's pane, a full card wide, is repainted in the strip its edge moved
+   * across. One drawn through a matrix or at the viewport, whose ink is not
+   * where its box is, is repainted where its ink was and is.
+   */
+  private _clippedDifference(
+    clipped: ReadonlyMap<Box, Rect>,
+    inks: Rect[],
+  ): void {
+    for (const [box, was] of clipped) {
+      // one in a clipped box, which draws what it did
+      if (was === EMPTY_RECT) continue;
+      const now = clipRectangle(box);
+      const ink = this._inkOf(box);
+      if (!now || !ink) {
+        if (ink) inks.push(ink);
+        inks.push(was);
+        continue;
+      }
+      for (const strip of rectsApart(was, now)) {
+        const cut = rectWithin(
+          {
+            x: strip.x - 1,
+            y: strip.y - 1,
+            width: strip.width + 2,
+            height: strip.height + 2,
+          },
+          unionRect(was, now),
+        );
+        if (cut) inks.push(cut);
+      }
+    }
+  }
+
   /** `_inkOf` a box and of the boxes fixed to the viewport in it
    *  (`_heldFixed`), into `inks`. */
   private _inksOf(box: Box, inks: Rect[]): void {
@@ -22647,9 +22894,12 @@ export class HtmlViewNode extends Node {
       width: Math.ceil(r.width) + 1,
       height: Math.ceil(r.height) + 1,
     });
-    // what of each is on the window: a restyle of a box the pane has
-    // scrolled past is no claim of the whole document, which a scroll
-    // blit's ledger takes as a repaint of the window
+    // what of each is on the window, and in the pane that scrolls the
+    // document: a restyle of a box the pane has scrolled past is no claim of
+    // the whole document, which a scroll blit's ledger takes as a repaint of
+    // the window. Cut to the window alone, one above the pane claimed the
+    // toolbar over it, which with the strip a scroll exposed made the frame
+    // a repaint of the window
     const window = this.root?.abs;
     const shown =
       window && window.height > 0
@@ -22660,10 +22910,12 @@ export class HtmlViewNode extends Node {
             height: window.height,
           }
         : null;
+    const pane = this._viewport();
     const clipped: Rect[] = [];
     for (const r of inks) {
-      const placed = place(r);
-      const cut = shown ? rectWithin(placed, shown) : placed;
+      let cut: Rect | null = place(r);
+      if (shown) cut = rectWithin(cut, shown);
+      if (cut && pane) cut = rectWithin(cut, pane);
       if (cut) clipped.push(cut);
     }
     if (!clipped.length) return;
@@ -23935,7 +24187,7 @@ export class HtmlViewNode extends Node {
    *  again (`AnimationTimeline.wake`). */
   private _wakeUnsampled(): void {
     const tree = this._tree;
-    if (!tree || !this._unsampled.size) return;
+    if (!tree || !(this._unsampled.size || this._unseen.size)) return;
     const shown = this._viewportInDocument();
     const first = this._firstBoxesOf(tree);
     let any = false;
@@ -23944,6 +24196,14 @@ export class HtmlViewNode extends Node {
       if (!tree.styles.has(element)) this._unsampled.delete(element);
       else if (!shown || !outOfView(first.get(element), shown)) {
         this._unsampled.delete(element);
+        this._timeline.wake(element);
+        any = true;
+      }
+    }
+    for (const element of this._unseen.keys()) {
+      if (!tree.styles.has(element)) this._unseen.delete(element);
+      else if (!shown || !outOfView(first.get(element), shown)) {
+        this._unseen.delete(element);
         this._timeline.wake(element);
         any = true;
       }
@@ -24009,7 +24269,10 @@ export class HtmlViewNode extends Node {
       this._props().cssEventsHeard?.() || tree.vertical
         ? null
         : this._viewportInDocument();
-    const first = shown ? this._firstBoxesOf(tree) : null;
+    // what is on screen, for the ones a frame found unseen (`_unseen`)
+    const seen =
+      this._unseen.size && !tree.vertical ? this._viewportInDocument() : null;
+    const first = shown || seen ? this._firstBoxesOf(tree) : null;
     const now = animationClock.now();
     for (const {
       el,
@@ -24036,6 +24299,16 @@ export class HtmlViewNode extends Node {
         continue;
       }
       if (!notDue && !this._timeline.due(element)) continue;
+      // one whose last frame changed nothing anyone could see, while it is
+      // out of the viewport still, waits its turn: whatever a scroll brings
+      // into view is sampled at the next frame
+      const until = this._unseen.get(element);
+      if (until !== undefined) {
+        if (until > now && seen && outOfView(first!.get(element), seen)) {
+          continue;
+        }
+        this._unseen.delete(element);
+      }
       if (targets.some(builtWithItsElement)) markers.add(element);
       // one whose ink is out of the viewport, that hands nothing on and
       // that changes nothing but what is drawn there, changes nothing
@@ -24206,6 +24479,11 @@ export class HtmlViewNode extends Node {
       this._timeline.transitPending()
     ) {
       next = nextOf(next, waits + PAINT_WAIT_MS);
+    }
+    // and one for what the last gave up on with its end worked out
+    // (`_unapplied`), which nothing on the clock asks for
+    if (this._unapplied.size && !this._cheap) {
+      next = nextOf(next, animationClock.now() + FRAME_SOON_MS);
     }
     // the frame that starts what waits for no paint stays due
     if (this._startsAtFrame && this._animating() && !this._cheap) {
@@ -25665,7 +25943,8 @@ export class HtmlViewNode extends Node {
     this._frameTimer = null;
     this._frameAt = Infinity;
     this._startsAtFrame = false;
-    if (this.destroyed || !this._animating() || this._cheap) return;
+    if (this.destroyed || this._cheap) return;
+    if (!this._animating() && !this._unapplied.size) return;
     this._counted(() => this._makeFrame());
   };
 
@@ -25713,7 +25992,22 @@ export class HtmlViewNode extends Node {
     // layout, which places them where the transitions have come to
     if (this._anchoredTimeline.live().length) this._invalidate(Stale.Layout);
     const claims = this._claims;
+    const size = [this._documentWidth, this._documentHeight];
     const { reach, own, generated, markers } = this._animationReach(tree);
+    // and what was left at the frame before an end it had worked out
+    // (`_unapplied`), which nothing runs on to bring here
+    for (const el of this._unapplied) {
+      // gone from the document, and kept it would ask for frames for good
+      if (!tree.styles.has(el)) {
+        this._unapplied.delete(el);
+        continue;
+      }
+      reach.add(el);
+      own.add(el);
+    }
+    // whether anything this frame claims can be seen (`_unseen`)
+    this._watched = own.size && !tree.vertical ? this._viewport() : null;
+    this._watchedSaw = false;
     // the one pass whose scroll-driven timelines are where the layout has
     // them, which decides what their animations owe the page
     this._timeline.framing = true;
@@ -25740,7 +26034,7 @@ export class HtmlViewNode extends Node {
         if (
           !this._restyleInPlace(
             grown ?? EMPTY_SET,
-            (el) => this._timeline.isLive(el),
+            (el) => this._timeline.isLive(el) || this._unapplied.has(el),
             generated ? HOVER_PSEUDO_GENERATED : HOVER_PSEUDO_NONE,
             limit,
             grown ? null : own,
@@ -25764,6 +26058,7 @@ export class HtmlViewNode extends Node {
           }
         } else {
           this._frameDeferred = false;
+          this._unapplied.clear();
           if (this._resizedInPlace.length) {
             this._layoutOwed(this._resizedInPlace, 'animation');
           }
@@ -25773,6 +26068,18 @@ export class HtmlViewNode extends Node {
       if (markers.size) this._invalidate(Stale.Boxes, markers, true, markers);
     } finally {
       this._timeline.framing = false;
+      const watched = this._watched;
+      this._watched = null;
+      if (
+        watched &&
+        !this._watchedSaw &&
+        !this._frameDeferred &&
+        !markers.size &&
+        this._documentWidth === size[0] &&
+        this._documentHeight === size[1]
+      ) {
+        this._holdUnseen(own);
+      }
     }
     if (this._claims !== claims && this._owedSince < 0) {
       this._owedSince = animationClock.now();
@@ -25818,12 +26125,50 @@ export class HtmlViewNode extends Node {
    *  (`_scheduleFrame`). */
   private _claimsPainted = -1;
 
+  /**
+   * After a frame of the animations that changed nothing in the viewport,
+   * as one of `own` all of whose elements are out of it: their next frames
+   * wait `UNSEEN_FRAME_MS`. A page's heading that changes its weight
+   * without end, scrolled out of sight, had every box of it built and laid
+   * out again at every frame, and repainted the window while it was at it.
+   */
+  private _holdUnseen(own: ReadonlySet<Element>): void {
+    const tree = this._tree;
+    const shown = this._viewportInDocument();
+    if (!tree || !shown) return;
+    const first = this._firstBoxesOf(tree);
+    const until = animationClock.now() + UNSEEN_FRAME_MS;
+    for (const element of own) {
+      if (!outOfView(first.get(element), shown)) continue;
+      this._unseen.set(element, until);
+      this._timeline.defer(element, until);
+    }
+  }
+
+  /** Elements a frame found no change of theirs seen, and until when they
+   *  wait (`_holdUnseen`). */
+  private readonly _unseen = new Map<Element, number>();
+  /** The viewport while a frame of the animations is made, and whether it
+   *  has claimed anything in it. */
+  private _watched: Rect | null = null;
+  private _watchedSaw = false;
+
   override invalidate(
     layout?: boolean,
     damage?: Node | Rect | null,
     reason?: InvalidateReason,
   ): void {
     this._claims += 1;
+    const watched = this._watched;
+    if (
+      watched &&
+      (layout ||
+        !damage ||
+        damage instanceof Node ||
+        rectWithin(damage, watched))
+    ) {
+      this._watchedSaw = true;
+    }
     // a document drawn in a frame's box under a filter is drawn again there
     if (this._picturedBy) this._picturedBy._framePictureChanged();
     // a change anywhere under a view transition's tree may be drawn in any
@@ -25914,6 +26259,11 @@ export class HtmlViewNode extends Node {
         });
       }
     }
+    // where every box was, for what the build moved among the boxes in the
+    // flow (`_claimCompared`), where what it changed is not only boxes out
+    // of it: asked now, while the boxes are still where they were
+    const compare =
+      !this._anyLive() && !asideIn(before) ? this._comparedBoxes(before) : null;
     this._stale = Stale.Boxes;
     this._restyleOnly = new Set(reach);
     this._restyleFollows = follow;
@@ -25964,6 +26314,12 @@ export class HtmlViewNode extends Node {
       return;
     }
     this._sprites?.clear();
+    // a change among boxes in the flow repaints what moved or changed, and
+    // not the element, where the document came to the size it was
+    if (compare) {
+      this._claimCompared(compare, reason);
+      return;
+    }
     this.invalidateMeasure('content');
     this.invalidate(true, this, reason);
   }
@@ -27788,9 +28144,9 @@ export class HtmlViewNode extends Node {
    * slider dragged faster than the window paints, are built together and
    * compared once: each joins the build owed (`_restyleChanged`). False
    * where it is not tried, and the caller asks for the build as before: a
-   * build already owed that is not compared, a layer lifted or a view
-   * transition live, boxes set aside, or more than the tree's boxes this
-   * walks first (`COMPARED_BUILD_MOST`).
+   * build already owed that is not compared, a box's shadows on a layer or
+   * a view transition live, boxes set aside, or more than the tree's boxes
+   * this walks first (`COMPARED_BUILD_MOST`).
    */
   private _buildCompared(
     own: ReadonlySet<Element>,
@@ -27807,7 +28163,6 @@ export class HtmlViewNode extends Node {
     if (
       !before ||
       (this._laidOutWidth < 0 && !across) ||
-      this._lifted.size !== 0 ||
       this._shadowsLifted.size !== 0 ||
       this._anyLive() ||
       asideIn(before)
@@ -27816,34 +28171,9 @@ export class HtmlViewNode extends Node {
     }
     if (!this._compared) {
       if (this._staleness !== Stale.Nothing) return false;
-      // where each box was, what it reached and in what style
-      const was = new ComparedBoxes();
-      // and which are drawn at the viewport, and hold one that is: a build
-      // takes what it replaces out of the tree, and nothing above it says
-      // so after
-      const fixed = FIXED_BOXES.get(before);
-      const pinned = fixed ? new Set<Box>(fixed) : null;
-      const stack: Box[] = [before.root];
-      while (stack.length) {
-        const box = stack.pop()!;
-        was.add(box);
-        // what holds it was added before it
-        if (pinned && box.parent && !box.topLayer && pinned.has(box.parent)) {
-          pinned.add(box);
-        }
-        if (was.size > COMPARED_BUILD_MOST) return false;
-        for (let i = box.children.length - 1; i >= 0; i -= 1) {
-          stack.push(box.children[i]);
-        }
-      }
-      this._compared = {
-        before,
-        was,
-        width: this._laidOutWidth,
-        size: [this._documentWidth, this._documentHeight],
-        pinned,
-        held: fixed ? fixedHeld(fixed) : null,
-      };
+      const taken = this._comparedBoxes(before);
+      if (!taken) return false;
+      this._compared = taken;
     } else if (this._compared.before !== before && !across) {
       return false;
     }
@@ -27862,14 +28192,53 @@ export class HtmlViewNode extends Node {
   }
 
   /**
+   * Where each box of `before` was, what it reached and in what style, for a
+   * build to be compared with (`_claimCompared`). Null past
+   * `COMPARED_BUILD_MOST`, which this walks first.
+   */
+  private _comparedBoxes(before: BoxTree): PendingCompare | null {
+    // where each box was, what it reached and in what style
+    const was = new ComparedBoxes();
+    // and which are drawn at the viewport, and hold one that is: a build
+    // takes what it replaces out of the tree, and nothing above it says so
+    // after
+    const fixed = FIXED_BOXES.get(before);
+    const pinned = fixed ? new Set<Box>(fixed) : null;
+    const stack: Box[] = [before.root];
+    while (stack.length) {
+      const box = stack.pop()!;
+      was.add(box);
+      // what holds it was added before it
+      if (pinned && box.parent && !box.topLayer && pinned.has(box.parent)) {
+        pinned.add(box);
+      }
+      if (was.size > COMPARED_BUILD_MOST) return null;
+      for (let i = box.children.length - 1; i >= 0; i -= 1) {
+        stack.push(box.children[i]);
+      }
+    }
+    return {
+      before,
+      was,
+      width: this._laidOutWidth,
+      size: [this._documentWidth, this._documentHeight],
+      pinned,
+      held: fixed ? fixedHeld(fixed) : null,
+    };
+  }
+
+  /**
    * Claim what a compared build changed, now that it is made (`_prepare`):
    * what each box that differs from where it was drew and draws, or the
    * whole element where that cannot be said — another tree, another width
-   * or size of the document, a layer lifted, more rects than
+   * or size of the document, more rects than
    * `COMPARED_INKS_MOST`. Made in the frame's layout pass, the claims are
    * where the element was before the pass, and core moves them with it.
    */
-  private _claimCompared(compared: PendingCompare): void {
+  private _claimCompared(
+    compared: PendingCompare,
+    reason: InvalidateReason = 'content',
+  ): void {
     // what asked for the build is no repaint waited for: what it changed is
     // claimed here, which may be nothing
     this._claims -= this._comparedClaims;
@@ -27879,11 +28248,11 @@ export class HtmlViewNode extends Node {
     const whole = (): void => {
       // in the layout pass, the element is being measured already
       if (this._measuring) {
-        this.invalidate(false, this, 'content');
+        this.invalidate(false, this, reason);
         return;
       }
       this.invalidateMeasure('content');
-      this.invalidate(true, this, 'content');
+      this.invalidate(true, this, reason);
     };
     if (
       !after ||
@@ -27893,7 +28262,6 @@ export class HtmlViewNode extends Node {
       this._laidOutWidth !== width ||
       this._documentWidth !== size[0] ||
       this._documentHeight !== size[1] ||
-      this._lifted.size !== 0 ||
       asideIn(after)
     ) {
       whole();
@@ -27963,6 +28331,8 @@ export class HtmlViewNode extends Node {
     // the boxes claimed, and what held what went, whose scroll containers'
     // bars a change in them may show or take away (`_claimBarsAround`)
     const claimed: Box[] = [];
+    // each box a build made in another's place, with the one it replaced
+    const twins = new Map<Box, Box>();
     /** A box that changed, or the box with a rect around it, whose ink takes
      *  in a run of text's or an inline box's. */
     const claim = (box: Box): boolean => {
@@ -27983,6 +28353,14 @@ export class HtmlViewNode extends Node {
       if (row >= 0) {
         const ink = drew(at, row);
         if (ink) inks.push(ink);
+      } else {
+        const old = twins.get(at);
+        const was0 = old ? was.rowOf(old) : -1;
+        if (was0 >= 0) {
+          const ink = drew(old!, was0);
+          if (ink) inks.push(ink);
+          claimHeld(old!);
+        }
       }
       const ink = drawnFrom(at, at.parent, drawnAtViewport(at));
       if (ink) inks.push(ink);
@@ -27997,6 +28375,26 @@ export class HtmlViewNode extends Node {
       const box = walk.pop()!;
       const row = was.rowOf(box);
       box.compareVisit = row >= 0 ? pass : 0;
+      // A box a build made where another was, drawing what that one drew:
+      // what it holds is compared with what that one held, and claimed
+      // where it draws otherwise. A build of subtrees makes every box under
+      // its root new, and a frame of one letter's weight claimed the whole
+      // card around it.
+      if (row < 0 && box !== after.root) {
+        const old = twins.get(box) ?? was.inPlaceOf(box);
+        if (old) {
+          twins.set(box, old);
+          const old0 = was.rowOf(old);
+          if (old0 >= 0 && drawsAsItDid(was, old0, old, box)) {
+            old.compareVisit = pass;
+            for (let i = 0; i < box.children.length; i += 1) {
+              twins.set(box.children[i], old.children[i]);
+              walk.push(box.children[i]);
+            }
+            continue;
+          }
+        }
+      }
       if (row < 0 || !was.same(row, box)) {
         if (box === after.root || !claim(box)) {
           whole();
@@ -28029,7 +28427,11 @@ export class HtmlViewNode extends Node {
       whole();
       return;
     }
-    this._repaintInk(inks);
+    this._repaintInk(inks, reason);
+    // what is on a layer is a hole in the document, which a claim repaints
+    // as one: the layer is offered again, and painted where the build
+    // changed it (`_offerSprites`)
+    if (this._lifted.size) this.spritesChanged();
   }
 
   /**
@@ -34775,7 +35177,7 @@ export class HtmlViewNode extends Node {
       svgSelection: this._pageRange ? this._svgSelected : null,
       drawingText: this._drawingText,
       recolour: this._recolour,
-      highlights: this._litRanges(),
+      highlights: this._litWithCaret(),
       litReplaced: this._litReplaced(),
       scrollbarHidden: this._barsHidden,
       classicBars: !!this._tree?.classicBars,
@@ -38295,7 +38697,7 @@ const HAIR = 1e-6;
 
 /** Whether a point in a box's border box is in a corner its radii round
  *  off (CSS Backgrounds 3, 5.3): no point of the box's own, which is what
- *  hit testing asks. A corner of another shape is taken as round. */
+ *  hit testing asks. */
 function outsideCorners(
   style: ComputedStyle,
   rect: Rect,
@@ -38312,19 +38714,23 @@ function outsideCorners(
   const w = rect.width;
   const h = rect.height;
   // each corner's centre and radii, from the top left round
-  const out = (rx: number, ry: number, cx: number, cy: number): boolean => {
+  const out = (i: number, cx: number, cy: number): boolean => {
+    const rx = corners.x[i];
+    const ry = corners.y[i];
     if (rx <= 0 || ry <= 0) return false;
     const dx = (lx - cx) / rx;
     const dy = (ly - cy) / ry;
-    return dx * dx + dy * dy > 1;
+    return corners.shape
+      ? cutByCorner(corners.shape[i], 1 - Math.abs(dx), 1 - Math.abs(dy))
+      : dx * dx + dy * dy > 1;
   };
   const [x0, x1, x2, x3] = corners.x;
   const [y0, y1, y2, y3] = corners.y;
   if (ends && !(lx < w / 2 ? ends.left : ends.right)) return false;
-  if (lx < x0 && ly < y0) return out(x0, y0, x0, y0);
-  if (lx > w - x1 && ly < y1) return out(x1, y1, w - x1, y1);
-  if (lx > w - x2 && ly > h - y2) return out(x2, y2, w - x2, h - y2);
-  if (lx < x3 && ly > h - y3) return out(x3, y3, x3, h - y3);
+  if (lx < x0 && ly < y0) return out(0, x0, y0);
+  if (lx > w - x1 && ly < y1) return out(1, w - x1, y1);
+  if (lx > w - x2 && ly > h - y2) return out(2, w - x2, h - y2);
+  if (lx < x3 && ly > h - y3) return out(3, x3, h - y3);
   return false;
 }
 
@@ -39469,6 +39875,46 @@ let comparedStamps = 0;
  *  times. */
 let comparedLast = 0;
 
+/** Whether two boxes are the same kind of thing of the same element. */
+function alike(a: Box, b: Box): boolean {
+  return a.kind === b.kind && a.el === b.el && a.pseudo === b.pseudo;
+}
+
+/**
+ * Whether a box a build made draws, itself, what the one it replaced drew:
+ * where it was, in a style of the same values, with the same lines of the
+ * same layouts — which two texts set alike share (`TextLayoutCache`) — and
+ * the same boxes in it in the same places. A replaced box or a marker draws
+ * what no field here says, and is taken to differ.
+ */
+function drawsAsItDid(
+  was: ComparedBoxes,
+  row: number,
+  old: Box,
+  box: Box,
+): boolean {
+  if (!alike(old, box)) return false;
+  if (box.replaced !== 'none' || old.replaced !== 'none') return false;
+  if (box.marker || old.marker || box.cut !== old.cut) return false;
+  if (box.children.length !== old.children.length) return false;
+  for (let i = 0; i < box.children.length; i += 1) {
+    if (!alike(old.children[i], box.children[i])) return false;
+  }
+  // an inline box's rect, a text's and a break's are none a layout sets
+  // (`layoutShape`)
+  if (
+    box.kind !== 'inline' &&
+    box.kind !== 'text' &&
+    box.kind !== 'break' &&
+    !was.sameSpot(row, box)
+  ) {
+    return false;
+  }
+  if (!sameValue(was.styles[row], box.style)) return false;
+  if (!sameValue(old.decoration, box.decoration)) return false;
+  return sameLines(old.lines ?? null, box.lines ?? null);
+}
+
 /**
  * Where each box of a tree was, what it reached, in what style and held by
  * what, before a build that is compared with it (`_buildCompared`): a row a
@@ -39532,6 +39978,46 @@ class ComparedBoxes {
     const i = 8 * row;
     return (
       this.styles[row] === box.style &&
+      n[i] === box.x &&
+      n[i + 1] === box.y &&
+      n[i + 2] === box.width &&
+      n[i + 3] === box.height &&
+      n[i + 4] === box.boundsX &&
+      n[i + 5] === box.boundsY &&
+      n[i + 6] === box.boundsWidth &&
+      n[i + 7] === box.boundsHeight
+    );
+  }
+
+  /** The box that was where `box`, which is new, is now: the one of the
+   *  same element and kind at the same place in the same box. */
+  inPlaceOf(box: Box): Box | null {
+    const parent = box.parent;
+    if (!parent || this.rowOf(parent) < 0) return null;
+    if (!this._children) {
+      this._children = new Map();
+      for (let row = 0; row < this.boxes.length; row += 1) {
+        const held = this.parents[row];
+        if (!held) continue;
+        const list = this._children.get(held);
+        if (list) list.push(this.boxes[row]);
+        else this._children.set(held, [this.boxes[row]]);
+      }
+    }
+    const olds = this._children.get(parent);
+    if (!olds || olds.length !== parent.children.length) return null;
+    const old = olds[parent.children.indexOf(box)];
+    return old && alike(old, box) ? old : null;
+  }
+
+  /** What each box held, asked for only where a build made some new. */
+  private _children: Map<Box, Box[]> | null = null;
+
+  /** Whether a box is where `row`'s was and as large, reaching as far. */
+  sameSpot(row: number, box: Box): boolean {
+    const n = this._nums;
+    const i = 8 * row;
+    return (
       n[i] === box.x &&
       n[i + 1] === box.y &&
       n[i + 2] === box.width &&
@@ -40397,6 +40883,9 @@ const PAINT_LATE_MS = 32;
 /** How long a frame of the animations waits for an owed paint before it is
  *  made anyway (`_frame`). */
 const PAINT_WAIT_MS = 250;
+/** How long an animation whose frame changed nothing in the viewport waits
+ *  for its next (`_holdUnseen`). */
+const UNSEEN_FRAME_MS = 250;
 
 /** How soon a frame comes for an animation no paint will start
  *  (`_scheduleFrame`). */
@@ -40670,6 +41159,27 @@ export const caretClock = {
  *  draws its at, so the two agree on one screen. */
 const CARET_WIDTH = 1.5;
 
+/** Where an editing host's caret is drawn (`HtmlViewNode._caretPlace`). */
+interface CaretPlace {
+  /** In window pixels: what it covers, and a blink repaints. */
+  rect: Rect;
+  color: string;
+  /** A block caret's character, and what lights it. */
+  lit?: { start: number; end: number; style: SelectionStyle };
+}
+
+/** An underscore caret along the line-under side of what it is under: the
+ *  bottom, and a side where a frame's turn takes that side there. */
+function underscoreOf(over: Rect, block: Box, scale: number): Rect {
+  const thick = CARET_WIDTH * scale;
+  const turns = framed.any ? quarterTurnsOf(block) & 3 : 0;
+  if (turns === 1) return { ...over, width: thick };
+  if (turns === 3) {
+    return { ...over, x: over.x + over.width - thick, width: thick };
+  }
+  return { ...over, y: over.y + over.height - thick, height: thick };
+}
+
 /**
  * The clock the wheel rests on before a snap container snaps
  * (`_snapUserScroll`), as `hoverClock` is a held hover's: through
@@ -40758,6 +41268,7 @@ const PAINT_ONLY = new Set([
   'outlineColor',
   // drawn only where an editing host's caret is (`_paintCaret`)
   'caretColor',
+  'caretTextColor',
   // what `getComputedStyle` reads a colour field in, which draws nothing
   ...COLOR_SOURCE_FIELDS,
   // and the images and families as written, whose drawing is the fields
@@ -41346,6 +41857,19 @@ function hoverChange(
       change.reach = true;
       continue;
     }
+    // a basic shape before and after is a stacking context either way, and
+    // holds nothing out of the flow: only what it cuts changes, which the
+    // paint, a hit test and the boxes' ink read off the style. A comparison
+    // slider sets its pane's `inset()` at every step of a drag, and each
+    // step built the boxes. A `<clipPath>` a `url()` names is a build's
+    if (key === 'clipPath') {
+      const from = was.clipPath;
+      const to = now.clipPath;
+      if (!from || !to || from.url || to.url) return false;
+      // the box's ink is worked out again for it alone, and the ones it is
+      // in (`recut`): a clip changes no layer and no order
+      continue;
+    }
     // a stacking context, the containing block of what is out of the flow
     // in it, a background fixed to the viewport or not, which is the box's
     // to say (`takesInPlace`): a transition's run names what it runs from
@@ -41381,6 +41905,101 @@ function hoverChange(
   }
   return change;
 }
+
+/**
+ * Of the boxes a restyle in place repaints, those whose `clip-path`
+ * rectangle is the only thing that changed, with the rectangle each was cut
+ * to: and the boxes in them that took a style of theirs and draw as they
+ * did. Null for none. A box that is not where its bounds say, which a
+ * transform or the viewport moves, is none of them.
+ */
+function clipsAlone(
+  inked: ReadonlySet<Box>,
+  next: ReadonlyMap<Box, ComputedStyle>,
+): Map<Box, Rect> | null {
+  let found: Map<Box, Rect> | null = null;
+  for (const box of inked) {
+    const now = next.get(box);
+    if (!now || now.clipPath === box.style.clipPath) continue;
+    if (sameValue(now.clipPath, box.style.clipPath)) continue;
+    if (drawnAtViewport(box) || !unmoved(box)) continue;
+    if (!differsInClipAlone(box.style, now)) continue;
+    const was = clipRectangle(box);
+    if (was) (found ??= new Map()).set(box, was);
+  }
+  if (!found) return null;
+  // what they hold draws what it did, where a style of it was made again
+  for (const box of inked) {
+    if (found.has(box)) continue;
+    let inside = false;
+    for (let at = box.parent; at && !inside; at = at.parent) {
+      inside = found.has(at);
+    }
+    const now = next.get(box);
+    if (inside && now && differsInClipAlone(box.style, now)) {
+      found.set(box, EMPTY_RECT);
+    }
+  }
+  return found;
+}
+
+/** Whether two styles differ in their `clip-path`, their custom properties,
+ *  or nothing. */
+function differsInClipAlone(was: ComputedStyle, now: ComputedStyle): boolean {
+  const a = was as unknown as Record<string, unknown>;
+  const b = now as unknown as Record<string, unknown>;
+  for (const key in b) {
+    if (key === 'clipPath' || key === 'custom') continue;
+    if (!sameValue(a[key], b[key])) return false;
+  }
+  return true;
+}
+
+/** Whether a box is drawn where it is laid out: nothing from it up turns,
+ *  scales or moves what it holds through a matrix. */
+function unmoved(box: Box): boolean {
+  for (let at: Box | null = box; at; at = at.parent) {
+    if (drawnThrough(at.style)) return false;
+  }
+  return true;
+}
+
+/** The parts of each of two rectangles the other does not have. */
+function rectsApart(a: Rect, b: Rect): Rect[] {
+  const meet = rectWithin(a, b);
+  if (!meet) return [a, b];
+  const out: Rect[] = [];
+  for (const r of [a, b]) {
+    const top = meet.y - r.y;
+    const bottom = r.y + r.height - (meet.y + meet.height);
+    const left = meet.x - r.x;
+    const right = r.x + r.width - (meet.x + meet.width);
+    if (top > 0) out.push({ x: r.x, y: r.y, width: r.width, height: top });
+    if (bottom > 0) {
+      out.push({
+        x: r.x,
+        y: meet.y + meet.height,
+        width: r.width,
+        height: bottom,
+      });
+    }
+    if (left > 0) {
+      out.push({ x: r.x, y: meet.y, width: left, height: meet.height });
+    }
+    if (right > 0) {
+      out.push({
+        x: meet.x + meet.width,
+        y: meet.y,
+        width: right,
+        height: meet.height,
+      });
+    }
+  }
+  return out;
+}
+
+/** No rectangle: what a box that draws what it did has to repaint. */
+const EMPTY_RECT: Rect = { x: 0, y: 0, width: 0, height: 0 };
 
 /** Whether a rectangle has a point in it or on its edge. */
 function holdsPoint(rect: Rect, at: { x: number; y: number }): boolean {
@@ -42322,7 +42941,9 @@ function sameLines(a: LineBox[] | null, b: LineBox[] | null): boolean {
         s.drawX !== t.drawX ||
         s.drawY !== t.drawY ||
         s.textStart !== t.textStart ||
-        s.textEnd !== t.textEnd
+        s.textEnd !== t.textEnd ||
+        s.trail !== t.trail ||
+        !sameValue(s.gaps, t.gaps)
       ) {
         return false;
       }

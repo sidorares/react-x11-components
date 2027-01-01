@@ -4017,6 +4017,13 @@ asks for a still caret), while the window has the keyboard. It is drawn
 over the document after everything else, so a blink repaints its
 rectangle and nothing more, and something the page draws over the host
 does not cover it.
+`caret-shape: block` is the character after the caret lit in the caret's
+colour, half the text's at `auto`, the character itself in `caret-color`'s
+second colour where it has one; `underscore` is a line under that character.
+With none there, at a line's end or before an image, either is as wide as a
+`0`.
+`caret-animation: manual` stops the blink.
+A text field's caret is its widget's, a bar that blinks whatever these say.
 A selection's `direction` is the way the reader dragged, and `none` for a
 double or a triple click's, as Firefox and Safari have it.
 A selection from one tree into another — a shadow tree and the document, or two shadow trees — keeps its two points: `getComposedRanges()` answers them, each in a shadow tree not handed in taken to its host's tree, and the selection is drawn between them, while `getRangeAt(0)` is collapsed at the later one, as the Selection API has it.
@@ -4901,6 +4908,10 @@ with the rest, a neutral keyframe starting from what the element inherits.
 Its CSS animations are listed by `getAnimations()`, paused, sought and heard
 as a box's are, and each `<use>` runs its own in its copy, which no page
 lists.
+Its CSS transitions run the same way, an icon's `fill` on hover or a part of it
+that moves, from what it was last drawn as: of a colour, a number, a length, a
+path of the same commands, a dash pattern, a clip shape and a transform.
+No `transitionend` is told of one, and `getAnimations()` lists none.
 A text's characters are laid out as SVG 2's text
 layout has them (`placedChars`), white space collapsed, each at the `x`
 and `y` its element's lists give it or where the one before ended, moved by
@@ -4976,8 +4987,12 @@ worked out: it reads the value at rest.
 outermost `<svg>`'s clock, which starts at the document's `load` and which
 `pauseAnimations()`, `unpauseAnimations()` and `setCurrentTime()` drive
 (`src/html/scripts/smil.ts`). Their begin and end lists take offsets,
-syncbases, events, `repeat(n)`, `accessKey()` and `indefinite`, with `dur`,
-`repeatCount`, `repeatDur`, `min`, `max`, `restart` and `fill`. Values go by
+syncbases, events, `repeat(n)` and `indefinite`, with `dur`,
+`repeatCount`, `repeatDur`, `min`, `max`, `restart` and `fill`.
+As in every browser, `accessKey()` begins and ends nothing and `attributeType`
+is not read, and a seek back to before an interval began takes back the times a
+script or an event gave.
+Values go by
 `values`, `from`, `to` and `by`, every `calcMode` with `keyTimes` and
 `keySplines`, `additive` and `accumulate`, over numbers, lengths in any unit,
 colours, `currentColor` and `inherit`, lists, transforms, path data and a
@@ -9307,8 +9322,12 @@ in a left-to-right grid, have a group of their own, as Chromium groups them.
 An item that spans columns is in the group of the column it starts in where
 its group is at the start, and of the one it ends in where it is at the end.
 A `baseline` an item takes no part in lays it out at the start, not stretched.
-Grid lanes of columns align their items so across each lane, those placed in
-it, and do not grow a lane for what that moves them.
+Grid lanes align their items so across each lane, those placed in it, in rows
+as in columns.
+Their lanes are sized with what that moves the items, those with no line of
+their own taken as in one lane, since where each goes is known only after.
+An item aligned by its last baseline goes no further back than its lane's
+start.
 A horizontal item of a `vertical-lr` grid has an edge for its baseline, since
 it has no frame of its own (see "Not yet" under writing modes).
 Grid lanes (CSS Grid 3), which is masonry by its standard name, are
@@ -9340,9 +9359,15 @@ ratio makes that its width along the lane: an image `height: 100%` is as tall as
 its lane.
 `grid-lanes-pack: dense` puts an item in a hole a spanning item left above,
 where the lanes there come to the width it was laid out at.
+An item over several lanes takes a hole in some of them beside another with
+nothing further down.
 `track-reverse` fills the lanes from the last, and `fill-reverse` stacks from
 the far edge, the stacking range mirrored in itself and at that edge of the
 container under `normal` alignment.
+A scroll container scrolls from where its lanes are filled from: its right or
+its bottom under `fill-reverse` along the lanes, and under `track-reverse`
+across them, whose lanes then overflow past the first.
+What overflows under a `safe` alignment goes past the end the lanes fill to.
 Along the lanes, `align-content` (`justify-content` for row lanes) places the
 stacking range as a whole, and an item's own alignment moves it in the hole
 after it, which for the last in a lane runs out to the container's far edge,
@@ -9355,8 +9380,9 @@ An item's negative margin can take back the gap after it, as the engines have
 it, where the specification floors its size at nought first; a lane's running
 position never goes back.
 A grid lanes container sits on the highest baseline of the items placed first
-in its lanes (6.5), and one with no width of its own and row lanes is as wide
-as its stacking range.
+in its lanes (6.5), and its last baseline is the lowest of those placed last:
+one with a line before one that has its edge for its baseline.
+One with no width of its own and row lanes is as wide as its stacking range.
 An absolutely positioned child's static position turns round with the lanes.
 The `grid-lanes` shorthand sets the lanes' template, an area string and the
 direction.
@@ -9701,8 +9727,11 @@ An empty grid, a grid's empty rows and a subgrid break between their rows, as
 rows with something in them do, and the gap at the break is dropped.
 A piece that clones its edges has its part of the rules inside them, where
 what the box holds stands in it.
-Not here: a grid lanes container that columns break, a container in a vertical
-writing mode, whose rules are drawn as a horizontal one's are.
+A grid lanes container whose lanes run down the page has each piece's rules
+from the items in it, wherever its lanes' own breaks put them: a rule in the
+gap before each item that starts there after another of its lanes.
+Not here: a container in a vertical writing mode, whose rules are drawn as a
+horizontal one's are.
 
 **Boxes:**
 
@@ -10046,9 +10075,11 @@ their spread, the outline, and what `overflow` clips.
 A shape animates by where its curve crosses the corner's diagonal, as the
 specification has it, so a corner runs from a bevel to round through the
 curves between.
-Not done: radii reduced where two opposite concave corners would meet, which
-the specification asks for and a box of `scoop` corners near half its size
-shows; a box with shaped corners is not lifted onto a layer, and a video, a
+Where two opposite corners would meet, one of them curving in, every radius is
+reduced until they touch, as round ones are along a side.
+A press or a hover on what a corner cuts off is not on the box, and an
+`offset-path` along the box goes round its corners as they are shaped.
+Not done: a box with shaped corners is not lifted onto a layer, and a video, a
 frame or an embed with shaped corners is not mounted — a video keeps its
 poster — since a layer's clip and a mount's corners are circles; and a dotted,
 dashed or double side on one is drawn straight, as on a rounded box.
@@ -10064,7 +10095,8 @@ first of the block-start, inline-start, block-end and inline-end sides whose
 style is not `none`, the inline sides following `direction`.
 Two shapes are the area between them, filled in that colour, the first on the
 border box and the second on the padding box unless named.
-The background is cut to the shape, or to the inner one of two, or, under
+The background is cut to the border's outer edge, or under a `background-clip`
+of `padding-box` or `content-box` to its inner one, or, under
 `border-area`, to the border's own area, the stroke's band or the area between
 the two shapes, past the border box where they reach; outer shadows are cast from
 the outer edge, grown by their spread and by half a stroke, or moved in by a
@@ -10085,10 +10117,12 @@ The stroke's corners are mitred out to ten halves of its width, and bevelled
 past that.
 `getComputedStyle` reads each shape and leaves out a box that is its default,
 and two values with their shapes in the same boxes run shape by shape.
-Not done: a stroke's style, which is always solid, and an outline's style
-round any other shape but `dashed`, `dotted` and `double`, which is solid; and
-a box with a shaped border is not cut by a layer's clip, so what animates inside one
-that clips is not lifted.
+A single shape's stroke takes its side's style: dashed and dotted along it, two
+lines for `double`, and, with no top or bottom for the light to fall on, one
+shade all round for `inset` and `outset` and two for `groove` and `ridge`.
+Its outline takes all of them too.
+Not done: a box with a shaped border is not cut by a layer's clip, so what
+animates inside one that clips is not lifted.
 
 Two solid sides of different colours share their corner on its diagonal, from
 its outer point to its inner one (CSS Backgrounds 3, 4.4), so each is a
@@ -10698,6 +10732,10 @@ lays it out where its timelines are at the read, its size included, as a
 browser brings style and layout up to date for a read.
 A document with a vertical writing mode's frame passes nothing over for
 that, since its boxes' ink is in the frame's axes.
+Any other animation or transition out of the viewport whose frames change
+nothing that can be seen has one some four times a second, so what it tells a
+page (`animationiteration`, `transitionend`) is late by up to a quarter of a
+second; one a scroll brings into view is sampled at the next frame.
 `animation-timeline`, `scroll-timeline-name` and `-axis`,
 `view-timeline-name`, `-axis` and `-inset`, the `scroll-timeline` and
 `view-timeline` shorthands, and `timeline-scope` answer `getComputedStyle` as
@@ -11775,6 +11813,20 @@ whole element when an application grows it past the document — so an email's
 Its image is sized by the root element and repeated over the rest, so a
 gradient on a page shorter than the window repeats below it, in the stripes a
 browser shows.
+A stop's place is a calculation of percentages, or of angles with them, as
+much as either alone.
+In any gradient a component a stop leaves out is its neighbour's (CSS Color 4,
+12.2), which is two colours at the one place where both neighbours have one.
+
+A `cross-fade()` (CSS Images 4, 2.6) is its images added together at their
+percentages, each a url's, a gradient, a colour or a `cross-fade()` again, in
+a background, a mask, a border image, `content` and a list's marker.
+What the percentages leave of 100 is shared by the images that say none, and
+percentages that come to less than 100 leave the image that much see-through.
+It is as large as its images with a size of their own average by their
+percentages, and draws nothing until each has come or failed.
+`-webkit-cross-fade()`, whose percentage comes last, is read and draws
+nothing.
 
 A large linear gradient that runs straight down or straight across is shaded
 once a strip and copied: its colours do not change along the other axis, so a
@@ -13508,6 +13560,10 @@ scheme is the palette's — `Canvas` its ground, `CanvasText` its text,
 this renderer's platform, and Chrome's in the other scheme, in an SVG image
 and for the ones the palette has none of.
 The deprecated ones are the colours they are the same as.
+`AccentColor` is the element's own `accent-color` where it has one, and
+`AccentColorText` black or white, whichever is read on it; in `accent-color`
+itself they are the parent's.
+A canvas's `AccentColor` is the palette's still.
 A `<mark>` is drawn in `Mark` and `MarkText`, yellow under black, as the HTML
 standard has it.
 `light-dark()` takes its first colour where the element's colour scheme is

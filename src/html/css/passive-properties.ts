@@ -683,6 +683,13 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
         ? items.join(', ')
         : null;
     }),
+    // what an editing host's caret is drawn as, and whether it blinks (CSS
+    // UI 4, 6.2), which the view reads (`HtmlViewNode._caretPlace`)
+    'caret-animation': inherited('auto', keyword('auto', 'manual')),
+    'caret-shape': inherited(
+      'auto',
+      keyword('auto', 'bar', 'block', 'underscore'),
+    ),
     'background-blend-mode': own('normal', (v) => {
       const items = v.split(',').map((x) => x.trim().toLowerCase());
       return items.every((x) => BLEND_MODES.includes(x))

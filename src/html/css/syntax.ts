@@ -18,7 +18,7 @@ import {
   splitValue,
 } from './values.js';
 import type { UnitContext } from './values.js';
-import { LIGHT_DARK, SYSTEM_COLOR, lightDark } from './color.js';
+import { LIGHT_DARK, SYSTEM_COLOR, lightDark, systemColors } from './color.js';
 import { parseMathNumberWith } from './calc.js';
 
 /** An `@property` statement as far as its `{`, where its value holds one: it
@@ -280,10 +280,11 @@ function matchesComponent(value: string, c: Component): boolean {
         parseColor(value) !== null ||
         // and a system colour is one, the `light-dark()` of its two (CSS
         // Color 4, 6.2): `Canvas` was no `<color>`
+        // or in a function of it
         (/^[a-z]+$/i.test(value.trim()) && SYSTEM_COLOR.test(value)) ||
-        (LIGHT_DARK.test(value) &&
+        ((LIGHT_DARK.test(value) || SYSTEM_COLOR.test(value)) &&
           (['light', 'dark'] as const).every((scheme) => {
-            const picked = lightDark(value, scheme);
+            const picked = lightDark(systemColors(value, undefined), scheme);
             return picked !== null && parseColor(picked) !== null;
           }))
       );

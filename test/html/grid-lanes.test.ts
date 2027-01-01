@@ -808,8 +808,138 @@ test("a grid lanes container's last baseline is the lowest of its lanes', each i
   const none = '<div style="height:40px"></div>';
   // the first lane's last line is lower than the second's
   assert.strictEqual(await at(text(40) + text(20) + text(20) + text(60)), 56);
-  // and where the second's last item has none, its first's counts for it
-  assert.strictEqual(await at(text(30) + text(20) + none + none), 16);
+  // an item that is not its lane's last counts for nothing, and with no
+  // line in any lane's last, the lowest edge of theirs is the baseline
+  // (-003b and -009)
+  assert.strictEqual(await at(text(30) + text(20) + none + text(20)), 36);
+  assert.strictEqual(await at(text(30) + text(20) + none + none), 70);
+});
+
+test('items aligned by a baseline across a row lane meet, and the lane is as tall as that takes', async () => {
+  // WPT's grid-lanes-baseline-alignment-affects-intrinsic-size-002 and
+  // row-grid-lanes-item-baseline-004
+  const { node } = await render(
+    '<style>body{margin:0}#g,#h{display:grid-lanes;line-height:0;' +
+      'grid-template-rows:auto;width:200px;align-items:baseline}' +
+      '#h{grid-template-rows:60px;align-items:last baseline}' +
+      '#g>div,#h>div{width:50px}' +
+      '#g>div::before,#h>div::before{content:"";display:inline-block;height:20px}' +
+      '</style><div id="g"><div id="a" style="padding-top:20px"></div>' +
+      '<div id="b" style="padding-bottom:30px"></div></div>' +
+      '<div id="h"><div id="c" style="padding-bottom:30px"></div>' +
+      '<div id="d" style="padding-top:30px"></div></div>',
+  );
+  const el = view(node);
+  const y = (id: string) => boxOf(el, id).y - boxOf(el, 'g').y;
+  assert.deepStrictEqual([y('a'), y('b')], [0, 20]);
+  // 20 down, and 50 tall
+  assert.strictEqual(boxOf(el, 'g').height, 70);
+  // the second would go 20 above its lane, whose start it stops at
+  assert.deepStrictEqual([y('c') - 70, y('d') - 70], [10, 0]);
+});
+
+test('items aligned by a baseline across a column lane size it', async () => {
+  // WPT's grid-lanes-baseline-alignment-affects-intrinsic-size-003
+  const { node } = await render(
+    '<style>body{margin:0}#g{display:inline grid-lanes;line-height:0;' +
+      'grid-template-columns:auto;justify-items:baseline}' +
+      '#g>div{writing-mode:vertical-lr;height:30px}' +
+      '#g>div::before{content:"";display:inline-block;width:20px}</style>' +
+      '<div id="g"><div id="a" style="padding-left:20px"></div>' +
+      '<div id="b" style="padding-right:30px"></div></div>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'b').x - boxOf(el, 'a').x, 20);
+  assert.strictEqual(boxOf(el, 'g').width, 70);
+});
+
+test('reversed lanes scroll from where they are filled, and a clipped axis stays there', async () => {
+  // WPT's grid-lanes-overflow-reverse-001 and -005
+  const { node } = await render(
+    '<style>body{margin:0}.g{display:grid-lanes;fit-tolerance:0;width:100px;' +
+      'height:100px;grid-template-columns:60px 60px;overflow:auto;' +
+      'grid-lanes-direction:column fill-reverse track-reverse}' +
+      '.g>div{height:70px}</style>' +
+      ['g', 'h']
+        .map(
+          (id) =>
+            `<div id="${id}" class="g"${id === 'h' ? ' style="overflow:clip auto"' : ''}>` +
+            `<div id="${id}1"></div><div id="${id}2"></div>` +
+            `<div id="${id}3"></div></div>`,
+        )
+        .join(''),
+  );
+  const el = view(node);
+  for (const id of ['g', 'h']) {
+    const { x, y } = boxOf(el, id);
+    const at = (n: number) => {
+      const b = boxOf(el, `${id}${n}`);
+      return [b.x - x, b.y - y];
+    };
+    assert.deepStrictEqual(
+      [at(1), at(2), at(3)],
+      [
+        [40, 30],
+        [-20, 30],
+        [40, -40],
+      ],
+      id,
+    );
+  }
+});
+
+test('what overflows safely in lanes filled from their far edge goes past the near one', async () => {
+  // WPT's column-fill-reverse-align-content-safe-001
+  const { items } = await lanes(
+    'display:grid-lanes;grid-lanes-direction:column fill-reverse;' +
+      'grid-template-columns:80px;gap:4px;height:60px;align-content:safe center',
+    item('a', 'height:40px') + item('b', 'height:40px'),
+  );
+  assert.deepStrictEqual([items.a[1], items.b[1]], [20, -24]);
+});
+
+test('a dense item over two lanes takes a hole in one beside the open end of the other', async () => {
+  // WPT's column-reverse-dense-packing-multi-span-006
+  const { items } = await lanes(
+    'display:grid-lanes;grid-lanes-pack:dense;fit-tolerance:0;' +
+      'grid-template-columns:repeat(3,50px)',
+    item('a', 'height:40px;grid-column:1') +
+      item('b', 'height:20px;grid-column:1/span 2') +
+      item('c', 'height:15px;grid-column:span 2') +
+      item('d', 'height:15px;grid-column:span 2'),
+  );
+  assert.deepStrictEqual(items.c, [50, 0, 100, 15]);
+  assert.deepStrictEqual(items.d, [50, 15, 100, 15]);
+});
+
+test("a grid lanes container that columns break has each piece's rules from the items in it", async () => {
+  // WPT's css-gaps/grid-lanes/fragmentation
+  const broken = (lanes: string, items: string) =>
+    '<div style="columns:2;column-fill:auto;column-gap:20px;width:300px;' +
+    `height:100px"><div style="display:grid-lanes;${lanes};gap:20px;` +
+    'fit-tolerance:0;column-rule:4px solid #0000ff;' +
+    `row-rule:4px solid #ff0000">${items}</div></div>`;
+  const down = broken(
+    'grid-template-columns:repeat(2,60px)',
+    '<div style="height:30px"></div><div style="height:150px"></div>' +
+      '<div style="height:30px"></div><div style="height:40px"></div>',
+  );
+  // the first lane's third item goes on in the next column, where the
+  // gap it starts after was cut
+  assert.deepStrictEqual(await rulesIn(down, '#ff0000'), [[0, 38, 60, 4]]);
+  assert.deepStrictEqual(await rulesIn(down, '#0000ff'), [
+    [68, 0, 4, 100],
+    [228, 0, 4, 50],
+  ]);
+  // rows across the page: no rule in the gap the break falls in, and each
+  // as long as one column's lanes
+  const across = broken(
+    'grid-template-rows:30px 30px 40px',
+    ['1', '2', '3']
+      .map((r) => `<div style="grid-row:${r};width:100px"></div>`)
+      .join(''),
+  );
+  assert.deepStrictEqual(await rulesIn(across, '#ff0000'), [[0, 38, 140, 4]]);
 });
 
 test('an item as tall as its row lane is as wide as its ratio makes that, which places what is after it', async () => {

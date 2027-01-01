@@ -148,13 +148,12 @@ export function installSmil(deps: SmilDeps): SmilInstall {
   // --- begin and end lists ------------------------------------------------------
 
   interface Spec {
-    kind: 'offset' | 'indefinite' | 'sync' | 'event' | 'repeat' | 'key';
+    kind: 'offset' | 'indefinite' | 'sync' | 'event' | 'repeat';
     t: number;
     id?: string | null;
     which?: 'begin' | 'end';
     event?: string;
     n?: number;
-    key?: string;
   }
   /** An identifier with SMIL's `\.` taken back. */
   const unescape = (id: string): string => id.replace(/\\(.)/g, '$1');
@@ -192,8 +191,6 @@ export function installSmil(deps: SmilDeps): SmilInstall {
       }
     }
     token = token.trim();
-    const key = /^accessKey\((.)\)$/.exec(token);
-    if (key) return { kind: 'key', t: off, key: key[1] };
     const dot = lastDot(token);
     const base = dot >= 0 ? unescape(token.slice(0, dot)) : null;
     const name = dot >= 0 ? token.slice(dot + 1) : token;
@@ -813,12 +810,13 @@ export function installSmil(deps: SmilDeps): SmilInstall {
       const specs =
         raw === null && which === 'begin' ? DEFAULT_BEGIN : specsOf(raw);
       const out: number[] = [];
-      // an end that is an event or indefinite leaves an interval open
-      let open = false;
+      // an end that is an event or indefinite leaves an interval open, and so
+      // does one nothing is understood of
+      let open = which === 'end' && !specs.length;
       for (const s of specs) {
         if (s.kind === 'offset') out.push(s.t);
         else if (s.kind === 'indefinite') open = true;
-        else if (s.kind === 'event' || s.kind === 'key') open = true;
+        else if (s.kind === 'event') open = true;
         else if (s.kind === 'sync') {
           open = true;
           const src = this.find(s.id!);
@@ -1219,6 +1217,29 @@ export function installSmil(deps: SmilDeps): SmilInstall {
     return 'nums';
   };
 
+  /** What a `calc()` that adds lengths and percentages comes to in user
+   *  units, or null for any other. */
+  const calcSum = (s: string, target: Any, attr: string): number | null => {
+    const calc = /^calc\(\s*([^()]*?)\s*\)$/i.exec(s);
+    if (!calc) return null;
+    let sum = 0;
+    let sign = 1;
+    const parts = calc[1].split(/\s+/);
+    if (!(parts.length % 2)) return null;
+    for (let i = 0; i < parts.length; i++) {
+      if (i % 2) {
+        if (parts[i] !== '+' && parts[i] !== '-') return null;
+        sign = parts[i] === '-' ? -1 : 1;
+        continue;
+      }
+      const m = LENGTH.exec(parts[i]);
+      if (!m?.[2]) return null;
+      const unit = m[2].toLowerCase();
+      sum += sign * +m[1] * perUnit(target, unit, AXIS[attr] ?? 'xy');
+    }
+    return sum;
+  };
+
   /** A value of a type, as an element has it. Null where it is none. */
   const parse = (
     text: string | null,
@@ -1233,6 +1254,17 @@ export function installSmil(deps: SmilDeps): SmilInstall {
         // a calculation of one length is the length
         const calc = /^calc\(\s*([^()]*?)\s*\)$/i.exec(s);
         const m = LENGTH.exec(calc ? calc[1] : s);
+        const sum = m ? null : calcSum(s, target, attr);
+        if (sum !== null) {
+          return {
+            kind: 'length',
+            nums: [sum],
+            template: ['', ''],
+            text: s,
+            unit: 'px',
+            per: [1],
+          };
+        }
         if (!m) return /^auto$/i.test(s) ? textVal(s) : null;
         const unit = (m[2] ?? '').toLowerCase();
         const per = perUnit(target, unit, AXIS[attr] ?? 'xy');
@@ -1302,9 +1334,9 @@ export function installSmil(deps: SmilDeps): SmilInstall {
         };
       }
       case 'path': {
-        const segs = pathSegs(s);
-        if (!segs) return null;
-        return pathVal(segs);
+        // as an attribute has it, or as a style computes it
+        const css = /^path\(\s*(["'])([^]*)\1\s*\)$/i.exec(s);
+        return pathVal(pathSegs(css ? css[2] : s));
       }
       case 'boolean':
         return s === 'true' || s === 'false' ? textVal(s) : null;
@@ -1322,7 +1354,7 @@ export function installSmil(deps: SmilDeps): SmilInstall {
         return n && n.length % 2 === 0 ? listVal(n, s) : null;
       }
       case 'rect': {
-        const n = strictNumbers(s);
+        const n = /,$/.test(s) ? null : strictNumbers(s);
         return n && n.length === 4 ? listVal(n, s) : null;
       }
       case 'integer':
@@ -1482,7 +1514,8 @@ export function installSmil(deps: SmilDeps): SmilInstall {
   const PATH_NUMBER = /[-+]?(?:\d*\.\d+|\d+(?![\d.]))(?:[eE][-+]?\d+)?/y;
   /** Path data's segments (SVG 2, 9.3.9), a repeated command written out,
    *  or null where any of it is not path data. */
-  const pathSegs = (text: string): Seg[] | null => {
+  /** A path's segments, up to its first error (SVG 2, 9.5.4). */
+  const pathSegs = (text: string): Seg[] => {
     const segs: Seg[] = [];
     let i = 0;
     const n = text.length;
@@ -1507,17 +1540,17 @@ export function installSmil(deps: SmilDeps): SmilInstall {
     while (i < n) {
       const ch = text[i];
       if (/[A-Za-z]/.test(ch)) {
-        if (!(ch.toUpperCase() in PATH_ARGS)) return null;
-        if (!segs.length && ch !== 'M' && ch !== 'm') return null;
+        if (!(ch.toUpperCase() in PATH_ARGS)) return segs;
+        if (!segs.length && ch !== 'M' && ch !== 'm') return segs;
         cmd = ch;
         i++;
-      } else if (!cmd || cmd === 'Z' || cmd === 'z') return null;
+      } else if (!cmd || cmd === 'Z' || cmd === 'z') return segs;
       const count = PATH_ARGS[cmd.toUpperCase()];
       const a: number[] = [];
       for (let k = 0; k < count; k++) {
         const v =
           cmd.toUpperCase() === 'A' && (k === 3 || k === 4) ? flag() : number();
-        if (v === null) return null;
+        if (v === null) return segs;
         a.push(v);
       }
       segs.push({ c: cmd, a });
@@ -1743,8 +1776,7 @@ export function installSmil(deps: SmilDeps): SmilInstall {
     if (!attr) return null;
     if (attr.startsWith('xlink:')) attr = attr === 'xlink:href' ? 'href' : attr;
     if (attr.includes(':')) return null;
-    const attributeType = getAttr(el, 'attributeType');
-    if (attributeType === 'CSS' && !CSS_PROPERTIES.has(attr)) return null;
+    // `attributeType` says nothing any more (SVG Animations 2)
     if (tag === 'animateTransform') {
       if (!TRANSFORM_ATTRS.has(attr)) return null;
       return { el, target, attr, type: 'transform', tag };
@@ -1936,6 +1968,9 @@ export function installSmil(deps: SmilDeps): SmilInstall {
     /** The length along it of each of the path's own points, the end of
      *  each command, which a `discrete` motion jumps between. */
     marks: number[];
+    /** The direction it goes in at its end, which the last of a curve's
+     *  lines is a little off. */
+    last: number | null;
   }
   const PATH_TOKEN =
     /[MmLlHhVvCcSsQqTtAaZz]|[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/g;
@@ -1956,7 +1991,14 @@ export function installSmil(deps: SmilDeps): SmilInstall {
     const add = (px: number, py: number): void => {
       pts.push([px, py]);
     };
+    let last: number | null = null;
     const curve = (x0: number, y0: number, c: number[], steps = 32): void => {
+      last = null;
+      for (let k = c.length - 4; last === null && k >= -2; k -= 2) {
+        const [fx, fy] = k < 0 ? [x0, y0] : [c[k], c[k + 1]];
+        const [ex, ey] = c.slice(-2);
+        if (fx !== ex || fy !== ey) last = Math.atan2(ey - fy, ex - fx);
+      }
       for (let k = 1; k <= steps; k++) {
         const t = k / steps;
         const u = 1 - t;
@@ -1980,6 +2022,7 @@ export function installSmil(deps: SmilDeps): SmilInstall {
       }
     };
     while (i < tokens.length) {
+      last = null;
       const tk = tokens[i];
       if (/[A-Za-z]/.test(tk)) {
         cmd = tk;
@@ -2097,7 +2140,7 @@ export function installSmil(deps: SmilDeps): SmilInstall {
           Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]),
       );
     }
-    return { pts, lens, marks: ends.map((k) => lens[k]) };
+    return { pts, lens, marks: ends.map((k) => lens[k]), last };
   };
   /** An elliptical arc as points (SVG 2, B.2.4). */
   const arcTo = (
@@ -2228,7 +2271,10 @@ export function installSmil(deps: SmilDeps): SmilInstall {
     const t = span > 0 ? (l - lens[k - 1]) / span : 1;
     const da = pts[j - 1];
     const db = pts[j];
-    const angle = Math.atan2(db[1] - da[1], db[0] - da[0]);
+    const angle =
+      l === total && track.last !== null
+        ? track.last
+        : Math.atan2(db[1] - da[1], db[0] - da[0]);
     return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, angle];
   };
 
@@ -2429,10 +2475,9 @@ export function installSmil(deps: SmilDeps): SmilInstall {
     if (rotate === 'auto') r = angle;
     else if (rotate === 'auto-reverse') r = angle + Math.PI;
     else {
-      const m = ANGLE.exec(rotate);
-      r = m
-        ? (+m[1] * PER_DEGREE[(m[2] ?? '').toLowerCase()] * Math.PI) / 180
-        : 0;
+      // a number of degrees, and no angle with a unit
+      const m = NUMBER_ONLY.exec(rotate);
+      r = m && !m[2] ? (+m[1] * Math.PI) / 180 : 0;
     }
     const c = Math.cos(r);
     const s = Math.sin(r);
@@ -2852,38 +2897,28 @@ export function installSmil(deps: SmilDeps): SmilInstall {
   /** Listens for the events an element's lists name, once a set of them. */
   const listen = (el: Any, pass: Pass): void => {
     const st = stateOf(el);
-    const want: Array<[Any, string, 'begin' | 'end', number, string | null]> =
-      [];
+    const want: Array<[Any, string, 'begin' | 'end', number]> = [];
     for (const which of ['begin', 'end'] as const) {
       for (const s of specsOf(getAttr(el, which))) {
         if (s.kind === 'event') {
           const base = s.id === null ? targetOf(el) : pass.find(s.id!);
-          if (base) want.push([base, s.event!, which, s.t, null]);
-        } else if (s.kind === 'key') {
-          want.push([
-            (deps.document() as Any)?.defaultView,
-            'keydown',
-            which,
-            s.t,
-            s.key!,
-          ]);
+          if (base) want.push([base, s.event!, which, s.t]);
         }
       }
     }
     const key = want
       .map(
         (w) =>
-          `${w[1]}|${w[2]}|${w[3]}|${w[4]}|${pass.order.get(w[0]) ?? (w[0] as Any)?.id ?? ''}`,
+          `${w[1]}|${w[2]}|${w[3]}|${pass.order.get(w[0]) ?? (w[0] as Any)?.id ?? ''}`,
       )
       .join(';');
     if (key === st.heard && st.unlisten.length === want.length) return;
     for (const off of st.unlisten) off();
     st.unlisten = [];
     st.heard = key;
-    for (const [base, type, which, off, char] of want) {
+    for (const [base, type, which, off] of want) {
       if (!base?.addEventListener) continue;
-      const fn = (e: Any): void => {
-        if (char !== null && e?.key !== char) return;
+      const fn = (): void => {
         // before the document has loaded its clock stands still, and one
         // event is after another all the same
         const c = clockOfEl(el);
@@ -3083,10 +3118,35 @@ export function installSmil(deps: SmilDeps): SmilInstall {
       }
       if (t < 0) t = 0;
       const c = clockFor(this);
+      if (t < timeOf(c)) forgetAfter(this, t);
       setTime(c, t);
       c.sought = t;
       schedule(0);
     }),
+  };
+
+  /** A seek back to before an animation's interval began takes the times
+   *  events and scripts gave it back (SMIL 3, 5.4.5: a hyperlink resets the
+   *  timeline): played on from there, it would begin by a press it has yet
+   *  to be given. */
+  const forgetAfter = (svg: Any, t: number): void => {
+    for (const el of deps.animations() as Any[]) {
+      const s = STATES.get(el);
+      if (
+        !s ||
+        rootOf(el) !== rootOf(svg) ||
+        !(s.begins.length || s.ends.length)
+      )
+        continue;
+      const now = elTime(el);
+      const iv = timingOf(el)
+        ?.intervals.filter((v) => v.b <= now)
+        .pop();
+      if (iv && iv.b <= t) continue;
+      s.begins = [];
+      s.ends = [];
+      wave++;
+    }
   };
 
   for (const short of ['begin', 'end', 'repeat']) {

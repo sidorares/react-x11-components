@@ -3,6 +3,7 @@
 import { afterEach, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert';
+import React from 'react';
 import type { DrawnNode } from 'react-x11';
 import { act, cleanup, renderX11, screen } from 'react-x11/test';
 import {
@@ -226,6 +227,58 @@ test('a transition a change starts runs where its element comes out as it was be
   await doc.at(176);
   assert.ok(near(doc.style('a').opacity, 0.2));
   assert.strictEqual(doc.clock.pending, false, 'over');
+});
+
+test('a transition that ends at a frame whose build waits for the scroll of its pane is where it ends', async (t) => {
+  // the frame's restyle styles `#a`, which ends its transition, and gives up
+  // on `#b`, whose weight builds the boxes; with the pane scrolled since the
+  // last paint the build waits a frame, by when nothing runs on `#a`
+  const clock = holdClock(t, animationClock);
+  const pane = React.createRef<DrawnNode & { scrollTo(y: number): void }>();
+  await renderX11(
+    h(
+      'box',
+      { ref: pane, style: { width: 300, height: 200, overflow: 'scroll' } },
+      h(Html, {
+        source:
+          '<style>body { margin: 0 } #a { height: 20px; background: red;' +
+          ' transition: opacity 160ms linear } .on #a { opacity: .2 }' +
+          '@keyframes w { from { font-weight: 100 } to { font-weight: 900 } }' +
+          '#b { animation: w 2s linear infinite }</style>' +
+          '<main id="top"><div id="a">a</div><p id="b">b</p>' +
+          '<div style="height: 2000px"></div></main>',
+        partial: false,
+        'data-testname': 'doc',
+      }),
+    ),
+    FONTS
+      ? { width: 340, height: 240, fonts: FONTS }
+      : { backend: 'mock' as const },
+  );
+  await act();
+  const el = view(screen.getByTestName('doc') as DrawnNode);
+  const opacity = () =>
+    (boxOf(el, 'a') as unknown as { style: ComputedStyle }).style.opacity;
+  const run = async (ms: number) => {
+    while (animationClock.now() < ms) {
+      if (!(await clock.frame())) break;
+    }
+  };
+  await run(48);
+  const top = findById(el.document, 'top')!;
+  top.attribs.class = 'on';
+  el.touchDocument([
+    { type: 'attributes', target: top, attributeName: 'class', oldValue: null },
+  ]);
+  await act();
+  await run(animationClock.now() + 80);
+  assert.ok(opacity() < 1 && opacity() > 0.2, `${opacity()}`);
+  // past its end, and scrolled with no paint yet
+  clock.pass(200);
+  pane.current!.scrollTo(10);
+  await clock.frame();
+  await run(animationClock.now() + 160);
+  assert.strictEqual(opacity(), 0.2);
 });
 
 test('under interpolate-size: allow-keywords a height runs between 0 and auto, and back', async (t) => {

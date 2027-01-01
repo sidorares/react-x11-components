@@ -7,6 +7,7 @@
 // field of a style (`passive`), so what mixes is the record, an entry at a
 // time, and it runs as a whole only where every entry that differs does.
 
+import { blend } from './color.js';
 import { mixFontPalettes } from './palette-mix.js';
 import { absoluteSegments, pathSegments, pathText } from './shape-outside.js';
 
@@ -26,6 +27,8 @@ export const MIXED_PASSIVE: ReadonlySet<string> = new Set([
  *  that inherits (`passiveInherited`). */
 export const MIXED_PASSIVE_INHERITED: ReadonlySet<string> = new Set([
   'hyphenate-limit-chars',
+  // a colour, `auto` and the element's own going over whole
+  'accent-color',
   // each keyword's share, run as a sum of the two ends' shares (CSS Color
   // HDR 1, 5.1)
   'dynamic-range-limit',
@@ -247,6 +250,8 @@ function mixEntry(
     // past the ends unclamped, as Chrome reads them back
     case 'hyphenate-limit-chars':
       return limitCountsWith(a, b, (x, y) => Math.floor(x + (y - x) * q + 0.5));
+    case 'accent-color':
+      return blend(a, b, q) ?? undefined;
     case 'dynamic-range-limit': {
       const x = rangeShares(a);
       const y = rangeShares(b);
@@ -528,6 +533,7 @@ const INITIAL: Record_ = {
   'interest-delay-start': 'normal',
   'interest-delay-end': 'normal',
   'hyphenate-limit-chars': 'auto',
+  'accent-color': 'auto',
   'font-palette': 'normal',
   'text-size-adjust': 'auto',
 };

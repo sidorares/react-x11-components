@@ -599,10 +599,19 @@ export function pathLines(
       a *= Math.sqrt(over);
       b *= Math.sqrt(over);
     }
+    // one scaled up past what a float holds is as good as straight, which is
+    // what every engine draws of it
+    if (!(Math.max(a, b) < 1e19)) {
+      to(ex, ey);
+      return;
+    }
     const top = a * a * b * b - a * a * py * py - b * b * px * px;
     const under = a * a * py * py + b * b * px * px;
+    // scaled up to reach, it is half of an ellipse about the middle
     const root =
-      (large === sweep ? -1 : 1) * Math.sqrt(Math.max(0, top / under));
+      over >= 1
+        ? 0
+        : (large === sweep ? -1 : 1) * Math.sqrt(Math.max(0, top / under));
     const cx0 = (root * a * py) / b;
     const cy0 = (-root * b * px) / a;
     const cx = cos * cx0 - sin * cy0 + (x + ex) / 2;
@@ -2081,7 +2090,11 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
             units: c.length,
           });
         }
-      } else if (kid instanceof Element && !measure.hidden(kid)) {
+      } else if (
+        kid instanceof Element &&
+        !measure.hidden(kid) &&
+        !NEVER_DRAWN.test(tag(kid))
+      ) {
         const on = tag(kid) === 'textpath' ? kid : path;
         collect(kid, [...chain, kid], on);
       }

@@ -252,6 +252,7 @@ import {
   ARIA_DEFAULT_ELEMENTS,
   ARIA_ELEMENTS,
   MADE_AS_HTML,
+  namespaceIn,
   SHADOW_DISABLED,
   XML_DOCUMENTS,
   MEDIA_DOCUMENTS,
@@ -23366,6 +23367,20 @@ export class DomHost {
       this._pointerLost(parent, removed);
       if (!this._moving) this._renderBlocking.removed();
       for (const node of removed) forgetParsedForms(node);
+      // what the parser made in a drawing is SVG's by where it stood: taken
+      // out, it says so itself, or a copy of it is an unknown HTML element
+      const foreign = namespaceIn(parent);
+      if (foreign) {
+        for (const node of removed) {
+          if (
+            node instanceof Element &&
+            node.namespace === undefined &&
+            !MADE_AS_HTML.has(node)
+          ) {
+            node.namespace = foreign;
+          }
+        }
+      }
     }
     if (added.length && !this._moving) this._hideNonces(added);
     if (added.length || removed.length) this._styleBlockChanged(parent);

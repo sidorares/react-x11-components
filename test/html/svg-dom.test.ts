@@ -1496,6 +1496,40 @@ test('an SVG length computes to six digits, and an opacity through a length of t
   assert.equal(out, '37303.9px 0.5');
 });
 
+test('a drawing’s operations are held to their interface and their arguments, and its images reflect their fetch', async () => {
+  assert.deepEqual(
+    await run(
+      'const out = [tried(() => SVGSVGElement.prototype.createSVGPoint.call({})), svg.suspendRedraw.length, tried(() => svg.suspendRedraw()),' +
+        ' tried(() => make("rect").getPointAtLength()), svg.setCurrentTime.name, svg.suspendRedraw(1)];' +
+        'const i = make("image", { referrerpolicy: "ORIGIN", fetchpriority: "high" }); out.push(i.referrerPolicy, i.fetchPriority, make("script").referrerPolicy);' +
+        'const a = svg.createSVGAngle(); a.newValueSpecifiedUnits(3, 1e38); a.convertToSpecifiedUnits(2); out.push(a.valueInSpecifiedUnits);' +
+        'const p = make("path", { d: "M 0 0 A 1e30 1e-30 0 0 1 3 4" }); out.push(Math.round(p.getTotalLength()));' +
+        'p.setPathData([{ type: "M", values: [0, 0] }, { type: "A", values: [1, 1, 0, 2, 0, 5, 5] }]); out.push(p.getAttribute("d"));' +
+        'out.push(["title", "script", "style", "desc"].map((n) => getComputedStyle(svg.appendChild(make(n))).display).join(" "));' +
+        'const t = svg.appendChild(make("text")); t.append("ab", make("desc")); t.lastChild.textContent = "cde"; out.push(t.getNumberOfChars());' +
+        'const s = make("style"); s.textContent = "rect { fill: lime }"; svg.append(s); s.disabled = true; out.push(s.sheet.disabled);' +
+        'return out;',
+    ),
+    [
+      'throws TypeError',
+      1,
+      'throws TypeError',
+      'throws TypeError',
+      'setCurrentTime',
+      1,
+      'origin',
+      'high',
+      '',
+      3.4028234663852886e38,
+      5,
+      'M 0 0',
+      'inline inline inline inline',
+      2,
+      true,
+    ],
+  );
+});
+
 test('an SVGLength of a var() says nothing, and one written out of range reads as markup does', async () => {
   // SVG 2, 4.2: a `var()` is the property's to substitute, and a negative
   // radius is an error whichever way it is set
