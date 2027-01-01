@@ -402,3 +402,25 @@ nodeTest(
     assert.deepEqual(heard, [`${at}/page?q`, `${at}/`, undefined]);
   },
 );
+
+metric(
+  'a scripted link’s download has the policy it had before navigate was told, and its document’s where it has none',
+  async () => {
+    // WPT's download-referrerpolicy-navigate-event
+    const shown = await page(
+      `<meta name="referrer" content="origin">
+       <a id="a" href="a.zip" download referrerpolicy="no-referrer"></a><a id="b" href="b.zip" download></a>
+       <script>navigation.onnavigate = () => a.referrerPolicy = 'unsafe-url';
+       a.click(); b.click(); console.log('done');</script>`,
+      { scripts: {} },
+    );
+    await shown.until('done');
+    assert.deepEqual(
+      shown.saved.map((each) => [each.referrer, each.referrerPolicy]),
+      [
+        [PAGE, 'no-referrer'],
+        [PAGE, 'origin'],
+      ],
+    );
+  },
+);
