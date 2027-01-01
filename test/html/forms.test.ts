@@ -914,6 +914,73 @@ metric(
   },
 );
 
+test('a control at appearance: base is drawn by the document in its base look, its mark a ::checkmark', async () => {
+  // CSS Forms 1; WPT's css/css-forms/. The palette's widgets were mounted
+  // for a checkbox, and a meter kept Blink's gradients
+  const result = await renderX11(
+    h(Html, {
+      source:
+        '<style>body{margin:0;background:#ffffff;color:#0000ff;' +
+        'cursor:pointer}' +
+        'input,meter,progress,button{appearance:base;vertical-align:top}' +
+        '#own::checkmark{background:#ff0000}</style>' +
+        '<input id="r" type="radio"><input id="own" type="radio" checked>' +
+        '<input id="off" disabled><button id="b">Go</button>' +
+        '<input id="well" type="color" value="#00ff00">' +
+        '<div style="width:100px;font-size:10px">' +
+        '<meter id="m" value="20" low="25" high="50" max="100" optimum="75">' +
+        '</meter><progress id="p" value="0.5"></progress></div>',
+      partial: false,
+      'data-testname': 'doc',
+    }),
+    { width: 400, height: 160 },
+  );
+  const el = view(screen.getByTestName('doc') as DrawnNode);
+  const styleOf = (id: string) => el.computedStyle(findById(el.document, id)!)!;
+  const target = el as unknown as DrawnNode;
+  const at = (id: string) => pointIn(el, id);
+  await expectPixel(result.ctx, ...at('r'), '#ffffff', { message: 'no mark' });
+  await expectPixel(result.ctx, ...at('own'), '#ff0000', {
+    message: "the page's own mark",
+  });
+  const [x, y] = at('r');
+  const offset = {
+    dx: x - target.abs.x - target.abs.width / 2,
+    dy: y - target.abs.y - target.abs.height / 2,
+  };
+  await act(async () => {
+    fireEvent.mouseDown(target, offset);
+    fireEvent.mouseUp(target, offset);
+  });
+  await expectPixel(result.ctx, x, y, '#0000ff', {
+    message: 'its mark, in its colour, once it is ticked',
+  });
+  await expectPixel(result.ctx, ...at('well'), '#00ff00', {
+    message: 'a colour well is its colour, edge to edge',
+  });
+  // a meter's fill is its region's colour, and a progress bar's its own
+  const [mx, my] = at('m');
+  await expectPixel(result.ctx, mx - 40, my, '#ff0000', { message: 'meter' });
+  await expectPixel(result.ctx, mx, my, '#ffffff', { message: 'no track' });
+  const [px, py] = at('p');
+  await expectPixel(result.ctx, px - 40, py, '#0000ff', { message: 'bar' });
+  assert.deepEqual(
+    ['r', 'b', 'off'].map((id) => styleOf(id).cursor),
+    ['default', 'default', 'not-allowed'],
+  );
+  const button = styleOf('b');
+  assert.deepEqual(
+    [
+      button['border-top-width'],
+      button['border-top-color'],
+      button['background-color'],
+    ],
+    ['1px', 'rgb(0, 0, 255)', 'rgba(0, 0, 0, 0)'],
+    'a border of its ink, and no ground',
+  );
+  result.unmount();
+});
+
 metric(
   'a checkbox and a radio button at appearance: none are drawn by the document, and ticked by a press',
   async () => {

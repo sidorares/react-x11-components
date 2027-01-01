@@ -3980,6 +3980,8 @@ export const APPEARANCE_KEYWORDS: ReadonlySet<string> = new Set([
   // a customizable select's (CSS UI 4): its own look, the base one, where
   // the element is a select (`Cascade._baseSelect`), and `auto` elsewhere
   'base-select',
+  // and every control's base look (CSS Forms 1, `Cascade._baseLook`)
+  'base',
 ]);
 
 /** The standard name of a property a `-webkit-` alias names, which a

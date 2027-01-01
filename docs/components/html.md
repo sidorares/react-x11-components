@@ -15140,6 +15140,19 @@ Typing does not find an option.
 An `<optgroup>`'s label is a row over its options, unless a `<legend>` in it
 stands for it.
 
+**A control at `appearance: base` has its base look** (CSS Forms 1, as
+experimental Chrome draws it): its parent's font and colour, no ground and a
+1px border of its colour, so that a page styles it from there.
+The document draws its box, and a text field's widget is mounted bare in it.
+A checkbox and a radio button are boxes with a `::checkmark`, which the page
+styles and animates as it does a customizable option's, and a checkbox a
+script made `indeterminate` shows a dash.
+A `<meter>`'s fill is green, orange or red by its region, a `<progress>`'s its
+own colour, and a colour well is filled with its colour.
+A disabled one is at half its colour, under a `not-allowed` cursor.
+A `<select>` at `base` is at `base-select`, and a range keeps its own look.
+A meter's, a progress bar's and a range's parts are no pseudo-elements yet.
+
 **A list box at `appearance: base-select` is a customizable select's**
 (CSS UI 4), as Chrome 158 draws one.
 Its look is Chromium's base values over the UA sheet's: a 1px border of its
