@@ -141,6 +141,10 @@ export function distanceField(
   radius: number,
   step = 4,
   start = 3,
+  /** Filled with each texel's distance itself, negative inside, where a byte
+   *  of a large radius is too coarse; what it is past the field's reach is
+   *  left as it was. */
+  into?: Float32Array,
 ): Uint8Array {
   const texels = width * height;
   grow(texels, Math.max(width, height));
@@ -219,6 +223,7 @@ export function distanceField(
         }
         d = -Math.sqrt(best);
       }
+      if (into) into[i] = d;
       const value = Math.round(255 - 255 * (d / radius + SDF_CUTOFF));
       out[i] = value < 0 ? 0 : value > 255 ? 255 : value;
     }

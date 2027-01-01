@@ -1559,3 +1559,56 @@ test("a canvas reads AccentColor as its element's accent-color", async () => {
   );
   assert.strictEqual(await page.until('out'), '#0c2238 #4e5a7b');
 });
+
+test('getContext reads its options each time and before it asks what the canvas is, whose getters may have given it a context', async () => {
+  const out = (await inPage(
+    `var seen = [];
+     var made = function () { return document.createElement('canvas'); };
+     ['2d', 'bitmaprenderer', 'webgl', 'webgl2'].forEach(function (outer) {
+       var c = made(), inner;
+       var o = { get alpha() { inner = inner || c.getContext('2d'); return true; } };
+       var got = c.getContext(outer, o);
+       seen.push([outer, outer === '2d' ? got === inner && !!got : got === null, c.getContext('2d') === inner]);
+       // one that has a context is asked all the same
+       var reads = 0;
+       c.getContext(outer, { get alpha() { reads++; } });
+       seen.push(reads);
+       // one that gives its control away as its options are read
+       var gone = made();
+       seen.push(thrown(function () {
+         gone.getContext(outer, { get alpha() { gone.transferControlToOffscreen(); } });
+       }));
+       // and one that had, whose getter's error comes first
+       seen.push(thrown(function () {
+         gone.getContext(outer, { get alpha() { throw new RangeError('x'); } });
+       }));
+     });
+     return seen;`,
+  )) as unknown[];
+  assert.deepEqual(
+    out,
+    ['2d', 'bitmaprenderer', 'webgl', 'webgl2'].flatMap((kind) => [
+      [kind, true, true],
+      1,
+      'InvalidStateError',
+      'RangeError',
+    ]),
+  );
+});
+
+test('a canvas in no document sets its text in the direction its own dir says, and a null takes no room', async () => {
+  const out = (await inPage(
+    `var c = document.createElement('canvas');
+     c.dir = 'rtl';
+     var x = c.getContext('2d');
+     x.font = '20px sans-serif';
+     var m = x.measureText('ABC');
+     var plain = document.createElement('canvas').getContext('2d');
+     plain.font = '20px sans-serif';
+     var p = plain.measureText('ABC');
+     return [m.actualBoundingBoxLeft > 10, p.actualBoundingBoxLeft > 10,
+       x.measureText('\\u0000').width,
+       plain.measureText('A\\u0000B').width === plain.measureText('A\\u200bB').width];`,
+  )) as unknown[];
+  assert.deepEqual(out, [true, false, 0, true]);
+});

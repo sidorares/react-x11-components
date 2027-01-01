@@ -2332,8 +2332,13 @@ them, and to another peer the host can reach.
   through (see "A canvas keeps `origin-clean`"), and one still on its way
   draws nothing, as HTML has it.
   An SVG image is drawn from a raster of it at its natural size, made before
-  its `load` in a document whose script has made a canvas or that holds one,
-  and for an `<img>` in no document; elsewhere it draws nothing.
+  its `load` where the page has made a canvas by then or the document holds one,
+  and for an `<img>` in no document.
+  One that came in before the page made its first canvas draws nothing the first
+  time, which has its raster made for the draws after, and `createImageBitmap`
+  waits for it.
+  The raster is of what the element shows: the fragment of its URL, a `blob:`
+  URL's too, and the parameters its `link-parameters` or its URL hands it.
   Its `:target` is the fragment its request carried to where it landed, a
   redirect's own where its `Location` had one (Fetch 4.4).
   Drawn larger than its natural size it is that raster scaled.
@@ -2347,6 +2352,10 @@ them, and to another peer the host can reach.
   resizes the element once a frame of that size is shown.
   A canvas transferred to a worker keeps the `lang` and `direction` its
   element had, for a context's `lang = 'inherit'` and `direction = 'inherit'`.
+  One goes to a worker of the page's and to a frame of its agent cluster, and
+  what the frame draws shows in the page. A frame of another site, a shared and
+  a service worker hear a `messageerror` in its place, as does the port of a
+  message that a realm on its way could not make.
 - **Text shaped once and drawn in parts** (`ctx.shapeText()`), in a page and a
   worker: a `ShapedText`, whose `glyphRuns()` and `glyphClusters()` are
   measured and drawn one by one (`fillGlyphRun()`, `strokeGlyphRuns()`), each
@@ -2583,6 +2592,10 @@ them, and to another peer the host can reach.
   face not loaded yet is asked for and drawn in what the list has until it
   lands, as a browser draws it.
   A string of two directions is drawn as its runs are, side by side.
+  A `direction` of `inherit` is the canvas's own `dir` where it is in no
+  document, and a null character takes no room.
+  `getContext` reads its options at every call and before it asks what the
+  canvas is, so a getter of theirs that gives it a context has given it that one.
   `strokeText` is a band along the glyphs'
   edges, so its joins are round and it draws no dash, and a worker has no
   fonts, so an `OffscreenCanvas` there draws no text and measures it as a
@@ -4898,8 +4911,9 @@ path is drawn and measured up to the command before it.
 A path of a move alone has no length, and is a point where it moves to.
 An `<svg>`'s `getIntersectionList`, `getEnclosureList`, `checkIntersection` and
 `checkEnclosure` go by the boxes of what a pointer could hit, cut by the clip
-paths around each, a `<use>`'s the box of what it draws; a shape's stroke and
-outline are not read, so a path whose box a rectangle meets is listed.
+paths around each, a `<use>`'s the box of what it draws.
+A shape with no fill is met by its outline, as wide as its stroke; a filled one
+by its box, which reaches past the shape.
 Each outermost `<svg>`, an SVG document's root and one in a `<foreignObject>`
 among them, hears its own `load` after the window's, as Chromium dispatches
 it; an inner one hears none.
