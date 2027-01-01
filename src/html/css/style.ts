@@ -59,6 +59,7 @@ import { paintKeyOf } from './paint-image.js';
 import { firstOf, mapList, ruleInset, ruleList, single } from './gap-rule.js';
 import type { RuleInset, RuleList } from './gap-rule.js';
 import { cornerShapeOf } from './corner-shape.js';
+import { CORNER_SIDE_NAMES, cornerSideLonghands } from './corner-sides.js';
 import { parseCursor } from './cursor.js';
 import { textIndentParts } from './text-indent.js';
 import { CALC_SIZE, calcSizeOf } from './calc-size.js';
@@ -83,6 +84,7 @@ import {
   readFamilies,
   resolutionOf,
 } from './parse.js';
+import { withLinkParams } from './link-params.js';
 import { corsOfKey, requestKeyed } from '../url.js';
 import { readString } from './grammars.js';
 import type { FamilyName } from './parse.js';
@@ -1024,6 +1026,14 @@ export interface SizeOf {
    *  to the device's. */
   calc?: string;
   scale?: number;
+  /** Its calculation where it was written, a basis that needs no box written
+   *  in for `size`: what an interpolation runs it as. */
+  flat?: string;
+  /** Whether its basis is a percentage, which runs with no keyword. */
+  percent?: true;
+  /** What an interpolation made it of, which says how it reads: the two `q`
+   *  of the way between, or with no `q` one added to the other. */
+  of?: { a: SizeOf; b: SizeOf; q: number | null };
 }
 
 /** Each corner's superellipse parameter (`ComputedStyle.cornerShape`). */
@@ -1816,6 +1826,9 @@ export interface ComputedStyle {
    *  keyword where it is `currentColor`, worked out against each element's
    *  `color` where its caret is. */
   caretColor: string | null;
+  /** `caret-color`'s second colour, the character's under a block caret,
+   *  null for `auto`, its own. */
+  caretTextColor: string | null;
   /** `clip: rect(…)`: the part of an absolutely positioned box that shows,
    *  its edges measured from the border box's top left, a null edge the
    *  border box's own (CSS 2.1 11.1.2). Null for `auto`. */
@@ -2435,6 +2448,7 @@ export const INHERITED = [
   'scrollbarThumbColor',
   'scrollbarTrackColor',
   'caretColor',
+  'caretTextColor',
   'colorScheme',
   'colorSchemeKeywords',
   'textFillColor',
@@ -2889,6 +2903,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     scrollbarThumbColor: null,
     scrollbarTrackColor: null,
     caretColor: null,
+    caretTextColor: null,
     clip: null,
     clipPath: null,
     opacity: 1,
@@ -3197,6 +3212,7 @@ export function inherit(
   out.scrollbarThumbColor = parent.scrollbarThumbColor;
   out.scrollbarTrackColor = parent.scrollbarTrackColor;
   out.caretColor = parent.caretColor;
+  out.caretTextColor = parent.caretTextColor;
   out.colorScheme = parent.colorScheme;
   out.colorSchemeKeywords = parent.colorSchemeKeywords;
   out.webColors = parent.webColors;
@@ -3972,6 +3988,8 @@ export const APPEARANCE_KEYWORDS: ReadonlySet<string> = new Set([
   // a customizable select's (CSS UI 4): its own look, the base one, where
   // the element is a select (`Cascade._baseSelect`), and `auto` elsewhere
   'base-select',
+  // and every control's base look (CSS Forms 1, `Cascade._baseLook`)
+  'base',
 ]);
 
 /** The standard name of a property a `-webkit-` alias names, which a
@@ -4068,6 +4086,17 @@ export function applyDeclaration(
   if (value.charCodeAt(0) === 45) {
     const keyword = systemFontOf(value);
     if (keyword !== null) value = systemLonghand(name, keyword, ctx);
+  }
+  // a side's corners, or a corner's radius and its shape, as their longhands
+  if (name.startsWith('corner') || name.endsWith('-radius')) {
+    const sides = cornerSideLonghands(
+      name,
+      value.replace(/\s*!\s*important$/i, ''),
+    );
+    if (sides) {
+      for (const [n, v] of sides) applyDeclaration(style, parent, n, v, ctx);
+      return;
+    }
   }
   // a logical property is the physical one it stands for, the CSS-wide
   // keywords and a stray `!important` included, so it is read first
@@ -4307,6 +4336,15 @@ export function applyDeclaration(
   // (`passive-properties.ts`)
   const passive = PASSIVE[name];
   if (passive) {
+    // a system colour, or a `light-dark()`, is the element's scheme's
+    if (name === 'accent-color') {
+      if (SYSTEM_COLOR.test(value)) {
+        value = systemColors(value, ctx.systemColors);
+      }
+      if (LIGHT_DARK.test(value)) {
+        value = lightDark(value, style.colorScheme) ?? value;
+      }
+    }
     const taken = passive.take(value);
     if (taken === null) return;
     const key = passive.inherited ? 'passiveInherited' : 'passive';
@@ -5068,12 +5106,18 @@ export function applyDeclaration(
       return;
     }
     case 'caret-color': {
-      if (value.trim().toLowerCase() === 'auto') {
+      const words = splitValue(value);
+      if (words.length === 1 && /^auto$/i.test(words[0])) {
         style.caretColor = null;
+        style.caretTextColor = null;
         return;
       }
-      const color = parseColor(value);
-      if (color !== null) style.caretColor = color;
+      const color = parseColor(words[0]);
+      const own = words.length < 2 || /^auto$/i.test(words[1]);
+      const text = own ? null : parseColor(words[1]);
+      if (color === null || (!own && text === null) || words.length > 2) return;
+      style.caretColor = color;
+      style.caretTextColor = text;
       return;
     }
     case 'overflow':
@@ -5156,7 +5200,9 @@ export function applyDeclaration(
       return;
     }
     case 'opacity': {
-      const a = parseAlpha(value, lengthIn(ctx));
+      // `auto` is 1 but for a highlight's
+      const a =
+        value.toLowerCase() === 'auto' ? 1 : parseAlpha(value, lengthIn(ctx));
       if (a !== null) style.opacity = a;
       return;
     }
@@ -6665,9 +6711,9 @@ export function applyDeclaration(
       return;
     }
     case 'white-space': {
-      // its three longhands' keywords (`white-space.ts`); `white-space-trim`
-      // lays nothing out, and `preserve-spaces` keeps the spaces as
-      // `preserve` does
+      // its three longhands' keywords (`white-space.ts`), `white-space-trim`
+      // one that does not inherit (`_openTrim` in layout/boxes.ts);
+      // `preserve-spaces` keeps the spaces as `preserve` does
       const parts = parseWhiteSpace(value);
       if (!parts) return;
       const collapse =
@@ -6678,6 +6724,14 @@ export function applyDeclaration(
       // `pre-wrap` whose spaces take room at a line's end rather than
       // hanging past it (`breakSpaces`)
       style.breakSpaces = parts.collapse === 'break-spaces';
+      if (parts.trims.length) {
+        const trims = parts.trims.join(' ');
+        style.passive = { ...style.passive, 'white-space-trim': trims };
+      } else if (style.passive['white-space-trim'] !== undefined) {
+        const passive = { ...style.passive };
+        delete passive['white-space-trim'];
+        style.passive = passive;
+      }
       return;
     }
     // a word is cut inside itself only where the style says it may be:
@@ -9463,7 +9517,7 @@ function imageUrlOf(text: string): string | null | undefined {
   if (!modified) return undefined;
   const { url, modifiers } = modified;
   if (url === null) return null;
-  return requestKeyed(url, {
+  return requestKeyed(withLinkParams(url, modifiers.params ?? []), {
     mode: modifiers.crossOrigin ?? null,
     integrity: modifiers.integrity,
     referrerPolicy: modifiers.referrerPolicy,
@@ -13981,6 +14035,7 @@ export function transitionableFields(): ReadonlySet<keyof ComputedStyle> {
 let TRANSITIONABLE: ReadonlySet<keyof ComputedStyle> | null = null;
 
 const NOT_TRANSITIONABLE: readonly (keyof ComputedStyle)[] = [
+  'interpolateSize',
   'contain',
   'willChange',
   'animationTimeline',
@@ -15113,6 +15168,14 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
   'corner-right-shape': ['cornerShape'],
   'corner-bottom-shape': ['cornerShape'],
   'corner-left-shape': ['cornerShape'],
+  ...Object.fromEntries(
+    CORNER_SIDE_NAMES.map((name) => [
+      name,
+      name.endsWith('-radius')
+        ? (['borderRadius', 'borderRadiusY'] as const)
+        : (['borderRadius', 'borderRadiusY', 'cornerShape'] as const),
+    ]),
+  ),
   'border-shape': ['borderShape'],
   inset: ['top', 'right', 'bottom', 'left'],
   background: [
@@ -15230,7 +15293,7 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
   'overflow-y': ['overflowY'],
   'scrollbar-width': ['scrollbarWidth'],
   'scrollbar-color': ['scrollbarThumbColor', 'scrollbarTrackColor'],
-  'caret-color': ['caretColor'],
+  'caret-color': ['caretColor', 'caretTextColor'],
   opacity: ['opacity'],
   'scroll-snap-type': ['scrollSnapType'],
   'scroll-snap-align': ['scrollSnapAlign'],
@@ -15521,8 +15584,7 @@ const UNASKED = new Set([
  * comment, a math function
  * (whose ranges a property clamps at computed-value time, and which
  * `specifiedMath` answers for where it is the whole value), CSS Color 5's
- * `alpha()` and `color-layers()`, a `color-mix()` of other than two colours
- * or with a calculation in it, the `display` values no box here is, and
+ * `alpha()` and `color-layers()`, a `color-mix()` with a calculation in it, the `display` values no box here is, and
  * `font`'s system fonts.
  */
 function unreadValue(prop: string, value: string): boolean {
@@ -15552,7 +15614,7 @@ function unreadValue(prop: string, value: string): boolean {
       );
     }
   }
-  return prop === 'opacity' && v === 'auto';
+  return false;
 }
 
 /** A word of `text-emphasis-style`, which `text-emphasis` tells from its
@@ -15571,7 +15633,7 @@ const LIST_ITEM_WITH = new Set([
   'run-in',
 ]);
 
-/** Whether every `color-mix()` in a value mixes two colours, with no
+/** Whether every `color-mix()` in a value mixes colours with no
  *  calculation, and percentages that come to more than nothing. */
 function plainMixes(value: string): boolean {
   let at = value.indexOf('color-mix(');
@@ -15592,7 +15654,6 @@ function plainMixes(value: string): boolean {
     }
     parts.push(value.slice(from, i - 1).trim());
     const colours = parts[0]?.startsWith('in ') ? parts.slice(1) : parts;
-    if (colours.length !== 2) return false;
     const shares = colours.map((p) => /(-?[\d.]+)%$/.exec(p));
     if (shares.every(Boolean) && shares.every((m) => Number(m![1]) === 0)) {
       return false;

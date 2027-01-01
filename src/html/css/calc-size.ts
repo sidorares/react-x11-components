@@ -155,12 +155,14 @@ export function calcSizeOf(
   const px = (len: Len) =>
     typeof len === 'number' ? len : isPct(len) ? (len.px ?? 0) : 0;
   const sized: SizeOf = /[a-z]\(/i.test(flat)
-    ? { size: 1, plus: 0, text: read.text, calc: flat, scale }
+    ? { size: 1, plus: 0, text: read.text, calc: flat, flat, scale }
     : {
         size: (px(some) - px(none)) / (1000 * scale),
         plus: none,
         text: read.text,
+        flat,
       };
+  if (percent) sized.percent = true;
   const tall = prop.endsWith('height');
   const least = prop.startsWith('min-');
   if (!HAS_SIZE.test(flat)) {
@@ -183,6 +185,69 @@ export function calcSizeOf(
     return { keyword: null, len: least ? none : null, sized };
   }
   return { keyword: read.basis, len: null, sized };
+}
+
+/** How many interpolations deep a size says what it is made of: a page that
+ *  turns a transition back over and over would grow it without end. */
+const DEEPEST = 6;
+
+const depthOf = (s: SizeOf): number =>
+  s.of ? 1 + Math.max(depthOf(s.of.a), depthOf(s.of.b)) : 0;
+
+/** A number a calculation is written with, with no exponent. */
+const written = (n: number): string => String(Number(n.toFixed(6)));
+
+/** A size as the calculation it is, in CSS pixels. */
+function calculationOf(s: SizeOf, scale: number): string {
+  if (s.of) {
+    const a = calculationOf(s.of.a, scale);
+    const b = calculationOf(s.of.b, scale);
+    const { q } = s.of;
+    return q === null
+      ? `((${a}) + (${b}))`
+      : `((${a}) * ${written(1 - q)} + (${b}) * ${written(q)})`;
+  }
+  const flat = s.flat ?? s.calc;
+  if (flat !== undefined) return flat;
+  const { plus, size } = s;
+  const parts: string[] = [];
+  const pct = typeof plus === 'object' ? plus.pct : 0;
+  const px = typeof plus === 'object' ? (plus.px ?? 0) : (plus as number);
+  if (pct) parts.push(`${written(pct)}%`);
+  if (px || (!pct && !size)) parts.push(`${written(px / scale)}px`);
+  if (size) parts.push(size === 1 ? 'size' : `size * ${written(size)}`);
+  return parts.join(' + ');
+}
+
+/** The calculation a size an interpolation made reads as; null for one that
+ *  was written, or is made of too much to say. */
+export function madeSizeText(s: SizeOf, scale: number): string | null {
+  return s.of
+    ? serializeCalculation(calculationOf(s, scale), (token) =>
+        /px$/i.test(token) ? parseFloat(token) : null,
+      )
+    : null;
+}
+
+/**
+ * Two sizes `q` of the way between, or added where `q` is null, `plus` what
+ * their lengths come to (CSS Values 5, 9.3): a sum of `size` and a length
+ * where both are, and where a function has `size` in it the calculation of
+ * the two, which layout works out.
+ */
+export function madeSize(
+  a: SizeOf,
+  b: SizeOf,
+  q: number | null,
+  plus: Len,
+): SizeOf {
+  const of =
+    Math.max(depthOf(a), depthOf(b)) < DEEPEST ? { a, b, q } : undefined;
+  const size = q === null ? a.size + b.size : a.size + (b.size - a.size) * q;
+  const scale = a.scale ?? b.scale;
+  if (!a.calc && !b.calc) return of ? { size, plus, of } : { size, plus };
+  const calc = calculationOf({ size, plus, of: { a, b, q } }, scale!);
+  return { size: 1, plus: 0, calc, scale, ...(of && { of }) };
 }
 
 /** A size past any a box comes to, which stands for an unbounded one. */

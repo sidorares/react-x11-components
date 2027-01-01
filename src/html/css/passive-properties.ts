@@ -17,6 +17,7 @@ import { AUTO, parseLength } from './values.js';
 import type { Len, UnitContext } from './values.js';
 import { mathAngle } from './math.js';
 import { fontPaletteComputed, fontPaletteText } from './palette-mix.js';
+import { linkParametersText } from './link-params.js';
 import { parseAngle } from './transform.js';
 import { basicShapeSpecified, shapeOutsideSpecified } from './shape-outside.js';
 
@@ -682,6 +683,13 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
         ? items.join(', ')
         : null;
     }),
+    // what an editing host's caret is drawn as, and whether it blinks (CSS
+    // UI 4, 6.2), which the view reads (`HtmlViewNode._caretPlace`)
+    'caret-animation': inherited('auto', keyword('auto', 'manual')),
+    'caret-shape': inherited(
+      'auto',
+      keyword('auto', 'bar', 'block', 'underscore'),
+    ),
     'background-blend-mode': own('normal', (v) => {
       const items = v.split(',').map((x) => x.trim().toLowerCase());
       return items.every((x) => BLEND_MODES.includes(x))
@@ -705,6 +713,9 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     // CSS Text 5, 2: what a line's text is scaled by to fit it, read by the
     // block's lines (`fitLines` in layout/inline.ts)
     'text-fit': { ...inherited('none', textFitOf), computed: textFitComputed },
+    // what an SVG image the element shows is handed (CSS Linked Parameters
+    // 1), read as it is drawn (`linkedImage` in node.ts)
+    'link-parameters': own('none', linkParametersText),
     'flex-line-count': {
       ...own('1', countFromOne),
       computed: countFromOneComputed,

@@ -3,6 +3,7 @@
 import { afterEach, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert';
+import React from 'react';
 import type { DrawnNode } from 'react-x11';
 import { act, cleanup, renderX11, screen } from 'react-x11/test';
 import {
@@ -228,6 +229,58 @@ test('a transition a change starts runs where its element comes out as it was be
   assert.strictEqual(doc.clock.pending, false, 'over');
 });
 
+test('a transition that ends at a frame whose build waits for the scroll of its pane is where it ends', async (t) => {
+  // the frame's restyle styles `#a`, which ends its transition, and gives up
+  // on `#b`, whose weight builds the boxes; with the pane scrolled since the
+  // last paint the build waits a frame, by when nothing runs on `#a`
+  const clock = holdClock(t, animationClock);
+  const pane = React.createRef<DrawnNode & { scrollTo(y: number): void }>();
+  await renderX11(
+    h(
+      'box',
+      { ref: pane, style: { width: 300, height: 200, overflow: 'scroll' } },
+      h(Html, {
+        source:
+          '<style>body { margin: 0 } #a { height: 20px; background: red;' +
+          ' transition: opacity 160ms linear } .on #a { opacity: .2 }' +
+          '@keyframes w { from { font-weight: 100 } to { font-weight: 900 } }' +
+          '#b { animation: w 2s linear infinite }</style>' +
+          '<main id="top"><div id="a">a</div><p id="b">b</p>' +
+          '<div style="height: 2000px"></div></main>',
+        partial: false,
+        'data-testname': 'doc',
+      }),
+    ),
+    FONTS
+      ? { width: 340, height: 240, fonts: FONTS }
+      : { backend: 'mock' as const },
+  );
+  await act();
+  const el = view(screen.getByTestName('doc') as DrawnNode);
+  const opacity = () =>
+    (boxOf(el, 'a') as unknown as { style: ComputedStyle }).style.opacity;
+  const run = async (ms: number) => {
+    while (animationClock.now() < ms) {
+      if (!(await clock.frame())) break;
+    }
+  };
+  await run(48);
+  const top = findById(el.document, 'top')!;
+  top.attribs.class = 'on';
+  el.touchDocument([
+    { type: 'attributes', target: top, attributeName: 'class', oldValue: null },
+  ]);
+  await act();
+  await run(animationClock.now() + 80);
+  assert.ok(opacity() < 1 && opacity() > 0.2, `${opacity()}`);
+  // past its end, and scrolled with no paint yet
+  clock.pass(200);
+  pane.current!.scrollTo(10);
+  await clock.frame();
+  await run(animationClock.now() + 160);
+  assert.strictEqual(opacity(), 0.2);
+});
+
 test('under interpolate-size: allow-keywords a height runs between 0 and auto, and back', async (t) => {
   const sheet = (size: string) =>
     `<style>:root{interpolate-size:${size}}` +
@@ -286,6 +339,48 @@ test('under interpolate-size: allow-keywords a limit runs between a length and a
   doc.hover(null);
   await doc.at(176 + 80);
   assert.ok(height() > 0 && height() < 100, `on the way back: ${height()}`);
+});
+
+test('a calc-size() runs from a keyword, a length and a function of it whatever interpolate-size says, but not from a percentage of its own', async (t) => {
+  const { sizeText } = await import('../../src/html/computed.js');
+  // content 100 tall; each from the first size to the second
+  const rows: [string, string, number][] = [
+    ['auto', 'calc-size(auto, size * 2)', 150],
+    ['0', 'calc-size(max-content, size)', 50],
+    ['calc-size(any, 20px)', 'calc-size(fit-content, size)', 60],
+    ['calc-size(auto, min(size, 40px))', 'calc-size(auto, size)', 70],
+    // no basis of both: it goes at once
+    ['min-content', 'calc-size(max-content, size * 2)', 200],
+    ['auto', 'calc-size(50%, size)', 150],
+  ];
+  const doc = await holding(
+    t,
+    '<style>#w{height:300px}.c{height:100px}' +
+      rows
+        .map(
+          ([from, to], i) =>
+            `#r${i}{height:${from};transition:height 160ms linear}` +
+            `#w:hover #r${i}{height:${to}}`,
+        )
+        .join('') +
+      '</style><div id="w">' +
+      rows.map((_, i) => `<div id="r${i}"><p class="c"></p></div>`).join('') +
+      '</div>',
+  );
+  doc.hover('w');
+  await doc.at(80);
+  const heights = rows.map((_, i) => boxOf(doc.el, `r${i}`).height);
+  rows.forEach(([from, to, half], i) => {
+    assert.ok(
+      Math.abs(heights[i] - half) <= 2,
+      `${from} to ${to}: ${heights[i]}, not ${half}`,
+    );
+  });
+  const first = doc.style('r0');
+  assert.strictEqual(
+    sizeText(first.height, first.heightKeyword, first.heightSize, 1),
+    'calc-size(auto, (0.5 * size) + size)',
+  );
 });
 
 test('allow-discrete runs a value that does not interpolate, content-visibility shown all the while', async (t) => {

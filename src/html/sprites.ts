@@ -1452,7 +1452,11 @@ export function partOf(
   const by = box.y - now[5] - py;
   const ink = ownBounds(box);
   const own = lift.bound ? meet(ink, lift.bound) : ink;
-  if (!own) return null;
+  // Nothing to put on a layer, and no reason to sample its cycle to find
+  // that out: a box of no area draws nothing however it is turned. A part
+  // turned down is asked again at every layout, and a caret of no size
+  // sampled its 44 frames at every step of a window drag.
+  if (!own || !(own.width > 0 && own.height > 0)) return null;
   const reach = {
     x: own.x - now[4] - px,
     y: own.y - now[5] - py,

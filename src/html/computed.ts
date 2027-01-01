@@ -10,6 +10,8 @@
 // padding — are the used values a layout came to, where the element has a
 // box, and the computed ones where it has none; and a colour is `rgb()` or
 // `rgba()`, as a browser serializes every one.
+import { parseWhiteSpace, whiteSpaceText } from './css/white-space.js';
+import { corsOfKey } from './url.js';
 import {
   PAGE_BREAKS,
   pageBreakText,
@@ -23,6 +25,7 @@ const PASSIVE_NAMES = Object.keys(PASSIVE);
 const PASSIVE_COLORS = new Set(['accent-color', 'text-emphasis-color']);
 import { paintOf } from './css/paint-image.js';
 import { insetEdges } from './css/basic-shape.js';
+import { madeSizeText } from './css/calc-size.js';
 import type { BasicShape, Radius } from './css/basic-shape.js';
 import type { ObjectViewBox } from './css/object-view-box.js';
 import { pathSegments, pathText } from './css/shape-outside.js';
@@ -117,6 +120,7 @@ import {
   RULE_INSET_LONGHANDS,
   gapRuleComposed,
 } from './css/gap-rule-specified.js';
+import { CORNER_SIDE_NAMES, cornerSideComposed } from './css/corner-sides.js';
 import { listText, mapList } from './css/gap-rule.js';
 import { gradientText } from './css/image-text.js';
 import { listStyleText } from './css/list-specified.js';
@@ -362,6 +366,7 @@ function calcSizeText(
   scale: number,
 ): string {
   if (sized.text) return sized.text;
+  const made = madeSizeText(sized, scale);
   const of = typeof sized.plus === 'object' ? sized.plus : null;
   const px = of ? (of.px ?? 0) : (sized.plus as number);
   const pct = of ? of.pct : 0;
@@ -371,6 +376,7 @@ function calcSizeText(
       : value === 'content'
         ? value
         : 'auto';
+  if (made !== null) return `calc-size(${basis}, ${made})`;
   // the sum an interpolation made has both its terms, as Chrome writes
   // one, a size of none or all of the keyword's among them: `150px +
   // (0 * size)`, `0px + size` (WPT's interpolate-size-*-interpolation)
@@ -1101,6 +1107,18 @@ function counterStyleText(name: string): string {
   return `symbols(${type}${strings.map(stringText).join(' ')})`;
 }
 
+/** `white-space` of its three longhands, `white-space-trim` of them. */
+function whiteSpaceRead(style: ComputedStyle): string {
+  const trims = style.passive['white-space-trim'];
+  const text =
+    style.breakSpaces && style.whiteSpace === 'pre-wrap'
+      ? 'break-spaces'
+      : style.whiteSpace;
+  if (trims === undefined || trims === 'none') return text;
+  const parts = parseWhiteSpace(text)!;
+  return whiteSpaceText({ ...parts, trims: trims.split(' ') });
+}
+
 /** `display` as the author wrote it, where the box tree reads it as
  *  another: a grid and a `flow-root` are kept apart from what they lay
  *  out as. */
@@ -1360,7 +1378,8 @@ function basicShapeText(
         ? pathShapeText(basic.shape, scale, false)
         : shapeText(basic.shape, scale);
     case 'path':
-      return `path(${basic.rule === 'evenodd' ? 'evenodd, ' : ''}${JSON.stringify(basic.d)})`;
+      // its commands as they are written, in Chromium's spacing
+      return `path(${basic.rule === 'evenodd' ? 'evenodd, ' : ''}"${pathText(pathSegments(basic.d) ?? [], false)}")`;
     case 'circle':
       return `circle(${radius(basic.r)} at ${at(basic.at)})`;
     case 'ellipse':
@@ -1905,10 +1924,7 @@ function cssomAt(
           )
           .join(', ')
       : 'none',
-    'white-space':
-      style.breakSpaces && style.whiteSpace === 'pre-wrap'
-        ? 'break-spaces'
-        : style.whiteSpace,
+    'white-space': whiteSpaceRead(style),
     direction: style.direction,
     'writing-mode': style.writingMode,
     'text-orientation': style.textOrientation,
@@ -1963,12 +1979,16 @@ function cssomAt(
             style.colorSource,
           ),
     // `auto` resolves to the text's colour, as Chrome answers it
-    'caret-color': cssomColor(
-      style.caretColor ?? 'currentColor',
-      null,
-      color,
-      style.colorSource,
-    ),
+    'caret-color':
+      cssomColor(
+        style.caretColor ?? 'currentColor',
+        null,
+        color,
+        style.colorSource,
+      ) +
+      (style.caretTextColor === null
+        ? ''
+        : ` ${cssomColor(style.caretTextColor, null, color, style.colorSource)}`),
   };
   animationProperties(out, style, scale);
   transitionProperties(out, style);
@@ -2368,6 +2388,18 @@ function originText(
   return `${at(x, box.width)} ${at(y, box.height)}`;
 }
 
+/** A `filter`'s `url()`, with the request URL modifiers it says. */
+function filterUrlText(key: string): string {
+  const { url, mode, integrity, referrerPolicy } = corsOfKey(key);
+  return url === key
+    ? urlText(url)
+    : modifiedUrlText(url, {
+        ...(mode && { crossOrigin: mode }),
+        ...(integrity !== undefined && { integrity }),
+        ...(referrerPolicy && { referrerPolicy }),
+      });
+}
+
 /** A `filter` list as Chrome writes it: an amount as a number, a turn in
  *  degrees, a shadow's colour first. */
 export function filterText(
@@ -2386,7 +2418,7 @@ export function filterText(
         case 'drop-shadow':
           return `drop-shadow(${cssomColor(f.color, null, style.color, style.colorSource)} ${px(f.x, scale)} ${px(f.y, scale)} ${px(f.blur, scale)})`;
         case 'url':
-          return urlText(f.url);
+          return filterUrlText(f.url);
         default:
           return `${f.fn}(${num(f.amount)})`;
       }
@@ -3504,6 +3536,16 @@ for (const [name, axis, slot] of RULE_INSET_LONGHANDS) {
     const inset = (axis ? style.rowRule : style.columnRule).inset[slot];
     return inset === 'join' ? 'overlap-join' : len(inset, scale);
   };
+}
+// a logical corner's shape, by the writing mode and the direction
+for (const block of ['start', 'end'] as const) {
+  for (const inline of ['start', 'end'] as const) {
+    SHORTHANDS[`corner-${block}-${inline}-shape`] = (_, style) =>
+      cornerShapeText(style.cornerShape[cornerAt(style, block, inline)]);
+  }
+}
+for (const name of CORNER_SIDE_NAMES) {
+  SHORTHANDS[name] = (all) => cornerSideComposed(name, (n) => all[n] ?? null)!;
 }
 for (const name of GAP_RULE_SHORTHANDS) {
   SHORTHANDS[name] = (all) => gapRuleComposed(name, (n) => all[n] ?? null)!;

@@ -62,6 +62,11 @@ import {
   cornerShapeText,
 } from './corner-shape.js';
 import {
+  cornerSideComposed,
+  cornerSideLonghands,
+  cornerSideNames,
+} from './corner-sides.js';
+import {
   NO_TRANSITIONS,
   TRANSITION_LONGHANDS,
   easingSpecified,
@@ -588,6 +593,20 @@ export function specifiedValue(
   // a colour, by its grammar (`color-syntax.ts`); a gap rule's colour is
   // a list of them, a caret's is followed by `auto` or none, and an
   // accent's and an outline's may be `auto`
+  if (name === 'caret-color') {
+    const words = splitValue(value);
+    if (words.length === 2) {
+      const texts = words.map((word) => {
+        if (/^auto$/i.test(word)) return 'auto';
+        return colorValid(word) === false
+          ? null
+          : (colorLayersText(word) ?? word);
+      });
+      return texts[0] === 'auto' || texts.includes(null)
+        ? null
+        : texts.join(' ');
+    }
+  }
   if (
     PLAIN_COLOR.test(name) &&
     !name.includes('rule-') &&
@@ -875,6 +894,14 @@ export function specifiedValue(
     return parseFilter(word, CHECK) === undefined
       ? null
       : filterSpecified(word);
+  }
+  // a side's corners, or a corner's radius and shape (`corner-sides.ts`)
+  if (cornerSideNames(name)) {
+    if (CSS_WIDE.test(value.trim().toLowerCase())) return undefined;
+    const longhands = cornerSideLonghands(name, value);
+    if (!longhands) return null;
+    const of = new Map(longhands);
+    return cornerSideComposed(name, (n) => of.get(n) ?? null);
   }
   // a corner's shape at its shortest, and a shorthand's as its longhands
   // compose back
@@ -2093,6 +2120,8 @@ export function expandShorthand(
   if (border) return border;
   const corners = cornerShapeLonghands(name, value);
   if (corners) return corners;
+  const sides = cornerSideLonghands(name, value);
+  if (sides) return sides;
   const rule = gapRuleLonghands(name, value);
   if (rule) return rule;
   if (name === 'offset') return offsetLonghands(value);
@@ -2273,6 +2302,8 @@ export function composeShorthand(
   if (border !== null) return border;
   const corners = cornerShapeComposed(name, longhand);
   if (corners !== null) return corners;
+  const cornerSides = cornerSideComposed(name, longhand);
+  if (cornerSides !== null) return cornerSides;
   const rule = gapRuleComposed(name, longhand);
   if (rule !== null) return rule;
   if (name === 'marker') {

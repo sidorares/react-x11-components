@@ -20,6 +20,7 @@
 // have; a navigation is a link the browser follows.
 import type { LongFrames } from './long-frames.js';
 import { GAP_RULE_SHORTHANDS } from '../css/gap-rule-specified.js';
+import { CORNER_SIDE_NAMES, cornerSideNames } from '../css/corner-sides.js';
 import { clampLonghands, collapseClamps } from '../css/line-clamp.js';
 import { collapseMasks, maskLonghands } from '../css/mask-shorthand.js';
 import { orientationAngle } from '../display.js';
@@ -75,7 +76,7 @@ import { compileFilter } from '../css/svg-filter.js';
 import { DOCUMENT_ACCEPT, plainSite, trustworthy } from '../fetch-metadata.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import type { SubmittedEntry } from '../form.js';
-import { inEncoding, isOwnAddress, originAt } from '../url.js';
+import { corsOfKey, inEncoding, isOwnAddress, originAt } from '../url.js';
 import type { DocumentOrigin } from '../url.js';
 import {
   determineReferrer,
@@ -151,6 +152,7 @@ import {
   declareAdopts,
   setAdoptedBy,
   streamingFragment,
+  noteDefaultStyle,
   notePreferredSet,
   frameInserted,
   frameOrderOf,
@@ -250,6 +252,7 @@ import {
   ARIA_DEFAULT_ELEMENTS,
   ARIA_ELEMENTS,
   MADE_AS_HTML,
+  namespaceIn,
   SHADOW_DISABLED,
   XML_DOCUMENTS,
   MEDIA_DOCUMENTS,
@@ -393,6 +396,8 @@ import {
   blockParts,
   cssInput,
   importHead,
+  modifiedUrlText,
+  parseModifiedUrl,
   mediaMatches,
   parseDeclarations,
   parseMediaQuery,
@@ -432,6 +437,7 @@ import { SVG_PROPERTIES } from '../css/svg-properties.js';
 import type { SvgMeasure } from './svg-geometry.js';
 import {
   matchesSyntax,
+  PROPERTY_STATEMENT,
   RELATIVE_LENGTH,
   syntaxMatch,
   validSyntax,
@@ -3549,6 +3555,8 @@ const LISTED_SHORTHANDS: Record<string, boolean> = Object.assign(
   },
   // a gap's rule's (`gap-rule-specified.ts`)
   Object.fromEntries(GAP_RULE_SHORTHANDS.map((name) => [name, false])),
+  // and a side's corners' (`corner-sides.ts`)
+  Object.fromEntries(CORNER_SIDE_NAMES.map((name) => [name, false])),
 );
 
 /** Every shorthand a block writes back from its longhands, and
@@ -3560,7 +3568,8 @@ const KEPT_SHORTHANDS: Record<string, readonly string[]> = {
   ...STORED_SHORTHANDS,
 };
 for (const name in LISTED_SHORTHANDS) {
-  const names = expandShorthand(name, 'none')!.map(([n]) => n);
+  const names =
+    cornerSideNames(name) ?? expandShorthand(name, 'none')!.map(([n]) => n);
   READ_SHORTHANDS[name] = names;
   if (LISTED_SHORTHANDS[name]) KEPT_SHORTHANDS[name] = names;
 }
@@ -4520,6 +4529,10 @@ function withDeclaration(
   const names = new Set([
     name,
     ...(expandShorthand(name, 'none') ?? []).map(([n]) => n),
+    // a shorthand kept whole, whose longhands it sets all the same
+    ...(name === 'white-space'
+      ? ['white-space-collapse', 'text-wrap-mode', 'white-space-trim']
+      : []),
   ]);
   const decls = declarationsIn(block);
   // `all` set or removed sets or removes every property it covers, and
@@ -4792,7 +4805,14 @@ export function cssRulesOf(
       // prelude is none, and `} b {}` drops `b`
       if (open[open.length - 1] !== ch) continue;
       open.pop();
-      if (!open.length && ch === '}') end(i + 1, false);
+      if (
+        !open.length &&
+        ch === '}' &&
+        // whose value may hold a block, to its `;`
+        !PROPERTY_STATEMENT.test(css.slice(start, i))
+      ) {
+        end(i + 1, false);
+      }
     } else if (ch === ';' && !open.length) {
       end(i + 1, true);
     }
@@ -16039,6 +16059,16 @@ export class DomHost {
         return absoluteUrls(text(a), text(b));
       },
     ],
+    // the request URL modifiers after a `url()`'s string, in the order CSSOM
+    // writes them: '' for none, null for one that is no `url()` for them
+    [
+      'urlModifiers',
+      function (op, a, b, c, d) {
+        const read = parseModifiedUrl(text(a));
+        if (!read) return read === null ? '' : null;
+        return modifiedUrlText('', read.modifiers).slice('url("" '.length, -1);
+      },
+    ],
     // whether a style rule's selectors are what the cascade takes, as it
     // parses a sheet (`selectorList`): a rule it drops is in no `cssRules`
     [
@@ -23255,6 +23285,20 @@ export class DomHost {
       this._pointerLost(parent, removed);
       if (!this._moving) this._renderBlocking.removed();
       for (const node of removed) forgetParsedForms(node);
+      // what the parser made in a drawing is SVG's by where it stood: taken
+      // out, it says so itself, or a copy of it is an unknown HTML element
+      const foreign = namespaceIn(parent);
+      if (foreign) {
+        for (const node of removed) {
+          if (
+            node instanceof Element &&
+            node.namespace === undefined &&
+            !MADE_AS_HTML.has(node)
+          ) {
+            node.namespace = foreign;
+          }
+        }
+      }
     }
     if (added.length && !this._moving) this._hideNonces(added);
     if (added.length || removed.length) this._styleBlockChanged(parent);
@@ -28418,6 +28462,9 @@ export class DomHost {
     for (const el of found) {
       if (FRAME_TAGS.has(el.name)) this._framesPending.add(el);
     }
+    for (const el of steps) {
+      if (el.name === 'script') this.scriptsPending.add(el);
+    }
     // the details put in that have yet to be, as DOM's insert takes each
     // node in turn and runs its insertion steps before the next is in
     let pending: Set<Element> | null = null;
@@ -28454,7 +28501,18 @@ export class DomHost {
         // or changed saying it (HTML 4.2.5.1, `referrer`): a script put in
         // before it fetches under the policy before
         if (el.name === 'meta') {
-          if (!isForeign(el)) notePragmaLanguage(el);
+          if (!isForeign(el)) {
+            notePragmaLanguage(el);
+            // told apart from its insertion, which a script put in before it
+            // may have styled the document for already
+            if (noteDefaultStyle(el)) {
+              this._tell(el, {
+                type: 'attributes',
+                target: el,
+                attributeName: 'content',
+              });
+            }
+          }
           const root = shadowIncludingRoot(el);
           if (root instanceof Document) {
             this._noteReferrer(el, true);
@@ -28485,8 +28543,10 @@ export class DomHost {
           continue;
         }
         if (this._disposed) return;
-        if (el.name === 'script') this._prepareScript(el);
-        else if (el.name === 'link') {
+        if (el.name === 'script') {
+          this.scriptsPending.delete(el);
+          this._prepareScript(el);
+        } else if (el.name === 'link') {
           if (isModuleLink(el)) this._moduleLink(el);
           else this._preloadLink(el);
         } else {
@@ -28497,8 +28557,14 @@ export class DomHost {
       }
     } finally {
       for (const el of found) this._framesPending.delete(el);
+      for (const el of steps) this.scriptsPending.delete(el);
     }
   }
+
+  /** The scripts put in whose post-connection steps have yet to run
+   *  (`_connected`): theirs to start, where one put in before them has the
+   *  document looked at, which would take them for its own to run later. */
+  readonly scriptsPending = new Set<Element>();
 
   /** The frames put in whose post-connection steps have yet to run
    *  (`_connected`), which hold no navigable until they do. */
@@ -28843,12 +28909,12 @@ export class DomHost {
     const urls: string[] = [];
     for (const step of importHead(childTextOf(el), null)) {
       if (!('url' in step) || !step.url) continue;
+      const { url: written } = corsOfKey(step.url);
       // against its own document's base, which for one a script made is
       // `about:blank`, and a path of the page's origin resolves against
       // nothing there: every engine fetches it from the page's
       const url =
-        this._resolve(step.url, el, true) ||
-        this._resolve(step.url, null, true);
+        this._resolve(written, el, true) || this._resolve(written, null, true);
       if (url) urls.push(url);
     }
     if (!urls.length) return;

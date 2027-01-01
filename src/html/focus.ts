@@ -17,12 +17,15 @@ import {
   SVG_NS,
   ShadowRoot,
   attr,
+  BASE_SELECTS,
+  baseListBoxOf,
   baseSelectOf,
   elementsIn,
   flatChildrenOf,
   flatParentOf,
   implicitAnchorOf,
   isElement,
+  isDropDown,
   isPickerOpen,
   isPopoverOpen,
   modalBlockerOf,
@@ -113,6 +116,16 @@ export function focusableElement(
     case 'button':
     case 'select':
     case 'textarea':
+      // a customizable list box's options take the focus, and it has none
+      // but by a `tabindex`
+      if (
+        tag === 'select' &&
+        BASE_SELECTS.has(el) &&
+        !isDropDown(el) &&
+        attr(el, 'tabindex') === undefined
+      ) {
+        return false;
+      }
       // a disabled control is no focusable area, whatever its `tabindex`
       return !isDisabled(el);
     case 'summary':
@@ -129,9 +142,15 @@ export function focusableElement(
     case 'option': {
       // an option of a customizable drop-down is a focusable area while
       // its picker is open (HTML 4.10.7, customizable select), as the
-      // keys that walk the picker move the focus from one to the next
+      // keys that walk the picker move the focus from one to the next; and
+      // one of a customizable list box is while that is not disabled
       const select = baseSelectOf(el);
-      if (select && isPickerOpen(select)) return !optionDisabled(el);
+      if (
+        select &&
+        (isDropDown(select) ? isPickerOpen(select) : !isDisabled(select))
+      ) {
+        return !optionDisabled(el);
+      }
       break;
     }
   }
@@ -727,8 +746,9 @@ function walk(
  * The radio buttons Tab passes over: a radio button group is one stop
  * (HTML 4.10.5.1.18), its checked button where that is a focusable area,
  * and else its first in tree order whichever way Tab goes, as Chromium
- * and Gecko have it. The arrow keys move in it. Null where no group has
- * more than one stop.
+ * and Gecko have it. The arrow keys move in it. So is a customizable list
+ * box: its first selected option, or else its first. Null where no group
+ * has more than one stop.
  */
 export function radiosPassed(
   stops: readonly FocusStop[],
@@ -736,7 +756,17 @@ export function radiosPassed(
   let groups: Map<AnyNode, Map<string, FocusStop[]>> | null = null;
   for (const stop of stops) {
     const el = stop.element;
-    if (tagOf(el) !== 'input' || !stop.tabbable) continue;
+    const tag = tagOf(el);
+    if (tag === 'option' && stop.tabbable) {
+      const list = baseListBoxOf(el);
+      if (!list) continue;
+      groups ??= new Map();
+      const options = groups.get(list)?.get('');
+      if (options) options.push(stop);
+      else groups.set(list, new Map([['', [stop]]]));
+      continue;
+    }
+    if (tag !== 'input' || !stop.tabbable) continue;
     if ((attr(el, 'type') ?? '').trim().toLowerCase() !== 'radio') continue;
     const name = attr(el, 'name');
     if (!name) continue;
@@ -754,7 +784,11 @@ export function radiosPassed(
     for (const group of byName.values()) {
       if (group.length < 2) continue;
       const chosen =
-        group.find((s) => attr(s.element, 'checked') !== undefined) ?? group[0];
+        group.find(
+          (s) =>
+            attr(s.element, 'checked') !== undefined ||
+            attr(s.element, 'selected') !== undefined,
+        ) ?? group[0];
       passed ??= new Set();
       for (const stop of group) if (stop !== chosen) passed.add(stop);
     }

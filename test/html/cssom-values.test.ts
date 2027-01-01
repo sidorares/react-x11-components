@@ -913,6 +913,47 @@ test('CSS.supports() takes every property a browser knows and every colour a col
   assert.deepEqual(out, [...Array(14).fill(true), false, false, false]);
 });
 
+test("AccentColor is the element's own accent-color, its parent's in accent-color itself, and AccentColorText reads on it", async () => {
+  // CSS Color 4, 6.2 and CSS UI 4, 7.1; WPT's css/css-ui/accent-color-
+  // keyword-* and accentcolor-*. It was the system's whatever the page set
+  const out = await inPage(
+    `<style>
+       #up { accent-color: rgb(38, 18, 0) }
+       #light { accent-color: white }
+       #own { color: rgb(1, 2, 3); accent-color: currentColor }
+       #up *, #light, #own { background-color: AccentColor; fill: AccentColor;
+         border-top-color: AccentColorText }
+       #kid { accent-color: AccentColor }
+       #mix { border-top-color: color-mix(in srgb, AccentColor 50%, white) }
+       #run { transition: accent-color 10s -5s linear }
+     </style>
+     <div id="up"><div id="in"></div><div id="kid"></div><div id="mix"></div></div>
+     <div id="light"></div><div id="own"></div><div id="sys"></div><div id="run"></div>`,
+    `const of = (id) => getComputedStyle(document.getElementById(id));
+     const r = ['in', 'kid', 'light', 'own'].map((id) => {
+       const c = of(id); return [c.backgroundColor, c.fill, c.borderTopColor];
+     });
+     r.push(of('mix').borderTopColor, of('kid').accentColor);
+     document.getElementById('up').style.accentColor = 'rgb(0, 0, 100)';
+     r.push(of('in').backgroundColor);
+     const run = document.getElementById('run');
+     run.style.accentColor = 'rgb(0, 0, 0)'; of('run').accentColor;
+     run.style.accentColor = 'rgb(200, 100, 0)'; r.push(of('run').accentColor);
+     return r;`,
+  );
+  const brown = 'rgb(38, 18, 0)';
+  assert.deepEqual(out, [
+    [brown, brown, 'rgb(255, 255, 255)'],
+    [brown, brown, 'rgb(255, 255, 255)'],
+    ['rgb(255, 255, 255)', 'rgb(255, 255, 255)', 'rgb(0, 0, 0)'],
+    ['rgb(1, 2, 3)', 'rgb(1, 2, 3)', 'rgb(255, 255, 255)'],
+    'color(srgb 0.57451 0.535294 0.5)',
+    brown,
+    'rgb(0, 0, 100)',
+    'rgb(100, 50, 0)',
+  ]);
+});
+
 test("a background's or a border's relative colour of rgb() or hsl() is kept as written, as color's is, and computes as one", async () => {
   // CSS Color 5, 4: WPT's color-valid-contrast-color-function and
   // color-computed-contrast-color-function. Read as the legacy colour it
@@ -2098,6 +2139,35 @@ test('a vertical tab after a selector makes it none, for selectorText and a quer
      return [kept, thrown, rule.selectorText];`,
   );
   assert.deepEqual(out, ['p', 'SyntaxError', 'q']);
+});
+
+test('white-space is the shorthand of its collapse, wrap and trim, in el.style and as it computes', async () => {
+  const out = await inPage(
+    '<p id="t"></p>',
+    `const s = t.style, read = () =>
+       [getComputedStyle(t).whiteSpace, getComputedStyle(t).whiteSpaceTrim];
+     const out = [];
+     s.whiteSpace = 'nowrap discard-inner';
+     out.push(read());
+     // set again, it takes back the longhands before it
+     s.whiteSpace = 'pre';
+     out.push(read());
+     s.whiteSpaceTrim = 'discard-before';
+     out.push(read());
+     s.whiteSpace = 'normal';
+     out.push(read());
+     s.whiteSpaceTrim = 'discard-after';
+     out.push(read());
+     return out;`,
+  );
+  assert.deepEqual(out, [
+    ['nowrap discard-inner', 'discard-inner'],
+    ['pre', 'none'],
+    // a trim stands beside the two longhands' own keywords alone
+    ['preserve nowrap discard-before', 'discard-before'],
+    ['normal', 'none'],
+    ['discard-after', 'discard-after'],
+  ]);
 });
 
 test("a gap rule's inset is held to its grammar as el.style sets it", async () => {

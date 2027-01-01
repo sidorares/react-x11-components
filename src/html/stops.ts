@@ -58,7 +58,7 @@ import type {} from 'react-x11/jsx-runtime';
 
 import { hx } from './hx.js';
 import { coreRoleOf } from './accessibility.js';
-import { isBaseDropDown, isCheckable } from './dom.js';
+import { baseListBoxOf, isBaseDropDown, isCheckable, tagOf } from './dom.js';
 import type { Element } from './dom.js';
 import { holds, isPlace, radiosPassed, stepFrom, tabOrder } from './focus.js';
 import {
@@ -76,6 +76,10 @@ import { clickIsOf } from './scripts/target.js';
 import type { DomEventHandler } from './dom-events.js';
 import type { HtmlViewNode } from './node.js';
 import type { Forms } from './widgets.js';
+
+/** The customizable list box an element is an option of, or null. */
+const listOf = (el: Element): Element | null =>
+  tagOf(el) === 'option' ? baseListBoxOf(el) : null;
 
 export interface StopsOptions {
   view: React.RefObject<HtmlViewNode | null>;
@@ -311,7 +315,12 @@ export function useFocusStops(options: StopsOptions): Stops {
       from = select;
       current = node.stopsNow();
     }
-    const next = stepFrom(current, from, ev.shiftKey);
+    let next = stepFrom(current, from, ev.shiftKey);
+    // a list box is one stop, whichever of its options has the focus
+    const list = from && !isPlace(from) ? listOf(from) : null;
+    while (next && list && listOf(next.element) === list) {
+      next = stepFrom(current, next.element, ev.shiftKey);
+    }
     // off the end: the window's order takes it on out of the document
     if (!next) return;
     ev.preventDefault();

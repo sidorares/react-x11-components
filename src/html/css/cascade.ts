@@ -44,9 +44,11 @@ import {
   mixesRegistered,
 } from './registered-mix.js';
 import {
+  indeterminateSet,
   isDisabled,
   isFirstLegend,
   isFormAssociated,
+  isMultiple,
   optionChecked,
 } from '../form.js';
 import {
@@ -174,6 +176,7 @@ import type {
 } from './parse.js';
 import { lengthZero, matchesSyntax } from './syntax.js';
 import { computeRegistered } from './registered-compute.js';
+import type { RegisteredContext } from './registered-compute.js';
 import { mixAnchored, readsAnchor } from './anchor.js';
 import type { AnchorInset, AnchorSize, InsetSide } from './anchor.js';
 import { computedText, shapeOutsideText } from '../computed.js';
@@ -193,6 +196,7 @@ import {
   addField,
   settleSums,
   interpolateField,
+  addedSize,
   keywordSizes,
   visibleSpan,
 } from './interpolate.js';
@@ -397,12 +401,17 @@ const MATHML_ORDER = -2_000_000;
 const BASE_SELECT_ORDER = -1;
 const BASE_SELECT_SPECIFICITY = 0x7fffffff;
 
-/** Whether the author's `appearance` that wins among an element's
- *  candidates is `base-select`, as `stylesControl` reads it. They come as
+/** Whether the author's `appearance` gives a select its base look:
+ *  `base-select`, or every control's `base`. */
+const authorBaseSelect = (candidates: readonly Candidate[]): boolean =>
+  /^base(-select)?$/.test(authorAppearance(candidates));
+
+/** The author's `appearance` that wins among an element's candidates, or ''
+ *  where none does, as `stylesControl` reads it. They come as
  *  the index's buckets had them, a class's before a type's, and which wins
  *  is asked in cascade order: a `.own::picker(select)` lost to a weaker
  *  `::picker(select)`. */
-function authorBaseSelect(candidates: readonly Candidate[]): boolean {
+function authorAppearance(candidates: readonly Candidate[]): string {
   let appearance = '';
   const authors = candidates.filter(
     (c) =>
@@ -419,7 +428,7 @@ function authorBaseSelect(candidates: readonly Candidate[]): boolean {
       else if (APPEARANCE_KEYWORDS.has(value)) appearance = value;
     }
   }
-  return appearance === 'base-select';
+  return appearance;
 }
 
 /**
@@ -431,12 +440,17 @@ function authorBaseSelect(candidates: readonly Candidate[]): boolean {
 function baseSelectDeclarations(el: Element): Declaration[] {
   const size = parseInt(attr(el, 'size') ?? '', 10);
   const rows = size > 0 ? size : 4;
-  let kept = BASE_SELECT_KEPT.get(rows);
+  // a disabled one's text is half there, as its options' is from it
+  const key = isDisabled(el) ? -rows : rows;
+  let kept = BASE_SELECT_KEPT.get(key);
   if (!kept) {
     kept = parseDeclarations(
       'font: inherit; text-shadow: inherit; text-transform: initial;' +
         'letter-spacing: inherit; word-spacing: inherit; text-align: initial;' +
-        'text-indent: initial; white-space: inherit; color: inherit;' +
+        'text-indent: initial; white-space: inherit;' +
+        (key < 0
+          ? 'color: color-mix(currentColor 50%, transparent);'
+          : 'color: inherit;') +
         'background-color: transparent; user-select: none;' +
         'border: 1px solid currentColor; border-radius: 0;' +
         'box-sizing: content-box; vertical-align: baseline;' +
@@ -445,7 +459,7 @@ function baseSelectDeclarations(el: Element): Declaration[] {
         'min-block-size: calc-size(auto, max(size, 24px, 1lh));' +
         `block-size: calc(max(24px, 1lh) * ${rows});`,
     );
-    BASE_SELECT_KEPT.set(rows, kept);
+    BASE_SELECT_KEPT.set(key, kept);
   }
   return kept;
 }
@@ -483,6 +497,138 @@ const BASE_DROPDOWN_DECLARATIONS = {
 };
 
 const SHUT_PICKER = parseDeclarations('display: none;');
+
+/** A select that says `appearance: base`, whose cursor says it is disabled. */
+const BASE_CURSOR = {
+  enabled: parseDeclarations('cursor: default;'),
+  disabled: parseDeclarations('cursor: not-allowed;'),
+};
+
+/** What every control has in its base look (CSS Forms 1, `appearance:
+ *  base`), as Chromium's base values have it: its parent's font and ink, no
+ *  ground, and a border of its ink. */
+const BASE_ALL =
+  'font: inherit; text-shadow: inherit; text-transform: initial;' +
+  'letter-spacing: inherit; word-spacing: inherit; text-align: initial;' +
+  'text-indent: initial; white-space: initial; align-items: initial;' +
+  'color: inherit; background-color: transparent; box-sizing: border-box;' +
+  'border: 1px solid currentColor; border-radius: 0; padding: 0;' +
+  'vertical-align: baseline;';
+const BASE_LEAST =
+  'min-inline-size: calc-size(auto, max(size, 24px));' +
+  'min-block-size: calc-size(auto, max(size, 24px, 1lh));';
+const BASE_BUTTON =
+  'display: inline-flex; gap: 0.5em; border-radius: 0.5em;' +
+  `padding-block: 0.25em; padding-inline: 0.5em; cursor: default;${BASE_LEAST}`;
+
+/** And what each has of its own. */
+const BASE_LOOKS = {
+  button: BASE_BUTTON,
+  field: 'display: inline-block; cursor: text;',
+  date: 'display: inline-block; cursor: default;',
+  file: 'display: inline-block; cursor: default; border: none;',
+  color:
+    'display: inline-flex; inline-size: 24px; block-size: 24px;' +
+    'border-radius: 0.5em; cursor: default;',
+  check:
+    'display: inline-flex; align-items: center; justify-content: center;' +
+    'margin: 0; inline-size: 1em; block-size: 1em; font-size: 24px;' +
+    'cursor: default;',
+  radio:
+    'display: inline-flex; align-items: center; justify-content: center;' +
+    'margin: 0; inline-size: 1em; block-size: 1em; font-size: 24px;' +
+    'cursor: default;' +
+    'border-radius: 50%;',
+  meter: 'display: block; inline-size: 100%; block-size: 1em;',
+  progress: 'display: block; inline-size: 100%; block-size: calc(1em + 2px);',
+} as const;
+type BaseLook = keyof typeof BASE_LOOKS;
+
+const BASE_LOOK_KEPT = new Map<string, Declaration[]>();
+
+/** Which base look a control has, or null for one that keeps its own. */
+function baseLookOf(el: Element): BaseLook | null {
+  const tag = tagOf(el);
+  if (tag === 'button' || tag === 'meter' || tag === 'progress') return tag;
+  if (tag === 'textarea') return 'field';
+  if (tag !== 'input') return null;
+  const type = (attr(el, 'type') ?? '').trim().toLowerCase();
+  switch (type) {
+    case 'hidden':
+    case 'image':
+    case 'range':
+      return null;
+    case 'button':
+    case 'submit':
+    case 'reset':
+      return 'button';
+    case 'checkbox':
+      return 'check';
+    case 'radio':
+    case 'file':
+    case 'color':
+      return type;
+    case 'date':
+    case 'datetime-local':
+    case 'month':
+    case 'time':
+    case 'week':
+      return 'date';
+  }
+  return 'field';
+}
+
+function baseLookDeclarations(look: BaseLook, disabled: boolean) {
+  const key = `${look} ${disabled}`;
+  let kept = BASE_LOOK_KEPT.get(key);
+  if (!kept) {
+    kept = parseDeclarations(
+      BASE_ALL +
+        BASE_LOOKS[look] +
+        (disabled
+          ? 'cursor: not-allowed; color: color-mix(currentColor 50%, transparent);'
+          : ''),
+    );
+    BASE_LOOK_KEPT.set(key, kept);
+  }
+  return kept;
+}
+
+/** The mark of a checkbox or a radio button in its base look, which takes
+ *  its room whether or not it shows. */
+const CHECKMARKS = {
+  check: "content: '\\2713' / '';",
+  mixed: "content: '\\2500' / '';",
+  radio:
+    "content: '' / ''; inline-size: 0.5em; block-size: 0.5em;" +
+    'border-radius: 50%; background-color: currentColor;',
+};
+const CHECKMARK_KEPT = new Map<string, Declaration[]>();
+
+function checkmarkDeclarations(el: Element): Declaration[] {
+  const radio = baseLookOf(el) === 'radio';
+  const mixed = !radio && indeterminateSet(el);
+  const kind = radio ? 'radio' : mixed ? 'mixed' : 'check';
+  const shown = mixed || attr(el, 'checked') !== undefined;
+  const key = `${kind} ${shown}`;
+  let kept = CHECKMARK_KEPT.get(key);
+  if (!kept) {
+    kept = parseDeclarations(
+      `display: block; ${CHECKMARKS[kind]}${shown ? '' : 'visibility: hidden;'}`,
+    );
+    CHECKMARK_KEPT.set(key, kept);
+  }
+  return kept;
+}
+
+/** A rule of the user agent's over every one of the HTML sheet's. */
+const baseRule = (declarations: Declaration[]): StyleRule =>
+  ({
+    declarations,
+    layer: null,
+    specificity: BASE_SELECT_SPECIFICITY,
+    order: BASE_SELECT_ORDER,
+  }) as unknown as StyleRule;
 
 /** Whether a candidate is the UA sheet's, normal or `!important`. */
 function fromUserAgent(origin: Origin): boolean {
@@ -7097,6 +7243,11 @@ export class Cascade {
   /** Whether a declaration anywhere sets `zoom`, which only then is looked
    *  for ahead of an element's other declarations (`_ownZoom`). */
   private _zoom = false;
+  /** Whether any sheet or `style` attribute sets an `accent-color`, which
+   *  `AccentColor` is the element's then. */
+  private _accents = false;
+  /** Whether any declaration says `appearance: base`. */
+  private _baseLooks = false;
   /** Whether any sheet or `style` attribute declares a writing mode: what
    *  the writing mode and the direction are applied ahead of the rest for
    *  (`_cascadeStyle`), so that a logical property among them maps by the
@@ -7647,6 +7798,8 @@ export class Cascade {
     this.initialTargets = before.initialTargets;
     this.implicitScopes = before.implicitScopes;
     this._zoom = before._zoom;
+    this._accents = before._accents;
+    this._baseLooks = before._baseLooks;
     this._writing = before._writing;
     this._direction = before._direction;
     this._adapter = before._adapter;
@@ -7739,6 +7892,10 @@ export class Cascade {
         this.initialTargets = true;
       }
       if (!this._zoom && usesZoom(rule.declarations)) this._zoom = true;
+      if (!this._accents && setsAccent(rule.declarations)) this._accents = true;
+      if (!this._baseLooks && usesBaseLook(rule.declarations)) {
+        this._baseLooks = true;
+      }
       if (
         !this.implicitScopes &&
         rule.scope?.some((level) => level.start === null)
@@ -10850,6 +11007,10 @@ export class Cascade {
     if (key !== null && LIGHT_DARK.test(read)) key += `|${style.colorScheme}`;
     // and a system colour the palette's or a browser's
     if (key !== null && style.webColors) key += '|web';
+    // and `AccentColor` the element's own
+    if (key !== null && this._accents && SYSTEM_COLOR.test(read)) {
+      key += `|${style.passiveInherited['accent-color']}`;
+    }
     let kept = COMPUTED_SETS.get(raw);
     const hit = key === null ? undefined : kept?.get(key);
     if (hit) return hit;
@@ -11475,6 +11636,9 @@ export class Cascade {
     if (isMathMLElement(el)) return false;
     // nor what classes an animation has it in, where its `class` says others
     if (classAnimated(el)) return false;
+    // nor whether a select is a customizable one, which is noted as its
+    // candidates are gathered (`_baseSelect`): one alike another was none
+    if (el.name === 'select') return false;
     if (index.ownStyleTags.size && index.ownStyleTags.has(bucketTag(el))) {
       return false;
     }
@@ -12047,21 +12211,19 @@ export class Cascade {
     if (this._scoped && this._scopedPseudos.has(which)) {
       this._scopedInto(el, which, candidates);
     }
-    // a picker that is shut is `display: none`, which a transition of its
-    // `display` holds off as it does a popover's
-    if (which === 'picker' && !isPickerOpen(el)) {
+    if (which === 'checkmark' && tagOf(el) === 'input') {
       pushRule(
         candidates,
-        {
-          declarations: SHUT_PICKER,
-          layer: null,
-          specificity: BASE_SELECT_SPECIFICITY,
-          order: BASE_SELECT_ORDER,
-        } as unknown as StyleRule,
+        baseRule(checkmarkDeclarations(el)),
         Origin.UserAgent,
         0,
         null,
       );
+    }
+    // a picker that is shut is `display: none`, which a transition of its
+    // `display` holds off as it does a popover's
+    if (which === 'picker' && !isPickerOpen(el)) {
+      pushRule(candidates, baseRule(SHUT_PICKER), Origin.UserAgent, 0, null);
     }
     return candidates;
   }
@@ -12889,8 +13051,20 @@ export class Cascade {
     const matched: number[] = [];
     if (indexed) this._matchInto(index, el, candidates, matched);
     if (edges) this._scopedInto(el, which, candidates, matched);
+    // a file input's button has the look its input has
+    const base =
+      which === 'file-selector-button' && style.appearanceText === 'base';
+    if (base) {
+      pushRule(
+        candidates,
+        baseRule(baseLookDeclarations('button', isDisabled(el))),
+        Origin.UserAgent,
+        0,
+        null,
+      );
+    }
     if (!candidates.length) return null;
-    const key = matched.join(',');
+    const key = matched.join(',') + (base ? ` ${isDisabled(el)}` : '');
     const kept = this._widgetParts[which].get(el);
     if (kept?.from === style && kept.key === key) return kept.style;
     candidates.sort(byCascade);
@@ -13062,8 +13236,30 @@ export class Cascade {
     return style.webColors ? this._web.look : this.look;
   }
   private _colorsFor(style: ComputedStyle): Map<string, string> {
-    return style.webColors ? this._web.systemColors : this.systemColors;
+    const table = style.webColors ? this._web.systemColors : this.systemColors;
+    const accent = this._accents && style.passiveInherited['accent-color'];
+    return accent && accent !== 'auto' ? this._accented(table, accent) : table;
   }
+
+  /** A table of system colours whose `AccentColor` is an element's
+   *  `accent-color` (CSS Color 4, 6.2), and whose `AccentColorText` is black
+   *  or white, whichever is read on it. At `currentColor` both wait for the
+   *  element's colour. Kept by the table and the colour. */
+  private _accented(
+    table: Map<string, string>,
+    accent: string,
+  ): Map<string, string> {
+    const key = `${accent}|${table === this.systemColors}`;
+    let made = this._accentTables.get(key);
+    if (!made) {
+      made = new Map(table)
+        .set('accentcolor', accent)
+        .set('accentcolortext', `contrast-color(${accent})`);
+      this._accentTables.set(key, made);
+    }
+    return made;
+  }
+  private _accentTables = new Map<string, Map<string, string>>();
 
   /**
    * The style a canvas's content inherits from: the canvas's, with each value
@@ -13109,12 +13305,13 @@ export class Cascade {
   /** A colour as an element of a colour scheme computes it from: the system
    *  colours in it the palette's or a browser's, and the branch of each
    *  `light-dark()` the scheme picks. */
-  inScheme(value: string, scheme: 'light' | 'dark' | null): string {
+  inScheme(value: string, style: ComputedStyle | null): string {
     const read = SYSTEM_COLOR.test(value)
-      ? systemColors(value, this.systemColors)
+      ? systemColors(value, style ? this._colorsFor(style) : this.systemColors)
       : value;
     if (!LIGHT_DARK.test(read)) return read;
-    return lightDark(read, scheme ?? this.initial.colorScheme) ?? value;
+    const scheme = (style ?? this.initial).colorScheme;
+    return lightDark(read, scheme) ?? value;
   }
 
   /** What one of a unit comes to in a computed style, in device pixels:
@@ -13560,8 +13757,11 @@ export class Cascade {
     if (
       style.animations === NO_ANIMATIONS ||
       !this._anyKeyframes ||
-      // one not displayed runs none (CSS Animations 1, 3)
-      (timeline && style.display === 'none')
+      // one not displayed runs none (CSS Animations 1, 3), but what shows
+      // it itself
+      (timeline &&
+        style.display === 'none' &&
+        !animatesDisplay(style.animations, keyframesOf))
     ) {
       if (timeline && !timeline.empty) timeline.drop(el, target!);
     } else if (timeline) {
@@ -14082,29 +14282,9 @@ export class Cascade {
           string,
           unknown
         >;
-        // a size between a length and a keyword, as a `calc-size()` of the
-        // keyword, where `interpolate-size` lets it run (`keywordSizes`) —
-        // between frames that replace: nothing adds a length to a keyword,
-        // so a frame that adds onto one goes over at the half-way point
-        const replacing = (frame: Keyframe | null | undefined): boolean =>
-          (frame?.composite ?? sample.composite ?? 'replace') === 'replace';
-        if (
-          /^(?:min-|max-)?(?:width|height|inline-size|block-size)$/.test(
-            prop,
-          ) &&
-          base.interpolateSize === 'allow-keywords' &&
-          replacing(from?.frame) &&
-          replacing(to?.frame)
-        ) {
-          const pair = keywordSizes(
-            a as unknown as ComputedStyle,
-            b as unknown as ComputedStyle,
-          );
-          if (pair) {
-            a = { ...a, ...pair.was };
-            b = { ...b, ...pair.now };
-          }
-        }
+        const sizes =
+          /^(?:min-|max-)?(?:width|height|inline-size|block-size)$/.test(prop);
+        const keywords = base.interpolateSize === 'allow-keywords';
         const computed: Record<string, unknown> = {};
         let flips = false;
         // an inset or a size with an `anchor()` or an `anchor-size()` at
@@ -14138,6 +14318,18 @@ export class Cascade {
             const outRecord: Record<string, unknown> = { ...record };
             const adds =
               mode !== 'replace' && addsOnto(fields, underOf, record);
+            // a size with a keyword or a `calc-size()` in it adds whole
+            if (adds && frame && sizes) {
+              const beneath: Record<string, unknown> = {};
+              for (const key of fields) beneath[key] = underOf(key);
+              const added = addedSize(
+                fields[0],
+                beneath as unknown as ComputedStyle,
+                record as unknown as ComputedStyle,
+                keywords,
+              );
+              if (added !== undefined) return Object.assign(outRecord, added);
+            }
             for (const key of fields) {
               if (!frame) outRecord[key] = underOf(key);
               else if (adds) {
@@ -14155,6 +14347,20 @@ export class Cascade {
           };
           a = ends(a, from?.frame, fromMode);
           b = ends(b, to?.frame, toMode);
+        }
+        // a size between a length and a keyword, as a `calc-size()` of the
+        // keyword, where `interpolate-size` lets it run, or one of them is a
+        // `calc-size()` (`keywordSizes`)
+        if (sizes) {
+          const pair = keywordSizes(
+            a as unknown as ComputedStyle,
+            b as unknown as ComputedStyle,
+            keywords,
+          );
+          if (pair) {
+            a = { ...a, ...pair.was };
+            b = { ...b, ...pair.now };
+          }
         }
         for (const key of fields) {
           if (anchored?.mixed.has(key)) {
@@ -14239,6 +14445,16 @@ export class Cascade {
       vh: this.unitHeight * zoom,
       scale: this.scale * zoom,
       zoom,
+    };
+  }
+
+  /** What a typed linked parameter (`link-params.ts`) is computed against:
+   *  the units of the element that shows the image, and its colours. */
+  linkUnits(style: ComputedStyle): RegisteredContext {
+    return {
+      ...this._anchorUnits(style),
+      colorScheme: style.colorScheme,
+      systemColors: this._colorsFor(style),
     };
   }
 
@@ -14571,6 +14787,37 @@ export class Cascade {
       };
       if (roll) roll.line = line;
     }
+    // the accent colour ahead of the rest, whose `AccentColor` is the
+    // element's own. In `accent-color` itself it is the parent's, in the
+    // parent's colour, as an `em` in `font-size` is the parent's size
+    let ctxAccent = ctx;
+    if (this._accents) {
+      const above = parentStyle.passiveInherited['accent-color'] ?? 'auto';
+      ctxAccent = {
+        ...ctx,
+        systemColors:
+          above === 'auto'
+            ? ctx.systemColors
+            : this._accented(
+                style.webColors ? this._web.systemColors : this.systemColors,
+                /^currentcolor$/i.test(above)
+                  ? parentStyle.color
+                  : inkColor(above, parentStyle.color),
+              ),
+      };
+      for (const c of candidates) {
+        if (roll) roll.at = c;
+        authored = !fromUserAgent(c.origin);
+        for (const d of pick(c)) {
+          if (d.prop !== 'accent-color' && d.prop !== 'all') continue;
+          const accent = { ...d, prop: 'accent-color' };
+          this._apply(style, parentStyle, accent, ctxAccent);
+        }
+      }
+      ctx.systemColors = this._colorsFor(style);
+      ctxLine.systemColors = ctx.systemColors;
+      ctxFont.systemColors = ctx.systemColors;
+    }
     // the registered custom properties it sets, at their computed values
     // now that its units are known
     if (style.custom && this._registered) {
@@ -14607,7 +14854,9 @@ export class Cascade {
             ? ctxLine
             : FONT_PARENT_UNITS.has(d.prop)
               ? ctxFont
-              : ctx,
+              : d.prop === 'accent-color'
+                ? ctxAccent
+                : ctx,
         );
         if (mapped && d.prop === 'all') {
           style.writingMode = writingAhead as typeof style.writingMode;
@@ -14815,6 +15064,7 @@ export class Cascade {
       own &&
       el.name.length === 5 &&
       style.appearance !== 'none' &&
+      style.appearanceText !== 'base' &&
       isCheckable(el)
     ) {
       noEdges(style);
@@ -14831,7 +15081,8 @@ export class Cascade {
       !style.styledControl &&
       style.appearance !== 'none' &&
       tagOf(el) === 'select' &&
-      isDropDown(el)
+      isDropDown(el) &&
+      !isMultiple(el)
     ) {
       style.lineHeight = 'normal';
       style.lineHeightIsLength = false;
@@ -15947,10 +16198,12 @@ export class Cascade {
           let raw = d.vars ? substituted(d) : d.value;
           // a bare number one comes to in an attribute is a length in quirks
           // mode, which reads it as a declaration's (WPT's
-          // css-var-on-length-attributes-quirk)
+          // css-var-on-length-attributes-quirk), and one an `env()` comes to
+          // is one in any, as a linked parameter's is (WPT's link-parameters-
+          // geometry)
           if (
             raw !== null &&
-            this.quirks &&
+            (this.quirks || /\benv\(/i.test(d.value)) &&
             c.origin === Origin.Presentation &&
             SIZING_ATTRIBUTES.has(d.prop)
           ) {
@@ -16662,7 +16915,12 @@ export class Cascade {
     tree: { depth: number; root: ShadowRoot | null },
   ): void {
     const dropDown = isDropDown(el);
-    if (tagOf(el) !== 'select' || !authorBaseSelect(out)) {
+    if (
+      tagOf(el) !== 'select' ||
+      // no widget here takes many from a menu, so the document draws one
+      // that does, whatever its `appearance`
+      !(authorBaseSelect(out) || (dropDown && isMultiple(el)))
+    ) {
       BASE_SELECTS.delete(el);
       BASE_PICKERS.delete(el);
       return;
@@ -16673,8 +16931,8 @@ export class Cascade {
     } else BASE_PICKERS.delete(el);
     pushRule(
       out,
-      {
-        declarations: dropDown
+      baseRule(
+        dropDown
           ? BASE_DROPDOWN_DECLARATIONS[
               isDisabled(el)
                 ? 'disabled'
@@ -16685,14 +16943,20 @@ export class Cascade {
                     : 'rest'
             ]
           : baseSelectDeclarations(el),
-        layer: null,
-        specificity: BASE_SELECT_SPECIFICITY,
-        order: BASE_SELECT_ORDER,
-      } as unknown as StyleRule,
+      ),
       Origin.UserAgent,
       tree.depth,
       tree.root,
     );
+    if (authorAppearance(out) === 'base') {
+      pushRule(
+        out,
+        baseRule(BASE_CURSOR[isDisabled(el) ? 'disabled' : 'enabled']),
+        Origin.UserAgent,
+        tree.depth,
+        tree.root,
+      );
+    }
   }
 
   private _candidates(el: Element, matched?: number[]): Candidate[] {
@@ -16778,6 +17042,10 @@ export class Cascade {
       if (!this._lh && usesLh(declarations)) this._lh = true;
       if (!this._reverts) this._reverts = usesRevert(declarations);
       if (!this._zoom && usesZoom(declarations)) this._zoom = true;
+      if (!this._accents && setsAccent(declarations)) this._accents = true;
+      if (!this._baseLooks && usesBaseLook(declarations)) {
+        this._baseLooks = true;
+      }
       if (!this.snaps && usesSnap(declarations)) this.snaps = true;
       if (!this.initialTargets && usesInitialTarget(declarations)) {
         this.initialTargets = true;
@@ -16794,6 +17062,19 @@ export class Cascade {
     // after the inline style, whose `appearance: base-select` counts as a
     // rule's does, as a page that sets it from a script needs
     if (el.name === 'select') this._baseSelect(el, out, tree);
+    else if (this._baseLooks && CONTROL_TAGS.has(tagOf(el))) {
+      // and any other control's base look, in the same place
+      const look = baseLookOf(el);
+      if (look && authorAppearance(out) === 'base') {
+        pushRule(
+          out,
+          baseRule(baseLookDeclarations(look, isDisabled(el))),
+          Origin.UserAgent,
+          tree.depth,
+          tree.root,
+        );
+      }
+    }
 
     out.sort(byCascade);
     dropPaletteChrome(el, out);
@@ -17068,6 +17349,7 @@ function stylesControl(el: Element, candidates: readonly Candidate[]): boolean {
   if (left?.size) return true;
   return (
     appearance === 'none' ||
+    appearance === 'base' ||
     (appearance === 'menulist-button' && isDropDown(el))
   );
 }
@@ -17966,6 +18248,19 @@ function usesLh(declarations: readonly Declaration[]): boolean {
   return false;
 }
 const LH = /\d\.?r?lh\b/i;
+
+function usesBaseLook(declarations: readonly Declaration[]): boolean {
+  for (const d of declarations) {
+    if (APPEARANCE_NAMES.has(d.prop) && /^\s*(base\s*$|var\()/i.test(d.value)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function setsAccent(declarations: readonly Declaration[]): boolean {
+  return declarations.some((d) => d.prop === 'accent-color');
+}
 
 function usesZoom(declarations: readonly Declaration[]): boolean {
   for (const d of declarations) if (d.prop === 'zoom') return true;
@@ -19231,6 +19526,15 @@ function presentationHints(
     push('overflow', attr(el, 'overflow')?.trim() || 'hidden');
   }
 
+  if (
+    (tag === 'title' || tag === 'script' || tag === 'style') &&
+    namespaceOf(el) === 'http://www.w3.org/2000/svg'
+  ) {
+    // SVG's sheet says nothing of these, which are never drawn whatever their
+    // `display`; the rule that hides them is HTML's, for its own
+    push('display', attr(el, 'display')?.trim() || 'inline');
+  }
+
   if (tag === 'table') {
     tableBorders(el, push);
     const spacing = attr(el, 'cellspacing');
@@ -19794,6 +20098,21 @@ function firstBody(html: Element): Element | null {
     }
   }
   return null;
+}
+
+/** Whether one of the animations sets `display`, and so may show an element
+ *  that is otherwise `display: none`. */
+function animatesDisplay(
+  animations: ComputedStyle['animations'],
+  keyframesOf: (name: string) => KeyframesRule | null,
+): boolean {
+  return animations.names.some(
+    (name) =>
+      name !== null &&
+      keyframesOf(name)?.frames.some((frame) =>
+        frame.declarations.some((d) => d.prop === 'display'),
+      ),
+  );
 }
 
 /** What the animations that fill forwards make of an element at rest, as
