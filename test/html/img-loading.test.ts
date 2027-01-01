@@ -619,6 +619,85 @@ test('an SVG image a script loads out of the document is drawn on a canvas it ma
   assert.deepEqual(await logged(page, 1), ['drawn 0,255,0,255']);
 });
 
+test("a canvas draws an SVG image with the parameters its <img> or its URL hands it, and a blob URL's at its fragment", async (t) => {
+  // the raster a canvas draws is of the drawing the <img> shows, which its
+  // `link-parameters` and the URL's `param()`s make one of its own (CSS
+  // Linked Parameters 1), and a blob URL is found without its fragment
+  // (File API 8.3.2): WPT's drawimage_svg_image_view_fragment
+  if (!FONTS)
+    return t.skip(
+      'a drawing is read off a surface, which the mock has none of',
+    );
+  const markup =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50" viewBox="0 0 100 50">' +
+    '<rect width="100" height="50" fill="env(--c, red)"/>' +
+    '<rect x="100" width="100" height="50" fill="blue"/></svg>';
+  const page = await show(
+    DRAWN_AT +
+      '<canvas width="100" height="50"></canvas><script>' +
+      `var markup = ${JSON.stringify(markup).replace(/<\//g, '<\\/')};` +
+      'var x = document.querySelector("canvas").getContext("2d");' +
+      'function load(name, src, style) {' +
+      '  return new Promise(function (go) {' +
+      '    var img = document.createElement("img");' +
+      '    if (style) { img.setAttribute("style", style); document.body.appendChild(img); }' +
+      '    img.onload = function () { x.clearRect(0, 0, 100, 50); log(name, drawn(img, x)); go(); };' +
+      '    img.onerror = function () { log(name, "error"); go(); };' +
+      '    img.src = src;' +
+      '  });' +
+      '}' +
+      'window.addEventListener("load", function () {' +
+      '  var blob = URL.createObjectURL(new Blob([markup], { type: "image/svg+xml" }));' +
+      '  load("plain", "a.svg")' +
+      '    .then(function () { return load("param", "a.svg#:~:param(--c: lime)"); })' +
+      '    .then(function () { return load("style", "a.svg", "link-parameters: param(--c: lime)"); })' +
+      '    .then(function () { return load("blob", blob + "#svgView(viewBox(100,0,100,50))"); });' +
+      '});</script>',
+    {},
+    {
+      onResource: (request: ResourceRequest) =>
+        request.kind === 'image'
+          ? { kind: 'image', bytes: new TextEncoder().encode(markup) }
+          : null,
+    },
+  );
+  assert.deepEqual(await logged(page, 4), [
+    'plain 255,0,0,255',
+    'param 0,255,0,255',
+    'style 0,255,0,255',
+    'blob 0,0,255,255',
+  ]);
+});
+
+test('an SVG image in the page before it made a canvas is had as a bitmap, and is drawn from then on', async (t) => {
+  // such an image has no raster as the canvas is made: createImageBitmap
+  // waits for one (WPT's createImageBitmap-svg-view-fragment), and a canvas
+  // that asked for one finds it at a later draw
+  if (!FONTS)
+    return t.skip(
+      'a drawing is read off a surface, which the mock has none of',
+    );
+  const page = await show(
+    DRAWN_AT +
+      '<img id="a" src="colors.svg#green">' +
+      '<script>window.addEventListener("load", function () {' +
+      '  var c = document.createElement("canvas"); c.width = 100; c.height = 50;' +
+      '  var x = c.getContext("2d"), a = document.getElementById("a");' +
+      '  x.drawImage(a, 0, 0);' +
+      '  createImageBitmap(a).then(function (b) {' +
+      '    log("bitmap", b.width, b.height, drawn(b, x));' +
+      '    x.clearRect(0, 0, 100, 50);' +
+      '    log("image", drawn(a, x));' +
+      '  });' +
+      '});</script>',
+    {},
+    { onResource: colorsHost },
+  );
+  const [bitmap, image] = await logged(page, 2);
+  assert.match(bitmap, /^bitmap \d+ \d+ 0,255,0,255$/);
+  assert.equal(image, 'image 0,255,0,255');
+});
+
 test("an image's crossorigin or referrerpolicy set to another value of the state it is in loads nothing again", async () => {
   // HTML 4.8.4.3.8's relevant mutations are of those two's states: once
   // `referrerPolicy` reflected its attribute, every set of it loaded the

@@ -7866,6 +7866,8 @@ export function installDom(
                 ? 'after'
                 : p === '::backdrop' ||
                     p === '::marker' ||
+                    p === '::first-line' ||
+                    p === '::first-letter' ||
                     p === '::checkmark' ||
                     p === '::picker-icon'
                   ? p.slice(2)
@@ -17839,12 +17841,40 @@ export function installDom(
     const b = svgNumbers(el, 'hit');
     if (!b) return false;
     const [x, y, right, bottom] = [b[0], b[1], b[0] + b[2], b[1] + b[3]];
+    // one with no fill is met by its outline alone
+    const crosses = (): boolean => {
+      if (b.length <= 4) return true;
+      const reach = b[4];
+      const low = [drawn[0] - reach, drawn[1] - reach];
+      const high = [drawn[2] + reach, drawn[3] + reach];
+      for (let i = 5; i + 3 < b.length; i += 4) {
+        let [from, to] = [0, 1];
+        for (const k of [0, 1]) {
+          const at = b[i + k];
+          const by = b[i + k + 2] - at;
+          if (by === 0) {
+            if (at < low[k] || at > high[k]) to = -1;
+            continue;
+          }
+          const near = (low[k] - at) / by;
+          const far = (high[k] - at) / by;
+          from = Math.max(from, Math.min(near, far));
+          to = Math.min(to, Math.max(near, far));
+        }
+        if (from <= to) return true;
+      }
+      return false;
+    };
     return whole
       ? x >= drawn[0] &&
           y >= drawn[1] &&
           right <= drawn[2] &&
           bottom <= drawn[3]
-      : x < drawn[2] && right > drawn[0] && y < drawn[3] && bottom > drawn[1];
+      : x < drawn[2] &&
+          right > drawn[0] &&
+          y < drawn[3] &&
+          bottom > drawn[1] &&
+          crosses();
   };
   const svgHits = (
     svg: Any,
@@ -21006,6 +21036,13 @@ export function installDom(
     }
     set indeterminate(v: Any) {
       call('indeterminate', this._id, !!v);
+    }
+    /** What `indeterminate` is until something sets it, and after a reset. */
+    get defaultIndeterminate(): boolean {
+      return this.hasAttribute('defaultindeterminate');
+    }
+    set defaultIndeterminate(v: Any) {
+      this.toggleAttribute('defaultindeterminate', !!v);
     }
     /** The same list until what the input holds changes (HTML 4.10.5.4). */
     _files: Any = null;
@@ -24586,8 +24623,6 @@ export function installDom(
           // the origin a message is meant for is the window's it is posted
           // to (HTML 9.4.3), which another origin's frame is not this one's
           allowed: originAllowed(options, str(global.__origin())),
-          // the ports and the tracks: a canvas or a bitmap is no other
-          // realm's to make
           listed: transfersOf(windowTransfer(options, transfer)),
         };
       });
@@ -24637,6 +24672,14 @@ export function installDom(
             }
           },
           by,
+          listed.filter((item) => item instanceof OffscreenCanvas),
+          // one as it crosses, given up once the message has been copied
+          (canvas: Any) =>
+            serializeClone(canvas, undefined, {
+              across: realmAcross(name),
+              moving: [canvas],
+              later: [],
+            }),
         );
       } catch (error) {
         for (const out of outs) out.abort();
@@ -24647,6 +24690,8 @@ export function installDom(
       // 9.4.7)
       for (const item of listed) {
         if (webCodecsOf?.transferable(item)) webCodecsOf.close(item);
+        // and a bitmap, which went over as a copy
+        else if (item instanceof ImageBitmap) detachBitmap(item);
       }
       const across = realmAcross(name);
       streamOuts.forEach((out, i) => {
@@ -27327,6 +27372,10 @@ export function installDom(
   };
   /** The white space a context's text takes for a space (HTML 4.12.5.1.8). */
   const TEXT_SPACES = /[\t\n\f\r]/g;
+  /** A string as a context sets it: that white space as spaces, and a null,
+   *  which takes no room, as a character no font draws. */
+  const canvasString = (text: Any): string =>
+    str(text).replace(TEXT_SPACES, ' ').replace(/\0/g, '\u200b');
   /** A width as a `font` writes it, among the words before its size: a
    *  family called `condensed` is no width. */
   const FONT_STRETCHES =
@@ -29185,7 +29234,7 @@ export function installDom(
       const most = maxWidth === undefined ? Infinity : Number(maxWidth);
       if (!(most > 0)) return;
       const state = this._state;
-      const chars = str(text).replace(TEXT_SPACES, ' ');
+      const chars = canvasString(text);
       {
         // set otherwise by the host: an outline, a width it is fitted to
         // where it is wider than that, a right-to-left run, and white space
@@ -29381,14 +29430,14 @@ export function installDom(
         : chars.length * this._state[FONT_SIZE] * 0.55;
     }
     measureText(text: Any): Any {
-      const chars = str(text).replace(TEXT_SPACES, ' ');
+      const chars = canvasString(text);
       return textMetricsOf(this._textSpec(chars, this._textNow()));
     }
     /** A string shaped as the context is set now, to be measured and drawn
      *  a cluster at a time (`shaped-text.ts`). */
     shapeText(text: Any): Any {
       if (!arguments.length) throw canvasArguments('shapeText', 1, 0);
-      const chars = str(text).replace(TEXT_SPACES, ' ');
+      const chars = canvasString(text);
       return shapedTexts().shaped(this._textSpec(chars, this._textNow()));
     }
     fillGlyphRun(run: Any, x: Any, y: Any): void {
@@ -30632,16 +30681,30 @@ export function installDom(
   /** A canvas's context of a kind, the same each time, and none of another
    *  kind once the canvas has one (HTML 4.12.5): a 2d context, a
    *  `bitmaprenderer` one, or a WebGL one (`webgl.ts`). */
-  const contextFor = (canvas: Any, kind: string, options: Any): Any => {
+  const contextFor = (
+    canvas: Any,
+    kind: string,
+    options: Any,
+    /** Refuses a canvas that has a context no more, asked once the options
+     *  are read, whose getters are the page's and may have made it one. */
+    check: () => void,
+  ): Any => {
     // options that are no object are none (HTML 4.12.5, getContext's first
     // step, and OffscreenCanvas's): `getContext('2d', 123)` is a context
     // with the default settings, not a dictionary that failed to convert
     if (typeof options !== 'object' && typeof options !== 'function') {
       options = null;
     }
-    const state = canvasState(canvas);
-    // converted each time, whether or not there is a context to answer
+    // converted each time, whether or not there is a context to answer, and
+    // before anything is asked of the canvas
     const settings = kind === '2d' ? contextSettings(options) : null;
+    const attributes =
+      kind === 'webgl' || kind === 'webgl2' ? WEBGL.attributes(options) : null;
+    // an `ImageBitmapRenderingContextSettings`, whose one member changes
+    // nothing here
+    if (kind === 'bitmaprenderer' && options) void options.alpha;
+    check();
+    const state = canvasState(canvas);
     if (state.context) return state.kind === kind ? state.context : null;
     state.kind = kind;
     state.context =
@@ -30653,7 +30716,7 @@ export function installDom(
           ? new ImageBitmapRenderingContext(canvas, CANVAS_KEY)
           : kind === 'webgpu'
             ? WEBGPU.context(canvas)
-            : WEBGL.context(canvas, kind as 'webgl' | 'webgl2', options);
+            : WEBGL.context(canvas, kind as 'webgl' | 'webgl2', attributes);
     if (settings) {
       state.context._settings = settings;
       if (settings.colorType === 'float16') {
@@ -30821,15 +30884,20 @@ export function installDom(
           `${where}: The provided value '${kind}' is not a valid enum value of type OffscreenRenderingContextType.`,
         );
       }
-      if (this._detached) {
-        throw new DOMException(
-          `${where}: OffscreenCanvas object is detached.`,
-          'InvalidStateError',
-        );
-      }
+      const check = (): void => {
+        if (this._detached) {
+          throw new DOMException(
+            `${where}: OffscreenCanvas object is detached.`,
+            'InvalidStateError',
+          );
+        }
+      };
       // WebGPU is not had here
-      if (kind === 'webgpu') return null;
-      return contextFor(this, kind, options);
+      if (kind === 'webgpu') {
+        check();
+        return null;
+      }
+      return contextFor(this, kind, options, check);
     }
     /** Its bitmap as an `ImageBitmap`, and a new one, transparent, in its
      *  place: the context keeps its state. */
@@ -31486,6 +31554,16 @@ export function installDom(
             whole,
           );
         }
+        // a drawing with no raster yet, one in the page from before it made
+        // a canvas, is drawn for this
+        if (!video) {
+          const drawn = drawingBitmap(image, width, height, crop, {
+            ...options,
+            resizeWidth: Math.abs(crop?.[2] ?? width),
+            resizeHeight: Math.abs(crop?.[3] ?? height),
+          });
+          if (drawn) return drawn;
+        }
         return made({
           data: new Uint8ClampedArray(width * height * 4),
           width,
@@ -31803,11 +31881,6 @@ export function installDom(
           "Failed to execute 'getContext' on 'HTMLCanvasElement': 1 argument required, but only 0 present.",
         );
       }
-      notPlaceholder(
-        this,
-        "Failed to execute 'getContext'",
-        'Cannot get context from a canvas that has transferred its control to offscreen.',
-      );
       let kind = str(type);
       if (kind === 'experimental-webgl') kind = 'webgl';
       if (
@@ -31819,7 +31892,13 @@ export function installDom(
       ) {
         return null;
       }
-      return contextFor(this, kind, options);
+      return contextFor(this, kind, options, () =>
+        notPlaceholder(
+          this,
+          "Failed to execute 'getContext'",
+          'Cannot get context from a canvas that has transferred its control to offscreen.',
+        ),
+      );
     }
     /** Ask for one `paint` event at the next rendering update, whether or
      *  not anything the canvas holds has changed (HTML in canvas). */
@@ -32393,10 +32472,28 @@ export function installDom(
     ask.ended = true;
     ask.paused = true;
     call('mediaState', el._id, 'paused', true);
+    // what ends with it of its cues is told first (4.8.11.8, "time marches
+    // on", before "reaches the end" queues its own)
+    textTracksOf?.timeMarchesOn(el, false);
+    // and its own before what a capture of it tells (`mediaSync`)
+    mediaTask(() => {
+      fireMedia(el, 'timeupdate');
+      fireMedia(el, 'pause');
+      fireMedia(el, 'ended');
+    }, el);
     mediaSync(el);
-    fireMedia(el, 'timeupdate');
-    fireMedia(el, 'pause');
-    fireMedia(el, 'ended');
+  };
+  /** Whether a media element may not start by itself: its document is not
+   *  allowed `autoplay` by its Permissions Policy and the user has not
+   *  used it, and it has a sound to make (HTML 4.8.11.8, "allowed to
+   *  play"; a muted one every browser lets play). */
+  const autoplayRefused = (el: Any): boolean => {
+    if (el.muted) return false;
+    const doc = el.ownerDocument;
+    if (doc === document ? stickyActivation : documentActivations.has(doc)) {
+      return false;
+    }
+    return call('featureAllowed', 'autoplay', doc._id) === false;
   };
   /**
    * What the player of its source said (`__player`), where `<Html>` has
@@ -32612,7 +32709,8 @@ export function installDom(
         if (
           ask.autoplaying &&
           ask.paused !== false &&
-          el.hasAttribute('autoplay')
+          el.hasAttribute('autoplay') &&
+          !autoplayRefused(el)
         ) {
           ask.paused = false;
           ask.autoplaying = false;
@@ -33693,7 +33791,13 @@ export function installDom(
     ask.ended = false;
     ask.stalled = false;
     ask.autoplaying = true;
-    if (el.hasAttribute('autoplay')) autoplayMedia.add(el);
+    if (el.hasAttribute('autoplay')) {
+      autoplayMedia.add(el);
+      // the player would start it by itself
+      if (autoplayRefused(el)) {
+        call('mediaState', el._id, 'paused', true);
+      }
+    }
     ask.player = false;
     ask.keyless = false;
     captureSync(el);
@@ -34272,6 +34376,14 @@ export function installDom(
         return Promise.reject(
           new DOMException(
             "play() can only be initiated while the frame is visible: its permissions policy disallows 'media-playback-while-not-visible'.",
+            'NotAllowedError',
+          ),
+        );
+      }
+      if (autoplayRefused(this)) {
+        return Promise.reject(
+          new DOMException(
+            "play() failed because the user didn't interact with the document first.",
             'NotAllowedError',
           ),
         );
@@ -54744,6 +54856,11 @@ export function installDom(
         across.send(JSON.stringify({ q: wire, d }));
         for (const go of later) go();
       },
+      /** What was sent here on its way across could not be made here: the
+       *  port across it hears the `messageerror`. */
+      _refused(): void {
+        across.send(JSON.stringify({ q: wire, e: 1 }));
+      },
     };
     wires.set(`${across.key} ${wire}`, end);
     return end;
@@ -54766,6 +54883,7 @@ export function installDom(
     // offscreencanvas.transfercontrol.to.offscreen.w)
     const canvasesMoved: Any[] = [];
     try {
+      if (wrapper.e) throw new Error('refused on its way');
       made = deserializeWith(str(wrapper.d), across, canvasesMoved);
     } catch {
       // what could not be made again is the port's `messageerror`, or the
@@ -54776,7 +54894,7 @@ export function installDom(
         const ev = new MessageEvent('messageerror', {});
         ev.isTrusted = true;
         dispatch(to, ev);
-      }
+      } else to._refused?.();
       return true;
     }
     to._deliver(made.data, [...made.ports, ...canvasesMoved]);
@@ -55149,6 +55267,7 @@ export function installDom(
           w: v._width,
           h: v._height,
           k: token,
+          c: agentCluster(),
           lg: now ? (now[2] ?? '') : v._inherited?.language,
           dr: now ? now[1] : v._inherited?.direction,
         };
@@ -55577,9 +55696,21 @@ export function installDom(
         case 'Y':
           out = CRYPTO.fromSealed(str(v.s));
           break;
-        case 'K':
+        case 'K': {
           // a canvas the message transferred, whose frames go back across
-          // to where it shows
+          // to where it shows, made only in its agent cluster, as a track is
+          // (`T`; whatwg/html's OffscreenCanvas transfer steps)
+          const mine = agentCluster();
+          const ours =
+            !!across &&
+            mine !== 'x' &&
+            (across.key.startsWith('r') ? str(v.c) === mine : str(v.c) !== 'x');
+          if (!ours) {
+            throw new DOMException(
+              'An OffscreenCanvas cannot be received outside its agent cluster.',
+              'DataCloneError',
+            );
+          }
           out = new OffscreenCanvas(Number(v.w) || 0, Number(v.h) || 0);
           canvasesMoved?.push(out);
           if (across && typeof v.k === 'string') {
@@ -55589,6 +55720,7 @@ export function installDom(
             out._inherited = { language: str(v.lg ?? ''), direction: v.dr };
           }
           break;
+        }
         case 'I': {
           const bytes = bytesOfBase64(v.b);
           out = makeBitmap(
@@ -80544,6 +80676,7 @@ export function installDom(
       // a `<track>`'s, which is no page's `fetch`
       fetch: (url: string, init: Any) =>
         fetch(url, { ...init, [DESTINATION]: 'track', [INITIATOR]: 'track' }),
+      blobAt: (url: string) => blobAt(url.replace(/#.*$/, '')) ?? null,
       document: () => document,
       decodeReferences: (text: string) => str(call('decodeReferences', text)),
       isMedia: (node: Any) => node instanceof HTMLMediaElement,
@@ -80659,7 +80792,7 @@ export function installDom(
         const state = canvasState(canvas);
         // drawn in this realm, whose pixels are what is handed over
         state.captured = true;
-        const context = contextFor(canvas, '2d', { alpha });
+        const context = contextFor(canvas, '2d', { alpha }, () => {});
         // a painter's context has no font, so an em of its filters is the
         // initial font size
         context._state[FONT_SIZE] = 16;
@@ -85535,9 +85668,18 @@ export function installDom(
       /** What this realm calls the window it is from, where that is not
        *  the one that hands it over. */
       by?: Any,
+      /** The canvases it transfers, and one as it crosses (`K`). */
+      canvases?: Any,
+      canvasText?: Any,
     ) => {
       const across = realmAcross(Number(from));
       const seen = new Map<Any, Any>();
+      // each canvas it transfers, made once the message is copied: one that
+      // cannot be is thrown before any is given up
+      const shells: [Any, Any][] = Array.isArray(canvases)
+        ? canvases.map((foreign: Any) => [foreign, new OffscreenCanvas(0, 0)])
+        : [];
+      for (const [foreign, shell] of shells) seen.set(foreign, shell);
       // a stream it transfers, made here over ports at the end of the wires
       // the channel it is piped through goes on along
       if (
@@ -85596,6 +85738,12 @@ export function installDom(
         foreignCodecs = beforeCodecs;
         foreignCloned = beforeCloned;
       }
+      for (const [foreign, shell] of shells) {
+        moveOffscreen(
+          deserializeWith(str(canvasText(foreign)), across).data,
+          shell,
+        );
+      }
       tellMessage(
         data,
         str(origin),
@@ -85614,7 +85762,12 @@ export function installDom(
     value: (from: Any, text: Any) => {
       const across = realmAcross(Number(from));
       const said = str(text);
-      setTimer(() => wireMessage(across, said), 0, [], false);
+      setTimer(
+        () => wireMessage(across, said) || canvasFrame(across, said),
+        0,
+        [],
+        false,
+      );
     },
     writable: false,
     configurable: false,

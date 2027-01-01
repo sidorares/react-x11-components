@@ -1466,3 +1466,19 @@ test('align-content takes a last baseline, which puts the content at the end', a
   );
   assert.equal(boxOf(view(node), 'a').y, 80);
 });
+
+test("an absolute box in a fieldset's legend is placed in the fieldset, and scrolls with neither", async () => {
+  // WPT's legend-abspos-containing-block
+  const { node } = await render(
+    '<style>body{margin:0}fieldset{position:relative;margin:0;border:10px solid;' +
+      'padding:20px;width:300px;height:100px}legend{height:30px;padding:0}' +
+      'i{position:absolute;top:0;left:0;width:6px;height:6px}</style>' +
+      '<fieldset><legend><i id="a"></i><i id="b" style="height:50%"></i></legend>' +
+      '<i id="c"></i>x</fieldset>',
+  );
+  const el = view(node);
+  const fieldset = boxOf(el, 'a').y;
+  assert.strictEqual(fieldset, 10, "inside the fieldset's own border");
+  assert.strictEqual(boxOf(el, 'c').y, 30, 'and the content past the legend');
+  assert.ok(boxOf(el, 'b').height > 60, 'a share of all of it');
+});
