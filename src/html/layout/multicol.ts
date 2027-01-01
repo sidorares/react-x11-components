@@ -7500,7 +7500,12 @@ function heldTo(box: Box): number {
   // an item of a flex box is as tall as its flexing made it, and so held to
   // that where its height is its own
   if (box.parent?.kind === 'flex' && !box.parent.style.grid) {
-    return style.height !== AUTO ? box.height : Infinity;
+    // — and not its content, which a `flex-basis` down a column may say
+    // (WPT's css-break/flexbox/single-line-column-flex-fragmentation-050)
+    const byContent =
+      columnFlex(box.parent) &&
+      (style.flexBasis === 'content' || style.flexBasisKeyword !== null);
+    return style.height !== AUTO && !byContent ? box.height : Infinity;
   }
   if (style.height !== AUTO || style.heightSize) return box.height;
   return style.maxHeight === 'none' ? Infinity : clampHeight(box, Infinity);

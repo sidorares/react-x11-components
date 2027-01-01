@@ -8575,6 +8575,13 @@ test('a flex item of a height of its own ends where that does, and what it overf
       `<div class="t" style="position:relative;flex:none;height:100px">${kid(70)}${kid(70)}${aside}</div>`,
       '0,0,100 | 0,0,70 | 20,0,70 | 20,70,10',
     ],
+    // but one sized by its content, whatever its height (css-break/flexbox/
+    // single-line-column-flex-fragmentation-050)
+    [
+      'flex-direction:column',
+      `<div class="t" style="flex-basis:content;flex-shrink:0;height:10px">${kid(50)}${kid(100)}</div>`,
+      '0,0,100 20,0,100 | 0,0,50 | 20,0,100',
+    ],
   ];
   const found = await piecesIn(
     cases
