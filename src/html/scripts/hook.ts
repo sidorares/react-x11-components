@@ -905,6 +905,7 @@ export function useScripts(
       construct: (name, attribs, parent) =>
         runner.current?.parserCustom.construct(name, attribs, parent) ?? null,
       inserted: (el) => runner.current?.parserCustom.inserted(el),
+      take: (nodes) => runner.current?.parserCustom.take(nodes),
       fed: (script) => runner.current?.parserCustom.fed(script),
     }),
     [],

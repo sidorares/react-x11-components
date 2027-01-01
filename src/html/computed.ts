@@ -1253,7 +1253,8 @@ function polygonLead({ fillRule, round }: ClipPath, scale: number): string {
 export function clipPathText(path: ClipPath | null, scale: number): string {
   if (!path) return 'none';
   if (path.shape === 'url' && path.url) {
-    return `url("${path.url.doc ?? ''}#${path.url.id}")`;
+    const { doc, id } = path.url;
+    return id ? `url("${doc ?? ''}#${id}")` : `url("${doc}")`;
   }
   const L = (v: Len) => len(v, scale);
   let shape: string | null = null;
@@ -2497,9 +2498,13 @@ function contentItemsText(content: ContentItem[]): string {
     .map((item) => {
       switch (item.kind) {
         case 'string':
-          return stringText(item.text);
+          return item.written
+            ? backgroundImageText(item.written)
+            : stringText(item.text);
         case 'url':
-          return urlText(item.url);
+          return item.written
+            ? backgroundImageText(item.written)
+            : urlText(item.url);
         case 'gradient':
           return backgroundImageText(item.image.text);
         case 'attr':
@@ -3128,6 +3133,47 @@ function listImageText(style: ComputedStyle): string {
   return url === null ? 'none' : urlText(url);
 }
 
+/** How a page reads a `border-image`'s or a `mask-border`'s longhands. */
+function borderImageReads(
+  name: 'border-image' | 'mask-border',
+  field: 'borderImage' | 'maskBorder',
+): Record<string, Composer> {
+  return {
+    [`${name}-source`]: (_, style) => {
+      const { source, sourceText } = style[field];
+      if (!source) return 'none';
+      const url = urlOf(source);
+      // a mask's is kept by its CORS mode, which no page reads
+      if (url !== null && field === 'borderImage') return urlText(url);
+      return sourceText === null
+        ? ''
+        : backgroundImageText(
+            sourceText,
+            cssomColor('currentColor', null, style.color, style.colorSource),
+          );
+    },
+    [`${name}-slice`]: (_, style) =>
+      shortest(
+        style[field].slice.map((s) =>
+          typeof s === 'number' ? num(s) : `${num(s.pct)}%`,
+        ),
+      ) + (style[field].fill ? ' fill' : ''),
+    [`${name}-width`]: (_, style, scale) =>
+      shortest(
+        style[field].width.map((w) =>
+          typeof w === 'object' && 'times' in w ? num(w.times) : len(w, scale),
+        ),
+      ),
+    [`${name}-outset`]: (_, style, scale) =>
+      shortest(
+        style[field].outset.map((o) =>
+          typeof o !== 'number' ? num(o.times) : px(o, scale),
+        ),
+      ),
+    [`${name}-repeat`]: (_, style) => pair(...style[field].repeat),
+  };
+}
+
 const SHORTHANDS: Record<string, Composer> = {
   // CSS Overflow 4's line clamp and flow-relative overflow, which no box
   // reads from here and few pages ask for, composed as they are read
@@ -3361,37 +3407,9 @@ const SHORTHANDS: Record<string, Composer> = {
   'mask-mode': (_, style) => style.mask.modes.join(', '),
   // a URL as it was resolved, anything else, a gradient say, as
   // `background-image` reads one (`backgroundImageText`)
-  'border-image-source': (_, style) => {
-    const { source, sourceText } = style.borderImage;
-    if (!source) return 'none';
-    const url = urlOf(source);
-    if (url !== null) return urlText(url);
-    return sourceText === null
-      ? ''
-      : backgroundImageText(
-          sourceText,
-          cssomColor('currentColor', null, style.color, style.colorSource),
-        );
-  },
-  'border-image-slice': (_, style) =>
-    shortest(
-      style.borderImage.slice.map((s) =>
-        typeof s === 'number' ? num(s) : `${num(s.pct)}%`,
-      ),
-    ) + (style.borderImage.fill ? ' fill' : ''),
-  'border-image-width': (_, style, scale) =>
-    shortest(
-      style.borderImage.width.map((w) =>
-        typeof w === 'object' && 'times' in w ? num(w.times) : len(w, scale),
-      ),
-    ),
-  'border-image-outset': (_, style, scale) =>
-    shortest(
-      style.borderImage.outset.map((o) =>
-        typeof o !== 'number' ? num(o.times) : px(o, scale),
-      ),
-    ),
-  'border-image-repeat': (_, style) => pair(...style.borderImage.repeat),
+  ...borderImageReads('border-image', 'borderImage'),
+  ...borderImageReads('mask-border', 'maskBorder'),
+  'mask-border-mode': (_, style) => style.maskBorder.mode ?? 'alpha',
   ...Object.fromEntries(
     LOGICAL_CORNERS.map((corner, i): [string, Composer] => [
       `border-${corner}-radius`,
