@@ -2388,7 +2388,8 @@ export function hasPicker(el: Element): boolean {
 }
 
 /** Whether a `<select>` is a drop-down box, which has a picker to open, and
- *  not a list box (HTML 4.10.7: no `multiple`, and a display size of 1). */
+ *  not a list box (HTML 4.10.7: a display size of 1, which one that takes
+ *  many has only by a `size` of 1, whatwg/html#8189). */
 /**
  * The selects whose author `appearance` is `base-select` (CSS UI 4,
  * customizable select), as the cascade worked their style out: their
@@ -2457,8 +2458,9 @@ export function inPicker(select: Element, el: Element | null): boolean {
 }
 
 export function isDropDown(el: Element): boolean {
-  if (el.name !== 'select' || el.attribs.multiple !== undefined) return false;
+  if (el.name !== 'select') return false;
   const size = el.attribs.size;
+  if (el.attribs.multiple !== undefined) return parseInt(size ?? '', 10) === 1;
   return size === undefined || !(parseInt(size, 10) > 1);
 }
 

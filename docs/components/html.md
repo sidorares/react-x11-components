@@ -15081,8 +15081,12 @@ A closed picker is `display: none`, so its options have no boxes, unless the
 page gives it another `display`.
 It takes a starting style as it opens, and a transition of its `display` keeps
 it while it shuts, as a popover's does.
-Not yet: a `<select multiple>` drop-down, which
-Chrome draws as a popup of checkboxes.
+**A `<select multiple size=1>` is a drop-down that takes many**
+(whatwg/html#8189), as in Chrome.
+Its button says how many are selected, or the one that is, and a press, Space
+or Enter on an option turns it over and leaves the picker open.
+It is drawn as a customizable one whatever its `appearance`, since no widget
+here takes many from a menu.
 
 **A meter and a progress bar are the size HTML gives them.** 5em and 10em
 wide, 1em tall, border-box, as Blink and WebKit size them; they took no room

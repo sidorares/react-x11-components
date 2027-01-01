@@ -6,7 +6,7 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
-import { act, cleanup, renderX11 } from 'react-x11/test';
+import { act, cleanup, renderX11, screen } from 'react-x11/test';
 
 import {
   Html,
@@ -16,7 +16,7 @@ import {
 import { HtmlSource } from '../../src/html/dom.js';
 import type { Element } from '../../src/html/dom.js';
 import { areaAt } from '../../src/html/image-map.js';
-import { FONTS } from './harness.js';
+import { boxOf, FONTS } from './harness.js';
 
 afterEach(cleanup);
 // the engine is a chunk of its own, and a page's listeners are there only once
@@ -1563,6 +1563,42 @@ test('a customizable list box is one stop, its keys move the focus alone, and Sp
   // the click gave it the focus too
   await p.key(0xffe1);
   assert.deepEqual(p.log.slice(9), ['two [one,two]']);
+});
+
+test('a select multiple of size 1 is a drop-down that says how many it has, and its picker stays down as options are turned over', async () => {
+  // whatwg/html#8189; WPT's customizable-select-multiple-popup/
+  const p = await page(
+    '<style>body{margin:0}</style><select id="m" multiple size="1" required>' +
+      '<option>one</option><option>two</option><option>three</option></select><script>' +
+      'const m = document.getElementById("m");' +
+      'const say = () => console.log([...m.selectedOptions].map((o) => o.value) + " " + m.matches(":open") + " " + m.matches(":user-valid"));' +
+      'addEventListener("keyup", say); addEventListener("mouseup", () => setTimeout(say, 20));' +
+      'm.focus();</script>',
+  );
+  const el = screen.all(
+    (n) => n.kind === 'htmlview',
+  )[0] as unknown as HtmlViewNode;
+  // the first text in it, its picker's being after it
+  const caption = () => {
+    const texts = (box: unknown): string[] => {
+      const at = box as { text?: string; children: unknown[] };
+      return [at.text ?? '', ...at.children.flatMap(texts)].filter(Boolean);
+    };
+    return texts(boxOf(el, 'm'))[0];
+  };
+  assert.equal(caption(), '0 selected');
+  for (const sym of [0x20, 0x20, 0xff54, 0xff0d]) await p.key(sym);
+  assert.deepEqual(p.log, [
+    ' true false',
+    'one true true',
+    'one true true',
+    'one,two true true',
+  ]);
+  assert.equal(caption(), '2 selected');
+  await p.key(0x20);
+  await p.key(0xff1b);
+  assert.deepEqual(p.log.slice(4), ['one true true', 'one false true']);
+  assert.equal(caption(), 'one');
 });
 
 test('a click on the label of a drop-down opens its picker, and an access key of an option chooses it', async () => {

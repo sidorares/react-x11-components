@@ -47,6 +47,7 @@ import {
   isDisabled,
   isFirstLegend,
   isFormAssociated,
+  isMultiple,
   optionChecked,
 } from '../form.js';
 import {
@@ -14823,7 +14824,8 @@ export class Cascade {
       !style.styledControl &&
       style.appearance !== 'none' &&
       tagOf(el) === 'select' &&
-      isDropDown(el)
+      isDropDown(el) &&
+      !isMultiple(el)
     ) {
       style.lineHeight = 'normal';
       style.lineHeightIsLength = false;
@@ -16654,7 +16656,12 @@ export class Cascade {
     tree: { depth: number; root: ShadowRoot | null },
   ): void {
     const dropDown = isDropDown(el);
-    if (tagOf(el) !== 'select' || !authorBaseSelect(out)) {
+    if (
+      tagOf(el) !== 'select' ||
+      // no widget here takes many from a menu, so the document draws one
+      // that does, whatever its `appearance`
+      !(authorBaseSelect(out) || (dropDown && isMultiple(el)))
+    ) {
       BASE_SELECTS.delete(el);
       BASE_PICKERS.delete(el);
       return;

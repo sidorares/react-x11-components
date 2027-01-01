@@ -495,7 +495,7 @@ select {
    focus. */
 /* and it sits on the bottom of the text beside it, as Blink's sheet has it,
    where a page's own \`vertical-align\` does not say otherwise */
-select[multiple], select[size]:not([size="0"], [size="1"], [size=""]) {
+select[multiple]:not([size="1"]), select[size]:not([size="0"], [size="1"], [size=""]) {
   vertical-align: text-bottom;
 }
 option { display: block; padding-block: 0 1px; padding-inline: 2px; min-block-size: 1.2em; white-space: nowrap; }

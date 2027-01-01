@@ -1223,6 +1223,7 @@ export function useForms(options: FormsOptions): Forms {
       touch(changes);
       return;
     }
+    showValidity(select);
     changed(select, optionValue(option), changes);
     fire('input', select);
     fire('change', select);
@@ -1238,9 +1239,24 @@ export function useForms(options: FormsOptions): Forms {
       return;
     }
     forms.remember(select);
+    showValidity(select);
     changed(select, '', setSelectedness(option, false, true));
     fire('input', select);
     fire('change', select);
+  };
+
+  /** An option of an open picker pressed: chosen, and the picker shut, or
+   *  turned over in one that takes many, which stays down. */
+  const chooseInPicker = (
+    select: Element,
+    option: Element,
+    ev: X11MouseEvent<DrawnNode>,
+  ) => {
+    if (isMultiple(select)) pickOption(select, option, TOGGLES);
+    else {
+      pickOption(select, option, ev);
+      pickerChanged(select, false);
+    }
   };
 
   /** A list box scrolled as little as shows one of its options whole. */
@@ -1483,8 +1499,7 @@ export function useForms(options: FormsOptions): Forms {
         to.control === from.select &&
         isPickerOpen(from.select)
       ) {
-        pickOption(to.control, to.element, ev);
-        pickerChanged(to.control, false);
+        chooseInPicker(to.control, to.element, ev);
       }
       return;
     }
@@ -1517,8 +1532,7 @@ export function useForms(options: FormsOptions): Forms {
       if (!at.inside) pickerChanged(at.element, false);
     } else if (at.kind === 'option') {
       if (isDropDown(at.control)) {
-        pickOption(at.control, at.element, ev);
-        pickerChanged(at.control, false);
+        chooseInPicker(at.control, at.element, ev);
       } else {
         // one of several is turned over, and the rest stay as they are
         pickOption(at.control, at.element, TOGGLES);
@@ -1942,9 +1956,10 @@ export function useForms(options: FormsOptions): Forms {
       if (activates) {
         // what is in an option beside its text has its own
         if (tagOf(el) !== 'option') return false;
-        // in a list box it is turned over, as one of several or the only one
-        if (listBox) {
-          turnOver(listBox, el);
+        // in a list box it is turned over, as one of several or the only
+        // one, and so is one of several in a picker, which stays down
+        if (listBox || isMultiple(select)) {
+          turnOver(select, el);
           return true;
         }
         if (!optionDisabled(el)) {
@@ -2190,9 +2205,9 @@ function pressableAt(ev: X11MouseEvent<DrawnNode>): Pressable | null {
     // an option of a list box, which the document draws
     if (tag === 'option') {
       const select = selectOf(node);
-      if (!select || (isDropDown(select) && !isBaseDropDown(select))) {
-        return null;
-      }
+      // a copy of one in a `<selectedcontent>` is its button's content
+      if (!select) continue;
+      if (isDropDown(select) && !isBaseDropDown(select)) return null;
       return isDisabled(select) || optionDisabled(node)
         ? null
         : { kind: 'option', element: node, control: select };
