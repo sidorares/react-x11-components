@@ -12777,9 +12777,10 @@ type=hidden>` in a table, a `<font color>` in a drawing and an
 - **The form pointer outlives the stack** (`Handler.form`). A `<form>` closed by
   what held it still turns the next away, and in a table one closes as it opens,
   so the rows are not in it and each control after it has the form through
-  `PARSED_FORMS`. `formOwner` and a page's `form` both end there, after what is
-  around the control, so **anything new that asks a control's form asks
-  `parsedForm` last**.
+  `PARSED_FORMS`. `formOwner` and a page's `form` both ask there, after a `form`
+  attribute and ahead of what is around the control, since the two may be moved
+  into another form together, so **anything new that asks a control's form asks
+  `parsedForm` before the forms around it**.
 - **A comment after the body goes in the `<html>`, and after the `<html>` in the
   document** (`_comment`), which is the one thing "after body" and "after after
   body" do differently: anything else after them goes back in the body.
