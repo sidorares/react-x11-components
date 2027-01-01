@@ -661,6 +661,15 @@ function readableDocument(
   return kept.readable ? kept.drawing : null;
 }
 
+/** The ids of the document at `url`, where `node`'s document has it in and
+ *  may read it (`readableDocument`); null where it does not. */
+export function externalIds(
+  node: Element,
+  url: string,
+): Map<string, Element> | null {
+  return readableDocument(node, url)?.ids() ?? null;
+}
+
 /** The documents what the rules give a drawing's elements names an
  *  element of by a `url()` (`urlDocuments`), as they write them: what its
  *  paint asks for beside its own (`SvgDrawing.externalDocuments`). */

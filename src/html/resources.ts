@@ -65,7 +65,7 @@ import {
   serializedOrigin,
 } from './url.js';
 import type { DocumentOrigin } from './url.js';
-import { sriMatches } from './sri.js';
+import { answeredBytes, sriMatches } from './sri.js';
 import type { UrlResolver } from './url.js';
 import type { ResourceClock } from './resource-timing.js';
 import type { Element } from 'domhandler';
@@ -711,6 +711,28 @@ export class ResourceStore {
     this._expected.add(this._key(url));
   }
 
+  /** An answer held to its `url()`'s `integrity()`: a body that is not what
+   *  it says is a network error (SRI 3.3.5), and one that is goes on as any
+   *  answer does. */
+  private _check(
+    url: string,
+    entry: Entry,
+    result: ResourceResult,
+    asked: ResourceRequest['kind'] | null,
+    element: Element | null,
+    eligible: boolean,
+  ): void {
+    const metadata = entry.integrity!;
+    entry.integrity = undefined;
+    sriMatches(metadata, answeredBytes(result), eligible)
+      .catch(() => false)
+      .then((holds) => {
+        if (this._destroyed) return;
+        this._settle(url, entry, holds ? result : null, false, asked, element);
+        if (entry.state !== 'pending') this._done(url);
+      });
+  }
+
   private _settle(
     url: string,
     entry: Entry,
@@ -749,7 +771,18 @@ export class ResourceStore {
       return;
     }
     if (result.kind === 'stylesheet') {
-      entry.url = result.url || url;
+      entry.url = result.url || corsOfKey(url).url;
+      if (entry.integrity) {
+        // another origin's that no CORS let through is eligible for none,
+        // and one that CORS turned down never got here
+        const eligible =
+          !!entry.cors ||
+          result.type === 'basic' ||
+          result.type === 'cors' ||
+          (!result.type && !result.redirects?.length && this._own(entry.url));
+        this._check(url, entry, result, asked, element, eligible);
+        return;
+      }
       // where it came from, which decides whether a page may read its rules
       // (CSSOM 6.1, origin-clean): its type where a service worker said
       // one, else the way its redirects took it
@@ -781,23 +814,12 @@ export class ResourceStore {
       this._fail(url, entry, !synchronous);
       return;
     }
-    const metadata = entry.integrity;
-    if (metadata) {
-      // a body that is not what its `url()`'s `integrity()` says is a
-      // network error (SRI 3.3.5); one that is goes on as any image does
-      entry.integrity = undefined;
+    if (entry.integrity) {
       const eligible =
         response.type === 'basic' ||
         response.type === 'cors' ||
         (!response.type && !response.through && this._own(response.url));
-      sriMatches(metadata, 'bytes' in result ? result.bytes : null, eligible)
-        .catch(() => false)
-        .then((holds) => {
-          if (this._destroyed) return;
-          if (holds) this._settle(url, entry, result, false, asked, element);
-          else this._fail(url, entry, true);
-          if (entry.state !== 'pending') this._done(url);
-        });
+      this._check(url, entry, result, asked, element, eligible);
       return;
     }
     entry.response = response;
@@ -1107,6 +1129,17 @@ export class ResourceStore {
     const entry = this._entries.get(this._key(url));
     const base = entry?.state === 'ready' ? entry.url : undefined;
     return base && /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(base) ? base : null;
+  }
+
+  /** A loaded stylesheet by its address, however its `url()` asked for it. */
+  stylesheetAt(url: string): DecodedStylesheet | null {
+    const plain = this.stylesheet(url);
+    if (plain) return plain;
+    for (const [key, entry] of this._entries) {
+      if (entry.asked !== 'stylesheet' || !key.includes(CORS_MARK)) continue;
+      if (corsOfKey(key).url === url) return this.stylesheet(key);
+    }
+    return null;
   }
 
   /** A loaded stylesheet's referrer policy, as its response said it: ''

@@ -9610,6 +9610,11 @@ closes a way out a DOM binding opens by accident:
   finds the image by. So **anything new that reads a style image's url as an
   address reads it through `corsOfKey`**, or it reads the modifiers as part
   of the URL.
+  An `@import`'s and a `@font-face` source's are keys too (`ImportStep.url`,
+  `FontFaceSource.url`, `_askFont`), so the same holds of them, and so is a
+  `filter`'s `url()` into another document, its fragment before the modifiers:
+  what reads one asks `filterDocument` for the document and the id, and finds
+  its elements with `filterIds`, never `documentIds`.
   A mask layer's image and a `shape-outside`'s are asked for by CORS whatever
   their `url()` says (`imageByCors`, CSS Masking 1, 7.1, CSS Shapes 1, 3.2),
   since a page can tell what they hold by where the lines beside a float go.

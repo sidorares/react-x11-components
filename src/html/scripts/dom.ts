@@ -567,6 +567,7 @@ export function installDom(
    *  never wrong. Setting a style is here because a page's loop over a list
    *  sets one on each element, and no list reads that attribute. */
   const KEEPS_LISTS = new Set([
+    'urlModifiers',
     'frameNth',
     'framesRestored',
     'adoptedCount',
@@ -35785,6 +35786,9 @@ export function installDom(
   }
   interface ImportPrelude {
     url: string;
+    /** Its `url()`'s request URL modifiers, as CSSOM writes them; null
+     *  where what follows its string is none, which makes it no rule. */
+    modifiers: string | null;
     layer: string | null;
     supports: string | null;
     media: string;
@@ -35815,6 +35819,7 @@ export function installDom(
   const importPrelude = (prelude: string): ImportPrelude => {
     let rest = prelude.trim();
     let url = '';
+    let modifiers: string | null = '';
     const m = /^url\(\s*(["']?)/i.exec(rest) ?? /^(["'])/.exec(rest);
     if (m) {
       const quote = m[1];
@@ -35832,8 +35837,24 @@ export function installDom(
       url = out;
       // past the `url()`'s close, or the string's
       if (/^url\(/i.test(rest)) {
-        const close = rest.indexOf(')', i);
-        i = close < 0 ? rest.length : close + 1;
+        // past a quoted one's string, whose modifiers have brackets too, and
+        // a comment there may
+        if (quote && rest.includes('/*')) {
+          rest = rest.slice(0, i + 1) + withoutComments(rest.slice(i + 1));
+        }
+        const close = quote
+          ? i + closingParen(`(${rest.slice(i + 1)}`, 0)
+          : rest.indexOf(')', i);
+        const end = close < 0 ? rest.length : close + 1;
+        // what a quoted one has after its string, and an unquoted one may
+        // not have before its `)`
+        const after = rest.slice(quote ? i + 1 : i, close < 0 ? end : close);
+        if (after.trim()) {
+          modifiers = quote
+            ? (call('urlModifiers', `url("" ${after})`) as string | null)
+            : null;
+        }
+        i = end;
       } else i += 1;
       rest = rest.slice(i).trim();
     }
@@ -35849,7 +35870,7 @@ export function installDom(
         layer = name;
         rest = rest.slice(close + 1).trim();
       } else {
-        return { url, layer: null, supports: null, media: rest };
+        return { url, modifiers, layer: null, supports: null, media: rest };
       }
     }
     let supports: string | null = null;
@@ -35858,7 +35879,7 @@ export function installDom(
       supports = rest.slice('supports('.length, close).trim();
       rest = rest.slice(close + 1).trim();
     }
-    return { url, layer, supports, media: rest };
+    return { url, modifiers, layer, supports, media: rest };
   };
   /** An `@import` as CSSOM serializes it (6.4.3): its URL as a quoted
    *  `url()`, its layer, its condition and its media. */
@@ -35866,7 +35887,7 @@ export function installDom(
     const quoted = p.url
       .replace(/["\\]/g, '\\$&')
       .replace(/[\x00-\x1f\x7f]/g, (c) => `\\${c.charCodeAt(0).toString(16)} `);
-    let out = `@import url("${quoted}")`;
+    let out = `@import url("${quoted}"${p.modifiers ? ` ${p.modifiers}` : ''})`;
     if (p.layer !== null) out += p.layer ? ` layer(${p.layer})` : ' layer';
     if (p.supports !== null) out += ` supports(${p.supports})`;
     if (p.media) out += ` ${p.media}`;
@@ -37501,7 +37522,8 @@ export function installDom(
     (text[0] !== '@' && text[0] !== ';' && strayClose(preludeOf(text))) ||
     // an `@import` imports a URL (CSS Cascade 5, 6.4)
     (/^@import(?![\w-])/i.test(text) &&
-      !/^(?:url\(|["'])/i.test(conditionOf(text))) ||
+      (!/^(?:url\(|["'])/i.test(conditionOf(text)) ||
+        importPrelude(conditionOf(text)).modifiers === null)) ||
     // a `@namespace` is a prefix, if any, and a URL (CSS Namespaces 3, 2)
     (/^@namespace(?![\w-])/i.test(text) && namespaceParts(text) === null) ||
     // `@starting-style` takes no prelude

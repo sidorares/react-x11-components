@@ -1683,25 +1683,27 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
             ? { ...marked, requireCorp: true }
             : marked;
       // a sheet is asked for by CORS as its link's `crossorigin` says, and
-      // what the sheet names is not
+      // what the sheet names is not, but where its `url()` says so
       const sheetMode =
-        request.kind === 'stylesheet' &&
-        !request.referrer &&
-        !!request.element &&
-        tagOf(request.element) === 'link'
-          ? corsSetting(attr(request.element, 'crossorigin'))
-          : null;
-      if (
-        (request.kind !== 'font' && !sheetMode) ||
-        origin === null ||
-        ownFont(request.url, origin)
-      ) {
+        request.kind !== 'stylesheet'
+          ? null
+          : (request.cors?.mode ??
+            (!request.referrer &&
+            !!request.element &&
+            tagOf(request.element) === 'link'
+              ? corsSetting(attr(request.element, 'crossorigin'))
+              : null));
+      const mode =
+        request.kind === 'font'
+          ? (request.cors?.mode ?? 'anonymous')
+          : sheetMode;
+      if (!mode || origin === null || ownFont(request.url, origin)) {
         return given(asked);
       }
       const named = serializedOrigin(origin);
       const cors = {
         origin: named,
-        mode: sheetMode ?? ('anonymous' as const),
+        mode,
       };
       return Promise.resolve(given({ ...asked, cors })).then((result) => {
         // a service worker's answer says what it is, and is judged there
@@ -1713,7 +1715,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
           result,
           request.url,
           named,
-          sheetMode === 'use-credentials' ? 'include' : 'same-origin',
+          mode === 'use-credentials' ? 'include' : 'same-origin',
         );
         if (!allowed) return null;
         // a sheet its answer let the page have is the page's to read
