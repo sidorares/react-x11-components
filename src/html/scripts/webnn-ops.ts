@@ -1143,7 +1143,15 @@ triangular: | upper boolean, diagonal i32`;
     const padded = [sizes[0]! + t + b, sizes[1]! + l + r];
     roomy(batches * channels * SIZES[dataType]!, padded, most);
     within('strides', strides, padded);
-    within('dilations', dilations, padded);
+    within('dilations', dilations, sizes);
+    // no window lies in the padding alone, at either end
+    const begins = [t, l];
+    [b, r].forEach((end, i) => {
+      const spans = (window[i]! - 1) * dilations[i]! + 1;
+      if (begins[i]! >= spans || end >= spans) {
+        fail('The padding is no smaller than the window.');
+      }
+    });
     const slides = [
       slid(sizes[0]!, window[0], t, b, strides[0]!, dilations[0]!),
       slid(sizes[1]!, window[1], l, r, strides[1]!, dilations[1]!),
@@ -1161,6 +1169,11 @@ triangular: | upper boolean, diagonal i32`;
       }
       to = o.outputSizes;
     }
+    to.forEach((n, i) => {
+      if ((n - 1) * strides[i]! >= sizes[i]! + begins[i]!) {
+        fail('The last window is in the padding alone.');
+      }
+    });
     return written([batches, channels, ...to], o.layout);
   }
 

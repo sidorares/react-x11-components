@@ -173,6 +173,9 @@ export interface ResourceAsked {
   /** What each address a redirect names comes to under its document's
    *  policies, null where they refuse it (`ResourceRequest.nextHop`). */
   allowed?: (url: string) => string | null;
+  /** A stylesheet's that a quirks-mode document asks for
+   *  (`ResourceRequest.quirks`). */
+  quirks?: boolean;
 }
 
 /** A registry's side of a document or a worker that is one of its clients. */
@@ -729,6 +732,7 @@ export class ServiceClient {
         headers: response.headers,
       },
       kind,
+      asked.quirks ? this.url : null,
     );
     // what it is, which its headers no longer say: a CORS answer's are cut
     // to what a page may read, and `Access-Control-Allow-Origin` is not one

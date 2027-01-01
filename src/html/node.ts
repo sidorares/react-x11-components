@@ -185,6 +185,7 @@ import {
   preferredSetOf,
   NON_RENDERED,
   ShadowRoot,
+  slotsReached,
   shadowRootAround,
   shadowRootOf,
   tagOf,
@@ -231,6 +232,11 @@ import {
   setScrollMarkerPseudoState,
   setScrollMarkerState,
 } from './scroll-target-group.js';
+import {
+  columnElement,
+  columnOf,
+  markerSubject,
+} from './scroll-marker-state.js';
 import type {
   MarkerGeometry,
   ScrollMarkerState,
@@ -467,6 +473,9 @@ import {
   scrollMarkerGroupBoxes,
   mayHoldScrollControls,
   scrollMarkerGroupsIn,
+  markerOrigin,
+  COLUMN_MARKED,
+  COLUMN_COUNTS,
   COLUMN_BOXES,
   GENERATED_ON,
   GRID_TRACKS,
@@ -1434,6 +1443,8 @@ export interface DocumentInteraction {
   /** How far a text field's widget has scrolled (`Forms.scrolled`). */
   controlScrolled?(el: Element): { along: number; down: number } | null;
   showPicker(el: Element): boolean;
+  /** An option chosen by its access key (`Forms.commandOption`). */
+  commandOption?(el: Element): boolean;
   /** Shut whatever control's picker is down (`Forms.hidePickers`). */
   hidePickers?(but?: Element): void;
   pickFiles(el: Element): void;
@@ -1735,6 +1746,9 @@ function viewAround(node: Node): HtmlViewNode | null {
  *  not nest deep, and never more — an answer that keeps changing its
  *  container's size is a cycle size containment is there to rule out. */
 const CONTAINER_PASSES = 4;
+
+/** The boxes that stand for a column (`HtmlViewNode._columnBox`). */
+const COLUMN_BOX = new WeakSet<Box>();
 
 /** How many passes past `CONTAINER_PASSES` a layout may take while each
  *  answers otherwise only inside the containers the pass before answered
@@ -2933,11 +2947,18 @@ export class HtmlViewNode extends Node {
   }
 
   /** A sheet read from `base`, fetched as `url`: the URLs its rules name
-   *  are noted as named by it. */
-  private _noteSheet(text: string, base: string | null, url: string): void {
+   *  are noted as named by it. One the document may not read (CSSOM 6.1),
+   *  where no CORS let it through, refers them as it was asked for: where
+   *  its redirects led is another origin's, and no page's to learn. */
+  private _noteSheet(
+    text: string,
+    base: string | null,
+    url: string,
+    cors: boolean,
+  ): void {
     if (!base) return;
     const named = {
-      sheet: base,
+      sheet: cors || this._resources.readable(url) ? base : url,
       policy: this._resources.sheetReferrerPolicy(url),
       opaque: !this._ownAddress(base),
     };
@@ -4496,7 +4517,10 @@ export class HtmlViewNode extends Node {
       // for, or a preload where it is no sheet's link, asked for as what it
       // preloads (`preloadKind`)
       const applies =
-        href && rels.includes('stylesheet') && linkApplies(el, rels);
+        href &&
+        rels.includes('stylesheet') &&
+        el.attribs.import === undefined &&
+        linkApplies(el, rels);
       // and not a sheet that styles nothing as it is: one whose `media`
       // holds nowhere here, `print`, or an alternate one, which the parse
       // asks for once it gets there, as a browser's preload scanner leaves
@@ -6135,6 +6159,13 @@ export class HtmlViewNode extends Node {
     return null;
   }
 
+  /** Whether a `<link>`'s stylesheet has yet to come, where it has none for
+   *  a page to read. */
+  sheetPending(el: Element): boolean {
+    const state = this._resources.state(attr(el, 'href') ?? '');
+    return state === 'pending' || state === null;
+  }
+
   /**
    * What a page reads of an `<img>`: whether its image has come to
    * something (`complete`), its size in CSS pixels at the density it was
@@ -7156,7 +7187,12 @@ export class HtmlViewNode extends Node {
           ? documentBase
           : this._resources.sheetBase(ref.href);
       if (linked && ref.kind !== 'inline') {
-        this._noteSheet(text, base, ref.href);
+        this._noteSheet(
+          text,
+          base,
+          ref.href,
+          ref.kind === 'link' && attr(ref.element, 'crossorigin') !== undefined,
+        );
       }
       read.push({
         text,
@@ -7510,6 +7546,8 @@ export class HtmlViewNode extends Node {
     under: MediaCondition[][] | null = null,
     /** The layer the importing sheet is in, where an import put it in one. */
     outer: ImportLayer | null = null,
+    /** The scopes it is in, by the imports around it. */
+    within: readonly string[] | null = null,
   ): void {
     for (const step of steps) {
       if ('layers' in step) {
@@ -7525,10 +7563,12 @@ export class HtmlViewNode extends Node {
       // what it imports is under its import's media queries, and under
       // the ones the sheet importing it is under
       const media = conditions ? [...(under ?? []), conditions] : under;
+      const scopes =
+        step.scope === null ? within : [...(within ?? []), step.scope];
       this._resources.request({ url, kind: 'stylesheet', element });
       const fetched = this._resources.stylesheet(url, [encoding]);
       const base = this._resources.sheetBase(url);
-      if (fetched?.text) this._noteSheet(fetched.text, base, url);
+      if (fetched?.text) this._noteSheet(fetched.text, base, url, false);
       seen.push({ url, text: fetched?.text ?? null, base });
       const key = base ?? url;
       if (!fetched || depth >= MAX_IMPORT_DEPTH || chain.has(key)) continue;
@@ -7544,6 +7584,7 @@ export class HtmlViewNode extends Node {
         chain,
         media,
         inLayer,
+        scopes,
       );
       chain.delete(key);
       const imported = this._parseSheet(
@@ -7552,6 +7593,7 @@ export class HtmlViewNode extends Node {
         base,
         media,
         inLayer,
+        scopes,
       );
       imported.source = {
         url: base ?? url,
@@ -7580,6 +7622,8 @@ export class HtmlViewNode extends Node {
     under: MediaCondition[][] | null,
     /** The layer an `@import` put it in (`_placeImports`). */
     outer: ImportLayer | null = null,
+    /** And the scopes. */
+    within: readonly string[] | null = null,
   ): Stylesheet {
     const kept = this._parsed.get(text);
     let found: ParsedSheet | null = null;
@@ -7588,6 +7632,7 @@ export class HtmlViewNode extends Node {
         const at = kept[i];
         if (at.base !== base || !sameValue(at.under, under)) continue;
         if (!sameValue(at.outer ?? null, outer)) continue;
+        if (!sameValue(at.within ?? null, within)) continue;
         if (at.layers && !sameNames(at.layers.before, layers)) continue;
         kept.splice(i, 1);
         found = at;
@@ -7600,11 +7645,20 @@ export class HtmlViewNode extends Node {
     }
     if (!found) {
       const before = [...layers.keys()];
-      const sheet = parseStylesheet(text, 0, layers, base, under, outer);
+      const sheet = parseStylesheet(
+        text,
+        0,
+        layers,
+        base,
+        under,
+        outer,
+        within,
+      );
       found = {
         base,
         under,
         outer,
+        within,
         sheet,
         layers: sheet.layered
           ? { before, added: [...layers.keys()].slice(before.length) }
@@ -9421,6 +9475,8 @@ export class HtmlViewNode extends Node {
     /** The elements the last pass's container queries answered otherwise
      *  for (`DESCENDING_PASSES`). */
     let lastQueried: Set<Element> | null = null;
+    /** Whether columns were counted again for their markers. */
+    let columnsCounted = false;
     /** How many times they have, and what the document was styled as before
      *  the first of the builds (`_previousStyle`). */
     let requeried = 0;
@@ -9890,6 +9946,16 @@ export class HtmlViewNode extends Node {
       if (decided) {
         if (queried) for (const el of decided) queried.add(el);
         else queried = decided;
+      }
+      // and the scroll containers whose group has a marker for each column of
+      // another number of them than this layout came to: once a layout, so
+      // that columns the markers themselves move settle at the second
+      const recounted =
+        !question && !columnsCounted ? this._columnsMoved(this._tree) : null;
+      if (recounted) {
+        columnsCounted = true;
+        if (queried) for (const el of recounted) queried.add(el);
+        else queried = recounted;
       }
       if (!chose && !queried) {
         // and the text areas sized by their content, whose lines wrap at
@@ -12946,6 +13012,7 @@ export class HtmlViewNode extends Node {
     for (const pseudo of touched) {
       if (!pseudo.startsWith('view-transition')) {
         this._timeline.oweScripts(element, pseudo);
+        this._scriptsOwed = true;
       }
     }
     // a `::marker`'s is drawn in its item's box, which no frame restyles
@@ -13673,7 +13740,7 @@ export class HtmlViewNode extends Node {
       ).split(' ');
       const after = side !== 'before';
       const tabs = mode === 'tabs';
-      const origins = markers.map((m) => GENERATED_FROM.get(m)!);
+      const origins = markers.map((m) => markerOrigin(m)!);
       const found = origins.findIndex(
         (el) => scrollMarkerPseudoState(el) === 'current',
       );
@@ -15577,6 +15644,11 @@ export class HtmlViewNode extends Node {
     style: ComputedStyle,
   ): ComputedStyle | null {
     const cascade = this._cascade!;
+    if (pseudo === 'column') {
+      return this._atNow(element, () =>
+        cascade.columnStyleFor(element, style, true),
+      );
+    }
     const button = /^scroll-button\((.*)\)$/.exec(pseudo);
     if (!button) {
       if (pseudo === 'scroll-marker' && !this._inMarkerGroup(element)) {
@@ -16816,7 +16888,7 @@ export class HtmlViewNode extends Node {
         null,
       );
     }
-    if (pseudo?.startsWith('scroll-')) {
+    if (pseudo === 'column' || pseudo?.startsWith('scroll-')) {
       const own = this._scrollPartStyle(element, pseudo, style);
       if (!own) return null;
       const drawn = this._pseudoBoxNamed(tree, element, pseudo);
@@ -17593,7 +17665,7 @@ export class HtmlViewNode extends Node {
               : (pseudo === 'first-line' || pseudo === 'first-letter') &&
                   this._cascade
                 ? this._firstPseudoStyle(this._cascade, element, style, pseudo)
-                : pseudo.startsWith('scroll-')
+                : pseudo === 'column' || pseudo.startsWith('scroll-')
                   ? this._scrollPartStyle(element, pseudo, style)
                   : null;
     return own ? (own.custom?.get(name) ?? '') : null;
@@ -18419,7 +18491,7 @@ export class HtmlViewNode extends Node {
    * than it says, and in a shape where it says (the host's `pointOf`).
    */
   elementAtPoint(x: number, y: number, on = 0): Element | null {
-    this._prepare(this._width);
+    this._prepareHit();
     return this._drawnAt(x, y, this._pageOrigin(), on);
   }
 
@@ -18447,7 +18519,7 @@ export class HtmlViewNode extends Node {
    * Empty where the point hits nothing. `on` is `elementAtPoint`'s.
    */
   elementsAtPoint(x: number, y: number, on = 0): Element[] {
-    this._prepare(this._width);
+    this._prepareHit();
     const origin = this._pageOrigin();
     const top = this._drawnAt(x, y, origin, on);
     const tree = this._tree;
@@ -19354,7 +19426,7 @@ export class HtmlViewNode extends Node {
         box.pseudo === 'scroll-marker' ||
         box.pseudo === 'scroll-marker-group'
       ) {
-        out.push({ el, part: box.pseudo });
+        out.push({ el: markerOrigin(box) ?? el, part: box.pseudo });
       }
     }
     return out;
@@ -19374,7 +19446,7 @@ export class HtmlViewNode extends Node {
         setScrollPartPointed(el, part, state, on);
         changes.push({
           type: 'attributes',
-          target: el,
+          target: markerSubject(el),
           attributeName: part.startsWith('scroll-button')
             ? '-rx-scroll-buttons'
             : '-rx-scroll-marker',
@@ -21120,8 +21192,12 @@ export class HtmlViewNode extends Node {
     };
     const first = this._firstBoxesOf(tree);
     const geometry: MarkerGeometry = {
-      boxOf: (el) => first.get(el) ?? null,
-      placeOf: (box) => this._borderRect(box),
+      boxOf: (el) => this._columnBox(el) ?? first.get(el) ?? null,
+      placeOf: (box) => (COLUMN_BOX.has(box) ? box : this._borderRect(box)),
+      columnHolding: (el, columns) => {
+        const index = this._columnAt(el, columnOf(columns[0])!.container);
+        return columns.find((c) => columnOf(c)!.index === index) ?? null;
+      },
       aimOf: (scroller) => this._aimOf(scroller),
       viewport,
       documentWidth: this._documentWidth,
@@ -21173,11 +21249,7 @@ export class HtmlViewNode extends Node {
     }
     const tellPseudo = (el: Element, state: ScrollMarkerState | null): void => {
       if (setScrollMarkerPseudoState(el, state)) {
-        changes.push({
-          type: 'attributes',
-          target: el,
-          attributeName: '-rx-scroll-marker',
-        });
+        changes.push(markerChange(el));
       }
     };
     for (const el of this._pseudoMarkers) {
@@ -23787,6 +23859,26 @@ export class HtmlViewNode extends Node {
     this._counted(() => this._makeFrame(true));
   }
 
+  /** Whether a page's script changed an animation since the last frame. */
+  private _scriptsOwed = false;
+
+  /**
+   * The document brought up to date for a page's hit test, what its script
+   * did to an animation since the last frame with it: a new effect makes a
+   * stacking context, or moves its box, and the frame that restyles the
+   * element is on a clock of its own, which a page's own frame may come
+   * before (`_scheduleFrame`). Made here and now, once a change.
+   */
+  private _prepareHit(): void {
+    this._prepare(this._width);
+    if (!this._scriptsOwed || this._cheap || this._stale !== Stale.Nothing) {
+      return;
+    }
+    this._disarmFrame();
+    this._counted(() => this._makeFrame(true));
+    this._prepare(this._width);
+  }
+
   /** The elements a build that keeps styles styles again, and every one an
    *  animation is under way on: a kept style is one at a time gone by. */
   private _withAnimated(
@@ -25334,6 +25426,7 @@ export class HtmlViewNode extends Node {
     // made anyway: what it owes is counted from this frame
     if (late >= PAINT_WAIT_MS) this._owedSince = -1;
     this._waitingForPaint = false;
+    this._scriptsOwed = false;
     // a frame of what transitions the anchored boxes' placed values is a
     // layout, which places them where the transitions have come to
     if (this._anchoredTimeline.live().length) this._invalidate(Stale.Layout);
@@ -26809,6 +26902,8 @@ export class HtmlViewNode extends Node {
     while (stack.length) {
       const box = stack.pop()!;
       if (box.el && !first.has(box.el)) first.set(box.el, box);
+      // as `_firstBoxesOf` passes over one: its text is its slide's
+      if (box.pseudo === 'scroll-marker-group') continue;
       for (let i = box.children.length - 1; i >= 0; i -= 1) {
         stack.push(box.children[i]);
       }
@@ -28374,13 +28469,14 @@ export class HtmlViewNode extends Node {
     const group = box.parent;
     const scroller = group ? GENERATED_FROM.get(group) : undefined;
     if (!scroller) return true;
-    this._scrollToMarker(el, scroller);
+    const origin = markerOrigin(box) ?? el;
+    this._scrollToMarker(origin, scroller);
     // where the focus goes after (3.1.5): in `tabs` mode the marker keeps
     // it, which the stops give it, and in `links` mode Tab goes on from the
     // element it scrolled to
-    const standIn = standInOf(el);
+    const standIn = standInOf(origin);
     if (standIn && markerPlace(standIn)?.tabs) return standIn;
-    this._start = el;
+    this._start = this._columnStart(origin, scroller) ?? el;
     return true;
   }
 
@@ -28466,6 +28562,26 @@ export class HtmlViewNode extends Node {
 
   private _scrollToMarker(el: Element, scroller: Element): void {
     const port = this._scrollerOf(scroller);
+    const column = this._columnBox(el);
+    if (column && port) {
+      // a column's, by its box, which is no element's to measure
+      const s = this._scale;
+      const state = scrollStateOf(port);
+      const { scrollMarginLeft, scrollMarginTop } = column.style;
+      const [, , , , pt, , , pl] = this.scrollInsets(scroller, scroller);
+      const x = column.x - scrollMarginLeft - port.x - port.borderLeft;
+      const y = column.y - scrollMarginTop - port.y - port.borderTop;
+      this.scrollElementTo(
+        scroller,
+        {
+          x: (state.x - state.originX + x) / s - pl,
+          y: (state.y - state.originY + y) / s - pt,
+        },
+        false,
+        el,
+      );
+      return;
+    }
     const target = this._rectOf(el);
     const around = this._rectOf(scroller);
     if (!target || !around) return;
@@ -28677,7 +28793,9 @@ export class HtmlViewNode extends Node {
   private _targetBox(target: Element | null): Box | null {
     const tree = this._tree;
     return target && tree
-      ? (this._firstBoxesOf(tree).get(target) ?? null)
+      ? (this._columnBox(target) ??
+          this._firstBoxesOf(tree).get(target) ??
+          null)
       : null;
   }
 
@@ -28769,50 +28887,107 @@ export class HtmlViewNode extends Node {
   /** A multicol scroll container's columns, each where `at` has it. */
   private _columnsOf(box: Box, at: SnapPlace): SnapArea[] {
     const el = box.el;
-    // in a vertical writing mode the columns are the frame's, laid out in
-    // its turned axes and moved with what the container scrolls
-    const holder = COLUMN_BOXES.has(box)
-      ? box
-      : box.children.find((c) => COLUMN_BOXES.has(c));
-    const rows = holder && COLUMN_BOXES.get(holder);
-    if (!el || !holder || !rows?.length || !this._cascade) return [];
+    if (!el || !this._cascade || !columnHolder(box)) return [];
     const style = this._cascade.columnStyleFor(el, box.style);
     if (!style || style.scrollSnapAlign === NO_SNAP_ALIGN) return [];
-    const state = scrollStateOf(box);
-    // the container's own columns are where its layout put them, and a
-    // frame's where the scroll moved them
-    const byX = holder === box ? state.x - state.originX : 0;
-    const byY = holder === box ? state.y - state.originY : 0;
-    const inFrame = this._tree?.vertical ? ({ parent: holder } as Box) : null;
     const out: SnapArea[] = [];
-    for (const row of rows) {
-      for (const left of row.lefts) {
-        let rect = {
-          x: holder.contentX + left - byX,
-          y: holder.contentY + row.top - byY,
-          width: row.width,
-          height: row.height,
-        };
-        if (inFrame) rect = onPage(inFrame, rect);
-        const column = {
-          style,
-          el: null,
-          pseudo: null,
-          parent: box,
-          children: [],
-        } as unknown as Box;
-        const place = at(column, rect);
-        if (!place) continue;
-        out.push({
-          box: column,
-          x: place.x,
-          y: place.y,
-          width: rect.width,
-          height: rect.height,
-        });
-      }
+    for (const index of columnRects(box).keys()) {
+      const column = this._columnBox(columnElement(el, index))!;
+      const place = at(column, column);
+      if (!place) continue;
+      const { width, height } = column;
+      out.push({ box: column, x: place.x, y: place.y, width, height });
     }
     return out;
+  }
+
+  /**
+   * A column as a box, where it is now and in its container, of the
+   * container's `::column` style: what a scroll lines up (`lineUp`), and
+   * where a column's marker points. One object a column, as a snap asks by
+   * the box, and of no element. Null for an element that is no column's
+   * stand-in, and for a column its container no longer has.
+   */
+  private _columnBox(el: Element): Box | null {
+    const at = columnOf(el);
+    const tree = this._tree;
+    const cascade = this._cascade;
+    const box = at && tree && this._firstBoxesOf(tree).get(at.container);
+    const rect = box && columnRects(box)[at.index];
+    if (!rect || !cascade) return null;
+    let column = this._columnBoxes.get(el);
+    if (!column) {
+      column = { el: null, pseudo: 'column', children: [] } as never as Box;
+      this._columnBoxes.set(el, column);
+      COLUMN_BOX.add(column);
+    }
+    return Object.assign(column, rect, {
+      parent: box,
+      style: cascade.columnStyleFor(at.container, box.style, true)!,
+    });
+  }
+  private readonly _columnBoxes = new WeakMap<Element, Box>();
+
+  /** Which of a multicol container's columns an element in it starts in, by
+   *  index, or -1 for none. */
+  private _columnAt(el: Element, container: Element): number {
+    const tree = this._tree;
+    const first = tree && this._firstBoxesOf(tree);
+    const box = first?.get(el);
+    const around = first?.get(container);
+    if (!box || !around) return -1;
+    const at =
+      (box.kind === 'inline' && this._fragmentsOf(tree!, box)?.first) ||
+      this._borderRect(box);
+    return columnRects(around).findIndex(
+      (r) =>
+        at.x > r.x - 1 &&
+        at.x < r.x + r.width &&
+        at.y > r.y - 1 &&
+        at.y < r.y + r.height,
+    );
+  }
+
+  /** Where Tab goes on from after a column's marker is activated (CSS
+   *  Overflow 5, 3.1.5): before the first thing it stops at that starts in
+   *  the column or a later one, or past the scroll container and its group.
+   *  Null for an element that is no column's stand-in. */
+  private _columnStart(el: Element, scroller: Element): FocusPlace | null {
+    const at = columnOf(el);
+    if (!at) return null;
+    const next = this._stops.find(({ element, tabbable }) => {
+      if (!tabbable || markerPlace(element)) return false;
+      let up = flatParentOf(element);
+      while (up && up !== at.container) up = flatParentOf(up);
+      return !!up && this._columnAt(element, at.container) >= at.index;
+    });
+    return next
+      ? { parent: at.container, next: next.element }
+      : { parent: scroller.parent as Element, next: scroller.next };
+  }
+
+  /**
+   * The scroll containers whose group holds the markers of another number
+   * of columns than the last layout came to, which are built again with one
+   * for each (`COLUMN_COUNTS`), or null for none. Only a document with a
+   * rule for a `::column::scroll-marker` is looked through.
+   */
+  private _columnsMoved(tree: BoxTree): Set<Element> | null {
+    if (!this._cascade?.markedColumns) return null;
+    let moved: Set<Element> | null = null;
+    for (const [el, box] of this._firstBoxesOf(tree)) {
+      const scroller = COLUMN_MARKED.get(el);
+      if (!scroller) continue;
+      const holder = columnHolder(box);
+      let count = 0;
+      for (const row of (holder && COLUMN_BOXES.get(holder)) || []) {
+        count += row.lefts.length;
+      }
+      if (count === (COLUMN_COUNTS.get(el) ?? 0)) continue;
+      COLUMN_COUNTS.set(el, count);
+      (moved ??= new Set()).add(scroller);
+    }
+    return moved;
   }
 
   /** Whether a snap area is the focused element or holds it: the first a
@@ -31145,13 +31320,69 @@ export class HtmlViewNode extends Node {
     const box = this._tree && this._firstBoxesOf(this._tree).get(option);
     if (!picker || !box) return;
     const state = scrollStateOf(picker);
-    const top = picker.y + picker.borderTop;
-    const over = box.y - top;
-    const under = box.y + box.height - (top + state.clientHeight);
-    const by = over < 0 ? over : under > 0 ? Math.min(under, over) : 0;
-    if (!by) return;
+    const by = (start: number, size: number, from: number, room: number) => {
+      const over = start - from;
+      const under = start + size - (from + room);
+      return over < 0 ? over : under > 0 ? Math.min(under, over) : 0;
+    };
+    const x = picker.x + picker.borderLeft;
+    const y = picker.y + picker.borderTop;
+    const dx = by(box.x, box.width, x, state.clientWidth);
+    const dy = by(box.y, box.height, y, state.clientHeight);
+    if (!dx && !dy) return;
     const s = this._scale;
-    this._scrollBox(picker, state.x / s, (state.y + by) / s);
+    this._scrollBox(picker, (state.x + dx) / s, (state.y + dy) / s);
+  }
+
+  /** The option Page Down or Page Up goes to in an open picker, as Chrome's
+   *  does: the last it shows whole that way, or from there a page on. */
+  pageOption(
+    select: Element,
+    list: readonly Element[],
+    at: number,
+    down: boolean,
+  ): Element | undefined {
+    this._prepare(this._width);
+    const picker = this._pickerOf(select);
+    const boxes = this._tree && this._firstBoxesOf(this._tree);
+    const from = boxes?.get(list[at]);
+    if (!picker || !boxes || !from) return list[down ? 0 : list.length - 1];
+    const state = scrollStateOf(picker);
+    const end = boxes.get(list[list.length - 1])!;
+    // along the way the rows go, which a vertical writing mode has across
+    const across =
+      Math.abs(end.x - boxes.get(list[0])!.x) >
+      Math.abs(end.y - boxes.get(list[0])!.y);
+    const start = (box: Box) => (across ? box.x : box.y);
+    const size = (box: Box) => (across ? box.width : box.height);
+    const port = across
+      ? picker.x + picker.borderLeft
+      : picker.y + picker.borderTop;
+    const room = across ? state.clientWidth : state.clientHeight;
+    // whether the rows go on towards the end of the axis
+    const ahead = down === start(end) >= start(boxes.get(list[0])!);
+    const step = down ? 1 : -1;
+    // the furthest that is within a stretch of the axis
+    const furthest = (low: number, high: number): number => {
+      let to = at;
+      for (let i = at + step; i >= 0 && i < list.length; i += step) {
+        const box = boxes.get(list[i]);
+        if (!box) continue;
+        if (start(box) < low - 0.5 || start(box) + size(box) > high + 0.5) {
+          break;
+        }
+        to = i;
+      }
+      return to;
+    };
+    let to = furthest(port, port + room);
+    if (to === at) {
+      to = ahead
+        ? furthest(start(from), start(from) + room)
+        : furthest(start(from) + size(from) - room, start(from) + size(from));
+    }
+    if (to === at) to = Math.min(Math.max(at + step, 0), list.length - 1);
+    return list[to];
   }
 
   private _scrollerOf(element: Element): Box | null {
@@ -34636,6 +34867,8 @@ interface ParsedSheet {
   under: MediaCondition[][] | null;
   /** The layer an `@import` parsed it inside, or null. */
   outer?: ImportLayer | null;
+  /** The scopes its imports parsed it in, or null. */
+  within?: readonly string[] | null;
   sheet: Stylesheet;
   /** For a sheet that names a cascade layer, the layers ranked before its
    *  parse, in their order, and the names it ranked after them: a layer's
@@ -35536,7 +35769,42 @@ function asTabPanel<T extends AccessibleElement | null>(
 
 /** A change of a scroll marker's state, told of its element. */
 function markerChange(el: Element): HtmlChange {
-  return { type: 'attributes', target: el, attributeName: '-rx-scroll-marker' };
+  return {
+    type: 'attributes',
+    target: markerSubject(el),
+    attributeName: '-rx-scroll-marker',
+  };
+}
+
+/** The box whose layout set a multicol container's columns: its own, or in a
+ *  vertical writing mode its frame's. Null for one with none. */
+function columnHolder(box: Box): Box | null {
+  return COLUMN_BOXES.has(box)
+    ? box
+    : (box.children.find((c) => COLUMN_BOXES.has(c)) ?? null);
+}
+
+/** Where each column of a multicol container is now, in the coordinates its
+ *  layout has its content in: its own columns are where no scroll has them
+ *  (`COLUMN_BOXES`), and a frame's where the scroll moved them. */
+function columnRects(box: Box): Rect[] {
+  const holder = columnHolder(box);
+  if (!holder) return [];
+  const inFrameOf = holder === box ? null : ({ parent: holder } as Box);
+  const state = inFrameOf || !isScroller(box) ? null : scrollStateOf(box);
+  const out: Rect[] = [];
+  for (const row of COLUMN_BOXES.get(holder)!) {
+    for (const left of row.lefts) {
+      const rect = {
+        x: holder.contentX + left + (state ? state.originX - state.x : 0),
+        y: holder.contentY + row.top + (state ? state.originY - state.y : 0),
+        width: row.width,
+        height: row.height,
+      };
+      out.push(inFrameOf ? onPage(inFrameOf, rect) : rect);
+    }
+  }
+  return out;
 }
 
 /** A document's stops with its scroll markers' among them, each where the
@@ -38801,7 +39069,7 @@ function changesCascade(
       );
     case 'link':
       return (
-        (name === 'rel' && !isForeign(el)) ||
+        ((name === 'rel' || name === 'import') && !isForeign(el)) ||
         ((name === '-rx-sheet-disabled' || name === '-rx-sheet-edited') &&
           isSheetLink(el)) ||
         ((name === 'href' ||
@@ -39124,11 +39392,14 @@ function derivedChanges(
       disabled.push(told(option, '-rx-option'));
     }
   }
-  if (!controls && !direction) return disabled;
+  const slotted = cascade.readsSlotted;
+  if (!controls && !direction && !slotted) return disabled;
   const reached = new Set<Element>();
   const turned = new Set<Element>();
+  const slots = new Set<Element>();
   for (const change of changes) {
     if (unchanged?.has(change)) continue;
+    if (slotted) slotsReached(change, slots);
     if (controls) controlsReached(change, reached);
     if (direction) {
       const holder = textChangedAt(change);
@@ -39140,6 +39411,7 @@ function derivedChanges(
     ...disabled,
     ...[...reached].map((el) => told(el, '-rx-form')),
     ...[...turned].map((el) => told(el, '-rx-dir')),
+    ...[...slots].map((el) => told(el, '-rx-slotted')),
   ];
 }
 
