@@ -1987,6 +1987,7 @@ export class SvgDrawing {
   /** Whether something in it says an order it is painted in, and whether a
    *  colour in it waits for an element's own (`readsInk`). */
   private _orders = false;
+  private _nestedAuto = false;
   private _inks = false;
   /** Whether a `<foreignObject>` in it is hidden (`hiddenObjects`). */
   private _hiddenObjects = false;
@@ -2724,7 +2725,7 @@ export class SvgDrawing {
       box && this._unscaled(shapes)
         ? this._hostScale(box, w / scale, h / scale)
         : null;
-    const key = `${vw}x${vh}|${em}|${host?.join(' ') ?? ''}|${shapes?.key ?? ''}`;
+    const key = `${vw}x${vh}|${em}|${host?.join(' ') ?? ''}|${shapes?.key ?? ''}|${foreignInks}`;
     let kept = this._reached;
     if (!kept || kept.key !== key || moved(kept.end)) {
       const lengths: Lengths = { em, rem: 16, vw: w / scale, vh: h / scale };
@@ -3216,6 +3217,7 @@ export class SvgDrawing {
       this._nonScaling = strokesUnscaled(root);
       this._texts = holdsText(root);
       this._orders = ordersPaint(root);
+      this._nestedAuto = scrollsNested(root);
       this._inks = readsInk(root);
     }
     const setter = this._texts ? texts : null;
@@ -3277,6 +3279,7 @@ export class SvgDrawing {
         placed ||
         inked ||
         orders ||
+        this._nestedAuto ||
         root.name.includes(':')
           ? copyTree(
               root,
@@ -4665,6 +4668,24 @@ function serversToRead(root: Element): boolean {
     return false;
   };
   return walk(root);
+}
+
+/** Whether an element is a nested `<svg>` whose `overflow` is `auto`, which
+ *  cuts it as `hidden` does (svgwg#1072) and `SvgView` takes for `visible`. */
+function scrollsOver(el: Element): boolean {
+  return (
+    localName(el.name) === 'svg' &&
+    (declared(el.attribs, 'overflow') ?? el.attribs.overflow?.trim()) === 'auto'
+  );
+}
+
+/** Whether a drawing holds one. */
+function scrollsNested(root: Element): boolean {
+  return root.children.some(
+    (c) =>
+      c.type === 'tag' &&
+      (scrollsOver(c as Element) || scrollsNested(c as Element)),
+  );
 }
 
 /** Whether something in a drawing says an order it is painted in. */
@@ -6370,6 +6391,9 @@ function copyTree(
     if (el !== root && attribs.style && GEOMETRY_IN_STYLE.test(attribs.style)) {
       styleGeometry(attribs, localName(el.name));
     }
+    if (el !== root && scrollsOver(el)) {
+      attribs.style = `${attribs.style ? `${attribs.style};` : ''}overflow:hidden`;
+    }
     if (resizing?.el === el) {
       if (resizing.width !== null) attribs.width = resizing.width;
       if (resizing.height !== null) attribs.height = resizing.height;
@@ -7762,6 +7786,18 @@ function reachOf(
         y2: y + len('height', vh),
       };
       if (name === 'rect') edges = shape(edges);
+      else {
+        // and as far past it as what it holds is drawn, where it shows it
+        const ink = FOREIGN_INK.get(el);
+        if (ink) {
+          edges = {
+            x1: Math.min(edges.x1, x + ink.x1),
+            y1: Math.min(edges.y1, y + ink.y1),
+            x2: Math.max(edges.x2, x + ink.x2),
+            y2: Math.max(edges.y2, y + ink.y2),
+          };
+        }
+      }
       break;
     }
     case 'circle':
@@ -7933,7 +7969,7 @@ function reachOf(
       const w = reachLength(svgAttr(el, 'width'), vw, size, ctx, vw);
       const h = reachLength(svgAttr(el, 'height'), vh, size, ctx, vh);
       const overflow = propertyOf(el, 'overflow', ctx.styles)?.trim();
-      if (overflow !== 'visible' && overflow !== 'auto') {
+      if (overflow !== 'visible') {
         edges = { x1: x, y1: y, x2: x + w, y2: y + h };
         break;
       }
@@ -8019,6 +8055,27 @@ function childrenReach(
     out = grow(out, reachOf(child as Element, ctx, up, depth));
   }
   return out;
+}
+
+/** How far what a `<foreignObject>` holds is drawn from its corner, in user
+ *  units, where nothing cuts it to its rectangle; and how many times any was
+ *  found to reach otherwise, which what a drawing reaches is kept by. */
+const FOREIGN_INK = new WeakMap<
+  Element,
+  { x1: number; y1: number; x2: number; y2: number }
+>();
+let foreignInks = 0;
+
+/** Told by the layout of each object (`layoutForeign`). */
+export function setForeignInk(
+  el: Element,
+  ink: { x1: number; y1: number; x2: number; y2: number } | null,
+): void {
+  const was = FOREIGN_INK.get(el);
+  if (!ink && !was) return;
+  if (ink) FOREIGN_INK.set(el, ink);
+  else FOREIGN_INK.delete(el);
+  foreignInks += 1;
 }
 
 /** The rectangle around what a drawing paints, in its root's user space

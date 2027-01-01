@@ -9038,3 +9038,30 @@ metric(
     await at(70, 85, '#00aa00', '0: one dash without end');
   },
 );
+
+test('a nested svg with overflow: auto is cut, and what a foreignObject shows past itself is drawn where the drawing is out of sight', async (t) => {
+  // svgwg#1072, and WPT's inner-outer-svg-overflow-auto and
+  // foreignObject-visible-overflow-negative-position
+  withForeignObjects(t);
+  const { result } = await renderWithBytes(
+    `<style>body{margin:0;background:#fff}svg{display:block}foreignObject{overflow:visible}</style>
+     <svg width="40" height="40" style="overflow:visible"><svg width="20" height="20" style="overflow:auto"><rect width="40" height="40" fill="#00f"/></svg></svg>
+     <svg width="20" height="20" style="position:absolute;top:-20px;left:0;overflow:visible">
+       <foreignObject width="1" height="1"><div style="margin-top:70px;width:20px;height:20px;background:#0f0"></div></foreignObject></svg>`,
+    {},
+  );
+  await act();
+  const at = async (x: number, y: number) => [
+    ...(await pixelsIn(result.ctx, { x, y, width: 1, height: 1 })).slice(0, 3),
+  ];
+  assert.deepEqual(
+    [await at(10, 10), await at(30, 10), await at(10, 30), await at(10, 60)],
+    [
+      [0, 0, 255],
+      [255, 255, 255],
+      [255, 255, 255],
+      [0, 255, 0],
+    ],
+  );
+  result.unmount();
+});
