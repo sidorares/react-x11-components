@@ -25254,7 +25254,7 @@ export class DomHost {
       const was = this._sheetsWritten.get(el);
       this._sheetsWritten.set(el, {
         text: written,
-        kids: was?.text === removed[0] ? was.kids : removed,
+        kids: was && was.text === removed[0] ? was.kids : removed,
       });
       const asked = this._styleAsked.get(el);
       if (asked) {

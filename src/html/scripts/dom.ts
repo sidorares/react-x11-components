@@ -14186,6 +14186,9 @@ export function installDom(
     /** DocumentOrShadowRoot's: the sheets of the tree's `<style>` and
      *  `<link>` elements, as a document's are. */
     get styleSheets(): Any {
+      if (!(this instanceof ShadowRoot)) {
+        throw new TypeError('Illegal invocation');
+      }
       return heldList(this, 'styleSheets', () =>
         listMade(
           StyleSheetList,
@@ -14279,6 +14282,9 @@ export function installDom(
      *  after its own, as CSSOM orders them: the document's array, read by
      *  the tree rather than handed to `<Html>` (`rootSheets`). */
     get adoptedStyleSheets(): Any {
+      if (!(this instanceof ShadowRoot)) {
+        throw new TypeError('Illegal invocation');
+      }
       return rootSheets(this).array;
     }
     set adoptedStyleSheets(sheets: Any) {
@@ -35351,7 +35357,8 @@ export function installDom(
     _parentSheet: Any;
     _parent: Any = null;
     // made by a sheet alone (Web IDL: no constructor)
-    constructor(text: string, sheet: Any) {
+    constructor(...args: Any[]) {
+      const [text, sheet] = args;
       if (typeof text !== 'string') throw new TypeError('Illegal constructor');
       this._text = text;
       this._parentSheet = sheet;
@@ -36168,7 +36175,19 @@ export function installDom(
     get styleSheet(): Any {
       // one whose `supports()` is false is never fetched
       const { supportsText } = this;
-      if (supportsText !== null && !CSS.supports(supportsText)) return null;
+      if (
+        supportsText !== null &&
+        call('supports', supportsText, true, document.documentElement?._id) !==
+          true &&
+        call(
+          'supports',
+          `(${supportsText})`,
+          true,
+          document.documentElement?._id,
+        ) !== true
+      ) {
+        return null;
+      }
       if (this._sheet) return this._sheet;
       const href = this.href;
       if (!href) return null;
@@ -36478,7 +36497,9 @@ export function installDom(
         text: () => String(call('blockText', blockOf(this._text)) ?? ''),
         setText: (text) =>
           this._replace(
-            `${preludeOf(this._text)} { ${String(call('blockText', text) ?? '')} }`,
+            keyframeOnly(
+              `${preludeOf(this._text)} { ${String(call('blockText', text) ?? '')} }`,
+            ),
           ),
         rule: this,
       }));
@@ -38721,13 +38742,16 @@ export function installDom(
         ? CSSOM_REQUIRED[key]
         : 0;
       const op = function (this: Any, ...args: Any[]): Any {
-        if (!(this instanceof Interface)) {
-          throw new TypeError('Illegal invocation');
-        }
-        if (args.length < required) {
-          throw new TypeError(
-            `Failed to execute '${key}': ${required} argument${required === 1 ? '' : 's'} required, but only ${args.length} present.`,
-          );
+        const wrong = !(this instanceof Interface)
+          ? 'Illegal invocation'
+          : args.length < required
+            ? `Failed to execute '${key}': ${required} argument${required === 1 ? '' : 's'} required, but only ${args.length} present.`
+            : '';
+        if (wrong) {
+          const error = new TypeError(wrong);
+          // what returns a promise rejects it (Web IDL 3.7.6)
+          if (key === 'replace') return Promise.reject(error);
+          throw error;
         }
         return fn.apply(this, args);
       };
@@ -39185,17 +39209,36 @@ export function installDom(
       Object.getOwnPropertyDescriptor(HTMLStyleElement.prototype, key)!,
     );
   }
-  Object.defineProperty(HTMLLinkElement.prototype, 'sheet', {
-    get(this: Any): Any {
-      if (linkDisabled(this)) return null;
-      return this.isConnected &&
-        /(?:^|[\t\n\f\r ])stylesheet(?:[\t\n\f\r ]|$)/i.test(
-          this.getAttribute('rel') ?? '',
-        )
-        ? sheetOf(this)
-        : null;
-    },
-    configurable: true,
+  /** `LinkStyle`'s `sheet` as Web IDL has it, on each interface. */
+  const linkStyle = (Interface: Any, sheet: (el: Any) => Any): void => {
+    const get = function (this: Any): Any {
+      if (!(this instanceof Interface)) {
+        throw new TypeError('Illegal invocation');
+      }
+      return sheet(this);
+    };
+    Object.defineProperty(get, 'name', { value: 'get sheet' });
+    Object.defineProperty(Interface.prototype, 'sheet', {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
+  };
+  const ownSheet = Object.getOwnPropertyDescriptor(
+    HTMLStyleElement.prototype,
+    'sheet',
+  )!.get!;
+  for (const Interface of [HTMLStyleElement, SVGStyleElement]) {
+    linkStyle(Interface, (el) => ownSheet.call(el));
+  }
+  linkStyle(HTMLLinkElement, (link) => {
+    if (linkDisabled(link)) return null;
+    return link.isConnected &&
+      /(?:^|[\t\n\f\r ])stylesheet(?:[\t\n\f\r ]|$)/i.test(
+        link.getAttribute('rel') ?? '',
+      )
+      ? sheetOf(link)
+      : null;
   });
   class HTMLMetaElement extends HTMLElement {}
   // the interfaces of elements that do no more than reflect what they
@@ -40644,6 +40687,9 @@ export function installDom(
      *  after the document's own, as CSSOM orders them: an array a page
      *  may set whole or edit in place, as Chrome's is. */
     get adoptedStyleSheets(): Any {
+      if (!(this instanceof Document)) {
+        throw new TypeError('Illegal invocation');
+      }
       return this === document ? adopted : rootSheets(this, 'Document').array;
     }
     set adoptedStyleSheets(sheets: Any) {
@@ -40655,6 +40701,9 @@ export function installDom(
       setAdopted(held.sheets, sheets, 'Document', this, held.changed);
     }
     get styleSheets(): Any {
+      if (!(this instanceof Document)) {
+        throw new TypeError('Illegal invocation');
+      }
       return heldList(this, 'styleSheets', () =>
         listMade(StyleSheetList, [], () => sheetsIn(this), true, null),
       );
@@ -61977,7 +62026,8 @@ export function installDom(
    *  that may have changed it — a style set, a class, an element moved —
    *  or in a later task, it is asked for again (`opEpoch`, `taskEpoch`).
    *  A page that keeps one and changes the element read the old values. */
-  const getComputedStyle = (el: Any, pseudo?: Any): Any => {
+  const getComputedStyle = (el: Any, ...rest: Any[]): Any => {
+    const pseudo = rest[0];
     const which = computedPseudo(pseudo);
     const id = idOf(el, 'element');
     let json = '';

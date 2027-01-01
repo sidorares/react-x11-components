@@ -99,7 +99,7 @@ export function collapseClamps<
   if (!declarations.some((d) => d.prop === 'block-ellipsis')) {
     return declarations;
   }
-  for (const prop of ['-webkit-line-clamp', 'line-clamp']) {
+  for (const prop of ['line-clamp', '-webkit-line-clamp']) {
     const out = collapsed(
       declarations,
       prop,

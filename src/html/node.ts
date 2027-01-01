@@ -604,6 +604,7 @@ import {
   paintTimingOf,
 } from './paint-timing.js';
 import type { PaintTimingState } from './paint-timing.js';
+import type { DecodedStylesheet } from './css/decode.js';
 import { shiftBetween, shownBoxes } from './layout-shift.js';
 import type { LayoutShift, ShownBoxes } from './layout-shift.js';
 import type { ShapeImageSource } from './layout/float-shape.js';
@@ -7762,10 +7763,7 @@ export class HtmlViewNode extends Node {
       const scopes =
         step.scope === null ? within : [...(within ?? []), step.scope];
       this._resources.request({ url, kind: 'stylesheet', element });
-      let fetched = this._resources.stylesheet(url, [encoding]);
-      const edited = fetched && editedImport(element, corsOfKey(url).url);
-      if (fetched && typeof edited === 'string')
-        fetched = { ...fetched, text: edited };
+      const fetched = this._importedSheet(url, encoding, element);
       const base = this._resources.sheetBase(url);
       if (fetched?.text) this._noteSheet(fetched.text, base, url, false);
       seen.push({ url, text: fetched?.text ?? null, base });
@@ -7917,6 +7915,18 @@ export class HtmlViewNode extends Node {
     return true;
   }
 
+  /** An imported sheet as it was fetched, or as a page's script left it
+   *  (`CSSImportRule.styleSheet`). */
+  private _importedSheet(
+    url: string,
+    encoding: string | undefined,
+    element: Element,
+  ): DecodedStylesheet | null {
+    const fetched = this._resources.stylesheet(url, [encoding]);
+    const edited = fetched && editedImport(element, corsOfKey(url).url);
+    return typeof edited === 'string' ? { ...fetched!, text: edited } : fetched;
+  }
+
   /**
    * Whether what a sheet imports reads as it did. The encodings an import
    * falls back to are its importer's, which only a parse knows; the text an
@@ -7930,7 +7940,7 @@ export class HtmlViewNode extends Node {
         kind: 'stylesheet',
         element: r.element,
       });
-      const fetched = this._resources.stylesheet(url, [r.encoding]);
+      const fetched = this._importedSheet(url, r.encoding, r.element);
       if ((fetched?.text ?? null) !== text) return false;
       if (this._resources.sheetBase(url) !== base) return false;
     }
