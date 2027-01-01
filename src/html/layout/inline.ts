@@ -655,15 +655,21 @@ export function faceLineHeight(m: FaceMetrics): number {
  * paragraph up front would be a string allocation per block for a feature
  * most documents are read without using.
  */
-const LAYOUT_RUNS = new WeakMap<TextLayoutLike, TextRun[] | number[]>();
+const LAYOUT_RUNS = new WeakMap<TextLayoutLike, TextRun[]>();
+
+/** The code point offsets of a layout's text, by the runs it was set from,
+ *  once something asked (`layoutOffsets`), and not in their place: a selection
+ *  asks, and everything that measures the text afresh, or leaves its spaces
+ *  out of a decoration, still has the text to read. */
+const LAYOUT_OFFSETS = new WeakMap<TextRun[], number[]>();
 
 /** The text a layout was set from, in its own code units, where it was
  *  set from runs this module kept; null for one it was not. */
 export function layoutTextOf(layout: TextLayoutLike): string | null {
   const held = LAYOUT_RUNS.get(layout);
-  if (!held || (held.length > 0 && typeof held[0] === 'number')) return null;
+  if (!held) return null;
   let text = '';
-  for (const run of held as TextRun[]) text += run.text;
+  for (const run of held) text += run.text;
   return text;
 }
 
@@ -707,11 +713,11 @@ export function widestWord(
   let widest = WIDEST_WORD.get(layout);
   if (widest !== undefined) return widest;
   const held = LAYOUT_RUNS.get(layout);
-  if (!held || (held.length > 0 && typeof held[0] === 'number')) {
+  if (!held) {
     return Infinity;
   }
   const words = fonts.layout(
-    (held as TextRun[]).map((run) => ({
+    held.map((run) => ({
       ...run,
       text: run.text.replace(/[ \t\u200b]+/g, '\n'),
     })),
@@ -748,11 +754,11 @@ function widestCluster(
   let widest = cache.get(layout);
   if (widest !== undefined) return widest;
   const held = LAYOUT_RUNS.get(layout);
-  if (!held || (held.length > 0 && typeof held[0] === 'number')) {
+  if (!held) {
     return Infinity;
   }
   const lines = fonts.layout(
-    clustersApart(held as TextRun[], how),
+    clustersApart(held, how),
     {},
     {
       fit: PARAGRAPH_FIT,
@@ -866,10 +872,10 @@ export function uncutWidth(fonts: FontsLike, layout: TextLayoutLike): number {
   let widest = WIDEST_WORD_LINE.get(layout);
   if (widest !== undefined) return widest;
   const held = LAYOUT_RUNS.get(layout);
-  if (!held || (held.length > 0 && typeof held[0] === 'number')) {
+  if (!held) {
     return Infinity;
   }
-  const whole = fonts.layout(held as TextRun[], {}, { fit: PARAGRAPH_FIT });
+  const whole = fonts.layout(held, {}, { fit: PARAGRAPH_FIT });
   widest = 0;
   for (const line of whole.lines) widest = Math.max(widest, line.width);
   WIDEST_WORD_LINE.set(layout, widest);
@@ -884,12 +890,12 @@ export function lineRuns(
 ): TextRun[] | null {
   const held = LAYOUT_RUNS.get(layout);
   const line = layout.lines[index];
-  if (!held || !line || (held.length > 0 && typeof held[0] === 'number')) {
+  if (!held || !line) {
     return null;
   }
   const out: TextRun[] = [];
   let from = 0;
-  for (const run of held as TextRun[]) {
+  for (const run of held) {
     const to = from + run.text.length;
     const start = Math.max(line.start, from);
     const end = Math.min(line.end, to);
@@ -995,10 +1001,10 @@ export function spaceBreaksOnly(layout: TextLayoutLike): boolean {
   let only = SPACE_BREAKS.get(layout);
   if (only !== undefined) return only;
   const held = LAYOUT_RUNS.get(layout);
-  only = !!held && (held.length === 0 || typeof held[0] !== 'number');
-  if (only) {
+  only = !!held;
+  if (held) {
     let all = '';
-    outer: for (const run of held as TextRun[]) {
+    outer: for (const run of held) {
       const text = run.text;
       all += text;
       for (let i = 0; i < text.length; i += 1) {
@@ -1067,12 +1073,12 @@ function longestWord(layout: TextLayoutLike): number {
   let longest = LONGEST_WORD.get(layout);
   if (longest !== undefined) return longest;
   const held = LAYOUT_RUNS.get(layout);
-  if (!held || (held.length > 0 && typeof held[0] === 'number')) {
+  if (!held) {
     return Infinity;
   }
   longest = 0;
   let word = 0;
-  for (const run of held as TextRun[]) {
+  for (const run of held) {
     const per = (run.size ?? 16) * 1.5 + Math.max(0, run.letterSpacing ?? 0);
     const text = run.text;
     for (let i = 0; i < text.length; i += 1) {
@@ -1100,11 +1106,11 @@ function longestWord(layout: TextLayoutLike): number {
 export function layoutOffsets(layout: TextLayoutLike): number[] {
   const held = LAYOUT_RUNS.get(layout);
   if (!held) return EMPTY_OFFSETS;
-  if (typeof held[0] === 'number' || held.length === 0) return held as number[];
-  const offsets = codeUnitOffsets(
-    (held as TextRun[]).map((r) => r.text).join(''),
-  );
-  LAYOUT_RUNS.set(layout, offsets);
+  if (!held.length) return [];
+  let offsets = LAYOUT_OFFSETS.get(held);
+  if (offsets) return offsets;
+  offsets = codeUnitOffsets(held.map((r) => r.text).join(''));
+  LAYOUT_OFFSETS.set(held, offsets);
   return offsets;
 }
 
@@ -5538,9 +5544,9 @@ function breaksAfterLine(
     }
     const text = placed.item;
     const runs = LAYOUT_RUNS.get(text.layout);
-    if (!runs || (runs.length > 0 && typeof runs[0] === 'number')) return true;
+    if (!runs) return true;
     const end = text.layout.lines[text.layoutLine].end;
-    return breaksBetween(fonts, base, runs as TextRun[], end, next, anywhere);
+    return breaksBetween(fonts, base, runs, end, next, anywhere);
   }
   return true;
 }
@@ -5678,13 +5684,10 @@ function joinsOnto(
     if (placed.kind === 'atomic') return undefined;
     const text = placed.item;
     const before = LAYOUT_RUNS.get(text.layout);
-    if (!before || (before.length > 0 && typeof before[0] === 'number')) {
+    if (!before) {
       return undefined;
     }
-    const last = charAt(
-      before as TextRun[],
-      text.layout.lines[text.layoutLine].end - 1,
-    );
+    const last = charAt(before, text.layout.lines[text.layoutLine].end - 1);
     return last === '' || SPACE.test(last) ? undefined : edges;
   }
   return undefined;
@@ -14956,9 +14959,9 @@ function clipText(
 ): number | null {
   const natural = text.layout.lines[text.layoutLine];
   const runs = LAYOUT_RUNS.get(text.layout);
-  if (!natural || !runs?.length || typeof runs[0] !== 'object') return null;
+  if (!natural || !runs?.length) return null;
   if (turns(natural, rtl)) {
-    return visualCut(text, room, runs as TextRun[], fonts, base, least, rtl);
+    return visualCut(text, room, runs, fonts, base, least, rtl);
   }
   // the line alone, out of a layout that may hold more, to the last
   // character that fits: no engine cuts a line it does not wrap but for
@@ -14966,19 +14969,12 @@ function clipText(
   const from = natural.start;
   // with the spaces it ends in, which stay before the ellipsis
   const fits =
-    fitted(
-      fonts,
-      runs as TextRun[],
-      from,
-      natural.end,
-      room + CUT_SLACK,
-      base,
-      true,
-    ) || (least ? firstCharacter(runs as TextRun[], from, natural.end) : 0);
+    fitted(fonts, runs, from, natural.end, room + CUT_SLACK, base, true) ||
+    (least ? firstCharacter(runs, from, natural.end) : 0);
   if (!fits) return null;
   return relaidText(
     text,
-    runs as TextRun[],
+    runs,
     from,
     from + fits,
     style,
@@ -16201,8 +16197,8 @@ function justifyLine(open: OpenLine, free: number, how: LineJustify): number {
     const { layout, layoutLine } = placed.item;
     const kept = LAYOUT_RUNS.get(layout);
     const line = layout.lines[layoutLine];
-    if (!line || !kept?.length || typeof kept[0] === 'number') continue;
-    tabEnd = afterTabs(kept as TextRun[], line.start, line.end);
+    if (!line || !kept?.length) continue;
+    tabEnd = afterTabs(kept, line.start, line.end);
     if (tabEnd >= 0) break;
   }
   for (let i = Math.max(0, tabbed); i < order.length; i += 1) {
@@ -16228,8 +16224,7 @@ function justifyLine(open: OpenLine, free: number, how: LineJustify): number {
     // the runs it was laid out from, where they are still what is kept
     // (a selection keeps its offsets in their place)
     const kept = LAYOUT_RUNS.get(text.layout);
-    const runs =
-      kept?.length && typeof kept[0] !== 'number' ? (kept as TextRun[]) : null;
+    const runs = kept?.length ? kept : null;
     const line = text.layout.lines[text.layoutLine];
     if (!runs || !line) continue;
     const all = runs.map((run) => run.text).join('');
