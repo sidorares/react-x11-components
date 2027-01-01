@@ -55,6 +55,9 @@ export interface CollapsedTable {
    *  layout, empty until it runs. */
   lineX: number[];
   lineY: number[];
+  /** Half the widest border of the grid, which is as far as any reaches
+   *  past the line it is centred on. */
+  half: number;
   /** Whether the rows' sides were taken the other way round, for a table
    *  put back across (`reflectTable`), whose row lines go with its rows. */
   flipped: boolean;
@@ -199,11 +202,21 @@ export function collapseTable(table: Box): CollapsedTable {
   const R = rows.length;
   const C = columnCount;
   const owner: (Cell | null)[] = new Array<Cell | null>(R * C).fill(null);
+  // the segments inside a cell that spans them, which no border is drawn
+  // along: where two cells overlap, a `rowspan` and a `colspan` crossing,
+  // the one that owns the slot says nothing of the other (WPT's css-tables/
+  // tentative/border-collapse-spanning-cells-004)
+  const insideRow = new Set<number>();
+  const insideColumn = new Set<number>();
   for (const cell of cells) {
     const lastRow = Math.min(R, cell.row + cell.rowSpan);
     const lastColumn = Math.min(C, cell.column + cell.colSpan);
     for (let r = cell.row; r < lastRow; r += 1) {
-      for (let c = cell.column; c < lastColumn; c += 1) owner[r * C + c] = cell;
+      for (let c = cell.column; c < lastColumn; c += 1) {
+        owner[r * C + c] = cell;
+        if (r > cell.row) insideRow.add(r * C + c);
+        if (c > cell.column) insideColumn.add(r * (C + 1) + c);
+      }
     }
   }
   const at = (r: number, c: number): Cell | null =>
@@ -237,7 +250,7 @@ export function collapseTable(table: Box): CollapsedTable {
     for (let c = 0; c < C; c += 1) {
       const above = at(line - 1, c);
       const below = at(line, c);
-      if (above && above === below) continue;
+      if (insideRow.has(line * C + c)) continue;
       candidates.length = 0;
       if (above && above.row + above.rowSpan === line) {
         offer(above.box, 'Bottom', Origin.Cell);
@@ -268,7 +281,7 @@ export function collapseTable(table: Box): CollapsedTable {
     for (let line = 0; line <= C; line += 1) {
       const left = at(r, line - 1);
       const right = at(r, line);
-      if (left && left === right) continue;
+      if (insideColumn.has(r * (C + 1) + line)) continue;
       candidates.length = 0;
       // of two alike the one at the inline start wins (17.6.2.1): the one
       // on the left, or on the right where the table runs right to left,
@@ -344,9 +357,13 @@ export function collapseTable(table: Box): CollapsedTable {
       edges.bottom = Math.max(edges.bottom, widthOf(horizontal[R * C + c]) / 2);
     }
   }
+  let widest = 0;
+  for (const b of horizontal) widest = Math.max(widest, widthOf(b));
+  for (const b of vertical) widest = Math.max(widest, widthOf(b));
   return {
     rows: R,
     columns: C,
+    half: widest / 2,
     horizontal,
     vertical,
     cells: cellEdges,
