@@ -160,7 +160,8 @@ export function workletScope(
   // a paint worklet's painters are `paint-scope.ts`'s
   if (kind !== 'audio') {
     let handed: readonly unknown[] = [];
-    hook('__args', (...given: Any[]) => {
+    // after the page's time, which a painter has no clock to read by
+    hook('__args', (_at: number, ...given: Any[]) => {
       handed = given;
     });
     const args = () => handed;

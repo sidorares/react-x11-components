@@ -234,7 +234,7 @@ test('the screen is kept on for no page that may not have it, beside one that ma
     permissions: permissions({ 'screen-wake-lock': 'granted' }),
     hidden: () => true,
   });
-  assert.equal(await hidden.until('hidden'), 'refused NotAllowedError');
+  assert.equal(await hidden.until('hidden'), 'refused InvalidStateError');
   cleanup();
 
   // a page made the interfaces itself: nothing to construct
