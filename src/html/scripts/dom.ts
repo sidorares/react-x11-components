@@ -38162,7 +38162,11 @@ export function installDom(
     // dispatch, steps 5.5 and 5.9): a listener that takes the target out of
     // the tree, a span in a button, leaves the button to be pressed
     // — and what is around the target only by a click that bubbles
-    const around = elementPath(target);
+    const around = elementPath(
+      target instanceof CharacterData && event.bubbles
+        ? target.parentNode
+        : target,
+    );
     const path = event.bubbles ? around : around.slice(0, 1);
     const owner: Any = path.find(
       (at) =>
