@@ -477,10 +477,10 @@ function triggerTexts(
   // the shorthand, an item a name: its source where it is not `auto`, its
   // activation range where it is not all of the timeline, and its active
   // range after a `/` where it is not the activation range's
-  const items = names.map((name, i) => {
-    const words = [name];
+  const items = (names.length ? names : ['none']).map((name, i) => {
     const source = sources[i % sources.length];
-    if (source !== 'auto') words.push(source);
+    const words = name === 'none' ? [] : [name];
+    if (source !== 'auto' || !words.length) words.push(source);
     const [a, b] = t.activation[i % t.activation.length];
     if (a !== RANGE_START || b !== RANGE_END) {
       words.push(animationRangeText(a, b, scale));
@@ -490,19 +490,16 @@ function triggerTexts(
       const start = edge(c, false);
       const end = edge(d, true);
       const named = c !== null && c.name !== null ? c.name : null;
-      words.push(
-        '/',
-        d === null || (named !== null && end === named)
-          ? start
-          : `${start} ${end}`,
-      );
+      words.push('/', end === (named ?? 'auto') ? start : `${start} ${end}`);
     }
     return words.join(' ');
   });
   const scope = style.triggerScope;
   const triggers = style.animations.triggers;
   return {
-    'timeline-trigger': items.length ? items.join(', ') : 'none',
+    // with nothing set of it, a source of `auto` alone
+    'timeline-trigger':
+      !names.length && items[0] === 'auto' ? 'none' : items.join(', '),
     'timeline-trigger-name': names.length ? names.join(', ') : 'none',
     'timeline-trigger-source': sources.join(', '),
     'timeline-trigger-activation-range-start': t.activation

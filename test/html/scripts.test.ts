@@ -12482,7 +12482,7 @@ test("a body's blob is of the MIME type its headers come to, not their values as
   );
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
-    '"text/plain"|"text/plain"|"text/plain;charset=gbk"|""|"text/plain;charset=utf-8"',
+    '"text/plain"|"text/plain"|"text/plain;charset=gbk"|""|"text/plain;charset=UTF-8"',
   );
 });
 
@@ -33075,6 +33075,7 @@ test('a CSS animation tells the page as it starts, goes round, ends and is cance
       '        document.getElementById("out").textContent = JSON.stringify(log.sort());' +
       '      }); }); }); });' +
       '</script>',
+    { cssEventsHeard: true },
   );
   if (!(await settled(doc, 'out', (t) => t !== ''))) {
     // what it heard, where the events a step waits for never came

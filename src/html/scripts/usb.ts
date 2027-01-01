@@ -223,6 +223,8 @@ const noEndpoint = (): UsbError =>
 interface Held {
   device: HtmlUsbDevice;
   gone: boolean;
+  /** Fails an open under way, as the device goes. */
+  left: (() => void) | null;
   connection: HtmlUsbConnection | null;
   configuration: number | null;
   claimed: Set<number>;
@@ -338,6 +340,7 @@ export class PageUsb implements UsbPort {
       held = {
         device,
         gone: false,
+        left: null,
         connection: null,
         configuration: device.configurationValue ?? null,
         claimed: new Set(),
@@ -421,6 +424,7 @@ export class PageUsb implements UsbPort {
       const held = this._held.get(id) ?? (seen ? this._hold(device) : null);
       if (!held) continue;
       held.gone = true;
+      held.left?.();
       this._drop(held);
       if (seen && this._stopWatching) {
         this._send({
@@ -545,10 +549,20 @@ export class PageUsb implements UsbPort {
         case 'open':
           return await this._deviceChange(held, async () => {
             if (held.connection) return null;
-            const connection = await held.device.open();
-            if (this._disposed || held.gone) {
-              void connection.close().catch(() => {});
-              throw gone();
+            const opening = held.device.open();
+            const left = new Promise<never>((_, reject) => {
+              held.left = () => reject(gone());
+            });
+            let connection: HtmlUsbConnection;
+            try {
+              connection = await Promise.race([opening, left]);
+              if (this._disposed || held.gone) throw gone();
+            } catch (error) {
+              // one that opens once its device has gone is nobody's
+              void opening.then((late) => late.close()).catch(() => {});
+              throw error;
+            } finally {
+              held.left = null;
             }
             held.connection = connection;
             held.configuration = connection.configurationValue();
