@@ -13416,6 +13416,10 @@ An `ImageBitmap` of one, or of an `ImageData` of half floats, keeps them, and
 an `ImageData` keeps its colour space and its format as it is cloned.
 It takes four times the memory of a canvas of bytes and is had as a file of 8
 bits a channel, and it is shown as sRGB.
+A `CanvasGradient` has `colorInterpolationMethod` and `hueInterpolationMethod`,
+as Chrome's has, and mixes as a CSS gradient `in` that space does.
+Until a page sets one, legacy colours mix in sRGB and any others in Oklab.
+A `light-dark()` is picked by the canvas's own `color-scheme` as it is set.
 A colour inside another, a `color-mix()`'s or a relative colour's origin, is
 computed from as it was given, and `el.style` reads a legacy one there as an
 `rgb()` of whole bytes: `hsl(180 0% 50%)` in one reads `rgb(128, 128, 128)`
