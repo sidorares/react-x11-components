@@ -366,8 +366,7 @@ export function captureName(
     // is of the element's own tree: through `::part()` it is the element's
     // (CSS View Transitions 2, 3.1)
     if (name === 'auto' && id && !pseudo && shadowRootAround(el) === tree) {
-      // (an `id` is one element's in its tree, and another's in another)
-      return tree ? `-ua-id-${treeNumber(tree)}-${id}` : `-ua-id-${id}`;
+      return `-ua-id-${id}`;
     }
     const names = pseudo ? BACKDROP_NAMES : ELEMENT_NAMES;
     let made = names.get(el);
@@ -392,15 +391,6 @@ export function namingTrees(
     scope ? shadowRootAround(scope) : null,
     ...roots,
   ]);
-}
-
-/** A number for a shadow tree, for the names its elements' `id`s make. */
-const TREE_NUMBERS = new WeakMap<object, number>();
-let treeNumbers = 0;
-function treeNumber(tree: object): number {
-  let n = TREE_NUMBERS.get(tree);
-  if (!n) TREE_NUMBERS.set(tree, (n = ++treeNumbers));
-  return n;
 }
 
 /** The classes an element is captured with (CSS View Transitions 2, 3.2). */
