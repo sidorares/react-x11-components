@@ -524,6 +524,7 @@ export const BROWSER_PROPERTIES: readonly string[] = [
   'marker-start',
   'mask',
   'mask-border',
+  'mask-border-mode',
   'mask-border-outset',
   'mask-border-repeat',
   'mask-border-slice',

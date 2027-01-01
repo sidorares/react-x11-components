@@ -238,15 +238,13 @@ export function containerHolds(
   if (!query.condition) return true;
   const answer = evaluateCondition(query.condition, (fn, inner) => {
     if (fn === 'style') {
-      return styleQuery(
-        inner,
-        custom,
+      return styleQuery(inner, custom, {
         value,
         length,
         registered,
         color,
         inherited,
-      );
+      });
     }
     if (fn === 'scroll-state') {
       return scroll

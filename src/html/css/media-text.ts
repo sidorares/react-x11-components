@@ -268,6 +268,7 @@ const DPPX: Record<string, number> = {
  *  space, and anything else as written. */
 function valueText(value: string): string {
   const v = value.replace(/\s+/g, ' ').trim();
+  if (IDENT.test(v)) return v.toLowerCase();
   const ratio = RATIO.exec(v);
   if (ratio) return `${ratio[1]} / ${ratio[2]}`;
   if (/^calc\(/i.test(v) && /\d(?:dppx|x|dpi|dpcm)\b/i.test(v)) {

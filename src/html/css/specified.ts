@@ -176,7 +176,13 @@ import {
   listStyleShorthand,
   listStyleSpecified,
 } from './list-specified.js';
-import { closingParen, hasVar, validVars } from './vars.js';
+import {
+  closingParen,
+  hasIdentFunction,
+  hasVar,
+  validIdents,
+  validVars,
+} from './vars.js';
 import {
   canonicalRandoms,
   hasRandom,
@@ -358,6 +364,10 @@ export function declarationTaken(
   // makes its declaration invalid as it is parsed, so the one before it
   // stands, as a sheet's does (CSS Custom Properties 1, 3)
   if (hasVar(value) && !validVars(value)) return false;
+  // an `ident()`'s arguments may be anything until they are substituted,
+  // but nothing, a list or a `{}` block (CSS Values 5, 6.2)
+  if (hasIdentFunction(value) && !prop.startsWith('--') && !validIdents(value))
+    return false;
   // `all` takes a CSS-wide keyword and no other value (CSS Cascade 5, 3.2),
   // or one a substitution makes, which is known once it is made
   if (prop.toLowerCase() === 'all') {
@@ -521,6 +531,16 @@ export function specifiedValue(
     return contentSpecified(value.trim(), specifiedValue, declarationTaken);
   }
   const name = prop.toLowerCase();
+  // a mask's border image is written as a border's
+  const masked = /^mask-border-(source|slice|width|outset|repeat)$/.exec(name);
+  if (masked) return specifiedValue(`border-image-${masked[1]}`, value);
+  if (name === 'mask-border-mode') {
+    const word = value.trim().toLowerCase();
+    if (word === 'alpha' || word === 'luminance') return word;
+    return CSS_WIDE.test(word) || /\b(?:var|env|attr|if)\(/.test(word)
+      ? undefined
+      : null;
+  }
   // `page-orientation` is an `@page` descriptor and no property (CSS Paged
   // Media 3, 8.2): an element's style and a style rule take none of its
   // values, only a keyword every property takes (WPT's css-page/parsing/
@@ -542,7 +562,7 @@ export function specifiedValue(
   if (
     hasRandom(value) &&
     !name.startsWith('--') &&
-    !/(?<![\w-])(?:var|env|attr|ident|if|random-item)\(/i.test(value)
+    !/(?<![\w-])(?:var|env|attr|ident|if|inherit|random-item)\(/i.test(value)
   ) {
     if (declarationTaken(name, value) === false) return null;
     return (
@@ -551,7 +571,11 @@ export function specifiedValue(
       ) ?? null
     );
   }
-  if (/(?<![\w-])(?:var|env|attr|ident|if|random|random-item)\(/i.test(value)) {
+  if (
+    /(?<![\w-])(?:var|env|attr|ident|if|inherit|random|random-item)\(/i.test(
+      value,
+    )
+  ) {
     return undefined;
   }
   // one that counts the element's siblings is judged where it is one math
@@ -562,6 +586,9 @@ export function specifiedValue(
     !ALIGN_SPECIFIED.has(name) &&
     !PLAIN_COLOR.test(name)
   ) {
+    if (name === 'background-image' && /^-webkit-image-set\(/i.test(value)) {
+      return backgroundImageSpecified(value);
+    }
     return specifiedMath(name, value);
   }
   // `cursor`, its images and its hot spots (`cursor.ts`)
@@ -1397,7 +1424,7 @@ function contrastColorsText(value: string): string {
 /** A `<custom-ident>` (CSS Values 4, 4.2): an identifier that is none of
  *  the CSS-wide keywords nor `default`. */
 const CUSTOM_IDENT =
-  /^(?:--|-?(?:[_a-zA-Z\u0080-\uffff]|\\.))(?:[\w\u0080-\uffff-]|\\.)*$/;
+  /^(?:--|-?(?:[_a-zA-Z\u0080-\uffff]|\\[0-9a-fA-F]{1,6}\s?|\\.))(?:[\w\u0080-\uffff-]|\\[0-9a-fA-F]{1,6}\s?|\\.)*$/;
 function customIdent(word: string): boolean {
   return (
     CUSTOM_IDENT.test(word) &&
@@ -1726,7 +1753,7 @@ function timelineName(word: string): string | null {
 
 /** A `<length-percentage>` as far as a check of it goes. */
 function lengthPercentage(word: string): boolean {
-  if (/^(?:calc|min|max|clamp)\(/i.test(word)) return /\)$/.test(word);
+  if (/^(?:calc(?:-mix)?|min|max|clamp)\(/i.test(word)) return /\)$/.test(word);
   const m = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(%|[a-z]+)?$/i.exec(word);
   if (!m) return false;
   if (!m[1]) return /^[+-]?0*\.?0*$/.test(word);
@@ -1860,7 +1887,7 @@ const TIMELINE_GRAMMARS: Record<string, (value: string) => string | null> = {
  *  `scroll-margin` value is a `<length>`, which may be negative (6.2). */
 function snapLength(word: string, padding: boolean): string | null {
   if (padding && /^auto$/i.test(word)) return 'auto';
-  if (/^(?:calc|min|max|clamp)\(/i.test(word)) {
+  if (/^(?:calc(?:-mix)?|min|max|clamp)\(/i.test(word)) {
     // a math function of lengths and numbers, and percentages where the
     // property takes them: never a keyword
     if (!lengthPercentage(word)) return null;
@@ -2435,7 +2462,7 @@ const MARGIN_PROPERTY =
 const ANCHOR_SIDE =
   /^(?:inside|outside|top|left|right|bottom|start|end|self-start|self-end|center)$/i;
 const ANCHOR_SIZE = /^(?:width|height|block|inline|self-block|self-inline)$/i;
-const MATH = /^(?:calc|min|max|clamp)\(/i;
+const MATH = /^(?:calc(?:-mix)?|min|max|clamp)\(/i;
 
 /** A value with a math function anywhere in it, which the rules above
  *  leave to the cascade to read: CSS Values 4's and 5's, `progress()` and
@@ -2476,7 +2503,7 @@ function functionsIn(value: string, named: RegExp): { text: string }[] {
 }
 
 const MATH_IN =
-  /(?:calc|min|max|clamp|sign|abs|round|mod|rem|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp|progress|random|sibling-index|sibling-count)\(/i;
+  /(?:calc(?:-mix)?|min|max|clamp|sign|abs|round|mod|rem|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp|progress|random|sibling-index|sibling-count)\(/i;
 
 /**
  * A value with `anchor()` or `anchor-size()` in it, each call's name put

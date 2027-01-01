@@ -11,14 +11,19 @@
 // set, and a change makes a new record, so a style that shares one with
 // its parent or the initial style changes neither.
 
-import { GRAMMARS, readString, scrollMarkerGroup } from './grammars.js';
+import {
+  GRAMMARS,
+  hangingPunctuation,
+  readString,
+  scrollMarkerGroup,
+} from './grammars.js';
 import { parseMathFactor, parseMathNumberWith } from './calc.js';
 import { AUTO, parseLength } from './values.js';
 import type { Len, UnitContext } from './values.js';
 import { mathAngle } from './math.js';
 import { fontPaletteComputed, fontPaletteText } from './palette-mix.js';
 import { linkParametersText } from './link-params.js';
-import { parseAngle } from './transform.js';
+import { lengthIn, parseAngle } from './transform.js';
 import { basicShapeSpecified, shapeOutsideSpecified } from './shape-outside.js';
 
 /** A value of a property in its canonical form, or null for none. */
@@ -173,7 +178,7 @@ function lengthComputed(taken: string, ctx: UnitContext): string {
 /** An angle: a dimension of an angle's units, or a math function, as
  *  written; a bare zero is none here. */
 const ANGLE_TOKEN =
-  /^(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:deg|grad|rad|turn)|(?:calc|min|max|clamp)\(.*\))$/i;
+  /^(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:deg|grad|rad|turn)|(?:calc(?:-mix)?|min|max|clamp)\(.*\))$/i;
 
 /** `offset-rotate` computed (CSS Motion Path 1, 3.5): its angle in
  *  degrees, after `auto` where it says one — `reverse` is `auto` and half
@@ -365,7 +370,7 @@ const lengthOf = (
   percent: boolean,
   nonNegative = false,
 ): string | null => {
-  if (/^(?:calc|min|max|clamp)\(/i.test(token)) {
+  if (/^(?:calc(?:-mix)?|min|max|clamp)\(/i.test(token)) {
     return isOneFunction(token) ? token : null;
   }
   const m = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)([a-z%]*)$/i.exec(
@@ -402,7 +407,7 @@ const calcInteger = (word: string): number | null => {
 
 /** A math function that may stand for a number (CSS Values 4, 10). */
 const MATH_FUNCTION =
-  /^(?:calc|min|max|clamp|round|mod|rem|abs|sign|pow|sqrt|exp|log|hypot)\(/i;
+  /^(?:calc(?:-mix)?|min|max|clamp|round|mod|rem|abs|sign|pow|sqrt|exp|log|hypot)\(/i;
 
 /** `<integer [1,∞]>`: a whole number of 1 or more, or a math function that
  *  comes to a number, kept as written for what it computes to. */
@@ -485,6 +490,16 @@ function percentWord(word: string): string | null {
   if (!MATH_FUNCTION.test(word) || !word.includes('%')) return null;
   const n = parseMathNumberWith(word.replace(/%/g, ''), () => null);
   return n === null || n < 0 ? null : `calc(${n}%)`;
+}
+
+/** A math function's percentage, a length in it read by `lengths`, or null
+ *  where it is none. */
+function sizePercent(
+  word: string,
+  lengths: (token: string) => number | null,
+): number | null {
+  if (!MATH_FUNCTION.test(word) || !word.includes('%')) return null;
+  return parseMathNumberWith(word.replace(/%/g, ''), lengths);
 }
 
 /** What `textFitOf` kept computes to: nothing after `none`, no
@@ -930,7 +945,11 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     ),
     // whether an annotation wider than its base may hang over the spaces
     // beside its ruby (CSS Ruby 1, 4.2), which `rubyOverhang` reads
-    'ruby-overhang': inherited('auto', keyword('auto', 'none', 'spaces')),
+    // and `none` is an old name of `spaces`
+    'ruby-overhang': inherited('auto', (value) => {
+      const v = keyword('auto', 'none', 'spaces')(value);
+      return v === 'none' ? 'spaces' : v;
+    }),
     'ruby-position': inherited('alternate', (v) => {
       const words = wordsOf(v);
       if (words.length === 1 && words[0] === 'inter-character') {
@@ -1033,6 +1052,9 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
       if (calc !== null) return String(Math.max(0, calc));
       return /^\+?\d+$/.test(w) ? String(Number(w)) : null;
     }),
+    // CSS Text 3, 8.2: what hangs past a line's edges, read by the lines
+    // (`hungPunctuation` in layout/inline.ts)
+    'hanging-punctuation': inherited('none', hangingPunctuation),
     // CSS Text 4, 8.2: how CJK punctuation's half of blank is trimmed,
     // one keyword
     'text-spacing-trim': inherited(
@@ -1051,10 +1073,17 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     'text-size-adjust': {
       ...inherited('auto', (v) => {
         const w = v.trim().toLowerCase();
-        return w === 'auto' || w === 'none' ? w : percentWord(w);
+        if (w === 'auto' || w === 'none') return w;
+        // or one with a length in it, which only the element's units say
+        return percentWord(w) ?? (sizePercent(w, () => 1) === null ? null : w);
       }),
-      computed: (v: string) =>
-        v === 'none' ? '100%' : v.replace(/^calc\((.*)\)$/, '$1'),
+      computed: (v: string, ctx: UnitContext) => {
+        if (v === 'none') return '100%';
+        const n = sizePercent(v, lengthIn(ctx));
+        return n === null
+          ? v.replace(/^calc\((.*)\)$/, '$1')
+          : `${Math.max(0, n)}%`;
+      },
     },
     'text-underline-position': inherited('auto', (v) => {
       const words = wordsOf(v);

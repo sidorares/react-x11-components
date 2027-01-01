@@ -2125,6 +2125,20 @@ new that reads an element's custom properties after its font reads
 value or a set reads of the element joins the key in `_computedCustom`, or
 two elements alike in their declarations share a value one of them computed.
 
+**What an `if()`'s `style()` compares, and what a `::part()` rule's `attr()`
+reads, is an element's to say** (`IfEnvironment.asker`, `_styleAsker`;
+`Candidate.host`). `style()` reads the element's units, its properties'
+registrations and its parent's properties, so a custom property with one in it
+is worked out again once the element's font is settled (`_computedCustom`),
+and its text is in no key two elements share. A `::part()` rule's `attr()` is
+its host's and its `sibling-index()` 1, and a change of the host's attribute
+reaches what its tree holds. So **anything new a substitution reads of the
+element goes on `asker`**, and **anything that substitutes a declaration's
+value asks `_partHosts` first**, or a part reads its own attribute.
+**And a name that is a substitution function is in every list of them**: the
+checks in `style.ts` and `specified.ts` that leave a value for later each name
+all, and one that left out `inherit` refused `color: inherit(--x, {…})`.
+
 **What an `attr()` reads never reaches a URL** (CSS Values 5, 8.7.2). The
 value an `attr()` substitutes is tainted, and so is the whole of anything
 a substitution made with one: a custom property (`CustomProps.taint`), a
@@ -2142,6 +2156,12 @@ URL joins `URL_STRINGS`**, and a string alone is no image
 attr(data-token)` would have asked for the attribute's value. And
 **anything new that substitutes a value for a property goes through
 `substituteIn`**, not `substitute`, whose result is not checked.
+What a `@keyframes` rule set is marked the same way (`ANIMATION_TAINT`, in
+the one map of marks), and an `animation-*` property is substituted through
+`substituteUnmoved`, which finds no value there. So **anything new that puts
+a custom property's value in the cascade by itself says what it came of on
+its declaration** (`Declaration.tainted`, `animated`), as `taintedAt` works
+it out for an animation's ends.
 An `attr()` that names no namespace reads only an attribute in none
 (`attributeIn`): one `setAttributeNS` gave a namespace and no prefix is
 kept under its bare name, its namespace in `ATTRIBUTE_SPACES`, and was
@@ -3339,6 +3359,18 @@ as Blink's `IsRestrictedBlockSizeTableCellChild` has it. Anything new that
 gives a cell's children a percentage base goes through `givePercentBase`,
 or that rule is skipped.
 
+**What `hanging-punctuation` hangs is on its line with its advance taken
+back** (`hungPunctuation`, CSS Text 3, 8.2), and not measured out of it
+afterwards, so the engine's breaks, alignment and justification leave it out
+with no reader knowing. The start's is a part of the first line's indent
+(`HUNG_FIRST`, in `blockIndents`). What has to see it all the same asks:
+`LineText.hung` for its box's background and rect, `hungReach` for what is
+drawn and scrolled to. In a line that ends at its left it is a no-break space
+after it that takes the room back, since a glyph of no advance there is drawn
+over the text before it. **Anything new that says how far a line reaches asks
+`hungReach`.** Which stops hang is a layout for each (`hangEnds`), kept only
+where the stop ends the line it was tried for.
+
 **A line `text-fit` scales is set as though its block's font were the scaled
 one** (`fittedStyle`, CSS Text 5, 2): its strut, what it raises, its boxes'
 room, its rules, its trim. Where every line is scaled alike the block's style
@@ -3513,7 +3545,7 @@ hyphen where it breaks at one, so nothing is hyphenated there
 (`drawsHyphens`). And ntk justifies at a soft hyphen as at a space, so text
 with one in it is justified here on every engine (`engineJustifies`).
 
-**An ideographic space a line may end on is a space to the engine**
+**A space separator a line may end on is a space to the engine**
 (`hangIdeographic`, CSS Text 3, 4.1.3). Other space separators at a line's
 end hang as white space does, but for `pre` and `break-spaces`, and an
 engine hangs a space and a tab alone, so a line of ideographs broke before
@@ -3535,6 +3567,12 @@ None of it is done in a ruby column's base or annotation
 its own, where a browser lays the ruby out in the line around it, so what
 ends a base ends no line. Hung there, a base's trailing ideographic spaces
 were left out of it as it was centred under a wider annotation.
+Of the separators besides the ideographic space, the two no line breaks at
+(U+2007, U+202F), and all of them in a justified block, whose room is the
+word spaces' alone, are swapped only where a line is sure to end
+(`endsLineAt`). An ogham space mark does not hang but goes, and where a line
+ends is known only once it is laid out, so such a paragraph is laid out
+again with the mark a space (`endingOgham`).
 
 **A `break-spaces` paragraph's lines are found by probes the pass keeps
 none of** (`breakSpacesEnd`, `ProbeMemo`): each probe is laid out by the
@@ -3660,6 +3698,15 @@ engine that would share it out otherwise: one with ideographs under
 `inter-word`, or on an engine that spaces only words, and one with an element
 of `text-justify: none` in it, or a preserved tab, after the last of which a
 line's room starts (`afterTabs`, CSS Text 3, 7.3).
+
+**An edge with room is a no-break space to the engine, which holds the two
+letters beside it together** (`layoutSpaced`, `spacerRun`). So a paragraph
+whose line may break there with no white space, between two ideographs or
+after a hyphen, is laid out a piece at a time (`breaksAtSpacer`), and that
+path asks `breaksAfterLine` of a text after a closing edge as well as of one
+before an opening one. **Anything new that puts a character of its own in a
+paragraph's layout says whether a line may break beside it**, or Japanese with
+padded code in it runs past its line.
 
 **The room `text-autospace` puts in is a space of the engine's own**
 (`autospaced`, `Item.room`): a control item with no text of the document's,
@@ -5749,6 +5796,13 @@ run on the `'marker'` target, and a frame builds its item again**
 (`_animationReach`'s `markers`): a marker is no box, so no restyle in place
 reaches it.
 
+**A math function is in three readers, and its name in many tests of text.**
+`math.ts` types and serializes what a page wrote, `calc.ts` comes to the value,
+and `calc-tree.ts` serializes what has `anchor()` or `size` in it. So **a new
+one goes in the first two, with its arithmetic in one place both call**
+(`progressOf`, `mixWeights`, `powOf`), and its name joins every `(?:calc(?:-mix)?|min|…)`
+in `src/html`, or a property that looks for a math function drops it.
+
 **An alignment is two things, what layout reads and what a page reads.**
 `alignItems` and its five kin hold one keyword of each kind, which
 `settleAlign`, `settleClamp` and a position option write over; the words a
@@ -5845,6 +5899,10 @@ atomic, `Lifts` for an inline box), and one whose shift is `top`, `center` or
 `onBaseline`**, and a paragraph's one layout asks `offDominant` too: a font
 whose BASE table puts its alphabetic baseline off its glyphs' origin raises a
 box of another size that says nothing (`baselinesOf`).
+`atomicRaise` is from the box an atomic is in, and `finishLine` adds what that
+box and those around it are raised by (`Lifts.around`), or sets it with the
+`top` or `bottom` one: **anything new that reads an atomic's `raise` before the
+line is finished reads its own part alone**.
 Which baseline a box goes by is `alignmentOf`'s to say, its own or the
 `dominant-baseline` around it. And `vertical-align: middle` is kept as
 `box-middle`, which reads back as `middle`: every browser keeps CSS 2.1's
@@ -8523,7 +8581,11 @@ closes a way out a DOM binding opens by accident:
   host wakes a realm with no frame coming only where what it answered last
   moved, looked at after each paint (`renderingMoved`) — so **anything new
   a media query is answered from joins `mediaEnvironment`**, or a list
-  hears no `change` when it moves. A list no listener hears, and a frame's
+  hears no `change` when it moves. What the reader prefers, less motion
+  and contrast among it, is one answer, `HtmlViewNode.readerPreferences`,
+  since a page sets it for itself (`navigator.preferences`): read off
+  `props.reducedMotion`, a page's own setting reaches some of its rules and
+  not others. A list no listener hears, and a frame's
   viewport nothing watches, is let go (`_heard`, `watched`): a page that
   listens to a list while a component is mounted makes one at each mount.
 - **What an animation draws follows the timing the page reads, never
@@ -8944,6 +9006,16 @@ closes a way out a DOM binding opens by accident:
   for a `float16` one, where `colourOf` is sRGB rounded to bytes. What goes
   through the host, a filter and a file, is bytes. An `ImageBitmap` keeps
   the floats beside its sRGB bytes, in their own space (`BitmapSlot.wide`).
+  **A gradient is a table of steps, each mixed at its middle, and two past
+  them** for before the first stop and after the last (`placeOf`), which a
+  place past either end reads: a step's middle is no stop's colour. A
+  gradient with a `colorInterpolationMethod` is mixed on the host
+  (`gradientMix`) by what mixes the document's gradients (`mixedIn`), and a
+  conic one's table is as fine as `conicTable`'s, so the two draw alike.
+  **A filter that is one `drop-shadow()` of no blur is drawn as the context's
+  own shadow** (`_shadowFilter`), with nothing sent to the host, where that is
+  the same picture: over what is there, under no clip and no shadow of the
+  context's. A blurred one is the filter's, which rounds apart from a shadow.
 - **A canvas draws an SVG `<img>` from a raster made before its `load`**
   (`_svgRasterFor`): a canvas reads an `<img>`'s pixels at once
   (`imagePixels`), and a drawing has none until it is drawn on a surface
@@ -11761,7 +11833,11 @@ not before. Three things are load-bearing:
   not the fetched image's; and the root fills it whatever it says
   (`BuildOptions.rootFills`), as Blink has an SVG document in either. Three
   things are load-bearing. **`live` is no `realms`**: a service worker's client
-  has a realm and no script, and mounted it would lose `object-fit`. **Only a
+  has a realm and no script, and is drawn as well by its picture. **A drawing's
+  document is where `object-fit` has it, and that is its viewport**
+  (`framedDrawingRect`, `DRAWING_FRAMES`): anything new that reads where a
+  frame's document is, or its size, asks it and not the content box, which
+  only cuts it (`framePort`), and in a realm asks `frameFit`. **Only a
   box that is a `'frame'` is in `tree.embedded`**, so a host is never handed an
   element the document draws an image in. And **an `<embed>` holds a document
   only where it is answered one** (`_loadFrame`), and lists no blank one in
@@ -14519,6 +14595,14 @@ that is yet to be read, or that gave up what it noted and changed again. An
 `<svg>` in a `<foreignObject>`'s HTML is in no `facts().drawings`, and is not
 reached this way.
 
+**A `cross-fade()` is a url no url can be too, and the store answers it**
+(`css/cross-fade.ts`, `faded.ts`): its key holds its images, and
+`ResourceStore`'s `request`, `state`, `image` and `imageSize` take it for what
+they come to, so whatever draws or sizes an image by its url has it with no
+word of its own. **Anything new the store is asked by a url asks `fadeOf`
+first**, and anything that rewrites an image's url, as `byCors` does, rewrites
+those inside it.
+
 **A `paint()` image is a drawing of no size whose picture the page's painter
 makes once the paint is over** (`painted.ts`, `scripts/paint-scope.ts`,
 `scripts/paint-images.ts`, CSS Painting API 1). The cascade keeps one as a url
@@ -14636,7 +14720,8 @@ through `movedEdge`**, or it is drawn as the same shape at smaller radii,
 which every corner but a round one is not.
 Where two of those regions meet, as inside a scoop's thick border, a fill rule
 counts what both take twice, so such an edge is no hole in another path:
-`fillRing` fills the rectangle less it, cut to the outside (`cornersMeet`).
+`fillRing` fills the rectangle less it, cut to the outside (`cornersMeet`), and
+`pushClip` cuts by one region after the other.
 An edge that is not moved is drawn by `shapedCorner`: one cubic where that
 stays within a quarter pixel of the superellipse at the corner's radius
 (`cubicStray`), which round and scoop do at any size and a squircle only
@@ -16515,6 +16600,19 @@ and the test is `scripts.test.ts`'s frames that are collected, whose page has
 a form control in it. react-x11#1153 has core keep no object. **Measure memory without `NODE_ENV` as well**: what
 development keeps is what an application run from a checkout keeps.
 
+**A fixed box goes no further than the clip paths around it, and one behind
+an opaque body shows nowhere** (`fixedPathClip`, `hiddenUnderBody`). A clip
+path cuts a box fixed to the viewport and stays with the document while the
+box stays with the viewport, so what the pane's blit pins, what a restyle or
+a compared build claims and what a paint makes surfaces for are all cut to
+it (`underPathClip` narrows the damage under one). river.ai keeps a masked
+pattern over its footer so, and one behind the page as `html::after`, and
+each scroll step painted both on surfaces the window's size: 7 to 10 frames
+a second. Two things are load-bearing. **Anything new that says where a fixed
+box is drawn asks `fixedPathClip`.** And **the body covers only where the
+root has a background of its own**: with none, the body's goes to the canvas,
+which is under the layers with a negative `z-index` and no cover for them.
+
 **A sticky box the viewport holds cuts a mount as a fixed box does, and
 refuses none** (`heldSet`, `heldOver`, `cutByFixed`'s `held`). The pane's
 scroll moves it over the document without a layout, so `placementOf` passes
@@ -17979,7 +18077,10 @@ column's own — a float, a space that hangs — is taken out there. **An
 annotation leaves the builder's white space as its base did**, a space its
 base ends in counting and one between the two not (`annotates` in
 `_element`), or the space before the next base collapses into one that was
-dropped.
+dropped. **A space the line holds that is a base's is noted on its column**
+(`RubyColumn.lead`, `trail`), and its annotations are moved over it once the
+lines are made (`centreOverSpaces`), by how far they stand from there: put in
+the column it would not hang at a line's end.
 Three things are load-bearing. **The base is before its annotations in a
 column, and a column of one pair keeps the tree's text in the document's
 order**: a segment of several pairs does not, and is the one place it is

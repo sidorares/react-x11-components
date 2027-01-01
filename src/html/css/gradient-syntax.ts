@@ -24,7 +24,7 @@ const GRADIENT = /^(repeating-)?(linear|radial|conic)-gradient\(([\s\S]*)\)$/i;
 
 /** What this does not read, and leaves to the gradient's own parse. */
 const UNREAD =
-  /(?<![\w-])(?:calc|min|max|clamp|sign|abs|round|mod|rem|progress|var|env|attr|random-item|alpha|color-layers|contrast-color|light-dark|color-mix)\(|\\|\/\*/i;
+  /(?<![\w-])(?:calc(?:-mix)?|min|max|clamp|sign|abs|round|mod|rem|progress|var|env|attr|random-item|alpha|color-layers|contrast-color|light-dark|color-mix)\(|\\|\/\*/i;
 
 const RECTANGULAR = new Set([
   'srgb',
@@ -114,7 +114,7 @@ function mathOk(kind: string, args: readonly string[]): Answer {
   return undefined;
 }
 
-const MATH = /^(?:calc|min|max|clamp|round|mod|rem|abs|sign)\(/i;
+const MATH = /^(?:calc(?:-mix)?|min|max|clamp|round|mod|rem|abs|sign)\(/i;
 
 /** Whether an argument starts as a colour stop or a hint does: anything but
  *  the words and lengths a gradient's first argument is made of. */
