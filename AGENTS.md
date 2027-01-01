@@ -5739,9 +5739,10 @@ new told to Yoga that moves an item along a line or sizes one is read from the
 node there, as a baseline's margin is. An inline box keeps no rectangle, and an
 offset moves what is placed in it and not the lines it could be worked out from
 again, so `positionedIn` notes where a box stands in one (`PLACED_IN_INLINE`).
-**An inline box reads as it computes** (`UsedBox.inline`,
-`resolvedInsets`), a percentage as a percentage, as Chrome answers for a box
-with no rectangle of its own. **What takes the computed value asks a box for
+**An inline box reads as it computes** (`UsedBox.inline`), a percentage as a
+percentage, as Chrome answers for a box with no rectangle of its own — but for
+its insets, which are the lengths it is moved by (`resolvedInsets`; WPT's
+getComputedStyle-insets-relpos-inline-002). **What takes the computed value asks a box for
 its edges at most**: the frame `getKeyframes()` makes up reads margins and
 padding as Chrome does in either read of them, a length as the style under the
 animation has it and anything else off the box as the animation has moved it
@@ -16083,6 +16084,11 @@ rules' with it. **Anything new that changes a sheet's rules goes through
 `syncRules`**, never `_list = null`, or a page holding the list reads the
 old rules, and a rule it holds of the old ones still says it is the
 sheet's. `replaceSync` makes every rule new, as CSSOM has it (`fresh`).
+An imported sheet's edits are kept by the element whose sheet imports it and
+its URL (`editedImport`), so **anything new that reads what an import brought
+reads `_importedSheet`**, never the store's own text, or the edit is not seen
+or a cascade is kept over it. And a `<style>` a page put rules in while it held
+nothing holds them as text here and has no child to the page (`SheetState.written`).
 
 **A block CSS Nesting reads is a rule's own declarations, then its rules and
 the runs of declarations after them** (`blockPartsOf`, over the parser's

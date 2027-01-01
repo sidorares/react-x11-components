@@ -271,6 +271,7 @@ import {
   tagOf,
   typeNameOf,
   enableLink,
+  setEditedImport,
   setEditedLinkSheet,
   setSheetDisabled,
   setStyleGate,
@@ -5037,6 +5038,9 @@ interface SheetState {
    *  none of them. */
   from?: string;
   edited?: boolean;
+  /** For a `<style>` the page put rules in while it held no text: what
+   *  they were written as, which is none of the element's to the page. */
+  written?: Text | null;
 }
 
 /** Counts the hosts made, each a token its storage changes carry, so
@@ -14940,6 +14944,15 @@ export class DomHost {
         return null;
       },
     ],
+    // the rules a page left in a sheet an `@import` of an element's brought
+    [
+      'importEdited',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        if (setEditedImport(el, text(b), text(c))) this._tellSheetEdited(el);
+        return null;
+      },
+    ],
     [
       'sheetDelete',
       function (op, a, b, c, d) {
@@ -16186,7 +16199,7 @@ export class DomHost {
         }
         sheet.text = text(b);
         for (const root of sheet.roots) this._tellAdopted(root);
-        for (const link of sheet.links ?? []) this._tellLinkSheet(link);
+        for (const link of sheet.links ?? []) this._tellSheetEdited(link);
         return null;
       },
     ],
@@ -23407,6 +23420,19 @@ export class DomHost {
   /** What `parent` holds replaced by `nodes`, as one record (DOM 4.2.3,
    *  "replace all"). */
   private _replaceAll(parent: ParentNode, nodes: readonly ChildNode[]): void {
+    // a `<style>` with no child emptied is no change of its children, and
+    // keeps the rules the page put in its sheet (HTML 4.2.6; WPT's
+    // cssom/css-style-reparse)
+    if (!nodes.length && parent instanceof Element) {
+      const state = this._sheets.get(parent);
+      const only = parent.children.length === 1 && parent.children[0];
+      if (
+        state?.edited &&
+        (!parent.children.length || only === state.written)
+      ) {
+        return;
+      }
+    }
     this._takeOut(nodes, parent);
     const removed = parent.children.slice();
     const owner = this._ownerOf(parent);
@@ -25269,7 +25295,14 @@ export class DomHost {
   /** A page set a `<style>`'s text: its sheet is that text's now, and the
    *  rules it inserted before are gone, as CSSOM has them. */
   private _sheetText(node: AnyNode): void {
-    if (!(node instanceof Element) || !this._sheets.has(node)) return;
+    if (!(node instanceof Element)) return;
+    const state = this._sheets.get(node);
+    if (!state) return;
+    // its children are what the page put there, and what stood for the
+    // rules goes with them
+    if (state.written?.parent === node && node.children.length > 1) {
+      DomUtils.removeElement(state.written);
+    }
     this._sheets.delete(node);
     this._sheetsChanged.delete(node);
   }
@@ -25294,11 +25327,7 @@ export class DomHost {
       // sheet, a `<link>`'s, had its days as wide as their labels.
       if (tagOf(el) === 'link') {
         if (setEditedLinkSheet(el, state.rules.join('\n'))) {
-          this._tell(el, {
-            type: 'attributes',
-            target: el,
-            attributeName: '-rx-sheet-edited',
-          });
+          this._tellSheetEdited(el);
         }
         continue;
       }
@@ -25311,6 +25340,13 @@ export class DomHost {
       for (const kid of removed) DomUtils.removeElement(kid);
       const written = new Text(state.rules.join('\n'));
       DomUtils.appendChild(el, written);
+      // the first write finds what the page left there, and a later one
+      // what this wrote
+      state.written =
+        !removed.length ||
+        (removed.length === 1 && removed[0] === state.written)
+          ? written
+          : null;
       const asked = this._styleAsked.get(el);
       if (asked) {
         asked.text = written.data;
@@ -29431,11 +29467,11 @@ export class DomHost {
   /** A module link's sheet is the one of a number, or none. */
   private _linkSheet(el: Element, id: number): void {
     if (setModuleSheet(el, this._adoptedSheets.get(id) ?? null)) {
-      this._tellLinkSheet(el);
+      this._tellSheetEdited(el);
     }
   }
 
-  private _tellLinkSheet(el: Element): void {
+  private _tellSheetEdited(el: Element): void {
     this._tell(el, {
       type: 'attributes',
       target: el,
