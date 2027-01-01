@@ -663,6 +663,18 @@ function turned(shadow: BoxShadow, up: boolean): BoxShadow {
     : { ...shadow, x: shadow.y, y: -shadow.x };
 }
 
+/** Shadows of the page's as a frame `turns` quarter turns round lays them
+ *  out (`quarterTurnsOf`): a highlight's, which is no box's to turn. */
+export function turnedShadows(
+  shadows: BoxShadow[],
+  turns: number,
+): BoxShadow[] {
+  if (turns === 0) return shadows;
+  return shadows.map((s) =>
+    turns === 2 ? { ...s, x: -s.x, y: -s.y } : turned(s, turns === 3),
+  );
+}
+
 /**
  * A box's own transforms in the frame's axes (CSS Writing Modes 4, 7.1:
  * they are physical): the frame draws the box through its turn, so a
@@ -887,6 +899,8 @@ export interface UprightCell {
   /** Where its middle is down the frame, from the layout's origin. */
   middle: number;
   glyph: TextLayoutLike;
+  /** Where its run starts in the layout's text, in code units. */
+  at: number;
 }
 
 /** How far a face's central baseline is above its alphabetic one: half way
@@ -930,6 +944,7 @@ export function uprightCells(layout: TextLayoutLike): UprightCell[][] | null {
           width,
           middle: own ? line.baseline - liftOf(own) : line.y + line.height / 2,
           glyph: glyphs[k],
+          at: run.start,
         });
       }
     }

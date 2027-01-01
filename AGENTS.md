@@ -15414,6 +15414,15 @@ root of its chain the style says `palette`, and `paintSelection` fills the
 palette's band there, where a style with no background drew none. **Anything
 that reads a selection's colours where its style is not null asks
 `palette` first.**
+A highlight's colour of null is `currentColor`, its initial value, and that is
+the colour of the layer under it (3.6.3), which changes along the text: so the
+cascade leaves what waits for it waiting, the background, the lines and the
+shadow's colour, and `selectionPieces` cuts the text where a layer under it
+starts or ends and works each out (`inkUnder`, `withInk`). **Anything new a
+highlight draws in its text's colour joins `needsInk` and `withInk`.** The
+order is the text's own shadows, every layer's background, the highlights'
+shadows, and the text; and the text's own lines are drawn twice, clipped to
+where nothing recolours it and then in the highlight's colour (`paintRules`).
 
 **`::target-text` is a highlight like the page's, and the fragment
 directive is nobody's URL.** The text a `#:~:text=…` names

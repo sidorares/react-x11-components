@@ -29172,6 +29172,92 @@ metric(
   },
 );
 
+metric(
+  'a ::selection over a highlight draws its text, its lines and its shadow as the same text in spans is, in the colour under it where its own is currentColor',
+  async () => {
+    // CSS Pseudo 4, 3.6: each page's `#t` is lit and its `#ref` is the same
+    // text in spans, pixel for pixel
+    const cases: Record<string, [css: string, lit: string, ref: string]> = {
+      // `currentColor` is the colour of the layer under (3.6.3), as far as
+      // that layer goes, and then the element's own
+      currentColor: [
+        '::highlight(h){color:#00c000}' +
+          '::selection{color:currentColor;background:#202020}' +
+          'p{color:#ffffff}i{font-style:normal;background:#202020}' +
+          'b{font-weight:400;color:#00c000}',
+        'over and out',
+        '<i><b>over</b></i><i> and out</i>',
+      ],
+      // its background too, each stretch in its own
+      background: [
+        '::highlight(h){color:#00c000}' +
+          '::selection{color:#ffffff;background:currentColor}' +
+          'p{color:#800000}i{font-style:normal;color:#fff;background:#fff}',
+        'over and out',
+        '<i>over and out</i>',
+      ],
+      // the text's own shadow goes under what lights it, and the
+      // selection's over that
+      shadow: [
+        'p{color:#000;text-shadow:0 3px #ff0000}' +
+          '::selection{color:#000;background:#c0c0c0;text-shadow:3px 0 #0000ff}' +
+          'i{font-style:normal;background:#c0c0c0;text-shadow:3px 0 #0000ff}',
+        'over and out',
+        '<i>over and out</i>',
+      ],
+      // the text's own lines are in the highlight's colour where it lights
+      lines: [
+        'p{text-decoration:#ff0000 underline line-through}' +
+          '::selection{color:#008000;background:none}' +
+          '#ref{text-decoration-color:#008000;color:#008000}',
+        'over and out',
+        'over and out',
+      ],
+      // text a vertical line sets upright
+      upright: [
+        'p{writing-mode:vertical-rl;text-orientation:upright;height:200px}' +
+          '::selection{color:#008000;background:#ffff00}' +
+          'i{font-style:normal;color:#008000;background:#ffff00}',
+        'over',
+        '<i>over</i>',
+      ],
+    };
+    for (const [name, [css, lit, ref]] of Object.entries(cases)) {
+      const doc = await hosted(
+        '<style>body{margin:0;font:20px/30px sans-serif}p{margin:0}' +
+          // a selection's band is as tall as its line
+          'i{display:inline-block;white-space:pre}' +
+          `${css}</style><p id="t">${lit}</p><p id="ref">${ref}</p>` +
+          '<p id="out"></p><script>' +
+          'var t = document.getElementById("t").firstChild;' +
+          'var r = new Range(); r.setStart(t, 0); r.setEnd(t, 4);' +
+          'CSS.highlights.set("h", new Highlight(r));' +
+          'getSelection().selectAllChildren(document.getElementById("t"));' +
+          'document.getElementById("out").textContent = "set";' +
+          '</script>',
+      );
+      await settled(doc, 'out', (t) => t === 'set');
+      await settle(40);
+      const pixels = (id: string) => {
+        const rect = doc.view.elementRect(doc.byId(id))!;
+        return pixelsIn(doc.result.ctx, {
+          x: Math.round(rect.x),
+          y: Math.round(rect.y),
+          // short of the last letter, whose shadow's edge is past the band
+          width: Math.min(80, Math.round(rect.width)),
+          height: Math.round(rect.height),
+        });
+      };
+      const a = await pixels('t');
+      const b = await pixels('ref');
+      let differ = 0;
+      for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) differ += 1;
+      assert.equal(differ, 0, name);
+      await cleanup();
+    }
+  },
+);
+
 /** The pixels of two elements' boxes, the first's size, and how many of
  *  them differ. */
 async function differing(doc: Hosted, a: string, b: string): Promise<number> {
