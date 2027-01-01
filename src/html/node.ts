@@ -480,6 +480,9 @@ import {
   CUT_PIECES,
   FIRST_LINE,
   GENERATED_FROM,
+  pseudoScrollers,
+  pseudoScrollOf,
+  pseudoScrolls,
   SCROLL_BUTTON_OF,
   markerGroupSide,
   scrollMarkerGroupBoxes,
@@ -672,6 +675,7 @@ import type {
 import {
   areasFor,
   initialPlace,
+  alignedFrom,
   lineUp,
   linesUp,
   restsAt,
@@ -21586,7 +21590,9 @@ export class HtmlViewNode extends Node {
     for (const el of hosts) {
       const box = this._boxOf(tree, el);
       const state = box && this._scrollOfScroller(el);
-      const bits = state ? scrollButtonBits(box.style, state) : 0;
+      const bits = state
+        ? scrollButtonBits(box.style, this._snappedRange(el, state))
+        : 0;
       if (setScrollButtonsEnabled(el, bits)) {
         changes.push({
           type: 'attributes',
@@ -21597,6 +21603,32 @@ export class HtmlViewNode extends Node {
     }
     if (changes.length)
       void Promise.resolve().then(() => this.touchDocument(changes));
+  }
+
+  /** A scroll container's state on the page, as far as a scroll of it can
+   *  come to rest: a snap container's from its first snap position to its
+   *  last, which is no further than it is where nothing ahead lines up. */
+  private _snappedRange(
+    el: Element,
+    state: ScrollState,
+  ): { x: number; y: number; from: ScrollOffset; to: ScrollOffset } {
+    const box = this._scrollerOf(el);
+    const page = box
+      ? pageScrollOf(box, state)
+      : {
+          x: state.x,
+          y: state.y,
+          maxX: maxScroll(state, 'x'),
+          maxY: maxScroll(state, 'y'),
+        };
+    let from = { x: 0, y: 0 };
+    let to = { x: page.maxX, y: page.maxY };
+    const snap = box?.style.scrollSnapType && this._snapContainerOf(box);
+    if (snap) {
+      from = snapTo(snap, from.x, from.y);
+      to = snapTo(snap, to.x, to.y);
+    }
+    return { x: page.x, y: page.y, from, to };
   }
 
   /**
@@ -21707,6 +21739,14 @@ export class HtmlViewNode extends Node {
     const geometry: MarkerGeometry = {
       boxOf: (el) => this._columnBox(el) ?? first.get(el) ?? null,
       placeOf: (box) => (COLUMN_BOX.has(box) ? box : this._borderRect(box)),
+      alignOf: (scroller, box, axis, port) => {
+        const style = (scroller ?? this._rootBox())?.style;
+        if (!style) return 0;
+        const at = COLUMN_BOX.has(box) ? box : this._borderRect(box);
+        const size = axis === 'x' ? at.width : at.height;
+        const snap = { style, width: port, height: port } as SnapContainer;
+        return alignedFrom(snap, box, size, axis);
+      },
       columnHolding: (el, columns) => {
         const index = this._columnAt(el, columnOf(columns[0])!.container);
         return columns.find((c) => columnOf(c)!.index === index) ?? null;
@@ -21770,9 +21810,63 @@ export class HtmlViewNode extends Node {
     }
     for (const [el, state] of pseudo) tellPseudo(el, state);
     this._pseudoMarkers = new Set(pseudo.keys());
-    if (changes.length)
-      void Promise.resolve().then(() => this.touchDocument(changes));
+    if (changes.length) {
+      void Promise.resolve().then(() => {
+        this.touchDocument(changes);
+        this._followMarkers(pseudo);
+      });
+    }
   }
+
+  /** Each `::scroll-marker-group` that scrolls, scrolled to show its active
+   *  marker where that changed, and snapped to it where the group snaps
+   *  (CSS Overflow 5, 3.1.7). */
+  private _followMarkers(
+    states: ReadonlyMap<Element, ScrollMarkerState>,
+  ): void {
+    const tree = this._tree;
+    if (this.destroyed || !tree) return;
+    const scrolls = scrollMarkerGroupBoxes(tree.root).some((g) =>
+      isScroller(g.group),
+    );
+    if (!scrolls) return;
+    this._prepare(this._width);
+    const s = this._scale;
+    for (const { scroller, group, markers } of scrollMarkerGroupBoxes(
+      this._tree!.root,
+    )) {
+      if (!isScroller(group)) continue;
+      const active = markers.find(
+        (m) => states.get(markerOrigin(m)!) === 'current',
+      );
+      const origin = active && markerOrigin(active)!;
+      if (!origin || this._shownMarkers.get(scroller) === origin) continue;
+      this._shownMarkers.set(scroller, origin);
+      const state = scrollStateOf(group);
+      const shown = (axis: 'x' | 'y'): number => {
+        const at =
+          axis === 'x'
+            ? active.x - group.x - group.borderLeft
+            : active.y - group.y - group.borderTop;
+        const size = axis === 'x' ? active.width : active.height;
+        const port = axis === 'x' ? state.clientWidth : state.clientHeight;
+        if (at < 0) return state[axis] + at;
+        const past = at + size - port;
+        return past > 0 ? state[axis] + Math.min(past, at) : state[axis];
+      };
+      let to: ScrollOffset = { x: shown('x'), y: shown('y') };
+      const snap = this._snapContainerOf(group);
+      if (snap) to = lineUp(snap, active, to.x, to.y);
+      if (to.x === state.x && to.y === state.y) continue;
+      if (group.style.passive['scroll-behavior'] === 'smooth') {
+        this._keyScrollTo(scrollElementOf(group)!, group, to, true);
+      } else this._scrollBox(group, to.x / s, to.y / s);
+    }
+  }
+  /** Whose marker each group was last scrolled to show, by its scroll
+   *  container: one the user scrolled away from stays away until another is
+   *  active. */
+  private readonly _shownMarkers = new WeakMap<Element, Element>();
 
   /**
    * Whether a `content-visibility: auto` element skips what it holds, as
@@ -31500,7 +31594,15 @@ export class HtmlViewNode extends Node {
    * browser tells it only once the snap has landed (CSSOM View 13.1).
    */
   scrollGestureOwed(element: Element | null): boolean {
-    return this._userScrolls.has(element ?? this._source.document);
+    if (this._userScrolls.has(element ?? this._source.document)) return true;
+    // and its pseudo-elements', told at it
+    if (!element || !pseudoScrollers.any) return false;
+    for (const key of this._userScrolls.keys()) {
+      if (key instanceof Element && pseudoScrollOf(key)?.of === element) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** The wheel rested on a snap container: it comes to rest where the
@@ -31648,8 +31750,8 @@ export class HtmlViewNode extends Node {
     const box = this._scrollerAt(at, dx, dy);
     let key: Element | Document | null = null;
     let from: { x: number; y: number } | null = null;
-    if (box?.el) {
-      key = box.el;
+    if (box && (box.el || pseudoScrolls(box))) {
+      key = scrollElementOf(box)!;
       const state = scrollStateOf(box);
       from = { x: state.x, y: state.y };
     } else if (!this._contained && this._paneRoom(dx, dy)) {
@@ -32023,8 +32125,21 @@ export class HtmlViewNode extends Node {
     this._contained = false;
     if (!at || !tree || (!dx && !dy)) return null;
     const local = this._toDocument(at.x, at.y);
+    const around: (Element | Box)[] = [];
+    // a pseudo-element's box under the point that scrolls, which no walk up
+    // from an element finds
+    if (pseudoScrollers.any) {
+      let drawn = this._boxAtPoint(at.x, at.y);
+      for (; drawn && !drawn.el; drawn = drawn.parent) {
+        if (isScroller(drawn)) around.push(drawn);
+      }
+    }
     for (let el = this._drawnAt(at.x, at.y); el; el = flatParentOf(el)) {
-      const box = this._scrollerOf(el) ?? this._pickerOf(el);
+      around.push(el);
+    }
+    for (const of of around) {
+      const box =
+        'style' in of ? of : (this._scrollerOf(of) ?? this._pickerOf(of));
       if (!box) continue;
       // the point inside its scrollport: an element positioned out of a
       // scroll container is no part of what it scrolls
@@ -32200,8 +32315,30 @@ export class HtmlViewNode extends Node {
   private _scrollerOf(element: Element): Box | null {
     const tree = this._tree;
     if (!tree) return null;
-    const box = this._firstBoxesOf(tree).get(element) ?? null;
+    const pseudo = pseudoScrollOf(element);
+    const box = pseudo
+      ? this._pseudoScroller(tree, pseudo.of, pseudo.pseudo)
+      : (this._firstBoxesOf(tree).get(element) ?? null);
     return box && isScroller(box) ? box : null;
+  }
+
+  /** The box of an element's pseudo-element that may scroll. */
+  private _pseudoScroller(
+    tree: BoxTree,
+    of: Element,
+    pseudo: string,
+  ): Box | null {
+    if (pseudo === 'scroll-marker-group') {
+      return (
+        scrollMarkerGroupBoxes(tree.root).find((g) => g.scroller === of)
+          ?.group ?? null
+      );
+    }
+    return (
+      this._firstBoxesOf(tree)
+        .get(of)
+        ?.children.find((child) => child.pseudo === pseudo) ?? null
+    );
   }
 
   /**
@@ -32404,7 +32541,10 @@ export class HtmlViewNode extends Node {
     this._noteScrollMarkers();
     // and where an animation that runs on its scroll is
     this._restyleScrolled();
-    if (box.el) this._props().onElementScroll?.(el);
+    // a pseudo-element's scroll is told at the element it is of, as Chrome
+    // tells it
+    const told = box.el ?? pseudoScrollOf(el)?.of;
+    if (told) this._props().onElementScroll?.(told);
     return offset;
   }
 
@@ -43984,12 +44124,15 @@ function capturesInPaintOrder<
 /** Which way a box can scroll from where it is, as `SCROLL_BUTTON_BITS`:
  *  none for a box that does not scroll, and its four ends mapped to the
  *  logical directions by its writing mode and direction. */
-function scrollButtonBits(style: ComputedStyle, state: ScrollState): number {
+function scrollButtonBits(
+  style: ComputedStyle,
+  state: { x: number; y: number; from: ScrollOffset; to: ScrollOffset },
+): number {
   let bits = 0;
   for (const direction of Object.keys(SCROLL_BUTTON_BITS)) {
     const { axis, sign } = scrollButtonWay(style, direction);
     const at = state[axis];
-    if (sign < 0 ? at > 0.5 : at < maxScroll(state, axis) - 0.5) {
+    if (sign < 0 ? at > state.from[axis] + 1 : at < state.to[axis] - 1) {
       bits |= SCROLL_BUTTON_BITS[direction];
     }
   }

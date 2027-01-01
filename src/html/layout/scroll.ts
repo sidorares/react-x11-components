@@ -42,6 +42,8 @@ import {
   END_TRIMMED,
   GRID_TRACKS,
   PICKER_SCROLLS,
+  pseudoScrollElement,
+  pseudoScrolls,
   SCOPE_TREES,
   clampBox,
   unclampBox,
@@ -66,6 +68,7 @@ import { GUTTERS, NO_GUTTER, gutters } from './gutters.js';
 import type { Gutter } from './gutters.js';
 import { lanesAreRows } from './css-grid.js';
 import { hungReach, uncutLine } from './inline.js';
+import { legendPlacedIn } from './fieldset.js';
 import { clipsOverflow, containingBlockOf, hasRect, holds } from '../paint.js';
 
 /** Where a scroll container is scrolled to, in CSS pixels from the start
@@ -376,12 +379,14 @@ export function setScrollOffsets(
 
 /** The element a scroll container's offset and bars are kept by: its own,
  *  and for a customizable select's picker, which is a pseudo-element's box,
- *  one that stands for it (`PICKER_SCROLLS`). */
+ *  one that stands for it (`PICKER_SCROLLS`), as for a `::before`, an
+ *  `::after` and a `::scroll-marker-group` that scroll. */
 export function scrollElementOf(box: Box): Element | null {
-  return (
-    box.el ??
-    (box.pseudo === 'picker' ? (PICKER_SCROLLS.get(box) ?? null) : null)
-  );
+  if (box.el || !box.pseudo) return box.el;
+  if (box.pseudo === 'picker') return PICKER_SCROLLS.get(box) ?? null;
+  return scrolls(box.style) && pseudoScrolls(box)
+    ? pseudoScrollElement(box)
+    : null;
 }
 
 /**
@@ -393,8 +398,10 @@ export function scrollElementOf(box: Box): Element | null {
  */
 export function isScroller(box: Box): boolean {
   return (
-    (box.el !== null || box.pseudo === 'picker') &&
     scrolls(box.style) &&
+    (box.el !== null ||
+      box.pseudo === 'picker' ||
+      (box.pseudo !== null && pseudoScrolls(box))) &&
     clipsOverflow(box)
   );
 }
@@ -637,7 +644,12 @@ export function escapes(box: Box, scroller: Box): boolean {
  *  the tree of a view transition started on it, which stands over it as the
  *  top layer does over a document (CSS View Transitions 2, 6). */
 export function staysPut(box: Box, scroller: Box): boolean {
-  return SCOPE_TREES.get(scroller) === box || escapes(box, scroller);
+  return (
+    SCOPE_TREES.get(scroller) === box ||
+    escapes(box, scroller) ||
+    // a fieldset's legend, which is no part of the content it scrolls
+    legendPlacedIn(scroller) === box
+  );
 }
 
 function moveLines(
@@ -1281,6 +1293,9 @@ function reachOf(
     // a cell its table took out with its row or column is not there, and
     // what it holds overflows nothing (css-tables/visibility-collapse-row-005)
     if (child.kind === 'table-cell' && COLLAPSED_CELLS.has(child)) return;
+    if (holder && child.parent === holder && legendPlacedIn(holder) === child) {
+      return;
+    }
     if (child.outOfFlow) {
       if (escaping(child)) return;
       outOfFlow = true;
