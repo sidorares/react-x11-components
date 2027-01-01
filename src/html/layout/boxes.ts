@@ -11054,7 +11054,9 @@ function fixUpTable(table: Box, anonymous: AnonymousStyle): void {
     ) {
       // A column is the table's, beside its rows: it lays out nothing and
       // paints nothing (17.2.1). Taken for a stray child, it was wrapped in
-      // a row of its own and drawn as a cell.
+      // a row of its own and drawn as a cell. It ends a run of cells, as
+      // any proper table child does (17.2.1).
+      flushCells();
       columns.push(child);
     } else if (child.kind === 'table-row-group') {
       flushCells();
@@ -11066,6 +11068,7 @@ function fixUpTable(table: Box, anonymous: AnonymousStyle): void {
       }
       groups.push(child);
     } else if (child.kind === 'table-caption') {
+      flushCells();
       captions.push(child);
     } else if (isDroppableWhitespace(child)) {
       // after a loose child it goes with the loose children, and the cells

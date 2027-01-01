@@ -1133,6 +1133,27 @@ function boundsOf(
     x2 += out.right;
     y2 += out.bottom;
   }
+  // and so are collapsed borders wider than what they are centred in
+  if (box.collapsed) {
+    const { rows, columns, lineX, lineY, horizontal, vertical } = box.collapsed;
+    const laid = lineX.length === columns + 1 && lineY.length === rows + 1;
+    const reach = (x: number, y: number, by: number): void => {
+      x1 = Math.min(x1, box.x + x - by);
+      y1 = Math.min(y1, box.y + y - by);
+      x2 = Math.max(x2, box.x + x + by);
+      y2 = Math.max(y2, box.y + y + by);
+    };
+    horizontal.forEach((b, i) => {
+      if (!b || !laid) return;
+      const c = i % columns;
+      reach(lineX[c], lineY[(i - c) / columns], b.width / 2);
+    });
+    vertical.forEach((b, i) => {
+      if (!b || !laid) return;
+      const c = i % (columns + 1);
+      reach(lineX[c], lineY[(i - c) / (columns + 1)], b.width / 2);
+    });
+  }
   // and so is what an inline drawing that shows its overflow paints past
   // its box: a flow editor's edges, each in an `<svg>` of the default size
   // at the corner of the graph

@@ -9538,6 +9538,9 @@ In a table with a height of its own, a scroll container that takes a percentage 
 A column's or a column group's `min-width` is the least it is, and its
 `max-width` does nothing, as in Blink: a column's outer min-content width is
 `max(min-width, width)` already.
+A cell over several columns shares what it asks, at its least and at its most, out over them as the table's width is shared out over all of them.
+A table's height past its rows' goes to its row groups first: to a percentage of the table, then to the groups with content that set no height, and then to the `<tbody>`s.
+A table stands on the first line of a cell aligned to the baseline in its first row, and with none there, as most have none, on the bottom of that row's content.
 A group's `min-width` raises the width it gives its `<col>`s and is not the
 least of any of them, only of the columns it stands for.
 A percentage `min-width` is ignored, and a percentage `max-width` holds a

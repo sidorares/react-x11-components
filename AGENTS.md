@@ -3373,6 +3373,16 @@ as Blink's `IsRestrictedBlockSizeTableCellChild` has it. Anything new that
 gives a cell's children a percentage base goes through `givePercentBase`,
 or that rule is skipped.
 
+**A width is shared out over a table's columns in one place** (`shareOut`,
+Blink's `DistributeInlineSizeToComputedInlineSizeAuto`), the table's over all
+of them and a spanning cell's over its own, its least and its most each in
+turn, so a later cell finds the columns as an earlier one left them.
+**Anything new a column is sized by goes in there**, or the two come apart.
+And a cell's own `vertical-align` is `middle`, so **a table's baseline is
+asked of cells on their row's baseline alone** (`onRowBaseline`): with none,
+it is the bottom content edge of the lowest cell in the row, which Chrome and
+Firefox both have.
+
 **What `hanging-punctuation` hangs is on its line with its advance taken
 back** (`hungPunctuation`, CSS Text 3, 8.2), and not measured out of it
 afterwards, so the engine's breaks, alignment and justification leave it out
