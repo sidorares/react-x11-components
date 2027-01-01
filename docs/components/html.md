@@ -10359,9 +10359,9 @@ What is not as it is there: a calculation with `anchor-size()`, `infinity` or
 `NaN` in it, a function of `size` no length comes of (`sqrt(size)`), a ratio
 of lengths (`size * (1px / 1px)`) and `clamp(none, size, 10px)` are refused;
 `size + 1em + 2px` reads `18px + size`, where Blink adds only what came before
-`size` and reads `16px + 2px + size`; and one running in an animation reads
-the sum it has come to, where Blink reads the two ends mixed, a calculation
-with a function in it going over half way.
+`size` and reads `16px + 2px + size`.
+One running in an animation reads the two ends mixed, as in Blink, but for a
+basis that is a `calc-size()` itself, which is written into the calculation.
 
 **Intrinsic sizes:**
 
@@ -10893,8 +10893,13 @@ usually set on `:root`, a `width` or a `height`, a minimum or a maximum, or a
 logical size, runs between a length and a keyword — `height: 0` to `auto` —
 through a `calc-size()` of the keyword, both ends written as one
 (`calc-size(auto, size * 0)` to `calc-size(auto, size)`), and in `@keyframes`
-as well; two keywords still go over at once, and so does a keyword a frame
-adds onto, since nothing adds a length to one.
+as well; two keywords still go over at once.
+A `calc-size()` runs to or from a length or its own keyword whatever
+`interpolate-size` says, a function of `size` in it included, but not between
+a keyword and a percentage basis.
+A length a frame adds onto a keyword, where the two would run, is that much
+past the keyword's size.
+`interpolate-size` itself does not animate.
 A page that seeks an animation of a size and reads it in the same task reads
 where it went: the box is laid out again first.
 One under way that is turned back the way it came runs back as far as it had

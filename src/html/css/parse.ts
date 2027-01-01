@@ -4601,9 +4601,10 @@ const GENERIC_FAMILIES = new Set([
  *  animatable either (CSS Writing Modes 4, 2.1–2.2, 5.1 and 9.1), as
  *  Chromium leaves them out of what an animation affects; nor `contain`,
  *  which is not (CSS Containment 2, 2), and a frame `contain: none` took a
- *  `contain: strict` box's size from it. */
+ *  `contain: strict` box's size from it; nor `interpolate-size`, which says
+ *  how a size runs (CSS Values 5, 12.1). */
 const NOT_IN_KEYFRAMES =
-  /^(?:(?:-webkit-)?(?:animation|transition)(?:-|$)|container(?:-name|-type)?$|contain$|direction$|unicode-bidi$|text-combine-upright$|(?:-(?:webkit|epub|ms)-)?(?:writing-mode|text-orientation)$)/;
+  /^(?:(?:-webkit-)?(?:animation|transition)(?:-|$)|container(?:-name|-type)?$|contain$|direction$|interpolate-size$|unicode-bidi$|text-combine-upright$|(?:-(?:webkit|epub|ms)-)?(?:writing-mode|text-orientation)$)/;
 
 /**
  * One property's value in a keyframe a page's script hands an animation
