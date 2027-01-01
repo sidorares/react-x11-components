@@ -1316,9 +1316,8 @@ test('clip-path is read: a rectangle in a box, a box alone, and another shape', 
 
 test('clip-path: polygon() is read as its fill rule and its vertices', async () => {
   // CSS Shapes 1, 3.1: a fill rule and a comma, or neither, then one
-  // vertex or more, each two lengths or percentages. What Firefox and
-  // Safari read no polygon in leaves the value before it — `round`, which
-  // Chrome alone reads, among it.
+  // vertex or more, each two lengths or percentages, and how far its corners
+  // are rounded after the rule or in its place.
   const { node } = await render(
     '<style>p { clip-path: inset(1px) }</style>' +
       '<p id="cut" style="clip-path:polygon(0 0, 100% 0, 50% 4px)"></p>' +
@@ -1331,7 +1330,13 @@ test('clip-path: polygon() is read as its fill rule and its vertices', async () 
       '<p id="trailing" style="clip-path:polygon(0 0, 1px 1px,)"></p>' +
       '<p id="joined" style="clip-path:polygon(evenodd 0 0, 1px 1px)"></p>' +
       '<p id="auto" style="clip-path:polygon(auto 0, 1px 1px)"></p>' +
-      '<p id="round" style="clip-path:polygon(round 2px, 0 0, 1px 1px)"></p>',
+      '<p id="round" style="clip-path:polygon(round 2px, 0 0, 1px 1px)"></p>' +
+      '<p id="both" style="clip-path:polygon(evenodd round 2px, 1px 1px)">' +
+      '</p><p id="square" style="clip-path:polygon(round 0, 1px 1px)"></p>' +
+      '<p id="share" style="clip-path:polygon(round 2%, 1px 1px)"></p>' +
+      '<p id="below" style="clip-path:polygon(round -2px, 1px 1px)"></p>' +
+      '<p id="after" style="clip-path:polygon(round 2px evenodd, 1px 1px)">' +
+      '</p>',
   );
   const el = view(node);
   const path = (id: string) =>
@@ -1360,6 +1365,19 @@ test('clip-path: polygon() is read as its fill rule and its vertices', async () 
     points: [0, 0, 1, 1],
     fillRule: 'nonzero',
   });
+  const one = { box: 'border-box', ...polygon, points: [1, 1] };
+  assert.deepStrictEqual(path('round'), {
+    ...one,
+    points: [0, 0, 1, 1],
+    fillRule: 'nonzero',
+    round: 2,
+  });
+  assert.deepStrictEqual(path('both'), {
+    ...one,
+    fillRule: 'evenodd',
+    round: 2,
+  });
+  assert.deepStrictEqual(path('square'), { ...one, fillRule: 'nonzero' });
   const inherited = {
     box: 'border-box',
     shape: 'inset',
@@ -1376,11 +1394,153 @@ test('clip-path: polygon() is read as its fill rule and its vertices', async () 
     'trailing',
     'joined',
     'auto',
-    'round',
+    'share',
+    'below',
+    'after',
   ]) {
     assert.deepStrictEqual(path(id), inherited, `#${id} is no polygon`);
   }
 });
+
+/** The colour drawn at each place, an `<Html>` of `source` in a window. */
+async function coloursAt(
+  source: string,
+  places: readonly (readonly [number, number])[],
+): Promise<number[][]> {
+  const { node, result } = await render(source);
+  const { abs } = view(node);
+  const out: number[][] = [];
+  for (const [x, y] of places) {
+    const px = await pixelAt(result.ctx, abs.x + x, abs.y + y);
+    out.push([...px].slice(0, 3));
+  }
+  result.unmount();
+  return out;
+}
+
+metric(
+  'a polygon() has its corners rounded, by no more than half a side',
+  async () => {
+    // CSS Shapes 1, 3.1; WPT css-masking clip-path-polygon-014 and
+    // css-shapes polygon-function-rounding-clamp
+    const shape = (head: string) =>
+      '<style>body{margin:0;background:#fff}div{width:100px;height:100px;' +
+      `background:#008000;clip-path:polygon(${head}0 0,100% 0,100% 100%,0 100%)}` +
+      '</style><div></div>';
+    const green = [0, 128, 0];
+    const white = [255, 255, 255];
+    const places = [
+      [3, 3],
+      [12, 12],
+      [50, 2],
+      [96, 96],
+    ] as const;
+    assert.deepStrictEqual(await coloursAt(shape(''), places), [
+      green,
+      green,
+      green,
+      green,
+    ]);
+    assert.deepStrictEqual(await coloursAt(shape('round 20px, '), places), [
+      white,
+      green,
+      green,
+      white,
+    ]);
+    // a circle of 50, which 12 across and down is outside of
+    assert.deepStrictEqual(
+      await coloursAt(shape('evenodd round 400px, '), places),
+      [white, white, green, white],
+    );
+  },
+);
+
+metric('a clip path on the root element cuts the canvas with it', async () => {
+  // CSS Masking 1, 5.1 and CSS Compositing 1, 9.1.1: the canvas's
+  // background is in the root element's group; WPT
+  // clip-path-document-element
+  const source = (path: string) =>
+    `<!doctype html><html style="background:#ff0000;clip-path:${path}">` +
+    '<body style="margin:0"><div style="width:90px;height:90px;' +
+    'background:#008000"></div></body></html>';
+  const places = [
+    [10, 10],
+    [40, 40],
+    [95, 95],
+    [150, 20],
+  ] as const;
+  const red = [255, 0, 0];
+  assert.deepStrictEqual(await coloursAt(source('none'), places), [
+    [0, 128, 0],
+    [0, 128, 0],
+    red,
+    red,
+  ]);
+  const cut = await coloursAt(
+    source('polygon(20px 20px, 99px 20px, 99px 99px, 20px 99px)'),
+    places,
+  );
+  assert.notDeepStrictEqual(cut[0], [0, 128, 0]);
+  assert.deepStrictEqual(cut.slice(1, 3), [[0, 128, 0], red]);
+  assert.notDeepStrictEqual(cut[3], red);
+  const gone = await coloursAt(source('inset(100%)'), places);
+  for (const at of gone) assert.notDeepStrictEqual(at, red);
+});
+
+metric('a clip path is measured in the half-border box it names', async () => {
+  // CSS Shapes 1, 3.2; WPT clip-path-halfBorderBox-1a and -2a
+  const out = await coloursAt(
+    '<style>body{margin:0;background:#fff}div{width:60px;height:60px;' +
+      'border:solid #0000ff;border-width:10px 30px 20px 40px;' +
+      'background:#008000;clip-path:half-border-box}</style><div></div>',
+    [
+      [60, 3],
+      [60, 7],
+      [18, 40],
+      [22, 40],
+      [113, 40],
+      [117, 40],
+      [60, 78],
+      [60, 82],
+    ],
+  );
+  const blue = [0, 0, 255];
+  const white = [255, 255, 255];
+  assert.deepStrictEqual(out, [
+    white,
+    blue,
+    white,
+    blue,
+    blue,
+    white,
+    blue,
+    white,
+  ]);
+});
+
+metric(
+  'a <clipPath>’s own transform is in user units, whatever its contents are in, and zoomed with them',
+  async () => {
+    // CSS Masking 1, 8.2; WPT clip-path-with-transform-and-zoom
+    const out = await coloursAt(
+      '<style>body{margin:0;background:#fff}div{width:50px;height:50px;' +
+        'background:#008000;clip-path:url(#c);zoom:2}</style>' +
+        '<svg width="0" height="0" style="position:absolute"><clipPath id="c" ' +
+        'clipPathUnits="objectBoundingBox" transform="translate(25, 0)">' +
+        '<rect width="0.5" height="1"/></clipPath></svg><div></div>',
+      [
+        [40, 50],
+        [60, 10],
+        [95, 90],
+      ],
+    );
+    assert.deepStrictEqual(out, [
+      [255, 255, 255],
+      [0, 128, 0],
+      [0, 128, 0],
+    ]);
+  },
+);
 
 metric(
   'clip-path: polygon() cuts a box and all it holds to its vertices, in the box it names',

@@ -7492,6 +7492,18 @@ test('a clip-path adds onto one of its kind, length by length, and replaces any 
     ).points,
     [11, 22],
   );
+  // and how far its corners are rounded, square ones by nothing
+  const rounded = (round: number): ClipPath => ({ ...polygon([1, 2]), round });
+  const at = (v: unknown) => (v as ClipPath).round;
+  assert.strictEqual(
+    at(addField('clipPath', rounded(10), rounded(30), false)),
+    40,
+  );
+  const mixed = (a: ClipPath, b: ClipPath, q: number) =>
+    at(interpolateField('clipPath', a, b, q));
+  assert.strictEqual(mixed(polygon([1, 2]), rounded(20), 0.25), 5);
+  assert.strictEqual(mixed(rounded(20), rounded(10), 0.5), 15);
+  assert.strictEqual(mixed(polygon([1, 2]), rounded(20), -1), 0);
 });
 
 test('a mask runs its positions, a list repeated to the length both divide, and goes over where anything else in it differs', () => {

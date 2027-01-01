@@ -910,7 +910,9 @@ function addClipPaths(a: ClipPath | null, b: ClipPath | null): unknown {
       if (a.fillRule !== b.fillRule || !a.points || !b.points) return undefined;
       const points = add(a.points, b.points);
       const round = (a.round ?? 0) + (b.round ?? 0);
-      return points ? { ...b, points, round } : undefined;
+      return points
+        ? { ...b, points, ...(round ? { round } : null) }
+        : undefined;
     }
     case 'basic': {
       const x = a.basic;
