@@ -21,7 +21,7 @@
 // dimension, and only ever to the first power.
 
 import type { Len } from './values.js';
-import { progressOf } from './math.js';
+import { hypotOf, logOf, mixWeights, powOf, progressOf } from './math.js';
 
 /** A sum: a number, or a length as pixels plus a percentage. */
 interface Linear {
@@ -433,6 +433,35 @@ class Parser {
     return true;
   }
 
+  /** A `calc-mix()`'s weight after an item, a percentage from 0 to 100, one
+   *  that is worked out held to that (CSS Values 5, 6.3): null where there is
+   *  none, and undefined where what is there is no weight. */
+  private weight(): number | null | undefined {
+    const next = this.peek();
+    if (next?.t === 'comma' || next?.t === 'close') return null;
+    if (next?.t === 'num') {
+      if (next.unit !== '%' || !(next.value >= 0 && next.value <= 100)) {
+        return undefined;
+      }
+      this.pos += 1;
+      this.skipSpace();
+      return next.value;
+    }
+    if (next?.t !== 'open' || !next.fn) return undefined;
+    // its percentages are of nothing, where the items' may be of a length
+    const { dimension, percentages, angular, lengths } = this;
+    this.dimension = (token) =>
+      token.endsWith('%') ? Number(token.slice(0, -1)) : null;
+    this.percentages = true;
+    this.angular = null;
+    this.lengths = lengths ?? dimension;
+    const term = this.fn();
+    Object.assign(this, { dimension, percentages, angular, lengths });
+    this.skipSpace();
+    if (!term || term.kind !== 'linear' || !isLength(term)) return undefined;
+    return Math.max(0, Math.min(100, censor(term.px)));
+  }
+
   /** A whole math function, `calc(…)` and the rest. */
   value(): Term | null {
     this.skipSpace();
@@ -472,6 +501,8 @@ class Parser {
     // a `clamp()`'s bound of `none`, which bounds nothing (CSS Values 5,
     // 9.2): `clamp(none, A, B)` is `min(A, B)`
     const unbounded = new Set<number>();
+    /** A `calc-mix()`'s weights, null where an item has none. */
+    const weights: (number | null)[] = [];
     for (;;) {
       if (fn === 'clamp' && this.none()) {
         unbounded.add(args.length);
@@ -480,6 +511,11 @@ class Parser {
         const sum = this.sum();
         if (!sum) return null;
         args.push(sum);
+        if (fn === 'calc-mix') {
+          const weight = this.weight();
+          if (weight === undefined) return null;
+          weights.push(weight);
+        }
       }
       const next = this.peek();
       if (next?.t === 'comma') {
@@ -494,6 +530,8 @@ class Parser {
       case '':
       case 'calc':
         return args.length === 1 ? args[0] : null;
+      case 'calc-mix':
+        return mix(args, mixWeights(weights));
       case 'min':
       case 'max':
         return compare(args, fn === 'max');
@@ -548,17 +586,15 @@ class Parser {
         const arity = fn === 'pow' ? [2] : fn === 'log' ? [1, 2] : [1];
         if (!arity.includes(args.length) || !args.every(isNumber)) return null;
         const [a, b] = (args as Linear[]).map((arg) => arg.px);
-        if (fn === 'pow') return number(a ** b);
+        if (fn === 'pow') return number(powOf(a, b));
         if (fn === 'sqrt') return number(Math.sqrt(a));
         if (fn === 'exp') return number(Math.exp(a));
-        return number(
-          args.length === 2 ? Math.log(a) / Math.log(b) : Math.log(a),
-        );
+        return number(logOf(a, b));
       }
       case 'hypot': {
         const all = resolved(args);
         if (!all) return null;
-        return like(all[0], Math.hypot(...all.map((arg) => arg.px)));
+        return like(all[0], hypotOf(all.map((arg) => arg.px)));
       }
       case 'abs':
       case 'sign': {
@@ -899,6 +935,30 @@ function scale(term: Term, k: number): Term {
     term.hasPct,
     term.angle,
     term.other,
+  );
+}
+
+/** A `calc-mix()` of terms of one type, each by its weight: nothing, of the
+ *  first one's type, where none has any (CSS Values 5, 6.2). */
+function mix(args: Term[], weights: number[]): Term | null {
+  if (args.some((a) => !sameType(a, args[0]))) return null;
+  let out: Term | null = null;
+  for (let i = 0; i < args.length; i += 1) {
+    if (weights[i] === 0) continue;
+    const share = scale(args[i], weights[i]);
+    out = out ? add(out, share, 1) : share;
+    if (!out) return null;
+  }
+  if (out) return out;
+  let first = args[0];
+  while (first.kind === 'compare') first = first.args[0];
+  return linear(
+    first.length,
+    0,
+    0,
+    first.hasPct && first.px === 0,
+    first.angle,
+    first.other,
   );
 }
 

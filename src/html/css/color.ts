@@ -1174,7 +1174,10 @@ export function specifiedColorText(value: string, digits = 6): string | null {
   const read = readRgbaFunction(v);
   // a calculation only the cascade works out, `sign(1em - 10px)`, reads as
   // no colour yet, and is kept in its canonical form with the rest
-  if (!read && !/(?:calc|min|max|clamp|round|mod|rem|abs|sign)\(/i.test(body)) {
+  if (
+    !read &&
+    !/(?:calc(?:-mix)?|min|max|clamp|round|mod|rem|abs|sign)\(/i.test(body)
+  ) {
     return null;
   }
   // a component written plainly is the number it comes to, as its computed
@@ -1206,7 +1209,7 @@ export function specifiedColorText(value: string, digits = 6): string | null {
       if (math) {
         // and NaN as CSSOM writes it
         const text = math.replace(/(?<![\w-])nan(?![\w-])/g, 'NaN');
-        return /^(?:calc|sibling-(?:index|count))\(/.test(text)
+        return /^(?:calc(?:-mix)?|sibling-(?:index|count))\(/.test(text)
           ? text
           : `calc(${text})`;
       }
@@ -1462,7 +1465,7 @@ const HUE_METHODS = new Set(['shorter', 'longer', 'increasing', 'decreasing']);
 
 /** The math functions a mix's percentage may be. */
 const MIX_MATH =
-  /^(?:calc|min|max|clamp|round|mod|rem|abs|sign|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp)\(/i;
+  /^(?:calc(?:-mix)?|min|max|clamp|round|mod|rem|abs|sign|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp)\(/i;
 
 /** A colour and the percentage beside it, either way round. */
 function weighted(text: string): { colour: Rgba; pct: number | null } | null {

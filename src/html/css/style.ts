@@ -4614,7 +4614,7 @@ export function applyDeclaration(
       const n = /^\+?\d+$/.test(v)
         ? Number(v)
         : math
-          ? parseNumber(v, LARGEST_INTEGER)
+          ? parseMathNumberWith(v, lengthIn(ctx), LARGEST_INTEGER)
           : null;
       if (n === null || (!math && Math.round(n) < 1)) return;
       style[name] = Math.max(1, Math.round(n));
@@ -6470,10 +6470,16 @@ export function applyDeclaration(
         style.lineHeightIsLength = true;
       } else if (math) {
         // a number with a length in it: `calc(10 + sign(2cqw - 10px) * 5)`
-        const n = mathNumberIn(v, ctx);
-        if (n === null) return;
-        style.lineHeight = Math.max(0, n);
-        style.lineHeightIsLength = false;
+        // — a percentage being a length, of the font's size: `10% / 1px`
+        const text = v.replace(
+          /([+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?)%/g,
+          (_, pct) => `${(Number(pct) * ctx.em) / 100 / ctx.scale}px`,
+        );
+        const n = mathNumberIn(text, ctx);
+        const px = n ?? parseLength(text, ctx);
+        if (typeof px !== 'number') return;
+        style.lineHeight = Math.max(0, px);
+        style.lineHeightIsLength = n === null;
       }
       return;
     }
@@ -8525,7 +8531,8 @@ function alignKeyword(value: string): string | null {
   }
 }
 
-const MATH_FUNCTION = /^(?:calc|min|max|clamp|round|mod|rem|abs|sign)\(/i;
+const MATH_FUNCTION =
+  /^(?:calc(?:-mix)?|min|max|clamp|round|mod|rem|abs|sign)\(/i;
 function borderWidth(value: string, ctx: UnitContext): number | null {
   const kw = BORDER_WIDTH_KEYWORDS[value.trim().toLowerCase()];
   // The keywords are CSS pixels that never pass through `parseLength`, so
@@ -10252,7 +10259,7 @@ export function gradientInInk(gradient: Gradient, ink: string): Gradient {
 
 /** The math functions a colour's channel may be a calculation of. */
 const CHANNEL_MATH =
-  /\b(?:calc|sign|abs|min|max|clamp|round|mod|rem|sqrt|pow|exp|log|hypot|sin|cos|tan|asin|acos|atan|atan2)\(/gi;
+  /\b(?:calc(?:-mix)?|sign|abs|min|max|clamp|round|mod|rem|sqrt|pow|exp|log|hypot|sin|cos|tan|asin|acos|atan|atan2)\(/gi;
 
 /** A length only an element's style can resolve: one relative to a font,
  *  a line, the viewport or a container. */
@@ -12038,8 +12045,18 @@ export function parseGridTrack(
     return { min: min.min, max: max.max };
   }
   const len = trackLength(token.trim(), ctx);
-  if (len === null) return null;
-  return { min: len, max: len };
+  if (len !== null) return { min: len, max: len };
+  // a calculation of `fr`s, which a length may be in where only its sign or
+  // its ratio to another counts: `calc(3fr + 1fr * sign(1em - 20px))`
+  if (!isMathFunction(t) || !/\dfr\b/.test(t)) return null;
+  const sum = parseMath(
+    t,
+    (part) => (part.endsWith('fr') ? Number(part.slice(0, -2)) : null),
+    null,
+    lengthIn(ctx),
+  );
+  if (typeof sum !== 'number') return null;
+  return { min: 'auto', max: { fr: Math.max(0, sum) } };
 }
 
 /** A track's length or percentage: none below nought as written, where a
@@ -15591,7 +15608,9 @@ function unreadValue(prop: string, value: string): boolean {
   // not
   if (v.includes('\\') || v.includes('/*')) return true;
   if (
-    /(?<![\w-])(?:calc|min|max|clamp|sign|abs|round|mod|rem|progress)\(/.test(v)
+    /(?<![\w-])(?:calc(?:-mix)?|min|max|clamp|sign|abs|round|mod|rem|progress)\(/.test(
+      v,
+    )
   ) {
     return true;
   }

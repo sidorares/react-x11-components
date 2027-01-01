@@ -14,7 +14,7 @@ import type { UnitContext } from './values.js';
 /** What a value is read against where it is only checked. */
 const CHECK: UnitContext = { em: 16, rem: 16, vw: 1, vh: 1, scale: 1 };
 const CSS_WIDE = /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i;
-const MATH = /^(?:calc|min|max|clamp|round|mod|rem|abs|sign)\(/i;
+const MATH = /^(?:calc(?:-mix)?|min|max|clamp|round|mod|rem|abs|sign)\(/i;
 const SIDES = ['top', 'right', 'bottom', 'left'] as const;
 const CORNERS = ['top-left', 'top-right', 'bottom-right', 'bottom-left'];
 const STYLES = new Set([
@@ -121,7 +121,7 @@ export function colorSpecified(value: string): string | null {
 }
 
 const MATH_ANY =
-  /(?:calc|min|max|clamp|round|mod|rem|abs|sign|sibling-index|sibling-count)\(/i;
+  /(?:calc(?:-mix)?|min|max|clamp|round|mod|rem|abs|sign|sibling-index|sibling-count)\(/i;
 /** A count of the element's siblings, a number of its own (CSS Values 5,
  *  9). */
 const COUNTED = /^sibling-(?:index|count)\(\s*\)$/i;
@@ -822,7 +822,7 @@ const IMAGE_RESET: [string, string][] = [
 
 const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
 const MATH_IN =
-  /(?:^|[\s(,/])(?:-webkit-)?(?:calc|min|max|clamp|round|mod|rem|abs|sign)\(/i;
+  /(?:^|[\s(,/])(?:-webkit-)?(?:calc(?:-mix)?|min|max|clamp|round|mod|rem|abs|sign)\(/i;
 const IMAGE_REPEATS = new Set(['stretch', 'repeat', 'round', 'space']);
 
 /** A number not below nought, as kept; null for none. */
