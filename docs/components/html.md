@@ -12213,10 +12213,18 @@ has its header row at the left with the rows under it.
   runs out — but where `break-all` or `anywhere` has already worked out where
   a line may break and no `overflow-wrap` says so, what is wider than the room
   between two of those places overflows, as `a‐` does, a hyphen keeping the
-  letter before it; the text engine answers for a whole paragraph, so an
-  element in it that asks has its every word cut, and text in a script written
+  letter before it; an element that asks in a paragraph that does not has its
+  own words cut, and a line breaks between two `nowrap` boxes where the box
+  around them asks, but in a paragraph that holds an image, a float or a box
+  with edges the whole paragraph's words are cut; and text in a script written
   without spaces is cut regardless, as the engine finds no words in it —
   CoreText, on macOS, cuts a word too long whatever the style says)
+- `word-break: auto-phrase`: a line of Japanese ends where a phrase does, a
+  word with the particles and endings after it, and breaks inside one only
+  where the line holds no phrase whole; in any language no word is hyphenated
+  that a line holds, and `hyphens: auto` adds nothing.
+  The words are `Intl.Segmenter`'s and which of them start a phrase is a rule
+  of a few lines, where Chrome has a model, so the two may part now and then
 - a quotation mark between two East Asian characters, which UAX #14 lets a
   line break beside (LB19a): before an opening quote and after a closing one,
   as Chrome breaks `中“中` and `中”中`

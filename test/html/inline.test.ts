@@ -2760,3 +2760,47 @@ metric(
     assert.deepEqual(word.lines.length, 1);
   },
 );
+
+metric(
+  'overflow-wrap cuts the words of the element that asks, and between two boxes that do not wrap',
+  async () => {
+    // WPT's overflow-wrap-anywhere-inline-002, and the nowrap-span tests:
+    // the engine has one answer a paragraph, and cut every word of it
+    const linesIn = async (chars: number, css: string, html: string) => {
+      const { node } = await render(
+        `<style>p{margin:0;font:20px monospace}s{white-space:nowrap}b{font-weight:normal;overflow-wrap:anywhere}</style><p id="one">xxxxxxxxxx</p><p id="p" style="width:${chars * ch}px;${css}">${html}</p>`,
+        600,
+      );
+      const el = view(node);
+      ch ||= linesOf(el, 'one')[0].width / 10;
+      const all = el.textContent();
+      const lines = linesOf(el, 'p').map((l) =>
+        all.slice(l.textStart, l.textEnd).trim(),
+      );
+      const { width } = boxOf(el, 'p');
+      cleanup();
+      return { lines, width: Math.round(width / ch) };
+    };
+    let ch = 0;
+    await linesIn(1, '', 'x');
+    assert.deepEqual(
+      (await linesIn(5.1, '', 'aaaaaaaaaa<b>bbbbbbbbb</b>ccc')).lines,
+      ['aaaaaaaaaa', 'bbbbb', 'bbbb', 'ccc'],
+    );
+    const boxes = '<s>a bb</s><s>cc dd</s><s>e fff</s>';
+    for (const value of ['anywhere', 'break-word']) {
+      const css = `overflow-wrap:${value};`;
+      assert.deepEqual(
+        (await linesIn(10.1, css, boxes)).lines,
+        ['a bbcc dd', 'e fff'],
+        value,
+      );
+      assert.equal(
+        (await linesIn(0, `${css}width:min-content`, boxes)).width,
+        value === 'anywhere' ? 5 : 14,
+        `its narrowest, ${value}`,
+      );
+    }
+    assert.equal((await linesIn(10.1, '', boxes)).lines.length, 1);
+  },
+);

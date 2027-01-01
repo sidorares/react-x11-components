@@ -33,6 +33,12 @@ export interface BreakRule {
    *  text breaks where one starts, and any other text only not at its soft
    *  hyphens, while a line holds what that makes (CSS Text 4, 6.1). */
   phrases?: 'japanese' | 'hyphens';
+  /** What cuts a word of it that no line holds (`overflow-wrap`, CSS Text
+   *  3, 5.5), where not all of the paragraph's are cut so. */
+  cuts?: 'anywhere' | 'break-word';
+  /** And what cuts between it and the text before it, where neither wraps
+   *  and the box both are in does, which is what says so (5.1). */
+  cutsBefore?: 'anywhere' | 'break-word';
 }
 
 /** A place a line may break: before the character at `at`. */
@@ -40,8 +46,9 @@ export interface BreakAt {
   at: number;
   /** A forced break: a line feed or a paragraph separator ends there. */
   required: boolean;
-  /** One inside a phrase, for a line that holds no phrase whole. */
-  within?: boolean;
+  /** One for a line that has no other: inside a phrase, or inside a word
+   *  `overflow-wrap` cuts there, by which of its values. */
+  within?: 'phrase' | 'anywhere' | 'break-word';
 }
 
 /**
@@ -122,15 +129,17 @@ export function movesBreaks(
   // (`break-spaces` alone is `layoutBreakSpaces`'s)
   return rules.some(
     (r) =>
-      r.wraps &&
-      (r.anywhere ||
-        r.phrases !== undefined ||
-        r.wordBreak === 'break-all' ||
-        r.wordBreak === 'keep-all' ||
-        r.lineBreak === 'loose' ||
-        (r.lineBreak !== 'strict' &&
-          SMALL_KANA.test(text.slice(r.start, r.end))) ||
-        DICTIONARY_LETTERS.test(text.slice(r.start, r.end))),
+      r.cutsBefore !== undefined ||
+      (r.wraps &&
+        (r.anywhere ||
+          r.cuts !== undefined ||
+          r.phrases !== undefined ||
+          r.wordBreak === 'break-all' ||
+          r.wordBreak === 'keep-all' ||
+          r.lineBreak === 'loose' ||
+          (r.lineBreak !== 'strict' &&
+            SMALL_KANA.test(text.slice(r.start, r.end))) ||
+          DICTIONARY_LETTERS.test(text.slice(r.start, r.end)))),
   );
 }
 
@@ -421,15 +430,34 @@ export function breakOpportunities(
       const b = ruleAt(at);
       if (!a?.phrases || !b?.phrases) continue;
       const prev = text[at - 1];
-      place.within =
+      if (
         prev === '\u00ad' ||
         // a `<wbr>` and a space are places whatever phrase they are in
         (a.phrases === 'japanese' &&
           b.phrases === 'japanese' &&
           !/[\s\u200b]/.test(prev) &&
           JAPANESE.test(before(text, at) + after(text, at)) &&
-          !starts!.has(at));
+          !starts!.has(at))
+      ) {
+        place.within = 'phrase';
+      }
     }
   }
-  return places;
+  if (!rules.some((r) => r.cuts || r.cutsBefore)) return places;
+  const cut = new Map<number, BreakAt['within']>();
+  for (const { index } of graphemes.segment(text)) {
+    if (index <= 0 || out.has(index)) continue;
+    const a = ruleAt(index - 1);
+    const b = ruleAt(index);
+    if (!a || !b) continue;
+    // either side of a word it cuts as much as inside it, but after a space
+    // of text that does not wrap
+    const how =
+      b.start === index && b.cutsBefore && !isSpace(text.charCodeAt(index - 1))
+        ? b.cutsBefore
+        : (a.wraps && a.cuts) || (b.wraps && b.cuts);
+    if (how && !/\s/.test(text[index])) cut.set(index, how);
+  }
+  for (const [at, within] of cut) places.push({ at, required: false, within });
+  return places.sort((x, y) => x.at - y.at);
 }

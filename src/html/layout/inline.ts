@@ -2591,7 +2591,7 @@ function layLinesOf(
     style.textAlign !== 'justify' &&
     lastAlign !== 'justify' &&
     cutOf(style, options.clamp, options.width, over) === null &&
-    breaksOwnWay(items) &&
+    (breaksOwnWay(items) || wordsCutApart(style, items)) &&
     !hasControls(items) &&
     !fitsWhole(
       items as Extract<Item, { kind: 'text' }>[],
@@ -2602,7 +2602,7 @@ function layLinesOf(
       fonts,
     ) &&
     movesBreaks(
-      breakRulesOf(items as Extract<Item, { kind: 'text' }>[]),
+      breakRulesOf(items as Extract<Item, { kind: 'text' }>[], style),
       textOfItems(items),
     )
   ) {
@@ -4776,9 +4776,12 @@ function textOfItems(items: readonly Item[]): string {
 /** The rules each text of a paragraph breaks by (`breakOpportunities`). */
 function breakRulesOf(
   items: readonly Extract<Item, { kind: 'text' }>[],
+  block: ComputedStyle,
 ): BreakRule[] {
   const rules: BreakRule[] = [];
   let at = 0;
+  const apart = wordsCutApart(block, items);
+  let last: Box | null = null;
   for (const item of items) {
     const style = item.box.style;
     const end = at + item.run.text.length;
@@ -4796,10 +4799,58 @@ function breakRulesOf(
       keepsSpaces: style.whiteSpace === 'pre-wrap',
       breakSpaces: keepsBreakSpaces(item),
       phrases: phrasesOf(item),
+      cuts: apart && wraps(style) ? cutOfWords(style) : undefined,
+      cutsBefore:
+        apart && last && !wraps(style) && !wraps(last.style)
+          ? cutBetween(last, item.box)
+          : undefined,
     });
     at = end;
+    if (!item.control) last = item.box;
   }
   return rules;
+}
+
+/** What cuts a word of a text that no line holds: nothing, or the value of
+ *  `overflow-wrap` that does, `word-break: break-word` being `anywhere`. */
+function cutOfWords(style: ComputedStyle): BreakRule['cuts'] {
+  if (style.wordBreak === 'break-word') return 'anywhere';
+  return style.overflowWrap === 'normal' ? undefined : style.overflowWrap;
+}
+
+/**
+ * Whether `overflow-wrap` cuts some of a paragraph's words and not the rest,
+ * or between two boxes that do not wrap in one that does (CSS Text 3, 5.1
+ * and 5.5): the engine takes one answer for a paragraph, and cuts nowhere
+ * beside text that does not wrap. Asked of every paragraph, so it allocates
+ * nothing.
+ */
+function wordsCutApart(block: ComputedStyle, items: readonly Item[]): boolean {
+  const all = cutOfWords(block) !== undefined;
+  let unwrapped = false;
+  for (const item of items) {
+    if (item.kind !== 'text' || item.control) continue;
+    const style = item.box.style;
+    if (!wraps(style)) {
+      if (all && unwrapped) return true;
+      unwrapped = true;
+      continue;
+    }
+    unwrapped = false;
+    if (!all && cutOfWords(style)) return true;
+  }
+  return false;
+}
+
+/** What cuts between two boxes' text: the nearest box around both. */
+function cutBetween(a: Box, b: Box): BreakRule['cuts'] {
+  const around = new Set<Box>();
+  for (let at = a.parent; at; at = at.parent) around.add(at);
+  for (let at = b.parent; at; at = at.parent) {
+    if (!around.has(at)) continue;
+    return wraps(at.style) ? cutOfWords(at.style) : undefined;
+  }
+  return undefined;
 }
 
 /**
@@ -4858,9 +4909,10 @@ function layoutOwnBreaks(
   lineHeightMul: number,
   align: string,
   fonts: FontsLike,
-  /** Whether a line too short for a phrase breaks inside it: not where a
-   *  width is asked, whose least is the widest phrase. */
-  intoPhrases: boolean,
+  /** Whether a line too short for a phrase, or for a word `break-word`
+   *  cuts, breaks inside it: not where a width is asked, whose least is
+   *  the widest of them. */
+  cutsWhole: boolean,
 ): InlineResult | null {
   const runs: TextRun[] = [];
   let text = '';
@@ -4872,8 +4924,10 @@ function layoutOwnBreaks(
   const rtl = style.direction === 'rtl';
   if (rtl ? !ONLY_RTL.test(text) : RTL_TEXT.test(text)) return null;
   const starts = runStarts(runs);
-  const rules = breakRulesOf(items);
-  const places = breakOpportunities(text, rules);
+  const rules = breakRulesOf(items, style);
+  const places = breakOpportunities(text, rules).filter(
+    (place) => !place.within || cutsWhole || place.within === 'anywhere',
+  );
   const breaks = places.filter((place) => !place.within);
   const forced = new Set(breaks.filter((k) => k.required).map((k) => k.at));
   const keepsSpaces = rules.some((r) => r.keepsSpaces && !r.breakSpaces);
@@ -4896,6 +4950,8 @@ function layoutOwnBreaks(
         !r.anywhere &&
         !r.breakSpaces &&
         !r.phrases &&
+        !r.cuts &&
+        !r.cutsBefore &&
         r.wordBreak !== 'break-all' &&
         r.wordBreak !== 'keep-all' &&
         r.lineBreak !== 'loose',
@@ -4965,9 +5021,11 @@ function layoutOwnBreaks(
   // two of them overflows — `a‐` in `break-all`, whose hyphen keeps its
   // letter (WPT's line-break-*-hyphens-002). Handed to the engine, which
   // knows nothing of `breaks`, it was cut before the hyphen
-  const cuts = [style, ...items.map((item) => item.box.style)].some(
-    (s) => s.overflowWrap !== 'normal' || s.wordBreak === 'break-word',
-  );
+  const cuts =
+    !rules.some((r) => r.cuts || r.cutsBefore) &&
+    [style, ...items.map((item) => item.box.style)].some(
+      (s) => s.overflowWrap !== 'normal' || s.wordBreak === 'break-word',
+    );
   // where a line ends: the last place that fits from `from`, the first past
   // the room where none does, and a forced break wherever it comes
   let b = 0;
@@ -4990,7 +5048,7 @@ function layoutOwnBreaks(
     if (!fits(b)) {
       // a phrase the line does not hold breaks as `normal` text does, but
       // at a soft hyphen, whose hyphen is the engine's to draw
-      if (intoPhrases && places.length > breaks.length) {
+      if (places.length > breaks.length) {
         let into: number | null = null;
         for (const { at } of places) {
           if (at <= from) continue;
