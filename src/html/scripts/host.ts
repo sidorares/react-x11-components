@@ -457,6 +457,8 @@ import {
   speculationTags,
 } from './speculation-rules.js';
 import type { SpeculationRuleSet } from './speculation-rules.js';
+import { ContainerTiming } from './container-timing.js';
+import { containerRootsOf } from '../paint-timing.js';
 import type { AgentCluster } from './agent-cluster.js';
 import {
   ELEMENT_INITIATORS,
@@ -6666,6 +6668,15 @@ export class DomHost {
     // the user's first input or scroll ends Largest Contentful Paint (Largest
     // Contentful Paint 1, 3.3): what paints after it is no candidate
     if (this._lcpOn && LCP_ENDS.has(event.type)) this._lcpOn = false;
+    if (this._containers && LCP_ENDS.has(event.type)) {
+      this._containers.acted(
+        elementsIn(
+          this.document,
+          (el) => el.attribs.containertiming !== undefined,
+          false,
+        ),
+      );
+    }
     if (this._shiftsAt !== null && endsInInput(event)) {
       this._inputAt = performance.now();
     }
@@ -9046,6 +9057,7 @@ export class DomHost {
     if (this._handle.layoutPending?.()) return false;
     for (const c of this._lcpWalk()) {
       if (c.timed && this._elementOwed(c)) return true;
+      if (c.timed && this._containerOwed(c)) return true;
       if (!this._lcpOn || c.size <= this._lcpLargest) continue;
       if (!this._lcpSeen.get(c.el)?.has(c.url)) return true;
     }
@@ -9090,7 +9102,46 @@ export class DomHost {
   /** Whether a timed candidate has an entry to come: once an image and
    *  once its text, and none in a shadow tree. */
   private _elementOwed(c: PaintedContent): boolean {
-    return !this._elementsTold.get(c.el)?.has(c.url) && inLightTree(c.el);
+    return (
+      c.el.attribs.elementtiming !== undefined &&
+      !this._elementsTold.get(c.el)?.has(c.url) &&
+      inLightTree(c.el)
+    );
+  }
+
+  /** Container Timing's containers, null until the document shows one or its
+   *  page observes them. It asks the walk Element Timing does. */
+  private _containers: ContainerTiming | null = null;
+
+  private _foundAt(c: PaintedContent): number {
+    return this._lcpFound.get(c.el)?.get(c.url) ?? performance.now();
+  }
+
+  private _containerOwed(c: PaintedContent): boolean {
+    if (!containerRootsOf(c.el).length || !inLightTree(c.el)) return false;
+    this._containers ??= new ContainerTiming();
+    return this._containers.owed(c, this._foundAt(c));
+  }
+
+  /** The containers this frame painted more of, each as `[root id, whether
+   *  its first, size, x, y, width, height, largest element's id]`. */
+  private _containersTake(): unknown[] | null {
+    if (!this._timesElements) return null;
+    const timed = this._lcpWalk().filter((c) => c.timed && inLightTree(c.el));
+    if (!this._containers) {
+      if (!timed.some((c) => containerRootsOf(c.el).length)) return null;
+      this._containers = new ContainerTiming();
+    }
+    const made = this._containers.take(timed, (c) => this._foundAt(c));
+    return made.length
+      ? made.map((one) => [
+          this.idOf(one.root),
+          one.first,
+          one.size,
+          ...one.bounds,
+          this.idOf(one.largest),
+        ])
+      : null;
   }
 
   /** Layout Instability 1: null until the page observes `layout-shift`, and
@@ -17855,10 +17906,14 @@ export class DomHost {
       function (op, a, b, c, d) {
         const taken = this._lcpTake();
         const elements = this._elementsTake();
-        return taken || elements ? JSON.stringify([taken, elements]) : null;
+        const containers = this._containersTake();
+        return taken || elements || containers
+          ? JSON.stringify([taken, elements, containers])
+          : null;
       },
     ],
-    // a page observes Element Timing: its elements are looked for from now
+    // a page observes Element Timing or Container Timing: its elements are
+    // looked for from now
     [
       'timeElements',
       function (op, a, b, c, d) {
@@ -21995,6 +22050,11 @@ export class DomHost {
       ) {
         this._noteInitiator([target]);
       }
+      if (name === 'containertiming' && target instanceof Element) {
+        this._timesElements = true;
+        this._containers ??= new ContainerTiming();
+        this._containers.named(target, performance.now());
+      }
       // and as the attribute is set on one in the document
       if (
         name === 'style' &&
@@ -22830,6 +22890,7 @@ export class DomHost {
     if (this._moving) markMove(change);
     this._tell(parent, change);
     if (removed.length) {
+      if (this._containers?.any) this._containers.removed(removed);
       if (!this._moving) this._focusRemoved(removed);
       if (!this._moving && this._captureOf) this._captureOut(removed);
       this._pointerLost(parent, removed);

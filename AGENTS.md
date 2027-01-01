@@ -6846,6 +6846,17 @@ ends it** (`LCP_ENDS`, in `DomHost.dispatch`), and a script's scroll does
 not. And **its entries are no timeline's** (`lcpEntries`): an observer's
 `buffered` reads them, and `getEntries()` does not.
 
+**A container's timing is that walk's too** (`containerRootsOf`,
+`ContainerTiming`): the walk hands over what of each image and text under a
+`containertiming` element the viewport shows, and the host adds the ground up
+by container, as rectangles that meet nowhere.
+A document with no such element pays a look up the tree a candidate, and the
+host nothing (`_containers` is null).
+So **anything new the walk counts as painted content says its `timed` rect
+where `containerRootsOf` names any**, or a container is short of it; and a
+background the canvas is painted with is no container's, since it is not
+painted in the element's box.
+
 **A long task, a timed element and a layout shift are each found where
 something is looked at already, and a page that observes none pays nothing
 for them.** A task's length is what the engine works out as its entry ends
@@ -10579,6 +10590,13 @@ a `DataCloneError`.
   the realm is captured before a page can have replaced it. WPT's mocks of these are the runner's (`fake-devices.ts`), and
   tell it what a test set by a line on the console, which is heard before
   the page's next statement.
+- **An observable's source is run once for all that subscribe to it while its
+  subscriber is active** (`observable.ts`), and an operator here observes its
+  source as a page does, through `subscribe()` with an internal observer: none
+  of its steps throws, and what a page's callback throws goes through
+  `attempt`, `visiting` or `tell`. An `EventTarget` a frame's window of this
+  realm made is that window's (`targetOwners`), so **anything new that asks
+  whether a target's document is active asks `listenersRun`**.
 - **WebUSB's devices are the host's, and everything a browser decides about
   them is the host half's** (`scripts/usb.ts` over `HtmlDevices.usb`, the
   page's classes in `usb-apis.ts`). The seam says which devices are attached,
