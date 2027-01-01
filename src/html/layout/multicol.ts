@@ -41,6 +41,7 @@
  * takes the rest of the row as far down as the item that went furthest.
  */
 import { CONTAIN_LAYOUT, CONTAIN_SIZE, scrolls } from '../css/style.js';
+import { transformed } from '../css/transform.js';
 import { AUTO, gapOf } from '../css/values.js';
 import {
   clampHeight,
@@ -52,6 +53,8 @@ import {
   firstFormattedLine,
   forgetOwnLayout,
   moveTo,
+  relativeOffset,
+  translationOf,
   unalignBroken,
 } from './block.js';
 import { lanesAreRows, rowSubgrid } from './css-grid.js';
@@ -1196,6 +1199,8 @@ function gather(
       !span[0].lead &&
       span[0].top - (child.kind === 'table' ? child.y : child.contentY) > EPS &&
       child.kind !== 'flex' &&
+      // what is over a cell's content is its `vertical-align`
+      child.kind !== 'table-cell' &&
       !child.style.columns
     ) {
       span[0].lead = span[0].top;
@@ -2902,7 +2907,13 @@ function fill(
     // does not fit with: it goes on to the next column, the margin truncated,
     // as Blink breaks there for want of a better place (CSS Fragmentation 3,
     // 4.4 and 5.2)
-    if (fixed && !group.block && group.top > columnTop + EPS && bare(i, true)) {
+    if (
+      fixed &&
+      !group.block &&
+      // below what the column clones at its top, which a break brings again
+      group.top > columnTop + lifts[lifts.length - 1] + EPS &&
+      bare(i, true)
+    ) {
       next(i, group.top, false);
       continue;
     }
@@ -4967,6 +4978,18 @@ function laidOrder(children: Box[]): Box[] {
   ];
 }
 
+/** How far its own `position: relative` offset and translation have moved a
+ *  box from where the columns set it. */
+function movedBy(box: Box): [number, number] {
+  let [x, y] = transformed(box.style) ? translationOf(box) : [0, 0];
+  if (box.style.position === 'relative') {
+    const [dx, dy] = relativeOffset(box);
+    x += dx;
+    y += dy;
+  }
+  return [x, y];
+}
+
 /**
  * Where a table's header and footer groups are painted again, and how far
  * from where each was laid out: the header at the head of each of its pieces
@@ -4988,11 +5011,13 @@ export function repeatsOf(
   const pieceOf = (box: Box, end: boolean): number => {
     const own = COLUMN_PIECES.get(box);
     const part = own?.[end ? own.length - 1 : 0] ?? box;
-    const y = end ? part.y + part.height : part.y;
+    const [dx, dy] = movedBy(box);
+    const x = part.x - dx;
+    const y = (end ? part.y + part.height : part.y) - dy;
     const k = pieces.findIndex(
       (p) =>
-        part.x + part.width > p.x + EPS &&
-        part.x < p.x + p.width - EPS &&
+        x + part.width > p.x + EPS &&
+        x < p.x + p.width - EPS &&
         (end
           ? y > p.y + EPS && y <= p.y + p.height + EPS
           : y >= p.y - EPS && y < p.y + p.height - EPS),
@@ -5008,20 +5033,23 @@ export function repeatsOf(
   const to = footer
     ? pieceOf(footer, false)
     : pieceOf(body[body.length - 1], true);
+  // each goes as far from its column's top, or foot, as the first is moved
+  const above = header ? movedBy(header)[1] : 0;
+  const below = footer ? movedBy(footer)[1] : 0;
   for (let k = from; k <= to; k += 1) {
     const piece = pieces[k];
     if (header && k > from) {
       out.push({
         group: header,
         dx: piece.x - pieces[from].x,
-        dy: piece.y - header.y,
+        dy: piece.y - header.y + above,
       });
     }
     if (footer && k < to) {
       out.push({
         group: footer,
         dx: piece.x - pieces[to].x,
-        dy: piece.y + piece.height - footer.height - footer.y,
+        dy: piece.y + piece.height - footer.height - footer.y + below,
       });
     }
   }

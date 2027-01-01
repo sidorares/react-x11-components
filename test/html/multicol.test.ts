@@ -5523,6 +5523,33 @@ test("a table's repeated header is drawn with what is positioned in it, a positi
   }
 });
 
+test("a table's repeated header and footer are moved by their own offsets in every column", async () => {
+  // WPT css-break/table/repeated-section/block-in-inline.tentative
+  for (const moved of [
+    'position:relative;top:5px;left:5px',
+    'transform:translate(5px,5px)',
+  ]) {
+    const rects = await rulesIn(
+      '<div style="columns:3;column-gap:0;column-fill:auto;width:90px;height:100px">' +
+        '<div style="display:table">' +
+        ['header', 'footer']
+          .map(
+            (kind) =>
+              `<div style="display:table-${kind}-group;break-inside:avoid;${moved}">` +
+              '<div style="width:20px;height:20px;background:#00ff00"></div></div>',
+          )
+          .join('') +
+        '<div style="width:30px;height:180px"></div></div></div>',
+      '#00ff00',
+    );
+    assert.deepStrictEqual(
+      rects.map((r) => r.slice(0, 2).join()).sort(),
+      ['35,5', '35,85', '5,5', '5,85', '65,5', '65,85'],
+      moved,
+    );
+  }
+});
+
 test('a column rule in a row of columns a spanner ends stops at the spanner, unless it runs on through it', async () => {
   // WPT's multicol-gap-decorations-002 and -012: two boxes 60px tall
   // balanced into three columns 40px tall before a spanner, in rows of
@@ -8623,6 +8650,20 @@ test('content under a margin it does not fit a column with starts the next one',
     ],
     // and after a box with nothing in it
     [`<div></div>${kid(tall)}`, '20,0,60 | 20,60,10'],
+    // but not under an edge each column has again, which no break is rid of
+    // (WPT's css-break/box-decoration-break-clone-012)
+    [
+      `<div style="box-decoration-break:clone;border-top:20px solid"><p style="margin:0;height:10px"></p>${kid('contain:size;height:150px')}</div>`,
+      '20,20,150 | 40,0,10',
+    ],
+    // nor under what its `vertical-align` leaves over it in a cell (WPT's
+    // css-break/table/monolithic-overflow-005)
+    [
+      '<div style="display:table"><div style="display:table-row"><div style="height:200px"></div></div><div style="display:table-row"><div style="display:table-cell">' +
+        '<div style="contain:size;width:8px;height:150px"></div></div><div style="display:table-cell">' +
+        `${kid('width:8px;height:200px')}</div></div></div>`,
+      '48,0,100 68,0,100 | 80,0,10',
+    ],
   ];
   const found = await piecesIn(
     cases
