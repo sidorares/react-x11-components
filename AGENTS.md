@@ -8870,8 +8870,8 @@ closes a way out a DOM binding opens by accident:
   colour, and nowhere else): a display-p3 canvas asks for them
   (`imageElementPixels`'s `wide`, the `pixels` op's `wide`), and so does a
   bitmap made of the image, a Blob, a P3 canvas or a P3 `ImageData`, which
-  keeps them in its slot (`BitmapSlot.wide`) through a clone and a
-  transfer. So **anything new that hands a page an image's pixels for a
+  keeps them in its slot (`BitmapSlot.wide`), with the space they are in,
+  through a clone and a transfer. So **anything new that hands a page an image's pixels for a
   canvas says which space they are in**, or a P3 photograph is drawn in a
   P3 canvas as its clip to sRGB. The copy is on the image under a
   registered symbol, not in a `WeakMap`: `resources.ts` is evaluated twice
@@ -8930,12 +8930,20 @@ closes a way out a DOM binding opens by accident:
   filter primitive's offset goes through the whole matrix** (`offsetOf`),
   never its scale alone: under `rotate(Math.PI)` a shadow falls up and to
   the left, as Chromium draws it and as a turned SVG element's does.
-  **A `float16` canvas keeps what `putImageData` put past its gamut**
-  (`CanvasState.wide`, `putWide`, `readWide`): the bitmap is bytes, and the
-  floats beside it are what `getImageData` reads back there, unclamped and
-  at half-float precision, until anything else draws. `markCanvas` drops
-  them, so **anything new that writes a canvas's bytes goes through
-  `markCanvas`**, or a page reads back what it put before the draw.
+  **A `float16` canvas's bitmap is floats, in the units of a byte** (`Bits`,
+  `CanvasState.float`, HTML 4.12.5.1.1): every draw of `raster.ts` works in
+  fractions of a byte and stores what it came to, which a byte array rounds
+  and clamps and this keeps, past either end of the gamut too. So one
+  rasterizer draws on both, and only its word copies (`words`) are a byte
+  canvas's alone. Three things are load-bearing. **Anything new that makes a
+  canvas's bitmap makes it with `newBits`.** **What takes a canvas's pixels
+  as bytes asks `canvasBitmap`, or `rawBytes` of them**, and only another
+  `float16` canvas is handed floats (`canvasPixels`, `drawnPixels`): a
+  `Uint8Array` over a float bitmap's buffer is noise. And **a colour is
+  worked out for the context it is drawn on** (`_colour`, `lutOf`), exact
+  for a `float16` one, where `colourOf` is sRGB rounded to bytes. What goes
+  through the host, a filter and a file, is bytes. An `ImageBitmap` keeps
+  the floats beside its sRGB bytes, in their own space (`BitmapSlot.wide`).
 - **A canvas draws an SVG `<img>` from a raster made before its `load`**
   (`_svgRasterFor`): a canvas reads an `<img>`'s pixels at once
   (`imagePixels`), and a drawing has none until it is drawn on a surface
