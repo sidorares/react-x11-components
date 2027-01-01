@@ -39165,7 +39165,8 @@ function markerInert(
   hit: Box | null,
   inert: (el: Element) => boolean,
 ): boolean | undefined {
-  let box = hit;
+  // a generated text says the element it is of, where its box says none
+  let box = hit?.kind === 'text' ? hit.parent : hit;
   while (box && !box.el && box.pseudo !== 'scroll-marker') box = box.parent;
   if (!box || box.el) return undefined;
   const own = box.style.passive.interactivity;
@@ -39235,6 +39236,7 @@ function deepestAt(
   // pointer is on), which what is in it cannot undo but for the modal
   // dialog that makes it so: outside that dialog, a point is the root's.
   const inert = inertTest();
+  const controls = mayHoldScrollControls(tree) || null;
   const take = (
     el: Element,
     style: ComputedStyle,
@@ -39253,7 +39255,10 @@ function deepestAt(
     if (style.visibility !== 'visible' || style.pointerEvents === 'none') {
       return;
     }
-    if (markerInert(hitBox, inert) ?? inert(el)) return;
+    // a marker's own text is in no box of its own here but the text's
+    const marked =
+      controls && (hitBox ?? (run >= 0 ? textBoxAt(tree.textBoxes, run) : on));
+    if ((marked && markerInert(marked, inert)) ?? inert(el)) return;
     if (inCanvas && undrawnContent(el)) return;
     // a table's rows, row groups and columns are no target of their own: a
     // point in a row is its cell's, and one between cells the table's, as

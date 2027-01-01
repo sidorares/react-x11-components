@@ -12276,6 +12276,7 @@ has its header row at the left with the rows under it.
   the box's end — or a float's, beside it — cut there, inside a word if need
   be but never inside a grapheme cluster, with an ellipsis, as a browser cuts
   it, the ellipsis in the block's font and colour whatever text it ends, and
+  in the `::first-line`'s colour and the block's font on a first line it styles, and
   drawn on every line it ends; a word too long for a line that wraps is cut
   the same way, and so are the lines a clamp leaves.
   Under `text-align: justify` a clamp's last line fills its box with its

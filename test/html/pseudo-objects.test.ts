@@ -12,6 +12,20 @@ import { scriptedPage } from './harness.js';
 
 afterEach(cleanup);
 
+/** The document's node in what a page was rendered as. */
+function viewOf(n: unknown): DrawnNode {
+  const find = (at: unknown): DrawnNode | null => {
+    const node = at as { kind?: string; children?: unknown[] };
+    if (node?.kind === 'htmlview') return node as unknown as DrawnNode;
+    for (const c of node?.children ?? []) {
+      const found = find(c);
+      if (found) return found;
+    }
+    return null;
+  };
+  return find(n)!;
+}
+
 const scripted = SCRIPTS_CONTAINED ? test : test.skip;
 
 scripted(
@@ -130,16 +144,7 @@ scripted(
        </script>`,
     );
     const points: number[][] = JSON.parse(await page.until('at'));
-    const find = (n: unknown): DrawnNode | null => {
-      const node = n as { kind?: string; children?: unknown[] };
-      if (node?.kind === 'htmlview') return node as unknown as DrawnNode;
-      for (const c of node?.children ?? []) {
-        const f = find(c);
-        if (f) return f;
-      }
-      return null;
-    };
-    const node = find(page.result.windowNode)!;
+    const node = viewOf(page.result.windowNode);
     const told: unknown[] = [];
     const press = async ([x, y]: number[]): Promise<void> => {
       const at = { dx: x - node.abs.width / 2, dy: y - node.abs.height / 2 };
@@ -162,5 +167,39 @@ scripted(
       ['h', null, '::before', null],
       ['d', '::backdrop', '::before', null],
     ]);
+  },
+);
+
+scripted(
+  "a click from a ::before's marker to the ::before is the ::before's",
+  async () => {
+    const page = await scriptedPage(
+      `<style>body { margin: 0 }
+       #c::before { content: 'text'; display: list-item; font: 20px/20px sans-serif;
+         list-style: inside decimal }</style><div id="c"></div><script>
+       var c = document.getElementById('c');
+       c.addEventListener('click', function (e) {
+         console.log('click ' + (e.pseudoTarget === c.pseudo('::before')));
+       });
+       var b = c.pseudo('::before');
+       var r = b.pseudo('::marker').getBoxQuads()[0].getBounds();
+       console.log('at ' + JSON.stringify([r.x + 2, r.right + 15, r.y + 10]));
+       </script>`,
+    );
+    const [from, to, y]: number[] = JSON.parse(await page.until('at'));
+    const node = viewOf(page.result.windowNode);
+    const at = (x: number) => ({
+      dx: x - node.abs.width / 2,
+      dy: y - node.abs.height / 2,
+    });
+    await act(async () => {
+      fireEvent.mouseMove(node, at(from));
+      fireEvent.mouseDown(node, at(from));
+      fireEvent.mouseMove(node, at(to));
+      fireEvent.mouseUp(node, at(to));
+    });
+    const told = await page.until('click');
+    page.result.unmount();
+    assert.equal(told, 'true');
   },
 );
