@@ -417,7 +417,9 @@ conditions on the sheet it brings in, as though an `@media` block were
 around all of it (CSS Cascade 4, 2): the sheet is asked for once, whatever
 the width, and its rules hold where the queries do, a resize across one of
 their breakpoints restyling as it does for `@media`. One that can hold
-nowhere here, `print`, is not asked for. A `<link rel=stylesheet>`'s or a
+nowhere here, `print`, is not asked for.
+An import's `scope(…)` (CSS Cascade 6, 2.1) scopes the sheet it brings in, and what that imports, as an `@scope` rule around it would.
+A `<link rel=stylesheet>`'s or a
 `<style>`'s `media` attribute is the same (HTML 4.2.4, 4.2.6): `<link
 media="(max-width: 600px)" href="mobile.css">` is asked for at any width
 and styles the document where it is that narrow, and
