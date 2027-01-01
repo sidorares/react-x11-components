@@ -4425,7 +4425,18 @@ function scaleDashes(attribs: Record<string, string>, local: string): void {
 }
 
 /** A `style` that may declare a geometry property (`GEOMETRY_OF`). */
-const GEOMETRY_IN_STYLE = /(?:^|;)\s*(?:x|y|width|height|cx|cy|r|rx|ry|d)\s*:/i;
+const GEOMETRY_IN_STYLE =
+  /(?:^|;)\s*(?:x|y|width|height|cx|cy|r|rx|ry|d|path-length)\s*:/i;
+
+/** A `path-length` as the attribute that presents it, over one there is. */
+function presentPathLength(
+  attribs: Record<string, string>,
+  value: string,
+): void {
+  delete attribs.pathlength;
+  if (value === 'none') delete attribs.pathLength;
+  else if (Number.isFinite(Number(value))) attribs.pathLength = value;
+}
 
 /** The geometry properties a `style` declares, as the attributes `SvgView`
  *  reads, over a rule's (`placeBy`): `auto` takes the attribute away, and a
@@ -4441,6 +4452,11 @@ function styleGeometry(attribs: Record<string, string>, tag: string): void {
       .replace(/!\s*important\s*$/i, '')
       .trim();
     if (!value || value === 'inherit') continue;
+    if (prop === 'path-length') {
+      // in user units already, a rule's of it or a length of pixels
+      presentPathLength(attribs, value.replace(/px$/i, ''));
+      continue;
+    }
     if (value === 'auto' || value === 'none') delete attribs[prop];
     else if (prop === 'd') {
       const m = /^path\(\s*(['"])(.*)\1\s*\)$/s.exec(value);
@@ -6874,6 +6890,10 @@ function placeBy(
     const value = own[prop];
     if (!GEOMETRY_OF[prop]?.has(tag) || value === 'inherit') continue;
     if (isRoot && tag === 'svg') continue;
+    if (prop === 'path-length') {
+      presentPathLength(attribs, value);
+      continue;
+    }
     if (value === 'auto' || value === 'none') delete attribs[prop];
     else if (prop === 'd') attribs.d = value.slice(6, -2);
     else attribs[prop] = value;

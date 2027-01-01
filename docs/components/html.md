@@ -4844,6 +4844,11 @@ its attributes', a CSS transform's too, and a run of text is measured in the
 element's font.
 Each element has its interface, `createSVGMatrix` and `createSVGPoint` among
 what an `<svg>` makes.
+`getBBox()` takes `{ fill, stroke }`, the stroke's box being around its caps
+and joins as drawn; its `markers` and `clipped` are not read.
+A shape in a `<defs>` or under `display: none` has the box it would have if it
+were rendered, and a `<symbol>` itself, or a shape that is `display: none`, one
+of nothing.
 A negative width, height or radius is `auto`, so a shape with one has a box of
 nothing, an ellipse's `auto` radius is its other one, and an `<image>`'s `auto`
 or negative size is its image's natural size, or of its other side through its
@@ -4911,6 +4916,10 @@ and `y` its element's lists give it or where the one before ended, moved by
 `getEndPositionOfChar()`, `getExtentOfChar()`, `getRotationOfChar()` and
 `getCharNumAtPosition()` read them, down the line where `writing-mode` runs
 it down.
+A character's length has the `letter-spacing` and `word-spacing` after it, one
+that reads from right to left starts at its right, a point is looked for in
+each character's cell as it is turned, and `selectSubString()` selects.
+`caretPositionFromPoint()` finds the nearer side of the character at the point.
 What a `<textPath>` holds is on its path, its own `path`'s or that of the
 shape its `href` names, from its `startOffset`, on its `side`, and what falls
 past the path's end is not drawn.
@@ -11485,6 +11494,8 @@ rule's.
 A shape's `pathLength` scales its `stroke-dasharray` and
 `stroke-dashoffset`, in an attribute or a rule, by its outline's length over
 it, and a `pathLength` of 0 draws the stroke whole (SVG 2, 9.4.3).
+It presents the property `path-length`, `none` or a length, which a rule or a
+`style` sets over it.
 A pattern with no tile, one with no `width` or `height`, a `viewBox` of no
 area or nothing in it, paints what a paint server that is not there does.
 A gradient's stop may be `currentcolor`, its stops are mixed in linear light
@@ -15135,6 +15146,19 @@ In a vertical writing mode the arrows are the left and right ones.
 Typing does not find an option.
 An `<optgroup>`'s label is a row over its options, unless a `<legend>` in it
 stands for it.
+
+**A control at `appearance: base` has its base look** (CSS Forms 1, as
+experimental Chrome draws it): its parent's font and colour, no ground and a
+1px border of its colour, so that a page styles it from there.
+The document draws its box, and a text field's widget is mounted bare in it.
+A checkbox and a radio button are boxes with a `::checkmark`, which the page
+styles and animates as it does a customizable option's, and a checkbox a
+script made `indeterminate` shows a dash.
+A `<meter>`'s fill is green, orange or red by its region, a `<progress>`'s its
+own colour, and a colour well is filled with its colour.
+A disabled one is at half its colour, under a `not-allowed` cursor.
+A `<select>` at `base` is at `base-select`, and a range keeps its own look.
+A meter's, a progress bar's and a range's parts are no pseudo-elements yet.
 
 **A list box at `appearance: base-select` is a customizable select's**
 (CSS UI 4), as Chrome 158 draws one.

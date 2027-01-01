@@ -3229,6 +3229,11 @@ export function installSmil(deps: SmilDeps): SmilInstall {
   ): string | undefined => {
     if (!any()) return undefined;
     const s = sample();
+    // the property the `pathLength` attribute presents, in pixels
+    if (property === 'path-length') {
+      const said = s.values.get(el)?.get('pathLength');
+      return said && `${said.css}px`;
+    }
     const own = s.values.get(el)?.get(property);
     if (own && isStyle(el, property)) return own.css;
     // a paint in `currentColor` is the colour an animation of `color` has

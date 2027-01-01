@@ -6643,6 +6643,13 @@ until its end, so a line that runs down gets it as well. And **the copy is
 made again by `TextPlacer.key`**, so anything else a placement comes to read
 of the document joins it.
 
+**What `getBBox()` is asked is not what the drawing is measured by**
+(`askedBox`, `unboxed` in `svg-geometry.ts`): a shape in a `<defs>` has a box
+to a page and none to the group around it, so anything new that measures a
+drawing asks `unrendered` and `bboxOf`, and only a page's question `unboxed`.
+**Whether an outline is closed is `closes`'s to say**, never whether its ends
+meet: an open path whose ends meet has two caps there.
+
 **What the page selects of a drawing's text is painted from its nodes**
 (`_svgSelected`, `svgSelectionPaint`, `withSelected` in `paintSvg`). A
 drawing's text is in no line of the document's, so the selection's places in
