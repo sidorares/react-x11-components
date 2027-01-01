@@ -20,6 +20,7 @@ import type { Box, BoxTree } from './layout/boxes.js';
 import type { BackgroundImage } from './css/style.js';
 import { drawnShadows, urlOf } from './css/style.js';
 import { corsOfKey } from './url.js';
+import { namespaceOf } from './dom.js';
 import type { Len } from './css/values.js';
 
 export interface Rect {
@@ -249,10 +250,31 @@ export interface ContentCandidate {
   /** An image that fills the viewport, which Largest Contentful Paint
    *  passes over: here for an element that asks to be timed alone. */
   ground?: boolean;
-  /** For an element with an `elementtiming` attribute: what of the content
+  /** For an element with an `elementtiming` attribute, or in a container
+   *  that is timed (`containerRootsOf`): what of the content
    *  the viewport shows, and an image's natural size (Element Timing 1). */
   timed?: { rect: Rect; width: number; height: number };
 }
+
+/** The HTML elements with a `containertiming` attribute that what `el` paints
+ *  is counted for (Container Timing): itself and those around it, up to one
+ *  with a `containertimingignore`, which hands on nothing. */
+export function containerRootsOf(el: Element): Element[] {
+  let out: Element[] | null = null;
+  for (let at = el as Element | null; at; at = at.parent as Element | null) {
+    const { attribs } = at;
+    if (!attribs) break;
+    const root = attribs.containertiming !== undefined;
+    const ends = attribs.containertimingignore !== undefined;
+    if (!root && !ends) continue;
+    if (namespaceOf(at) !== HTML_NS) continue;
+    if (root) (out ??= []).push(at);
+    if (ends) break;
+  }
+  return out ?? NO_ROOTS;
+}
+const NO_ROOTS: Element[] = [];
+const HTML_NS = 'http://www.w3.org/1999/xhtml';
 
 /** A candidate as the script host is told of it, in CSS pixels: `size` is
  *  0 for one Largest Contentful Paint passes over, and `timed` for an
@@ -309,7 +331,7 @@ export function contentCandidatesOf(
     r: Rect,
     size?: { width: number; height: number } | null,
   ): Pick<ContentCandidate, 'timed'> | null =>
-    el.attribs.elementtiming === undefined
+    el.attribs.elementtiming === undefined && !containerRootsOf(el).length
       ? null
       : {
           timed: {
@@ -415,7 +437,8 @@ export function contentCandidatesOf(
             visibleArea: visible,
             drawnArea: border.width * border.height,
             natural: size ? size.width * size.height : undefined,
-            ...timed(el, border, size),
+            // one the canvas is painted with is the document's
+            ...(style === seams.canvas ? null : timed(el, border, size)),
           });
         }
       }

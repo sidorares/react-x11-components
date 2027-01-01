@@ -6833,6 +6833,17 @@ ends it** (`LCP_ENDS`, in `DomHost.dispatch`), and a script's scroll does
 not. And **its entries are no timeline's** (`lcpEntries`): an observer's
 `buffered` reads them, and `getEntries()` does not.
 
+**A container's timing is that walk's too** (`containerRootsOf`,
+`ContainerTiming`): the walk hands over what of each image and text under a
+`containertiming` element the viewport shows, and the host adds the ground up
+by container, as rectangles that meet nowhere.
+A document with no such element pays a look up the tree a candidate, and the
+host nothing (`_containers` is null).
+So **anything new the walk counts as painted content says its `timed` rect
+where `containerRootsOf` names any**, or a container is short of it; and a
+background the canvas is painted with is no container's, since it is not
+painted in the element's box.
+
 **A long task, a timed element and a layout shift are each found where
 something is looked at already, and a page that observes none pays nothing
 for them.** A task's length is what the engine works out as its entry ends

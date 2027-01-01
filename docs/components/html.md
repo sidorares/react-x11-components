@@ -363,6 +363,14 @@ when:
   by whose it was to it (`self`, `same-origin-descendant`), `element`, the first
   time an element with an `elementtiming` attribute shows its image or its text,
   and `layout-shift`, how much of the viewport moved from one paint to the next.
+  - **Container timing** (`container`): how much of an element with a
+    `containertiming` attribute has been painted, told for each frame that
+    shows an image or a text of it over ground none of it had covered, with
+    the area and the rectangle so far and the largest element the frame
+    brought.
+    An element with `containertimingignore` in it hands on nothing, one whose
+    attribute a script sets starts from there, and the user's first press, key
+    or wheel ends it.
   - **Layout shifts are looked for from the first observer on.**
     A page that observes none has none of its boxes looked at, so `buffered`
     answers what came since a page first observed them, where a browser has
