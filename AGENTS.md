@@ -17056,6 +17056,11 @@ it is laid out after the flow, against the strip, by which time
 `moveNested` has moved the rest of the container. So **anything new that
 cuts an out-of-flow box into columns after the flow calls it after**, or
 the box stands in one column past the foot of the outer one.
+**A table's repeated header and footer are worked out as they are read**
+(`repeatsOf`), from the pieces the table, its rows and its captions stand in
+then: columns about the table's move its pieces after they were cut. So
+**anything that draws, hits or measures the copies asks `repeatsOf`**, and
+nothing keeps where one goes.
 **A box the columns move whole keeps no pieces an earlier cut made of it**
 (`forgetPieces`): a container balanced over what is positioned in it is laid
 out a second time, taller (`stripReach`), and a box cut in two the first time

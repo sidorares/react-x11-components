@@ -6721,6 +6721,14 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       if (!clone && piece.y + piece.height > piece.wholeY + piece.wholeHeight) {
         piece.wholeHeight = piece.y + piece.height - piece.wholeY;
       }
+      // and one before the last, whose foot the room a break left runs on
+      // to, has none of the box's bottom border, which no break falls in
+      if (!clone && c < last && box.borderBottom > 0) {
+        piece.wholeHeight = Math.max(
+          piece.wholeHeight,
+          piece.y + piece.height - piece.wholeY + box.borderBottom,
+        );
+      }
       pieces.push(piece);
       x1 = Math.min(x1, piece.x);
       y1 = Math.min(y1, piece.y);

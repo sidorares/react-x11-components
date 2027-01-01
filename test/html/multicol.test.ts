@@ -8367,3 +8367,49 @@ test('a forced break after an empty box is one, and a box kept whole is kept wit
   const x = ['a', 'b', 'c', 'd'].map((id) => boxOf(el, id).x);
   assert.deepStrictEqual(x, [x[1] + 50, x[1], x[1] + 50, x[1] + 50]);
 });
+
+test('a repeated header and footer are in no column of a caption alone', async () => {
+  // css-break/table/repeated-section/captions.tentative: 150 of caption, a
+  // header, a row and a footer, and 150 of caption
+  const { node } = await render(
+    '<div style="columns:4;column-fill:auto;gap:0;width:100px;height:100px"><div id="t" style="display:table">' +
+      '<div style="display:table-caption;height:150px"></div>' +
+      '<div id="h" style="display:table-header-group;break-inside:avoid"><div style="height:20px"></div></div>' +
+      '<div style="width:25px;height:20px"></div>' +
+      '<div id="f" style="display:table-footer-group;break-inside:avoid"><div style="height:20px"></div></div>' +
+      '<div style="display:table-caption;caption-side:bottom;height:150px"></div></div></div>',
+  );
+  const el = view(node);
+  const t = boxOf(el, 't');
+  const [h, f] = [boxOf(el, 'h'), boxOf(el, 'f')];
+  // the header again at the head of the third column, and the footer, which
+  // is in the third, at the foot of the second
+  assert.deepStrictEqual(
+    repeatsOf(t as never).map(({ group, dx, dy }) => [
+      group === (h as never),
+      group.x + dx - t.x,
+      group.y + dy - t.y,
+    ]),
+    [
+      [false, 25, 80],
+      [true, 50, 0],
+    ],
+  );
+  assert.strictEqual(f.x - t.x, 50);
+});
+
+test('a box a break cuts short of its column has its bottom border in its last piece alone', async () => {
+  // 20 and 34 of a column of 90, and 36 left: two pixels of the border were
+  // drawn at its foot
+  const { node, result } = await render(
+    '<body style="margin:0"><div style="columns:2;column-fill:auto;column-gap:0;width:100px;height:90px"><div style="height:20px"></div>' +
+      '<div style="border-bottom:20px solid #ff0000"><div style="break-inside:avoid;height:34px"></div>' +
+      '<div style="break-inside:avoid;height:34px"></div></div></div></body>',
+  );
+  const at = async (x: number, y: number) => {
+    const rect = { x: node.abs.x + x, y: node.abs.y + y, width: 1, height: 1 };
+    return [...(await pixelsIn(result.ctx, rect))].slice(0, 3);
+  };
+  assert.notDeepStrictEqual(await at(20, 89), [255, 0, 0]);
+  assert.deepStrictEqual(await at(70, 44), [255, 0, 0]);
+});
