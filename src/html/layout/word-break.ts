@@ -36,6 +36,8 @@ export interface BreakRule {
   /** What cuts a word of it that no line holds (`overflow-wrap`, CSS Text
    *  3, 5.5), where not all of the paragraph's are cut so. */
   cuts?: 'anywhere' | 'break-word';
+  /** The boxes of `wrap-inside: avoid` it is in. */
+  avoids?: ReadonlySet<object>;
   /** And what cuts between it and the text before it, where neither wraps
    *  and the box both are in does, which is what says so (5.1). */
   cutsBefore?: 'anywhere' | 'break-word';
@@ -49,6 +51,9 @@ export interface BreakAt {
   /** One for a line that has no other: inside a phrase, or inside a word
    *  `overflow-wrap` cuts there, by which of its values. */
   within?: 'phrase' | 'anywhere' | 'break-word';
+  /** How many boxes of `wrap-inside: avoid` it is inside (CSS Text 4, 6.5):
+   *  a line takes the place inside the fewest that it holds. */
+  avoided?: number;
 }
 
 /**
@@ -133,6 +138,7 @@ export function movesBreaks(
       (r.wraps &&
         (r.anywhere ||
           r.cuts !== undefined ||
+          r.avoids !== undefined ||
           r.phrases !== undefined ||
           r.wordBreak === 'break-all' ||
           r.wordBreak === 'keep-all' ||
@@ -218,6 +224,16 @@ function after(text: string, at: number): string {
 
 /** A forced break, which stays on the line it ends. */
 const FORCED = /[\n\v\f\r\u0085\u2028\u2029]/;
+
+/** A control that opens an embedding or an isolate, and one that closes it
+ *  or marks a direction: the first goes with what is after it and the other
+ *  with what is before. */
+const OPENS_BIDI = /[\u202a\u202b\u202d\u202e\u2066-\u2068]/;
+const CLOSES_BIDI = /[\u200e\u200f\u202c\u2069]/;
+
+/** Whether a place is between such a control and the text it goes with. */
+const besideControl = (text: string, at: number): boolean =>
+  CLOSES_BIDI.test(text[at]) || OPENS_BIDI.test(text[at - 1]);
 
 const isSpace = (code: number): boolean => code === 0x20 || code === 0x09;
 
@@ -316,7 +332,12 @@ export function breakOpportunities(
     if (r.wordBreak === 'keep-all' && c.ideographs.has(cls)) return c.AL;
     return cls;
   }
-  for (const { at, required } of engineBreaks(text, breaker)) {
+  for (const { at: found, required } of engineBreaks(text, breaker)) {
+    // one that opens goes with what is after it, and a line of it alone is
+    // no line: the place is before it, or none at the start
+    let at = found;
+    while (!required && at > 0 && OPENS_BIDI.test(text[at - 1])) at -= 1;
+    if (at === 0) continue;
     // none between two characters of text that does not wrap
     if (
       !required &&
@@ -414,6 +435,7 @@ export function breakOpportunities(
       // the break after it; a line never starts with a line feed
       if (next === '\n' || prev === '\n') continue;
       if (next === ' ' && !b.keepsSpaces) continue;
+      if (besideControl(text, index)) continue;
       out.set(index, false);
     }
   }
@@ -443,7 +465,7 @@ export function breakOpportunities(
       }
     }
   }
-  if (!rules.some((r) => r.cuts || r.cutsBefore)) return places;
+  if (!rules.some((r) => r.cuts || r.cutsBefore)) return avoided(places);
   const cut = new Map<number, BreakAt['within']>();
   for (const { index } of graphemes.segment(text)) {
     if (index <= 0 || out.has(index)) continue;
@@ -456,8 +478,24 @@ export function breakOpportunities(
       b.start === index && b.cutsBefore && !isSpace(text.charCodeAt(index - 1))
         ? b.cutsBefore
         : (a.wraps && a.cuts) || (b.wraps && b.cuts);
-    if (how && !/\s/.test(text[index])) cut.set(index, how);
+    if (how && !/\s/.test(text[index]) && !besideControl(text, index)) {
+      cut.set(index, how);
+    }
   }
   for (const [at, within] of cut) places.push({ at, required: false, within });
-  return places.sort((x, y) => x.at - y.at);
+  return avoided(places.sort((x, y) => x.at - y.at));
+
+  function avoided(places: BreakAt[]): BreakAt[] {
+    if (!rules.some((r) => r.avoids)) return places;
+    for (const place of places) {
+      if (place.required || place.at <= 0 || place.at >= text.length) continue;
+      const a = ruleAt(place.at - 1)?.avoids;
+      const b = ruleAt(place.at)?.avoids;
+      if (!a || !b) continue;
+      let both = 0;
+      for (const box of a) if (b.has(box)) both += 1;
+      if (both) place.avoided = both;
+    }
+    return places;
+  }
 }

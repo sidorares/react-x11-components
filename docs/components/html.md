@@ -3892,12 +3892,13 @@ to the property's through a `calc()` of it, which is also what keeps one out
 of the property's range — and append only to a list-valued property.
 What was set is what the map reads back, `opacity`'s `50%` and `step-start` as
 they were, where the block writes `0.5` and `steps(1, start)`.
+`append()` takes `filter` and `backdrop-filter` too, whose list has no commas.
 What numbers a property takes as all of its value, and which of them its
 range holds below nought, is a table of the properties Typed OM 1 knows
 (`typed-om-numbers.ts`): a number of a kind a property does not take is a
 TypeError, as a time on `backdrop-filter` is. A CSS-wide keyword reads as a
 keyword whatever the property, a colour's name as a `CSSStyleValue` where
-`currentcolor` is a keyword, and a family's names, a counter, a grid line or a
+`currentcolor` is a keyword, in a computed value too where `getComputedStyle` has the colour it is used as, and a family's names, a counter, a grid line or a
 `vertical-align` as a `CSSStyleValue`, which Typed OM 1 has no class for. The colour classes are there as well, `CSSRGB` to `CSSOKLCH` and `CSSColor`,
 each holding a channel to what its function takes — a bare number the fraction
 a percentage is, or the number or the degrees it is, by the channel, and
@@ -4935,6 +4936,9 @@ it down.
 A character's length has the `letter-spacing` and `word-spacing` after it, one
 that reads from right to left starts at its right, a point is looked for in
 each character's cell as it is turned, and `selectSubString()` selects.
+A mark is where the letter it combines with is and as large, the two being one
+typographic character, and a character its `rotate` turns ends along its own
+way.
 `caretPositionFromPoint()` finds the nearer side of the character at the point.
 What a `<textPath>` holds is on its path, its own `path`'s or that of the
 shape its `href` names, from its `startOffset`, on its `side`, and what falls
@@ -9305,8 +9309,9 @@ licences, which their files name one by one: MIT, the LPPL and other free
 terms for most.
 Those with a copyleft licence alone (Czech, Hungarian, Armenian, Indonesian,
 Latvian, Macedonian), and Romanian, which names none, are not used.
-`hyphenate-limit-lines` is read back and does nothing, and vertical text,
-Chinese, Japanese and Thai are not hyphenated.
+Where `hyphenate-limit-lines` lines in a row have ended in a hyphen, the next
+ends in none, an author's soft hyphens held back with the rest.
+Vertical text, Chinese, Japanese and Thai are not hyphenated.
 `dynamic-range-limit` (CSS Color HDR 1) is held the same way, since nothing here draws past SDR white: a `dynamic-range-limit-mix()` computes to each keyword's share of the whole, nested mixes and math functions worked out, a keyword alone where it has all of it.
 A computed style answers them by name as it answers its shorthands, so they
 are no items of its list, which a computed style made a dictionary would
@@ -9540,6 +9545,9 @@ In a table with a height of its own, a scroll container that takes a percentage 
 A column's or a column group's `min-width` is the least it is, and its
 `max-width` does nothing, as in Blink: a column's outer min-content width is
 `max(min-width, width)` already.
+A cell over several columns shares what it asks, at its least and at its most, out over them as the table's width is shared out over all of them.
+A table's height past its rows' goes to its row groups first: to a percentage of the table, then to the groups with content that set no height, and then to the `<tbody>`s.
+A table stands on the first line of a cell aligned to the baseline in its first row, and with none there, as most have none, on the bottom of that row's content.
 A group's `min-width` raises the width it gives its `<col>`s and is not the
 least of any of them, only of the columns it stands for.
 A percentage `min-width` is ignored, and a percentage `max-width` holds a
@@ -9857,6 +9865,11 @@ the two lighting primitives, and `feImage` of an image, of a drawing and of an
 element; each in its `color-interpolation-filters` space, cut to its
 subregion and the filter region, a tenth of the border box past it each way
 where the filter says nothing.
+A region's lengths may be math functions, and its axes are the page's whatever
+the box's writing mode.
+Around a frame of another origin such a filter is run over what else the box
+holds, and the frame is shown as it is, over it, as browsers leave a filter that
+could read it off; what the box draws over the frame is not filtered there.
 A `url()` that names nothing has the whole list ignored, as a reference to a
 filter that is not there has (Filter Effects 1, 4), and a filter with no
 primitive, or a region of no area, draws nothing of the box.
@@ -11631,10 +11644,15 @@ or one CORS let through, is drawn from: another origin's sprite names
 nothing, as an id the page does not have names nothing, and a redirect from
 the page's origin to another counts as another origin's.
 The document's rules do not reach what such a `<use>` copies.
+The sprite's own sheets do, with the element named as their `:target`, and an
+`<image>` in it is named from the sprite's address.
 A `fill`, a `stroke`, a `clip-path`, a `filter`, a `marker` and a `mask` that
 name another document's element, `fill="url(/paints.svg#g)"`, are drawn the
 same way, from an attribute, a `style` or a rule, and a rule's ask is
 referred by its sheet (CSS Masking 1, 5.1).
+Each is asked for by CORS, with no credentials (`request.cors`), a box's
+`filter` and `clip-path` among them, so another origin's is drawn where its
+response allows it.
 Only a document of the page's origin, by every address its way went through,
 or one CORS let through, is drawn from: another origin's names nothing, as an
 id the page does not have names nothing, and a redirect from the page's
@@ -11699,7 +11717,11 @@ it, and cut to the `clip-path` on it or on a group around it — one in
 `objectBoundingBox` units is of the object's rectangle — and to the object
 itself, as SVG's UA sheet has `overflow: hidden` on one: an `overflow` of
 `visible`, in a rule or in its presentation attribute, lets what it holds
-spill out of it, as far as the drawing's own box.
+spill out of it, as far as the drawing's own box, and past that where the drawing's
+`overflow` is `visible` too.
+A nested `<svg>` with `overflow: auto` is cut to its viewport, as with
+`hidden`.
+The root of an SVG document, in a frame or not, is a focusable area.
 On X11, whose glyphs are set as they were shaped, an object the drawing
 scales, turns or skews is drawn on a surface as it was laid out and the
 surface through the matrix, as a box with a `transform` is: a `viewBox` that
@@ -12128,9 +12150,11 @@ has its header row at the left with the rows under it.
   it: a closing one before a closing or a middle one, an opening one after an
   opening, a closing or a middle one, across inline boxes; a dot, a colon and
   a quote of the class its language's fonts put it in; nothing trimmed for a
-  pair a line breaks between; `space-all` trims nothing, and the trim at a
-  line's start and end, `trim-start`, `space-first`, `trim-both` and
-  `trim-all`, is not yet laid out)
+  pair a line breaks between; an opening one a line starts at with `trim-start`,
+  and with `space-first` but at a first line's start; a closing one a line ends
+  on where the line holds it so and not whole, in a face that has the half
+  width; `space-all` trims nothing, and what `trim-both` and `trim-all` trim at
+  every line's end, and `trim-all` everywhere, is not yet laid out)
 - `letter-spacing` and `word-spacing` (the first is the text engine's; the
   second is spacing added to each space and no-break space, so only text that
   asks for it is split into more runs), and a space that justification or
@@ -12280,6 +12304,12 @@ has its header row at the left with the rows under it.
   with edges the whole paragraph's words are cut; and text in a script written
   without spaces is cut regardless, as the engine finds no words in it —
   CoreText, on macOS, cuts a word too long whatever the style says)
+- `text-group-align` (CSS Text 4, 7.4): a block's lines moved as one, each
+  where `text-align` has it in the width of the widest; not beside a float
+- `wrap-inside: avoid` on an inline box (CSS Text 4, 6.5), which a line breaks
+  inside only where it may break nowhere outside it, and in the outer of two
+  before the inner; not in a paragraph that holds an image, a float or a box
+  with edges
 - `word-break: auto-phrase`: a line of Japanese ends where a phrase does, a
   word with the particles and endings after it, and breaks inside one only
   where the line holds no phrase whole; in any language no word is hyphenated
@@ -13066,6 +13096,8 @@ its middle on the line's central baseline, as all three engines set it, so a
 (`text-orientation: sideways` and the `sideways-*` modes) the baseline is the
 alphabetic one, and it sits on it by its edge.
 
+`text-orientation: upright` sets every character left to right and lays its box out so, whatever its `direction` (CSS Writing Modes 4, 5.1), as Firefox does.
+White space that collapses is trimmed at either end of a combined text.
 Under `text-orientation: mixed` a vertical line sets Latin and the other
 horizontal scripts on their sides, turned a quarter clockwise, and keeps Han,
 kana, Hangul, the CJK punctuation and symbols, fullwidth forms and the
@@ -14736,11 +14768,24 @@ a group of links is (below), with each slide its marker's target; the state
 is the marker's, kept apart from its element's own, so a slide that is an
 `<a>` in a group of links has both.
 A click on a marker scrolls its element into view, `start` on both axes,
-in the scroller its group is of, lined up as a snap area where the scroller
-snaps (3.1.5; `activateScrollControlAt`).
+in the scroller its group is of, or lined up as the element's
+`scroll-snap-align` says, whether or not the scroller snaps (3.1.5;
+`activateScrollControlAt`).
+Which marker is active goes by the same lining up, along the scroller's block
+axis first, and a scroll to what has no marker lights the one before it in the
+tree.
+A group that is a scroll container scrolls to show its active marker as that
+changes, snapped to it where the group snaps, and smoothly where its
+`scroll-behavior` says so.
 A click on an enabled button scrolls its element a page its way, 85% of the
 scrollport as in Chrome, at once unless its `scroll-behavior` is `smooth`,
 and on a disabled one does nothing (4).
+One is disabled at the end of what its scroller can come to rest at, a snap
+container's last snap position.
+The buttons and the group are in the scroller's writing mode, as its content
+is.
+A marker is inert as its group is, or by its own rules, and works where only
+the element it is of is inert.
 It takes the focus, and follows no link around the scroller; a button of an
 element that scrolls nothing is no control, and the click is the link's.
 `:hover` and `:active` after a marker, a button or the group are the
@@ -14800,9 +14845,8 @@ How many there are is the layout's to say, so a layout that comes to another
 number builds the group again and lays the document out once more, once; a
 document with no such rule does none of it.
 `getComputedStyle(el, '::column')` answers the column's style.
-Not yet: a `::column` of a `::before` or an `::after`, a group that scrolls to
-keep its active marker in view, `interactivity`, and what is in a slide that is not active
-hidden from an assistive technology.
+Not yet: a `::column` of a `::before` or an `::after`, and what is in a slide
+that is not active hidden from an assistive technology.
 
 **A scroll marker group of links lights the one scrolled to** (CSS Overflow
 5, 3.1.2 and 3.1.7):
@@ -15179,7 +15223,14 @@ part of a table a block. Its baselines are its content's, past its
 `<legend>`: aligned by its first baseline in a flex box or a grid, it
 stands by the first line after the legend.
 
+**A `::before` or an `::after` is a scroll container where its `overflow`
+says so**, as an element is: the wheel and a finger scroll it, it keeps its
+place as the document is built again, and the page hears its `scroll` at the
+element.
+
 **A fieldset's legend is in its border** (HTML 15.3.13).
+A fieldset's `overflow` is of what else it holds: the legend is not clipped by
+it, nor scrolled.
 Its rendered legend is its first `<legend>` child that neither floats nor is
 absolutely positioned, whatever comes before it.
 It is as wide as it needs, placed across the fieldset's content box by its

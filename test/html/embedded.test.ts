@@ -990,6 +990,43 @@ test('a filter naming an SVG filter is left off a frame sandboxed into an origin
   assert.ok(isNear(await at(5, 5), [0, 0, 0], 8), 'the square, as it is');
 });
 
+test('a filter naming an SVG filter around a frame of another origin is left off the frame, and run over the rest', async () => {
+  // WPT's filter-url-cross-origin-iframe-004: the frame was drawn by nothing
+  const asked: EmbeddedRect[] = [];
+  const result = await renderX11(
+    h(
+      'box',
+      { style: { width: 300, height: 200 } },
+      h(Html, {
+        source:
+          '<style>body{margin:0}</style>' +
+          '<svg width="0" height="0" style="position:absolute"><filter id="f" ' +
+          'color-interpolation-filters="sRGB"><feColorMatrix values="0 1 0 0 0 ' +
+          '1 0 0 0 0 0 0 1 0 0 0 0 0 1 0"/></filter></svg>' +
+          '<div style="filter:url(#f);width:100px"><div style="height:20px;' +
+          'background:#ff0000"></div><iframe sandbox="" width="100" ' +
+          'height="20" style="border:0;display:block"></iframe></div>',
+        partial: false,
+        baseUrl: 'https://example.test/page.html',
+        renderEmbedded: (rect: EmbeddedRect) => {
+          asked.push(rect);
+          return h('box', {
+            style: { width: 100, height: 20, backgroundColor: '#ff0000' },
+          });
+        },
+      }),
+    ),
+    { width: 320, height: 220 },
+  );
+  const at = (y: number) => pixelAt(result.ctx, 10, y);
+  for (let i = 0; i < 40 && !isNear(await at(10), [0, 255, 0], 8); i++) {
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+  }
+  assert.strictEqual(asked.at(-1)?.veiled, undefined, 'mounted as it is');
+  assert.ok(isNear(await at(10), [0, 255, 0], 8), 'what is beside it');
+  assert.ok(isNear(await at(30), [255, 0, 0], 8), 'the frame');
+});
+
 test("a filter naming an SVG filter goes back on a frame once its document is of the page's origin", async () => {
   // a frame on its way to its first page had, for a moment, a document of no
   // origin, and its filter stayed off once the page was in (WPT's

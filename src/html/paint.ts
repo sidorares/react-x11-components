@@ -108,6 +108,7 @@ import {
   urlImageOf,
   urlOf,
   WILL_CONTAIN,
+  WILL_BACKDROP,
   WILL_HOLD_FIXED_BOX,
   WILL_STACK,
   WILL_STACK_BOX,
@@ -191,7 +192,11 @@ import {
   cutClipColumns,
   REPEATED,
 } from './layout/multicol.js';
-import { LEGEND_PLACE, legendsPlaced } from './layout/fieldset.js';
+import {
+  LEGEND_PLACE,
+  legendPlacedIn,
+  legendsPlaced,
+} from './layout/fieldset.js';
 import { paintOrder } from './layout/planes.js';
 import type { Corner, Piece, Plane } from './layout/planes.js';
 import { ownBorders } from './layout/gutters.js';
@@ -341,7 +346,9 @@ import {
   svgImagePlace,
   blendsUnder,
   textInherited,
+  urlFrom,
 } from './svg.js';
+import { corsKeyed } from './url.js';
 import type {
   DrawingCut,
   ForeignBox,
@@ -1128,6 +1135,27 @@ function boundsOf(
     y1 -= out.top;
     x2 += out.right;
     y2 += out.bottom;
+  }
+  // and so are collapsed borders wider than what they are centred in
+  if (box.collapsed) {
+    const { rows, columns, lineX, lineY, horizontal, vertical } = box.collapsed;
+    const laid = lineX.length === columns + 1 && lineY.length === rows + 1;
+    const reach = (x: number, y: number, by: number): void => {
+      x1 = Math.min(x1, box.x + x - by);
+      y1 = Math.min(y1, box.y + y - by);
+      x2 = Math.max(x2, box.x + x + by);
+      y2 = Math.max(y2, box.y + y + by);
+    };
+    horizontal.forEach((b, i) => {
+      if (!b || !laid) return;
+      const c = i % columns;
+      reach(lineX[c], lineY[(i - c) / columns], b.width / 2);
+    });
+    vertical.forEach((b, i) => {
+      if (!b || !laid) return;
+      const c = i % (columns + 1);
+      reach(lineX[c], lineY[(i - c) / (columns + 1)], b.width / 2);
+    });
   }
   // and so is what an inline drawing that shows its overflow paints past
   // its box: a flow editor's edges, each in an `<svg>` of the default size
@@ -5824,20 +5852,35 @@ function compileFor(
     ey += around.y - box.y;
     ref = { ...around, x: 0, y: 0 };
   }
+  const [w, h] =
+    box.kind === 'inline' ? [ref.width, ref.height] : [box.width, box.height];
+  // the user space is level with the page, whose axes the frame of a vertical
+  // writing mode lays its boxes out across (WPT's
+  // reference-filter-geometry-006)
+  let matrix: Matrix = [s, 0, 0, s, ex, ey];
+  const turns = framed.any ? quarterTurnsOf(box) : 0;
+  const { x, y } = ref;
+  if (turns === 1) {
+    matrix = [0, -s, s, 0, ex, ey + h];
+    ref = { x: h - y - ref.height, y: x, width: ref.height, height: ref.width };
+  } else if (turns === 3) {
+    matrix = [0, s, -s, 0, ex + w, ey];
+    ref = { x: y, y: w - x - ref.width, width: ref.height, height: ref.width };
+  } else if (turns === 2) {
+    matrix = [-s, 0, 0, -s, ex + w, ey + h];
+    ref = { ...ref, x: w - x - ref.width, y: h - y - ref.height };
+  }
   return compileFilter(
     el,
     {
-      matrix: [s, 0, 0, s, ex, ey],
+      matrix,
       bbox: {
         x: ref.x / s,
         y: ref.y / s,
         width: ref.width / s,
         height: ref.height / s,
       },
-      viewport:
-        box.kind === 'inline'
-          ? [ref.width / s, ref.height / s]
-          : [box.width / s, box.height / s],
+      viewport: turns % 2 ? [h / s, w / s] : [w / s, h / s],
       color: box.style.color,
       em: box.style.fontSize / s,
     },
@@ -6942,26 +6985,6 @@ function hidesBackdrop(style: ComputedStyle): boolean {
   return alphaOf(inkColor(color as string, style.color)) === 1;
 }
 
-/** What `will-change` names that makes a backdrop root of its element, as a
- *  value other than its initial one would (`backdropRootOf`). */
-const BACKDROP_ROOT_NAMES = new Set([
-  'filter',
-  '-webkit-filter',
-  'opacity',
-  'mask',
-  'mask-image',
-  'mask-border',
-  '-webkit-mask',
-  '-webkit-mask-image',
-  '-webkit-mask-box-image',
-  'clip-path',
-  '-webkit-clip-path',
-  'backdrop-filter',
-  '-webkit-backdrop-filter',
-  'mix-blend-mode',
-  'view-transition-name',
-]);
-
 /**
  * The nearest box around `box` that is a backdrop root (Filter Effects 2,
  * 3.1): one with a filter, an opacity under 1, a mask, a clip path, a
@@ -6986,11 +7009,9 @@ function backdropRootOf(box: Box): Box | null {
     ) {
       return at;
     }
-    if (style.willChange !== 0 && style.willChangeNames !== 'auto') {
-      for (const name of style.willChangeNames.split(',')) {
-        if (BACKDROP_ROOT_NAMES.has(name.trim().toLowerCase())) return at;
-      }
-    }
+    // what it names, and what an animation in effect sets, which acts as
+    // though it named it (Web Animations 1, 5.6)
+    if (style.willChange & WILL_BACKDROP) return at;
   }
   return null;
 }
@@ -8287,7 +8308,7 @@ function pushOwnClips(
   const style = box.style;
   // nothing is shown while the document its `<clipPath>` is in is on its way
   const url = style.clipPath?.url;
-  const doc = url?.id ? url.doc : undefined;
+  const doc = url?.id && url.doc ? corsKeyed(url.doc, 'anonymous') : undefined;
   if (
     doc &&
     pathClips(box) &&
@@ -12400,9 +12421,24 @@ function flowFlex(parent: Box, child: Box, options: PaintOptions): boolean {
 /** Whether a table's captions are outside what it clips: `overflow` clips
  *  the table box (the CSS 2.1 errata, 11.1.1), and paint containment the
  *  table wrapper box, its principal box, captions and all (CSS Containment
- *  2, 3.4). */
+ *  2, 3.4). A fieldset's legend is outside what it clips the same way. */
 function captionsOutside(box: Box): boolean {
-  return box.kind === 'table' && !contained(box, CONTAIN_PAINT);
+  return (
+    (box.kind === 'table' || legendPlacedIn(box) !== undefined) &&
+    !contained(box, CONTAIN_PAINT)
+  );
+}
+
+/** Whether a child is outside what its parent's `overflow` clips: a table's
+ *  caption, and a fieldset's rendered legend, whose `overflow` is its
+ *  anonymous content box's (HTML 15.3.13). */
+function outsideClip(child: Box): boolean {
+  return (
+    child.kind === 'table-caption' ||
+    (legendsPlaced.any &&
+      child.parent !== null &&
+      LEGEND_PLACE.get(child.parent)?.legend === child)
+  );
 }
 
 /** Which of a box's children a pass over its flow takes: all of them, or,
@@ -12526,10 +12562,7 @@ function layersIn(group: Box): Box[] {
 
 /** Whether a pass takes a child (`Part`). */
 function takes(part: Part, child: Box): boolean {
-  return (
-    part === ALL_PARTS ||
-    (child.kind === 'table-caption') === (part === CAPTIONS)
-  );
+  return part === ALL_PARTS || outsideClip(child) === (part === CAPTIONS);
 }
 
 /**
@@ -14638,7 +14671,7 @@ export function clipFor(
   let below = box;
   for (let at = box.parent; at?.parent; below = at, at = at.parent) {
     const applies =
-      !(captionsOutside(at) && below.kind === 'table-caption') &&
+      !(captionsOutside(at) && outsideClip(below)) &&
       escaping.every((o) => holds(at, containingBlockOf(o)));
     if (applies) {
       if (clipsOverflow(at)) {
@@ -15553,14 +15586,16 @@ export function drawnClipOf(box: Box): ClipSource | null {
 function externalClipOf(box: Box, options: PaintOptions): ClipSource | null {
   const url = box.style.clipPath?.url;
   if (!url?.doc || !url.id) return null;
-  const loaded = options.backgroundImageFor?.(url.doc, box);
+  // by CORS, as what a drawing names of another document (`urlDocuments`)
+  const doc = corsKeyed(url.doc, 'anonymous');
+  const loaded = options.backgroundImageFor?.(doc, box);
   if (!(loaded?.image instanceof SvgDrawing)) {
-    if (!loaded && !options.imageFailed?.(url.doc)) {
-      options.askImage?.(url.doc, box, true);
+    if (!loaded && !options.imageFailed?.(doc)) {
+      options.askImage?.(doc, box, true);
     }
     return null;
   }
-  if (!options.imageReadable?.(url.doc)) return null;
+  if (!options.imageReadable?.(doc)) return null;
   const ids = loaded.image.ids();
   const clip = ids.get(url.id);
   return clip?.name.toLowerCase() === 'clippath' ? { clip, ids } : null;
@@ -18475,12 +18510,7 @@ function flexItem(box: Box): boolean {
 export function clipsFor(box: Box, context: Box): Box[] {
   let from: Box | null = box.parent;
   // a caption is outside the table box that clips (`paintContent`)
-  if (
-    box.kind === 'table-caption' &&
-    from &&
-    from !== context &&
-    captionsOutside(from)
-  ) {
+  if (outsideClip(box) && from && from !== context && captionsOutside(from)) {
     from = from.parent;
   }
   if (box.outOfFlow) {
@@ -24954,7 +24984,10 @@ function paintMaskStack(
 function drawingImagePainter(box: Box, options: PaintOptions): PicturePainter {
   return (picture, on, object) => {
     const ctx = on as unknown as PaintContext;
-    const url = imageUrlOf(picture.element);
+    // one in another document names its image from there
+    const { element, from } = picture;
+    const href = element.attribs.href ?? element.attribs['xlink:href'] ?? '';
+    const url = from ? urlFrom(from, href.trim()) : imageUrlOf(element);
     if (!url) return;
     const loaded = options.backgroundImageFor?.(url, box);
     if (!loaded) {
