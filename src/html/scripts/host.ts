@@ -185,6 +185,7 @@ import {
   inActiveTransition,
   inTopLayer,
   isModal,
+  hasSlotted,
   setActiveTransition,
   isDropDown,
   anyPickerOpen,
@@ -23418,6 +23419,7 @@ export class DomHost {
       // and the fullscreen element (Selectors 4, 9.5)
       modal: (el) => isModal(el) || isFullscreen(el),
       'popover-open': (el) => isPopoverOpen(el),
+      'has-slotted': (el) => el.name === 'slot' && hasSlotted(el),
       // what started the navigation going on, as the cascade answers it
       'navigation-source': (el) => isNavigationSource(el),
       // a scroll marker's state, as the element view worked it out

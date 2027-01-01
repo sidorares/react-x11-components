@@ -2704,6 +2704,53 @@ export function assignedSlot(node: ChildNode): Element | null {
   return shadow ? shadow.slotOf(node) : null;
 }
 
+/** Whether a slot of a shadow tree has anything assigned to it, after
+ *  flattening: a slot assigned to it counts by what it has, assigned or
+ *  its fallback (DOM 4.2.2.3, "find flattened slottables"). */
+export function hasSlotted(slot: Element, nested = false): boolean {
+  const root = shadowRootAround(slot);
+  // a `<slot>` outside a shadow tree is no slot, and assigned as it is
+  if (!root) return nested;
+  const assigned = root.assignedTo(slot);
+  const nodes = assigned.length || !nested ? assigned : slot.children;
+  for (const node of nodes) {
+    if (!isElement(node) || node.name !== 'slot') {
+      if (isElement(node) || node.type === 'text') return true;
+    } else if (hasSlotted(node, true)) return true;
+  }
+  return false;
+}
+
+/**
+ * The slots whose `:has-slotted` a change may have turned: every one of a
+ * shadow tree whose host's children, `slot` attributes or own slots moved, a
+ * slot whose fallback did, and each slot of a tree further in that one of
+ * them is assigned to, which counts what it has (`hasSlotted`).
+ */
+export function slotsReached(change: HtmlChange, into: Set<Element>): void {
+  const add = (slot: Element | null): void => {
+    for (let at = slot; at && !into.has(at); at = assignedSlot(at)) {
+      into.add(at);
+    }
+  };
+  const all = (root: ShadowRoot | null | undefined): void => {
+    if (root) for (const slot of root.assignment().keys()) add(slot);
+  };
+  const target = change.target as AnyNode;
+  const around =
+    target instanceof ShadowRoot ? target : shadowRootAround(target);
+  if (change.type === 'attributes') {
+    if (change.attributeName === 'name') all(around);
+    if (change.attributeName !== 'slot') return;
+    const host = target.parent;
+    if (isElement(host)) all(shadowRootOf(host));
+    return;
+  }
+  if (change.type !== 'childList' && change.type !== 'shadowRoot') return;
+  all(around);
+  if (isElement(target)) all(shadowRootOf(target));
+}
+
 /**
  * Whether `el` matches `:focus` with `focused` holding the focus: it is that
  * element, or a shadow host whose shadow tree holds it, however deep — a

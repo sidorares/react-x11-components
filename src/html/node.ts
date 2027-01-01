@@ -185,6 +185,7 @@ import {
   preferredSetOf,
   NON_RENDERED,
   ShadowRoot,
+  slotsReached,
   shadowRootAround,
   shadowRootOf,
   tagOf,
@@ -38802,11 +38803,14 @@ function derivedChanges(
       disabled.push(told(option, '-rx-option'));
     }
   }
-  if (!controls && !direction) return disabled;
+  const slotted = cascade.readsSlotted;
+  if (!controls && !direction && !slotted) return disabled;
   const reached = new Set<Element>();
   const turned = new Set<Element>();
+  const slots = new Set<Element>();
   for (const change of changes) {
     if (unchanged?.has(change)) continue;
+    if (slotted) slotsReached(change, slots);
     if (controls) controlsReached(change, reached);
     if (direction) {
       const holder = textChangedAt(change);
@@ -38818,6 +38822,7 @@ function derivedChanges(
     ...disabled,
     ...[...reached].map((el) => told(el, '-rx-form')),
     ...[...turned].map((el) => told(el, '-rx-dir')),
+    ...[...slots].map((el) => told(el, '-rx-slotted')),
   ];
 }
 
