@@ -4460,6 +4460,26 @@ method="dialog">`, or a submitter whose `formmethod` is `dialog`, closes the
 dialog it is in** once its `submit` went on, the submitter's `value` its
 `returnValue`; an image button's would be the point it was pressed at, which
 only the host knows, so it leaves the return value as it was.
+
+**A button, a link or an area shows interest in what its `interestfor`
+names** (Interest Invokers, as Chrome has it).
+Once the pointer or the focus has stayed on one for its
+`interest-delay-start`, half a second by default, the element is told
+`interest`, and is shown where it is a popover, anchored to the invoker.
+Once both have been off it for its `interest-delay-end`, a quarter of a second
+by default, the element is told `loseinterest`, and a popover hides.
+The page may cancel either event, whose `source` is the invoker.
+The interest stays while the pointer or the focus is in the element, or in
+what an invoker in it shows interest in.
+One invoker at a time shows interest in an element, and Escape loses all of it
+at once, before it closes anything.
+`:interest-source` and `:interest-target` match the two while it lasts, and
+`interestForElement` reflects the attribute.
+A disabled button and a link with no `href` invoke nothing.
+Where no script runs, an `interestfor` does nothing.
+There is no `::interest-button` yet, which Chrome draws beside an invoker
+where the pointer is a finger, and a long press shows no interest.
+
 What is in the top layer computes to `overlay: auto`, and all else to
 `none`, a page's own `overlay` read back where it is `auto` or `none` and
 doing nothing (CSS Position 4, 3.2). A transition of `overlay` with
