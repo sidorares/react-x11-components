@@ -2436,6 +2436,13 @@ export function isBaseDropDown(el: Element): boolean {
   return BASE_SELECTS.has(el) && isDropDown(el);
 }
 
+/** The customizable list box an option is in, whose options take the focus
+ *  and which takes none itself; null where it is in none. */
+export function baseListBoxOf(option: Element): Element | null {
+  const select = baseSelectOf(option);
+  return select && !isDropDown(select) ? select : null;
+}
+
 /** Whether an element a customizable drop-down holds is in its picker: any
  *  but its button, `select > button:first-child`, and what is in that. */
 export function inPicker(select: Element, el: Element | null): boolean {

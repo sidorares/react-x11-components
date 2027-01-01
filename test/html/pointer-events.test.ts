@@ -1531,6 +1531,40 @@ test('a picker that holds more than options opens at its first focusable area, T
   assert.deepEqual(v.log, ['a one true', 'c one true', 'a one true']);
 });
 
+test('a customizable list box is one stop, its keys move the focus alone, and Space and a click turn an option over', async () => {
+  // WPT's customizable-select-listbox/ keyboard and mouse behaviour
+  const p = await page(
+    '<style>body{margin:0}select{appearance:base-select;display:block;border:0}</style>' +
+      '<select id="m" multiple><option>one</option><option>two</option><option disabled>no</option></select>' +
+      // alike the first but for its id: it was drawn as no customizable one
+      '<select multiple><option id="t">twin</option></select><button id="b">b</button><script>' +
+      'const m = document.getElementById("m");' +
+      'const say = () => console.log(document.activeElement.text + " [" + [...m.selectedOptions].map((o) => o.value) + "]");' +
+      'addEventListener("keyup", say);' +
+      'm.focus(); console.log(document.activeElement.localName + " " + getComputedStyle(document.getElementById("t")).display);' +
+      '</script>',
+  );
+  const keys = [0xff09, 0x20, 0xff54, 0xff54, 0x20, 0x20, 0x6f, 0xff09];
+  for (const sym of keys) await p.key(sym);
+  assert.deepEqual(p.log, [
+    'body flex',
+    'one []', // Tab, to its first option
+    'one [one]', // Space
+    'two [one]', // Down
+    'two [one]', // and no further, the last being disabled
+    'two [one,two]',
+    'two [one]',
+    'one [one]', // o
+    'twin [one]', // Tab, past the rest of it
+  ]);
+  await p.move(30, 36);
+  await p.press();
+  await p.release();
+  // the click gave it the focus too
+  await p.key(0xffe1);
+  assert.deepEqual(p.log.slice(9), ['two [one,two]']);
+});
+
 test('a click on the label of a drop-down opens its picker, and an access key of an option chooses it', async () => {
   // WPT's select-label-click and commands/option/option-accesskey
   const p = await page(

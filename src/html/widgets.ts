@@ -64,6 +64,8 @@ import {
   autofocusProcessed,
   isDropDown,
   BASE_PICKERS,
+  BASE_SELECTS,
+  baseListBoxOf,
   isBaseDropDown,
   inPicker,
   isPickerOpen,
@@ -389,6 +391,13 @@ function coreFocused(view: HtmlViewNode | null): boolean {
 /** How long a validation message stays, as a browser's bubble does. */
 const MESSAGE_MS = 5000;
 
+/** A press that turns an option of several over, and picks one of one. */
+const TOGGLES = { shiftKey: false, ctrlKey: true, metaKey: false };
+
+const byFinger = (ev: X11MouseEvent<DrawnNode>): boolean =>
+  (ev.nativeEvent as { pointerType?: string } | undefined)?.pointerType ===
+  'touch';
+
 /** How long what was typed in a picker is added to by the next character. */
 const SEEK_MS = 1000;
 
@@ -619,13 +628,23 @@ export function useForms(options: FormsOptions): Forms {
       : null;
   };
   // what was typed in an open picker, which finds the option it starts
-  const sought = React.useRef({ text: '', at: 0 }).current;
+  const sought = React.useRef({
+    text: '',
+    at: 0,
+    in: null as Element | null,
+  }).current;
   /** The option a character typed in a picker goes to: the next that starts
    *  with what was typed of late, a character typed again going on from one
    *  to the next that starts with it. */
-  const seek = (list: readonly Element[], at: number, char: string) => {
+  const seek = (
+    select: Element,
+    list: readonly Element[],
+    at: number,
+    char: string,
+  ) => {
     const now = Date.now();
-    if (now - sought.at > SEEK_MS) sought.text = '';
+    if (now - sought.at > SEEK_MS || sought.in !== select) sought.text = '';
+    sought.in = select;
     sought.at = now;
     sought.text += char.toLowerCase();
     const again = [...sought.text].every((c) => c === sought.text[0]);
@@ -1209,6 +1228,21 @@ export function useForms(options: FormsOptions): Forms {
     fire('change', select);
   };
 
+  /** An option of a customizable list box selected, or no more: with those
+   *  selected beside it in one that takes many. */
+  const turnOver = (select: Element, option: Element) => {
+    if (optionDisabled(option)) return;
+    const alone = !isMultiple(select) && attr(option, 'selected') !== undefined;
+    if (!alone) {
+      pickOption(select, option, TOGGLES);
+      return;
+    }
+    forms.remember(select);
+    changed(select, '', setSelectedness(option, false, true));
+    fire('input', select);
+    fire('change', select);
+  };
+
   /** A list box scrolled as little as shows one of its options whole. */
   const showOption = (select: Element, option: Element) => {
     const node = view.current;
@@ -1333,7 +1367,16 @@ export function useForms(options: FormsOptions): Forms {
     } else if (fire('click', control, { detail: 1 })) {
       // a host whose root delegates its focus, a form-associated custom
       // element's among them, is focused through its focus delegate
-      widgets.focus(view.current?.focusDelegate(control) ?? control);
+      // and a customizable list box through the option Tab would come to
+      const list =
+        tag === 'select' && BASE_SELECTS.has(control) && !isDropDown(control)
+          ? pickable(control)
+          : null;
+      const to = list
+        ? (list.find((o) => attr(o, 'selected') !== undefined) ?? list[0])
+        : (view.current?.focusDelegate(control) ?? control);
+      if (list && to) options.focus?.(to);
+      else if (to) widgets.focus(to);
       // and a drop-down's picker drops, as Chrome's does
       if (
         isDropDown(control) &&
@@ -1394,9 +1437,15 @@ export function useForms(options: FormsOptions): Forms {
       pickerChanged(open, false);
     }
     // a list box takes its option as the button goes down, as Blink's
-    // does, where the page let the press go; a drop-down's picker takes
-    // its option as it comes up, as Chrome's does
-    if (at?.kind === 'option' && !isDropDown(at.control)) {
+    // does, where the page let the press go; a drop-down's picker, a
+    // customizable list box and a finger, whose press may be a pan's, take
+    // theirs as it comes up, as Chrome's do
+    if (
+      at?.kind === 'option' &&
+      !isDropDown(at.control) &&
+      !BASE_SELECTS.has(at.control) &&
+      !byFinger(ev)
+    ) {
       if (!ev.defaultPrevented) pickOption(at.control, at.element, ev);
     } else if (at) pressed.current = { at, x: ev.x, y: ev.y };
   };
@@ -1470,6 +1519,9 @@ export function useForms(options: FormsOptions): Forms {
       if (isDropDown(at.control)) {
         pickOption(at.control, at.element, ev);
         pickerChanged(at.control, false);
+      } else {
+        // one of several is turned over, and the rest stay as they are
+        pickOption(at.control, at.element, TOGGLES);
       }
     } else press(at.element);
   };
@@ -1878,16 +1930,23 @@ export function useForms(options: FormsOptions): Forms {
       return false;
     },
     pickerKey: (el, ev, activates) => {
-      const select = pickerAround(el);
-      if (!select) return false;
+      const listBox = tagOf(el) === 'option' ? baseListBoxOf(el) : null;
+      const select = listBox ?? pickerAround(el);
+      if (!select || (listBox && isDisabled(listBox))) return false;
       const { keysym } = ev;
       if (keysym === XK_ESCAPE) {
+        if (listBox) return false;
         pickerChanged(select, false);
         return true;
       }
       if (activates) {
         // what is in an option beside its text has its own
         if (tagOf(el) !== 'option') return false;
+        // in a list box it is turned over, as one of several or the only one
+        if (listBox) {
+          turnOver(listBox, el);
+          return true;
+        }
         if (!optionDisabled(el)) {
           pickOption(select, el, {
             shiftKey: false,
@@ -1925,7 +1984,7 @@ export function useForms(options: FormsOptions): Forms {
                 : keysym === XK_PAGE_DOWN || keysym === XK_PAGE_UP
                   ? node?.pageOption(select, list, at, keysym === XK_PAGE_DOWN)
                   : char
-                    ? (seek(list, at, char) ?? undefined)
+                    ? (seek(select, list, at, char) ?? undefined)
                     : null;
       if (to === null) return false;
       if (to && to !== el) {
@@ -1945,11 +2004,7 @@ export function useForms(options: FormsOptions): Forms {
       const select = selectOf(el);
       if (!select || isDisabled(select) || optionDisabled(el)) return false;
       // one of several is turned over
-      pickOption(select, el, {
-        shiftKey: false,
-        ctrlKey: true,
-        metaKey: false,
-      });
+      pickOption(select, el, TOGGLES);
       return true;
     },
     selectPicker: (el, to) => {

@@ -15038,6 +15038,11 @@ colour over it.
 It is pushed in the cascade as the UA's where the author's winning
 `appearance` is `base-select`, so a page's own rules for it win, and its
 options' rules are under an internal `:-rx-base-select`.
+Its options take the focus and the list box none, but by a `tabindex`: it is
+one stop for Tab, its first selected option or else its first.
+The arrow keys, Page Up, Page Down, Home, End and what is typed move the focus
+and select nothing; Space and Enter turn the option they are on over, and so
+does a click in one that takes many, leaving the rest as they are.
 **A drop-down at `appearance: base-select` is drawn by the document**, its
 button and its picker each by its own `appearance`, as Chrome has it.
 One whose `::picker(select)` is not at `base-select` has its button drawn all

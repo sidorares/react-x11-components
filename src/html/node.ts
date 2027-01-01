@@ -31143,7 +31143,7 @@ export class HtmlViewNode extends Node {
    *  keys walk it there, and the picker's options are its to scroll. */
   showOption(select: Element, option: Element): void {
     this._prepare(this._width);
-    const picker = this._pickerOf(select);
+    const picker = this._pickerOf(select) ?? this._scrollerOf(select);
     const box = this._tree && this._firstBoxesOf(this._tree).get(option);
     if (!picker || !box) return;
     const state = scrollStateOf(picker);
@@ -31170,7 +31170,7 @@ export class HtmlViewNode extends Node {
     down: boolean,
   ): Element | undefined {
     this._prepare(this._width);
-    const picker = this._pickerOf(select);
+    const picker = this._pickerOf(select) ?? this._scrollerOf(select);
     const boxes = this._tree && this._firstBoxesOf(this._tree);
     const from = boxes?.get(list[at]);
     if (!picker || !boxes || !from) return list[down ? 0 : list.length - 1];

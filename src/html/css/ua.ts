@@ -530,7 +530,7 @@ option:-rx-base-option:enabled:hover {
 option:-rx-base-option:enabled:active {
   background-color: color-mix(currentColor 20%, transparent);
 }
-option:-rx-base-option:disabled {
+select:enabled option:-rx-base-option:disabled {
   color: color-mix(currentColor 50%, transparent);
 }
 option:-rx-base-option::checkmark { content: '\\2713' / ''; }
@@ -583,6 +583,9 @@ select:-rx-base-picker::picker(select) { color: CanvasText; }
 option:-rx-base-option:not(:-rx-option-selected)::checkmark { visibility: hidden; }
 optgroup:-rx-base-option legend {
   padding-inline: 0.5em; min-block-size: 1lh; font-weight: bolder;
+}
+select:enabled optgroup:-rx-base-option:disabled legend {
+  color: color-mix(currentColor 50%, transparent);
 }
 /* A <button> is drawn rather than mounted: its content is the document's —
    an icon, a label in spans, a pill of the page's own design, which is what
