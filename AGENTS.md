@@ -4373,7 +4373,9 @@ clip path's own shapes laid side by side are (`clipSourceOf`); one that holds
 more than its attributes say is a drawing, black where it shows, composited as
 a mask is (`cutAsMask`). A hit test asks `inClip` of either. **Anything new
 `clipSourceOf` cannot say of a clip path makes `clipIsDrawn` answer true**, or
-the box is cut by less than it holds.
+the box is cut by less than it holds. And the canvas is in the root element's
+group, so **anything that takes an opaque canvas to cover the ground asks
+`rootWhole`**, which a root faded or cut by a clip path is not.
 
 **What a selector reads that is in no tree moves `treeGeneration` as
 well**, or a `:has()` keeps what it answered of it. The states a page's

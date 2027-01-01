@@ -138,7 +138,7 @@ import {
   hueArc,
 } from './color.js';
 import { svgPaint } from './shapes.js';
-import { parseBasicShape } from './basic-shape.js';
+import { parseBasicShape, polygonHead } from './basic-shape.js';
 import { parseObjectViewBox } from './object-view-box.js';
 import {
   parseTextTransform,
@@ -601,7 +601,7 @@ export type ClipBox =
  * it does.
  */
 export interface ClipPath {
-  box: ClipBox;
+  box: ShapeBox;
   /** The box as named, where that is one of SVG's, which computes to its
    *  own name. */
   named?: string;
@@ -619,6 +619,8 @@ export interface ClipPath {
   points: readonly Len[] | null;
   /** Which of a polygon's points are inside where its edges cross. */
   fillRule: 'nonzero' | 'evenodd';
+  /** How far a polygon's corners are rounded, where they are. */
+  round?: number;
   /** `round`: the corners' radii across, and down where they differ, as
    *  `border-radius` has them — a percentage is of the box, and not of the
    *  rectangle in it. Null for square corners. */
@@ -672,6 +674,7 @@ export function shapeAsClip(part: BorderShapePart): ClipPath {
       shape: 'polygon',
       points: shape.points,
       fillRule: shape.rule,
+      ...(shape.round ? { round: shape.round } : null),
     };
   }
   if ('lengths' in shape) {
@@ -685,7 +688,12 @@ export function shapeAsClip(part: BorderShapePart): ClipPath {
 export function clipAsShape(clip: ClipPath): BasicShape | null {
   if (clip.shape === 'basic') return clip.basic ?? null;
   if (clip.shape === 'polygon') {
-    return { kind: 'polygon', points: clip.points!, rule: clip.fillRule };
+    return {
+      kind: 'polygon',
+      points: clip.points!,
+      rule: clip.fillRule,
+      ...(clip.round ? { round: clip.round } : null),
+    };
   }
   if (!clip.shape || clip.shape === 'url') return null;
   const { shape: kind, lengths, radii, radiiY } = clip;
@@ -800,11 +808,12 @@ function parseClipPath(
 ): ClipPath | null | undefined {
   const v = value.trim();
   if (/^none$/i.test(v)) return null;
-  let box: ClipBox | null = null;
+  let box: ShapeBox | null = null;
   let svg: { named?: string } = {};
   let shape: Omit<ClipPath, 'box'> | null | undefined;
   for (const part of splitValue(v)) {
-    const named = CLIP_BOXES[part.toLowerCase()];
+    const named =
+      CLIP_BOXES[part.toLowerCase()] ?? SHAPE_BOXES[part.toLowerCase()];
     if (named) {
       if (box) return undefined;
       box = named;
@@ -822,7 +831,10 @@ function parseClipPath(
       // a reference is the whole value, with no box beside it, and one into
       // another document names a `<clipPath>` there
       if (box || splitValue(v).length > 1) return undefined;
-      const m = /^url\(\s*(["']?)([^"')\s#]*)#([^"')\s]+)\1\s*\)$/i.exec(part);
+      // an address in quotes may have parentheses in it
+      const m =
+        /^url\(\s*(["'])([^"'#]*)#([^"']+)\1\s*\)$/i.exec(part) ??
+        /^url\(\s*()([^"')\s#]*)#([^"')\s]+)\s*\)$/i.exec(part);
       if (!m) return null;
       return {
         box: 'border-box',
@@ -892,10 +904,9 @@ export function clipPathOf(value: string, ctx: UnitContext): ClipPath | null {
 }
 
 /**
- * `polygon()` (CSS Shapes 1, 3.1): a fill rule and a comma, or neither,
- * then one vertex or more, each a pair of lengths or percentages; undefined
- * for anything else. `round`, which Chrome alone reads, is not read, as
- * Firefox and Safari read none.
+ * `polygon()` (CSS Shapes 1, 3.1): a fill rule, how far its corners are
+ * rounded, or both, and a comma, or none of it, then one vertex or more,
+ * each a pair of lengths or percentages; undefined for anything else.
  */
 function polygonShape(
   text: string,
@@ -904,13 +915,8 @@ function polygonShape(
   const m = /^polygon\((.*)\)$/is.exec(text);
   if (!m) return undefined;
   const args = splitCommas(m[1]).map((arg) => arg.trim());
-  let fillRule: ClipPath['fillRule'] = 'nonzero';
-  const rule = args[0]?.toLowerCase();
-  if (rule === 'nonzero' || rule === 'evenodd') {
-    fillRule = rule;
-    args.shift();
-  }
-  if (!args.length) return undefined;
+  const head = polygonHead(args, ctx);
+  if (!head || !args.length) return undefined;
   const points: Len[] = [];
   for (const arg of args) {
     const pair = splitValue(arg);
@@ -927,7 +933,8 @@ function polygonShape(
     radii: null,
     radiiY: null,
     points,
-    fillRule,
+    fillRule: head.rule,
+    ...(head.round ? { round: head.round } : null),
   };
 }
 
@@ -3410,7 +3417,11 @@ function zoomClip(c: ClipPath, r: number): ClipPath {
         };
         break;
       case 'polygon':
-        basic = { ...basic, points: all(basic.points) };
+        basic = {
+          ...basic,
+          points: all(basic.points),
+          ...(basic.round ? { round: basic.round * r } : null),
+        };
         break;
       case 'path':
         basic = {
@@ -3433,6 +3444,7 @@ function zoomClip(c: ClipPath, r: number): ClipPath {
     ...c,
     lengths: four(c.lengths)!,
     points: c.points && all(c.points),
+    ...(c.round ? { round: c.round * r } : null),
     radii: four(c.radii),
     radiiY: four(c.radiiY),
     ...(c.basic !== undefined ? { basic } : null),

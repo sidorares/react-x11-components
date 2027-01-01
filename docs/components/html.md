@@ -10183,8 +10183,12 @@ drawn on, so a slanted edge is antialiased as a browser draws it and one along
 the box's edge is not; one whose vertices are all on a line leaves nothing.
 The `evenodd` rule is the X11 and Wayland contexts'; macOS and Windows clip by
 `nonzero`, which only a polygon that crosses itself can tell apart.
-`round`, which Chrome alone reads in a polygon, is not read, as Firefox and
-Safari read none.
+`polygon(round 8px, …)` rounds its corners, each by no more than half of
+either side it is between, in a `shape-outside`, an `offset-path` and a
+`border-shape` as well.
+`half-border-box` names the box half way through the borders.
+One on the root element cuts the canvas with it, the page's background and
+all.
 The element is a stacking context, painted whole among the positioned boxes as
 one under full opacity is, and its scrollable overflow is what it was, as a
 browser has it: a box hidden by a path alone still makes the page as long as
@@ -10199,6 +10203,10 @@ Where that is not all it holds — text, a `<use>`, a clip path of its own or on
 one of its shapes, a shape the rules size or hide — it is drawn, and cuts the
 box as a mask does, and so is one of another document, `url(clips.svg#id)`,
 once that is in and where the page may read it.
+Until that is in, and until every image of a `mask` is, nothing of the element
+is shown, as in Chrome.
+A `<clipPath>`'s own `transform` is in user units whatever its contents are
+in.
 A press, a move and `elementFromPoint` go by what it shows either way.
 A `url()` naming nothing that is a `<clipPath>` cuts nothing, and an inline
 box that is not atomic is not cut.
