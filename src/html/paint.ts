@@ -11950,15 +11950,36 @@ function paintFlow(
   paintLater(ctx, outlines, options, false);
   // a table's header and footer groups again, at each break columns put
   // inside it (CSS Tables 3, 9.4; `REPEATED`)
-  for (const table of pass.repeats ?? []) {
+  // — its own where the table is painted by itself, as a positioned one is
+  const tables = [...(pass.repeats ?? [])];
+  if (columned.any && part !== CAPTIONS && REPEATED.has(box)) tables.push(box);
+  for (const table of tables) {
     for (const { group, dx, dy } of REPEATED.get(table) ?? []) {
-      paintBox(ctx, group, {
+      const there = {
         ...options,
         originX: options.originX + dx,
         originY: options.originY + dy,
-      });
+      };
+      paintBox(ctx, group, there);
+      for (const layer of layersIn(group)) paintBox(ctx, layer, there);
     }
   }
+}
+
+/** The layers a repeated header or footer holds, which the stacking context
+ *  around it paints: what is positioned in it goes with each copy, but not
+ *  a box placed against something outside it (WPT's css-break/table/
+ *  repeated-section/abspos.tentative and abspos-uncontained.tentative). */
+function layersIn(group: Box): Box[] {
+  let context: Box | null = group;
+  while (context && !STACKED.has(context)) context = context.parent;
+  if (!context || context === group) return [];
+  return STACKED.get(context)!.filter(
+    (layer) =>
+      layer !== group &&
+      holds(group, layer) &&
+      (!layer.outOfFlow || holds(group, containingBlockOf(layer))),
+  );
 }
 
 /** The nearest line-clamp container around a float, which cuts it
