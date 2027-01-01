@@ -36,6 +36,8 @@ import {
 } from './block.js';
 import {
   CLAMPED,
+  CLAMP_ESCAPES,
+  clampCutAround,
   COLLAPSED_CELLS,
   COLUMN_BOXES,
   COLUMN_PIECES,
@@ -1281,6 +1283,32 @@ function reachOf(
     // a cell its table took out with its row or column is not there, and
     // what it holds overflows nothing (css-tables/visibility-collapse-row-005)
     if (child.kind === 'table-cell' && COLLAPSED_CELLS.has(child)) return;
+    // what a clamp hides is nowhere, but for what escapes it, and a float
+    // it cuts reaches the clamp point and no further (CSS Overflow 4,
+    // 5.3.1; WPT's line-clamp-with-floats-010)
+    if (CLAMPED.has(child)) {
+      for (const at of CLAMP_ESCAPES.get(child) ?? []) {
+        walk(at, outOfFlow, false, dx, dy);
+      }
+      return;
+    }
+    if (child.isFloat && !child.outOfFlow) {
+      const cut = clampCutAround(child);
+      const foot = cut ? cut.contentY + cut.contentHeight : Infinity;
+      if (child.y + child.height > foot) {
+        if (foot > child.y) {
+          take(
+            child.x + dx,
+            child.y + dy,
+            child.x + child.width + dx,
+            foot + dy,
+            outOfFlow,
+            true,
+          );
+        }
+        return;
+      }
+    }
     if (child.outOfFlow) {
       if (escaping(child)) return;
       outOfFlow = true;

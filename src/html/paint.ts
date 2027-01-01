@@ -236,6 +236,7 @@ import {
   CLAMPED,
   CLAMP_ESCAPES,
   CLAMP_CUT,
+  clampCutAround,
   CLIPPED_CELLS,
   COLLAPSED_CELLS,
   COLUMN_LINES,
@@ -12521,15 +12522,6 @@ function layersIn(group: Box): Box[] {
       holds(group, layer) &&
       (!layer.outOfFlow || holds(group, containingBlockOf(layer))),
   );
-}
-
-/** The nearest line-clamp container around a float, which cuts it
- *  (`CLAMP_CUT`), or null. */
-function clampCutAround(float: Box): Box | null {
-  for (let at = float.parent; at; at = at.parent) {
-    if (at.style.lineClamp !== null) return CLAMP_CUT.has(at) ? at : null;
-  }
-  return null;
 }
 
 /** Whether a pass takes a child (`Part`). */
@@ -25270,7 +25262,7 @@ function drawingFilterPainter(
     const made = (as: string, run: FilterStep[]) => {
       const kept = store.at(
         job.element,
-        `drawing filter${as}`,
+        `drawing filter${as}${job.shadow ?? ''}`,
         box,
         r.width,
         tall,

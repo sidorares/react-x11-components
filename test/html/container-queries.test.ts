@@ -148,6 +148,49 @@ metric(
 );
 
 metric(
+  'scrollable is of the axes a user scrolls, and snapped of what a container at rest is snapped to now',
+  async () => {
+    // WPT's scroll-state-scrollable-container-type-change,
+    // -snapped-container-type-change and -snapped-layout-change
+    const { node } = await render(
+      '<style>body{margin:0}p{margin:0;color:#000000}.tall{height:800px}' +
+        '#s{height:100px;overflow:auto;container-type:scroll-state;' +
+        'scroll-snap-type:y proximity}' +
+        '#a{position:relative;top:400px;scroll-snap-align:start;' +
+        'container-type:scroll-state}' +
+        '@container scroll-state(scrollable: bottom) { #m { color: #0000ff } }' +
+        '@container scroll-state(snapped: y) { #n { color: #0000ff } }' +
+        '</style><div id="s"><div style="height:10px"></div>' +
+        '<div id="a"><p id="n">n</p></div><p id="m">m</p>' +
+        '<div class="tall"></div></div>',
+    );
+    const el = view(node);
+    const set = async (id: string, style: string): Promise<void> => {
+      const at = findById(el.document, id)!;
+      at.attribs.style = style;
+      el.touchDocument([
+        {
+          type: 'attributes',
+          target: at,
+          attributeName: 'style',
+          oldValue: null,
+        },
+      ]);
+      await act();
+      await act();
+    };
+    assert.strictEqual(colorOf(el, 'm'), BLUE, 'scrollable');
+    assert.notStrictEqual(colorOf(el, 'n'), BLUE, 'too far to snap to');
+    await set('a', 'top:auto');
+    assert.strictEqual(colorOf(el, 'n'), BLUE, 'near, and snapped to');
+    await set('s', 'scroll-snap-type:none');
+    assert.notStrictEqual(colorOf(el, 'n'), BLUE, 'no snap container');
+    await set('s', 'overflow:hidden');
+    assert.notStrictEqual(colorOf(el, 'm'), BLUE, 'a script scrolls it alone');
+  },
+);
+
+metric(
   'a header the viewport holds is stuck as the pane scrolls, and the root scrolled and scrollable',
   async () => {
     const pane = React.createRef<DrawnNode & { scrollTo(y: number): void }>();

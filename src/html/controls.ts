@@ -57,7 +57,7 @@ import type { WidgetPart } from './css/cascade.js';
 import { invert, matrixOf } from './css/transform.js';
 import { heldBack, heldShift, placedMatrix } from './layout/block.js';
 import type { Box, BoxTree, ReplacedKind } from './layout/boxes.js';
-import { transformText } from './layout/boxes.js';
+import { layerMarks, pastClamp, transformText } from './layout/boxes.js';
 import {
   lineHeightOf,
   naturalLineHeight,
@@ -503,6 +503,9 @@ export function controlRectsOf(
     // set aside by a layout that stopped short of it, where it was a width
     // ago: drawn by nothing, and over what is drawn there now
     if (heldBack(tree, box)) continue;
+    // past a clamp point, where it has no place (CSS Overflow 4, 5.3.1;
+    // WPT's line-clamp-form-input-004)
+    if (layerMarks.moved && pastClamp(box)) continue;
     // a hidden element draws nothing and takes no press (CSS 2.1 11.2)
     if (box.style.visibility !== 'visible') continue;
     // A modal dialog blocks what is not in it, which takes no focus and no

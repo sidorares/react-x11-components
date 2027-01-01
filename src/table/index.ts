@@ -48,6 +48,7 @@ import type {
   Theme,
 } from 'react-x11';
 import {
+  ctrlChordLetter,
   XK_DOWN,
   XK_END,
   XK_HOME,
@@ -1355,10 +1356,11 @@ export function Table<Row = any>(props: TableProps<Row>): ReactElement {
         else activate(row);
         return true;
       }
+      // By the key, not what it typed: under a Russian layout `ev.key` is `ф`.
       if (
         selectionMode === 'multiple' &&
         ev.ctrlKey &&
-        (ev.key === 'a' || ev.key === 'A')
+        ctrlChordLetter(ev) === 0x61 // a
       ) {
         commitMulti(rows.idsBetween(), { type: 'all' });
         return true;

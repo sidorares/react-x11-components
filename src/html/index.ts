@@ -2725,6 +2725,8 @@ export function makeHtmlHandle(
     svgMeasure: () => nodeRef.current?.svgMeasure() ?? null,
     svgComputed: (el: Element, computed?: boolean) =>
       nodeRef.current?.svgComputed(el, computed) ?? null,
+    visitedSets: (el: Element, props: readonly string[]) =>
+      nodeRef.current?.visitedSets(el, props) ?? false,
     canvasText: () => nodeRef.current?.canvasText() ?? null,
     systemColors: () => nodeRef.current?.systemColors(),
     foreignRect: (element) => nodeRef.current?.foreignRect(element) ?? null,

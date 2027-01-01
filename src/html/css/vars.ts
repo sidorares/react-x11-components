@@ -957,7 +957,7 @@ export function validVars(value: string): boolean {
           ? validIf(inner)
           : kind === 'item'
             ? validItems(inner)
-            : validArguments(inner);
+            : validCallArguments(inner);
       if (!valid) return false;
       i = close + 1;
       continue;
@@ -1658,6 +1658,25 @@ function splitArguments(inner: string): string[] {
   return topLevelSplit(inner, ',').map((arg) => {
     const t = arg.trim();
     return wrappedInBraces(t) ? t.slice(1, -1).trim() : t;
+  });
+}
+
+/** Whether a call's arguments are ones a custom function's may be (CSS
+ *  Mixins 1, 2.3): none, or each a value of its own, a `{}` block only as
+ *  the whole of one, and none that starts as a declaration does, which is
+ *  kept for named arguments. */
+function validCallArguments(inner: string): boolean {
+  if (!validArguments(inner)) return false;
+  if (!inner.trim()) return true;
+  return topLevelSplit(inner, ',').every((arg) => {
+    const own = bracedArgument(arg);
+    return (
+      !!own &&
+      topLevel(own, '!') < 0 &&
+      (arg.trim()[0] === '{' || !/^--(?:[^\s:\\]|\\.)*\s*:/.test(own)) &&
+      // an unquoted URL an escaped line feed makes none
+      !/(?<![\w-])url\(\s*[^\s"'()]*\\\n/i.test(own)
+    );
   });
 }
 

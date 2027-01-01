@@ -11566,6 +11566,7 @@ from its `viewBox`, which is fitted to its box as `preserveAspectRatio` says.
 An SVG image with no `viewBox` is laid out at its own size and stretched to
 its box, along each axis it has a size on, as a raster image is and as Chrome
 draws one.
+A percentage is of the box, and a size of 0 either way has it drawn unscaled.
 An ellipse's `rx` or `ry` that is `auto`, missing or negative is its other
 radius, and so is a rectangle's (SVG 2, 10.3 and 10.4), and a geometry property
 in an element's `style`, `style="rx: 40px"`, is drawn over its attribute and a
@@ -11579,7 +11580,13 @@ A pattern with no tile, one with no `width` or `height`, a `viewBox` of no
 area or nothing in it, paints what a paint server that is not there does.
 A gradient's stop may be `currentcolor`, its stops are mixed in linear light
 under `color-interpolation: linearRGB`, and a radial one's start at its `fr`.
-A shape is painted in its `paint-order`, where a text's is not read yet.
+A shape and a text are painted in their `paint-order`.
+A text's stroke is drawn along its glyphs' outlines, so a label's halo is under
+it where `paint-order: stroke` says so; CoreText and DirectWrite hand over no
+outlines, so on macOS and Windows a text has no stroke yet.
+A text casts its `text-shadow`, its own, a rule's or what it inherits from the
+page, from what it paints first, as in Chrome; a blurred one is read back as a
+filter's result is, and comes a paint later.
 A `fill` or a `stroke` whose `url()` names no paint server is its fallback,
 `url(#x) green`, or `none` where it has none (SVG 2, 13.2), and a `url()`'s
 fragment is percent-decoded before the element it names is looked up.
@@ -12179,7 +12186,7 @@ has its header row at the left with the rows under it.
   of its formatting context, counted through the blocks in it, and is as tall
   as they are; what comes after them is invisible and takes no room, and the
   last line ends in an ellipsis where more follows, placed after the words
-  that fit beside it, or alone on the line it displaced where none do; the
+  that fit beside it, or after the letters that do where no word does; the
   ellipsis is an item of its own, rounded up to a 64th of a pixel as the
   line's text is, and words and an ellipsis that fill the line exactly stay on
   it. Tailwind's `line-clamp-2` writes it as `-webkit-line-clamp` on a
@@ -12223,12 +12230,14 @@ has its header row at the left with the rows under it.
   container's min-content and max-content widths are those of all its lines,
   with no ellipsis. An inline box all of whose text the clamp drops, or the
   ellipsis displaces, is past the clamp point, and what is positioned against
-  it is hidden. Where the last line's first word is too wide to leave the
-  ellipsis room, a line of text that wraps is displaced whole and shows the
-  ellipsis alone, as the non-tentative WPT tests, Edge and Safari have it;
-  Chrome's experimental builds remove characters instead, as
-  `block-ellipsis-043.tentative` asks, which this does only where the text
-  does not wrap. An element's empty block right after the last line, whose
+  it is hidden, and so is an image, an inline-block or a field on a line it
+  drops.
+  Where the last line's first word is too wide to leave the
+  ellipsis room, characters are taken off the word, as Chrome's experimental
+  builds and Firefox's do, and the line is the ellipsis alone only where its
+  first character does not fit; a line that breaks at a soft hyphen shows the
+  hyphen before the ellipsis.
+  `4 auto` clamps at the count or the height, whichever comes first. An element's empty block right after the last line, whose
   margins reach no further than the line's block's, puts the clamp point after
   itself, and the last line then has no ellipsis, as Chrome and Safari have
   it)
@@ -13415,6 +13424,11 @@ default and a local of the name are each computed as it, `1em` against the
 element's own font, and `style()` compares them so.
 A `returns` type holds the result to it, and computes it.
 An `attr()` in the body reads the element, and a `url()` there is the sheet's.
+A prelude that is no function's makes no rule, and a call whose arguments are
+empty, hold a `{}` block beside something else, or start as a declaration does
+is no value.
+A page reads one as a `CSSFunctionRule`, its runs of declarations as
+`CSSFunctionDeclarations`, and edits both.
 A call with more arguments than parameters, or none for one with no default, of
 a function nobody declared, of itself however far round, a default or a local
 nothing reads included, or whose function has no `result`, has no value.
@@ -13500,6 +13514,11 @@ A `light-dark()` is picked by the canvas's own `color-scheme` as it is set.
 A canvas's own `image-orientation: none` has an image drawn on it as its file
 stores it, with no turn for its EXIF orientation, as in Chrome, and so has
 `createImageBitmap`'s `imageOrientation: 'none'`.
+An `ImageBitmap` of a whole turned image is drawn as stored there too.
+A `url()` in a canvas's `filter` draws its `<filter>`'s `flood-color` and
+`lighting-color` as the document's rules set them, and the canvas is tainted
+where a visited link's rule would set another, visited or not, or an `feImage`
+names another origin's image.
 A colour inside another, a `color-mix()`'s or a relative colour's origin, is
 computed from as it was given, and `el.style` reads a legacy one there as an
 `rgb()` of whole bytes: `hsl(180 0% 50%)` in one reads `rgb(128, 128, 128)`
@@ -13924,7 +13943,7 @@ what scrolls it; it holds neither at rest where the flow has it nor for a box
 not sticky.
 `scrollable` holds for an edge a scroll container can still be scrolled
 towards — or `x` and `y` for either side — and for the root element, the pane
-the document is in; `scrolled` for the way it was scrolled last, so a header
+the document is in — on an axis whose `overflow` lets a user scroll it, so not on one that is `hidden`, which a script alone scrolls; `scrolled` for the way it was scrolled last, so a header
 can hide as a page scrolls down and come back as it scrolls up.
 A scroll to a place goes no way, and leaves it as it was: `scrollTo()` and
 `scrollTop`, an element brought into view, the Home and End keys, and a scroll
