@@ -2760,6 +2760,13 @@ export function installRaster(
       ? new Uint32Array(data.buffer, data.byteOffset, data.length >> 2)
       : null;
 
+  /** A place in an image a rounding error off a pixel, as a turn by a half
+   *  or a quarter leaves it, as that pixel's: read between two, a colour
+   *  half way between two levels went to the other. */
+  const onPixel = (v: number): number => {
+    const near = Math.round(v);
+    return Math.abs(v - near) < 1e-9 ? near : v;
+  };
   /** An image's rectangle composited over a bitmap's at a whole pixel and
    *  its own size, source-over: `image`'s commonest case, as `blend` would
    *  have it, pixel for pixel. */
@@ -3221,8 +3228,8 @@ export function installRaster(
             return;
           }
           // clamp-to-edge: a point past the image reads its edge
-          const fu = Math.min(W - 0.5, Math.max(0.5, u)) - 0.5;
-          const fv = Math.min(H - 0.5, Math.max(0.5, v)) - 0.5;
+          const fu = onPixel(Math.min(W - 0.5, Math.max(0.5, u)) - 0.5);
+          const fv = onPixel(Math.min(H - 0.5, Math.max(0.5, v)) - 0.5);
           const x0 = Math.floor(fu);
           const y0 = Math.floor(fv);
           const tx = fu - x0;

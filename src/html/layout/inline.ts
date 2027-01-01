@@ -1198,6 +1198,9 @@ export interface InlineOptions {
   /** Where in the document's text a stop or a comma hangs past its line's
    *  end (`hangEnds`). */
   hungAt?: readonly number[];
+  /** Where in the document's text an ogham space mark ends a line, and is
+   *  removed (`endingOgham`). */
+  oghamAt?: readonly number[];
   /** A `::first-line` colour, for the text before `end` — the first line's
    *  end, in the document index — whose colour is `from`, the block's. */
   firstLine?: { color: string; from: string; end: number };
@@ -1815,6 +1818,7 @@ function layoutLines(block: Box, options: InlineOptions): InlineResult {
   if (hanging?.end && options.fonts && !options.hungAt) {
     return hangEnds(block, options, items);
   }
+  if (options.oghamAt) removeOgham(items, options.oghamAt);
   if (!hanging) {
     HUNG_FIRST.delete(block);
     HUNG_ENDS.delete(block);
@@ -1832,6 +1836,18 @@ function layoutLines(block: Box, options: InlineOptions): InlineResult {
   let result = paragraphs
     ? layoutParagraphs(block, options, paragraphs)
     : linesOf(block, roomForCluster(block, options, items), items, floatCount);
+  // an ogham space mark a line ends on goes, which is known once it has
+  if (
+    items.some((item) => item.kind === 'text' && /\u1680/.test(item.run.text))
+  ) {
+    const ending = endingOgham(items, result.lines, options.oghamAt);
+    if (ending.length) {
+      return layoutLines(block, {
+        ...options,
+        oghamAt: [...(options.oghamAt ?? []), ...ending],
+      });
+    }
+  }
   // `text-spacing-trim` trims no pair a line breaks between: an opening
   // punctuation a line starts at is set whole, and the lines are made
   // again with it so, as often as that moves a break onto another
@@ -2302,7 +2318,8 @@ function layLinesOf(
   // and across, the ideographic spaces a line may end on, as spaces; but
   // not in a ruby column's base or annotation, whose text is in the line
   // around the column, where it ends nothing (`inRubyColumn`)
-  else if (!inRubyColumn(block)) hangIdeographic(items, fonts);
+  else if (!inRubyColumn(block))
+    hangIdeographic(items, fonts, block.style.textAlign === 'justify');
   // a vertical line's dominant baseline is the central one, where its text
   // is not set sideways (CSS Writing Modes 4, 4.2): what is on it in
   // another font is lined up by its middle
@@ -3707,7 +3724,9 @@ function layLinesOf(
           )));
     if (
       !isEmpty(open) &&
-      (pendingWidth > 0
+      // and after text that an edge closed, which is where it may break
+      // between the two as well
+      (pendingWidth > 0 || (last?.kind === 'text' && open.hang <= 0)
         ? tooNarrow(segment.runs, first.end, word, room) &&
           breaksAfterLine(
             open,
@@ -4118,6 +4137,49 @@ function spacersHold(style: ComputedStyle, items: Item[]): boolean {
 }
 
 /**
+ * Whether a line may break between two letters an edge with room stands
+ * between: two ideographs, or a hyphen and a word. The edge is no place to
+ * break of its own (CSS Text 3, 5.1), and a spacer is a no-break space, so
+ * `お<code>あ</code>` with padding ran past its line.
+ */
+function breaksAtSpacer(
+  items: readonly Item[],
+  fonts: FontsLike,
+  base: Record<string, unknown>,
+  style: ComputedStyle,
+): boolean {
+  const anywhere = style.wordBreak === 'break-all' || style.lineBreakAnywhere;
+  let before: TextRun | null = null;
+  let roomy = false;
+  for (const item of items) {
+    if (item.kind === 'edge') {
+      if (item.width !== 0) roomy = true;
+    } else if (item.kind === 'text') {
+      const { run } = item;
+      if (!run.text) continue;
+      if (
+        before &&
+        roomy &&
+        !SPACE.test(before.text[before.text.length - 1]) &&
+        breaksBetween(
+          fonts,
+          base,
+          [before],
+          before.text.length,
+          [run],
+          anywhere,
+        )
+      ) {
+        return true;
+      }
+      before = run;
+      roomy = false;
+    }
+  }
+  return false;
+}
+
+/**
  * A paragraph whose inline boxes have edges, as one layout with the edges
  * in it as spacers (`spacerRun`), each line told where its spacers are and
  * where they put the edges. Null where the engine began a line with an
@@ -4127,7 +4189,9 @@ function spacersHold(style: ComputedStyle, items: Item[]): boolean {
  * (UAX #14, LB12a), which is what a spacer is. The lines a piece at a time
  * keep it there. The side of a box with no margin, border or padding is no
  * spacer but a place in the text: the letters either side of it are shaped
- * together, and a line breaks there as it does anywhere.
+ * together, and a line breaks there as it does anywhere. And null where the
+ * lines may break beside an edge at no white space, which a no-break space
+ * keeps them from (`breaksAtSpacer`).
  */
 function layoutSpaced(
   block: Box,
@@ -4179,6 +4243,13 @@ function layoutSpaced(
     fit: PARAGRAPH_FIT,
   };
   let layout = fonts.layout(runs, base, layoutOptions);
+  if (
+    wraps(style) &&
+    (layout.lines.length > 1 || layout.width > width + FIT_SLACK) &&
+    breaksAtSpacer(items, fonts, base, style)
+  ) {
+    return null;
+  }
   LAYOUT_RUNS.set(layout, runs);
   const held = keepsSpaces
     ? holdAtBreaks(layout, runs, spans, fonts, width, true)
@@ -6072,10 +6143,30 @@ function finishLine(
   let top = 0;
   let middle = 0;
   let bottom = 0;
+  /** The `top`, `center` or `bottom` inline box each atomic in one is in. */
+  let subtrees: Map<AtomicPlacement, Box> | null = null;
   for (const placed of open.atomics) {
     const box = placed.box;
     const h = box.height + box.marginTop + box.marginBottom;
     const edge = lineEdgeOf(box.style);
+    // raised with the inline boxes it is in, as their text is
+    const up = !edge && lifts && box.parent ? lifts.around(box.parent) : null;
+    if (up) {
+      placed.raise = (placed.raise ?? 0) + up.raise;
+      if (up.edge) {
+        (subtrees ??= new Map()).set(placed, up.edge.box);
+        edges ??= new Map();
+        let room = edges.get(up.edge.box);
+        if (!room) {
+          const { to, ascent, descent } = up.edge;
+          edges.set(up.edge.box, (room = { to, ascent, descent }));
+        }
+        const b = atomicBaseline(box);
+        room.ascent = Math.max(room.ascent, b + placed.raise);
+        room.descent = Math.max(room.descent, h - b - placed.raise);
+        continue;
+      }
+    }
     if (edge) {
       if (edge === 'top') top = Math.max(top, h);
       else if (edge === 'center') middle = Math.max(middle, h);
@@ -6176,7 +6267,32 @@ function finishLine(
     ...(open.edges.length ? { edges: open.edges } : null),
     ...(indent ? { indent } : null),
   };
-  for (const placed of open.atomics) placed.y = y + alignAtomic(placed, line);
+  /** Where the boxes a text or an atomic is in, up to a `top` or `bottom`
+   *  one, have their baselines, which their backgrounds are drawn from. */
+  const noteRaises = (from: Box | null | undefined): void => {
+    for (let at = from; at?.kind === 'inline'; at = at.parent) {
+      const placed = lifts!.edgeOf(at);
+      const room = placed && edges!.get(placed.edge);
+      if (!room) break;
+      const own = y + edgeBaseline(room.to, room, height);
+      let raises = LINE_BOX_RAISES.get(line);
+      if (!raises) LINE_BOX_RAISES.set(line, (raises = new Map()));
+      raises.set(at, y + baseline - (own - placed.raise));
+      SHIFTED_LINES.add(line);
+    }
+  };
+  for (const placed of open.atomics) {
+    const subtree = subtrees?.get(placed);
+    if (subtree) {
+      const room = edges!.get(subtree)!;
+      placed.y =
+        y +
+        edgeBaseline(room.to, room, height) -
+        atomicBaseline(placed.box) -
+        placed.raise!;
+      noteRaises(placed.box.parent);
+    } else placed.y = y + alignAtomic(placed, line);
+  }
   // each atomic's place among the texts, which levelPieces may have split
   if (open.atomics.length && open.texts.length) {
     let texts = 0;
@@ -6206,23 +6322,7 @@ function finishLine(
       // and the boxes it is in, up to the `top` or `bottom` one, whose
       // backgrounds are drawn from their own baselines
       if (lift.edge && lifts) {
-        const owner = text.spans.boxAt?.(text.layoutStart);
-        for (
-          let at2 = owner?.parent;
-          at2?.kind === 'inline';
-          at2 = at2.parent
-        ) {
-          const placed = lifts.edgeOf(at2);
-          if (!placed) break;
-          const room = edges!.get(placed.edge);
-          if (!room) break;
-          const own =
-            y + edgeBaseline(lineEdgeOf(placed.edge.style), room, height);
-          let raises = LINE_BOX_RAISES.get(line);
-          if (!raises) LINE_BOX_RAISES.set(line, (raises = new Map()));
-          raises.set(at2, y + baseline - (own - placed.raise));
-          SHIFTED_LINES.add(line);
-        }
+        noteRaises(text.spans.boxAt?.(text.layoutStart)?.parent);
       }
     }
     text.drawY = at - natural.baseline;
@@ -8979,7 +9079,7 @@ function rubyOverhang(items: readonly Item[], fonts: FontsLike): void {
     const holds = ruby.base.lines?.some(
       (line) => line.texts.length > 0 || line.atomics.length > 0,
     );
-    if (overhang === 'none' || !holds) continue;
+    if (!holds) continue;
     const excess = column.contentWidth - baseWidth(ruby.base);
     if (!(excess > 0)) continue;
     const align = passiveValue(column.style.passiveInherited, 'ruby-align');
@@ -9109,13 +9209,15 @@ function spaceBeside(
         : kind === (step < 0 ? TrimClass.Close : TrimClass.Open)
           ? 1 / 2
           : 0;
-      // one set half its width already has no blank side
+      // one set half its width already has no blank side, by the face's own
+      // alternate or by a face with no wider a one; a middle dot has some
+      // however wide it is set, as Blink has it
       const { features } = next.run as DocumentRun;
       if (
         blank &&
         !features?.halt &&
         !features?.vhal &&
-        width(ch) > style.textSize * 0.9
+        (blank < 1 / 2 || width(ch) > style.textSize * 0.55)
       ) {
         room += style.textSize * blank;
       }
@@ -9149,7 +9251,7 @@ function textBeside(
 }
 
 /** How wide a ruby base's content is: its widest line's text. */
-function baseWidth(base: Box): number {
+export function baseWidth(base: Box): number {
   let widest = 0;
   for (const line of base.lines ?? []) {
     let width = 0;
@@ -9665,7 +9767,7 @@ function keepCursive(out: Item[], from: number): void {
 }
 
 /**
- * The ideographic spaces a line may end on, handed to the engine as spaces
+ * The space separators a line may end on, handed to the engine as spaces
  * (CSS Text 3, 4.1.3): white space and other space separators at the end
  * of a line hang, unconditionally where white space collapses and as
  * `pre-wrap`'s spaces do where it is kept, and only `pre` and
@@ -9691,19 +9793,21 @@ function keepCursive(out: Item[], from: number): void {
  * A run of them took room as a word, and a line broke before the ideograph
  * it followed (WPT's trailing-ideographic-space-break-spaces-001).
  */
-function hangIdeographic(items: Item[], fonts: FontsLike): void {
+function hangIdeographic(
+  items: Item[],
+  fonts: FontsLike,
+  justified: boolean,
+): void {
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i];
     if (item.kind !== 'text' || item.control) continue;
     const run = item.run as DocumentRun;
     const text = run.text;
-    if (!text.includes('\u3000') || item.length !== text.length) continue;
+    if (!SEPARATOR.test(text) || item.length !== text.length) continue;
     const style = item.box.style;
     if (style.whiteSpace === 'pre') continue;
     if (run.features?.halt || run.features?.vhal) continue;
     const face = run as Face;
-    const extra =
-      advanceOf(fonts, face, '\u3000') - advanceOf(fonts, face, ' ');
     const size = run.size ?? style.textSize;
     const pieces: Item[] = [];
     const push = (piece: TextRun, from: number, to: number): void => {
@@ -9726,13 +9830,20 @@ function hangIdeographic(items: Item[], fonts: FontsLike): void {
     for (const m of text.matchAll(spaces)) {
       const start = m.index;
       const end = start + m[0].length;
+      // a space that is no ideographic one is no justification's to widen,
+      // and two of them are no places to break: those stay as they are but
+      // where a line is sure to end at them
+      const other = OTHER_SEPARATOR.test(m[0]);
+      if (other && !endsLineAt(items, i, end)) {
+        if (justified || NO_BREAK_SEPARATOR.test(m[0])) continue;
+      }
       if (start > from)
         push({ ...run, text: text.slice(from, start) }, from, start);
-      let ideographs = 0;
-      for (let k = start; k < end; k += 1) {
-        if (text.charCodeAt(k) === 0x3000) ideographs += 1;
-      }
-      const spacing = (extra * ideographs) / (end - start);
+      // as wide as they are side by side, which a font may kern
+      const extra =
+        advanceOf(fonts, face, m[0]) -
+        advanceOf(fonts, face, ' ') * (end - start);
+      const spacing = extra / (end - start);
       const piece: IdeographicRun = {
         ...run,
         text: ' '.repeat(end - start),
@@ -9767,11 +9878,89 @@ function inRubyColumn(block: Box): boolean {
 }
 
 /** Ideographic spaces and the spaces between them (`hangIdeographic`). */
-const IDEOGRAPHIC_SPACES = /\u3000(?:[ \u3000]*\u3000)?/g;
+const IDEOGRAPHIC_SPACES =
+  /[\u2000-\u200a\u202f\u205f\u3000](?:[ \u2000-\u200a\u202f\u205f\u3000]*[\u2000-\u200a\u202f\u205f\u3000])?/g;
 /** And the spaces either side of them, where white space is kept. */
-const KEPT_IDEOGRAPHIC = /[ \u3000]*\u3000[ \u3000]*/g;
+const KEPT_IDEOGRAPHIC =
+  /[ \u2000-\u200a\u202f\u205f\u3000]*[\u2000-\u200a\u202f\u205f\u3000][ \u2000-\u200a\u202f\u205f\u3000]*/g;
 /** Ideographic spaces alone, where `break-spaces` breaks after each. */
 const BREAK_IDEOGRAPHIC = /\u3000+/g;
+/** The space separators that hang at a line's end (CSS Text 3, 4.1.3), but
+ *  for the ogham space mark, which is removed there (`removedOgham`). */
+const SEPARATOR = /[\u2000-\u200a\u202f\u205f\u3000]/;
+const OTHER_SEPARATOR = /[\u2000-\u200a\u202f\u205f]/;
+/** The two of them no line breaks at. */
+const NO_BREAK_SEPARATOR = /[\u2007\u202f]/;
+
+/** Whether nothing but white space is between a place in an item's text and
+ *  a forced break or the end of the content. */
+function endsLineAt(items: readonly Item[], i: number, at: number): boolean {
+  let from = at;
+  for (let k = i; items[k]; k += 1, from = 0) {
+    const item = items[k];
+    if (item.kind === 'atomic' || (item.kind === 'edge' && item.width)) {
+      return false;
+    }
+    if (item.kind !== 'text' || item.control) continue;
+    const next = /[^ \t\u2000-\u200a\u202f\u205f\u3000]/.exec(
+      item.run.text.slice(from),
+    );
+    // a `<wbr>` is a place to break as well
+    if (next) return next[0] === '\n' || next[0] === '\u200b';
+  }
+  return true;
+}
+
+/**
+ * The collapsible ogham space marks the lines end on, which go as a space
+ * does (CSS Text 3, 4.1.2), where one in the middle of a line is drawn: by
+ * where each is in the document's text, the ones not removed yet.
+ */
+function endingOgham(
+  items: readonly Item[],
+  lines: readonly LineBox[],
+  removed: readonly number[] | undefined,
+): number[] {
+  const out: number[] = [];
+  for (const item of items) {
+    if (item.kind !== 'text' || item.control) continue;
+    if (item.box.style.whiteSpace.startsWith('pre')) {
+      if (item.box.style.whiteSpace !== 'pre-line') continue;
+    }
+    for (const m of item.run.text.matchAll(/\u1680/g)) {
+      const at = item.start + m.index;
+      if (removed?.includes(at)) continue;
+      const line = lines.find((l) => at >= l.textStart && at < l.textEnd);
+      if (!line) continue;
+      let after = '';
+      for (const other of items) {
+        if (other.kind !== 'text' || other.control) continue;
+        after += other.run.text.slice(
+          Math.max(0, at + 1 - other.start),
+          Math.max(0, line.textEnd - other.start),
+        );
+      }
+      // not one with a space that hangs after it, which ends the line instead
+      if (/^[ \t\n\u1680]*$/.test(after)) out.push(at);
+    }
+  }
+  return out;
+}
+
+/** A paragraph's text with the ogham space marks at `removed` made the
+ *  spaces that go at a line's end. */
+function removeOgham(items: Item[], removed: readonly number[]): void {
+  for (const item of items) {
+    if (item.kind !== 'text' || item.control) continue;
+    let { text } = item.run;
+    for (const at of removed) {
+      const k = at - item.start;
+      if (text[k] === '\u1680')
+        text = `${text.slice(0, k)} ${text.slice(k + 1)}`;
+    }
+    if (text !== item.run.text) item.run = { ...item.run, text };
+  }
+}
 
 /** A character an ideograph is (CSS Text 4, 6.4.1): a letter or a number of
  *  the Han, Hiragana, Katakana or Bopomofo scripts, or of what the two kana
@@ -13521,7 +13710,7 @@ function advance(
  */
 const SPACE_ADVANCE = new WeakMap<FontsLike, Map<string, number>>();
 
-function spaceAdvance(fonts: FontsLike, run: DocumentRun): number {
+export function spaceAdvance(fonts: FontsLike, run: DocumentRun): number {
   let cache = SPACE_ADVANCE.get(fonts);
   if (!cache) {
     cache = new Map();
@@ -13665,7 +13854,8 @@ type HungSpace = NonNullable<LineText['hung']>[number];
  * hung (`keptAtEnd`): past the line's end, to its left where the layout
  * reads right to left, and their inline box's, whose background and border
  * cover them, as a browser draws them. Noted on the text (`LineText.hung`),
- * and their advance answered, with whether a forced break follows them.
+ * and the room they take before a forced break answered, with whether one
+ * follows them.
  */
 function hangPreserved(
   text: LineText,
@@ -13680,8 +13870,14 @@ function hangPreserved(
   if (!found) return { total: 0, forced };
   text.hung = found;
   placeHung(text, rtl);
+  // `pre-wrap`'s own take what room there is before a forced break, and
+  // whatever is before them with them; where white space collapses one that
+  // ends the line hangs all the same, with any kept ones before it
+  const last = text.spans.boxAt?.(found[found.length - 1].at);
   let total = 0;
-  for (const space of found) total += space.width;
+  if (last?.style.whiteSpace === 'pre-wrap') {
+    for (const space of found) total += space.width;
+  }
   return { total, forced };
 }
 
@@ -16292,17 +16488,12 @@ class Lifts {
       own.ascent = Math.max(own.ascent, room.ascent);
       own.descent = Math.max(own.descent, room.descent);
     }
-    let to: Lift['edge'] = null;
-    if (edge) {
-      const room = strutOf(this.fonts, this.styleOf(edge));
-      to = {
-        box: edge,
-        to: lineEdgeOf(this.styleOf(edge)) ?? 'bottom',
-        ascent: room.ascent,
-        descent: room.descent,
-      };
-    }
-    return { raise, ascent: own.ascent, descent: own.descent, edge: to };
+    return {
+      raise,
+      ascent: own.ascent,
+      descent: own.descent,
+      edge: this._room(edge),
+    };
   }
 
   /** Where an inline box's own room is about the line's baseline — its
@@ -16316,6 +16507,21 @@ class Lifts {
     }
     const room = strutOf(this.fonts, this.styleOf(box));
     return { raise, ascent: room.ascent, descent: room.descent };
+  }
+
+  /** How far what is in an inline box is raised with it, and the `top` or
+   *  `bottom` box that is from, with its own room; null for neither. */
+  around(box: Box): Pick<Lift, 'raise' | 'edge'> | null {
+    const { raise, edge } = this._box(box);
+    return raise || edge ? { raise, edge: this._room(edge) } : null;
+  }
+
+  /** A `top` or `bottom` box, and the room it takes itself. */
+  private _room(edge: Box | null): Lift['edge'] {
+    if (!edge) return null;
+    const style = this.styleOf(edge);
+    const { ascent, descent } = strutOf(this.fonts, style);
+    return { box: edge, to: lineEdgeOf(style) ?? 'bottom', ascent, descent };
   }
 
   /** The `top` or `bottom` box a box is in, itself included, and how far

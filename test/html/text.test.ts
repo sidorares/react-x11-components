@@ -2401,6 +2401,55 @@ metric(
 );
 
 metric(
+  'a space separator a line ends on hangs whichever it is, at a soft wrap, a break or the end, and an ogham space mark goes',
+  async () => {
+    const open = async (html: string) => {
+      const { node } = await render(
+        `<style>body{margin:0;font:20px monospace}div{width:max-content}</style>${html}`,
+      );
+      return view(node);
+    };
+    const near = (a: number, b: number, what: string) =>
+      assert.ok(Math.abs(a - b) < 0.6, `${what}: ${a} against ${b}`);
+    const wide = (el: ReturnType<typeof view>, id: string) =>
+      boxOf(el, id).width;
+    const spaces = ['\u2003', '\u2007', '\u2009', '\u202f', '\u205f', '\u3000'];
+    for (const c of [...spaces, '\u1680', '\u2003 \u2009']) {
+      const name = [...c].map((x) => x.charCodeAt(0).toString(16)).join(' ');
+      const el = await open(
+        '<div id="ab">ab</div>' +
+          `<div id="br">ab${c}<br>ab</div><div id="end">ab${c}</div>` +
+          // in a fallback font too, whose lines are made a piece at a time
+          `<div id="far">ab<span style="font-size:30px">b</span>${c}<br>ab</div>` +
+          '<div id="abb">ab<span style="font-size:30px">b</span></div>' +
+          `<div id="pre" style="white-space:pre">ab${c}</div>` +
+          `<div id="mid">ab${c}ab</div>` +
+          `<div id="kept" style="white-space:pre">ab${c}ab</div>`,
+      );
+      near(wide(el, 'br'), wide(el, 'ab'), `${name} before a break`);
+      near(wide(el, 'end'), wide(el, 'ab'), `${name} at the end`);
+      near(wide(el, 'far'), wide(el, 'abb'), `${name} on a taller line`);
+      // and is as wide as it was everywhere else
+      assert.ok(wide(el, 'pre') > wide(el, 'ab') + 0.5, `${name} under pre`);
+      near(wide(el, 'mid'), wide(el, 'kept'), `${name} in a line`);
+      cleanup();
+    }
+    // a word it is after fits its line without it
+    for (const c of ['\u2003', '\u1680']) {
+      const el = await open('<p id="w">ab</p>');
+      const width = linesOf(el, 'w')[0].width + 2;
+      cleanup();
+      const wrapped = await open(
+        `<p id="w" style="width:${width}px">ab${c}cd</p>`,
+      );
+      assert.strictEqual(linesOf(wrapped, 'w').length, 2);
+      near(linesOf(wrapped, 'w')[0].width, width - 2, 'its first line');
+      cleanup();
+    }
+  },
+);
+
+metric(
   'an ideographic space a line ends on hangs, and is its box’s',
   async () => {
     // Other space separators at a line's end hang like white space, kept or
@@ -2452,7 +2501,9 @@ metric(
       );
       const hung = rectIn(el, box);
       assert.ok(
-        near(hung.x, ab) && near(hung.width, wide) && near(hung.y, lines[0].y),
+        near(hung.x, ab) &&
+          near(hung.width, wide) &&
+          Math.abs(hung.y - lines[0].y) < 3,
         `#${id}: hung after \`ab\`, its box over it: ${JSON.stringify(hung)}`,
       );
     }

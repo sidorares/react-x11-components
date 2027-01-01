@@ -2125,6 +2125,34 @@ new that reads an element's custom properties after its font reads
 value or a set reads of the element joins the key in `_computedCustom`, or
 two elements alike in their declarations share a value one of them computed.
 
+**What an `if()`'s `style()` compares, and what a `::part()` rule's `attr()`
+reads, is an element's to say** (`IfEnvironment.asker`, `_styleAsker`;
+`Candidate.host`). `style()` reads the element's units, its properties'
+registrations and its parent's properties, so a custom property with one in it
+is worked out again once the element's font is settled (`_computedCustom`),
+and its text is in no key two elements share. A `::part()` rule's `attr()` is
+its host's and its `sibling-index()` 1, and a change of the host's attribute
+reaches what its tree holds. So **anything new a substitution reads of the
+element goes on `asker`**, and **anything that substitutes a declaration's
+value asks `_partHosts` first**, or a part reads its own attribute.
+**And a name that is a substitution function is in every list of them**: the
+checks in `style.ts` and `specified.ts` that leave a value for later each name
+all, and one that left out `inherit` refused `color: inherit(--x, {…})`.
+
+**What a call of an `@function` comes to is the element's wherever a function
+reads it** (`FunctionRule.readsElement`, `_callsElement`, `callFunction`). A
+declaration says only `--f()`, so what it reads is in the function, and may be
+in one that calls: once any function of a document has a type, an `attr()`, a
+`style()`, a `random()`, an `inherit()` or an `@container`, or is a shadow
+tree's, every value with a call is handed all of it (`_customFor`,
+`_declarationEnv`) and remembered for no other element. So **anything new a
+function's body can read joins `FUNCTION_READS`**, or a call keeps the first
+element's answer. A call is looked for in the tree its declaration is of
+(`IfEnvironment.tree`, `trees`), which a body's calls take from the function's
+rule, and a local or a default is worked out whether or not anything reads it,
+since a cycle through one is a cycle; what it read counts as read only where the
+body reads it (`measured`, `read`).
+
 **What an `attr()` reads never reaches a URL** (CSS Values 5, 8.7.2). The
 value an `attr()` substitutes is tainted, and so is the whole of anything
 a substitution made with one: a custom property (`CustomProps.taint`), a
@@ -3531,7 +3559,7 @@ hyphen where it breaks at one, so nothing is hyphenated there
 (`drawsHyphens`). And ntk justifies at a soft hyphen as at a space, so text
 with one in it is justified here on every engine (`engineJustifies`).
 
-**An ideographic space a line may end on is a space to the engine**
+**A space separator a line may end on is a space to the engine**
 (`hangIdeographic`, CSS Text 3, 4.1.3). Other space separators at a line's
 end hang as white space does, but for `pre` and `break-spaces`, and an
 engine hangs a space and a tab alone, so a line of ideographs broke before
@@ -3553,6 +3581,12 @@ None of it is done in a ruby column's base or annotation
 its own, where a browser lays the ruby out in the line around it, so what
 ends a base ends no line. Hung there, a base's trailing ideographic spaces
 were left out of it as it was centred under a wider annotation.
+Of the separators besides the ideographic space, the two no line breaks at
+(U+2007, U+202F), and all of them in a justified block, whose room is the
+word spaces' alone, are swapped only where a line is sure to end
+(`endsLineAt`). An ogham space mark does not hang but goes, and where a line
+ends is known only once it is laid out, so such a paragraph is laid out
+again with the mark a space (`endingOgham`).
 
 **A `break-spaces` paragraph's lines are found by probes the pass keeps
 none of** (`breakSpacesEnd`, `ProbeMemo`): each probe is laid out by the
@@ -3678,6 +3712,15 @@ engine that would share it out otherwise: one with ideographs under
 `inter-word`, or on an engine that spaces only words, and one with an element
 of `text-justify: none` in it, or a preserved tab, after the last of which a
 line's room starts (`afterTabs`, CSS Text 3, 7.3).
+
+**An edge with room is a no-break space to the engine, which holds the two
+letters beside it together** (`layoutSpaced`, `spacerRun`). So a paragraph
+whose line may break there with no white space, between two ideographs or
+after a hyphen, is laid out a piece at a time (`breaksAtSpacer`), and that
+path asks `breaksAfterLine` of a text after a closing edge as well as of one
+before an opening one. **Anything new that puts a character of its own in a
+paragraph's layout says whether a line may break beside it**, or Japanese with
+padded code in it runs past its line.
 
 **The room `text-autospace` puts in is a space of the engine's own**
 (`autospaced`, `Item.room`): a control item with no text of the document's,
@@ -5881,6 +5924,10 @@ atomic, `Lifts` for an inline box), and one whose shift is `top`, `center` or
 `onBaseline`**, and a paragraph's one layout asks `offDominant` too: a font
 whose BASE table puts its alphabetic baseline off its glyphs' origin raises a
 box of another size that says nothing (`baselinesOf`).
+`atomicRaise` is from the box an atomic is in, and `finishLine` adds what that
+box and those around it are raised by (`Lifts.around`), or sets it with the
+`top` or `bottom` one: **anything new that reads an atomic's `raise` before the
+line is finished reads its own part alone**.
 Which baseline a box goes by is `alignmentOf`'s to say, its own or the
 `dominant-baseline` around it. And `vertical-align: middle` is kept as
 `box-middle`, which reads back as `middle`: every browser keeps CSS 2.1's
@@ -8990,6 +9037,10 @@ closes a way out a DOM binding opens by accident:
   gradient with a `colorInterpolationMethod` is mixed on the host
   (`gradientMix`) by what mixes the document's gradients (`mixedIn`), and a
   conic one's table is as fine as `conicTable`'s, so the two draw alike.
+  **A filter that is one `drop-shadow()` of no blur is drawn as the context's
+  own shadow** (`_shadowFilter`), with nothing sent to the host, where that is
+  the same picture: over what is there, under no clip and no shadow of the
+  context's. A blurred one is the filter's, which rounds apart from a shadow.
 - **A canvas draws an SVG `<img>` from a raster made before its `load`**
   (`_svgRasterFor`): a canvas reads an `<img>`'s pixels at once
   (`imagePixels`), and a drawing has none until it is drawn on a surface
@@ -15751,6 +15802,17 @@ A replaced box is laid out at what its `calc-size()` makes of its natural size
 (`sizeReplaced`), so **what reads one's width back from its layout applies no
 `SizeOf` to it again**, or a box that shrinks to fit an image is twice as wide.
 
+**A `stretch()` is the length it comes to, in the size's own field**
+(`css/stretch.ts`): its argument less the edges between the margin box and the
+box the size is of, taken off once the style is whole (`settleStretch`), with
+what it was written as beside it (`SizeOf.stretch`) for a page's read, a zoom
+and an animation. So layout reads a length and knows nothing of it. An edge
+that is a percentage is known only in a box, which then has a style of its own
+(`ownStretch`), its sizes set as its edges are (`resolveEdges`). **Anything
+new that is between a box's margin box and its content box joins `edgesOf`**,
+and **anything that compares a box's style with its element's allows for that
+one**, as it does for a turned or a visited one.
+
 **A clip goes inside a group that holds something it does not cut**
 (`escapedFrom`, `PaintOptions.within`). An opacity, a mask, a `clip-path` and a
 blend are of all an element holds, and an overflow clip only of what is in it
@@ -18029,7 +18091,10 @@ column's own — a float, a space that hangs — is taken out there. **An
 annotation leaves the builder's white space as its base did**, a space its
 base ends in counting and one between the two not (`annotates` in
 `_element`), or the space before the next base collapses into one that was
-dropped.
+dropped. **A space the line holds that is a base's is noted on its column**
+(`RubyColumn.lead`, `trail`), and its annotations are moved over it once the
+lines are made (`centreOverSpaces`), by how far they stand from there: put in
+the column it would not hang at a line's end.
 Three things are load-bearing. **The base is before its annotations in a
 column, and a column of one pair keeps the tree's text in the document's
 order**: a segment of several pairs does not, and is the one place it is
