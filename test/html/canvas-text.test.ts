@@ -1010,6 +1010,12 @@ test('a pen covers all its width along a straight edge, a space an override ends
     [25, 26, 73, 74].map((x) => wide[x]),
     [0, 255, 255, 0],
   );
+  // and where it is as near to two sides, inside a corner
+  const drawn = strokeOf(big, 200, 200, 48);
+  assert.deepEqual(
+    [72, 73, 74].map((at) => drawn[at * 200 + at]),
+    [255, 255, 0],
+  );
   const p = await scriptedPage(
     '<script>' +
       SHAPED +

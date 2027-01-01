@@ -2344,6 +2344,10 @@ them, and to another peer the host can reach.
   resizes the element once a frame of that size is shown.
   A canvas transferred to a worker keeps the `lang` and `direction` its
   element had, for a context's `lang = 'inherit'` and `direction = 'inherit'`.
+  One goes to a worker of the page's and to a frame of its agent cluster, and
+  what the frame draws shows in the page. A frame of another site, a shared and
+  a service worker hear a `messageerror` in its place, as does the port of a
+  message that a realm on its way could not make.
 - **Text shaped once and drawn in parts** (`ctx.shapeText()`), in a page and a
   worker: a `ShapedText`, whose `glyphRuns()` and `glyphClusters()` are
   measured and drawn one by one (`fillGlyphRun()`, `strokeGlyphRuns()`), each

@@ -9306,6 +9306,12 @@ closes a way out a DOM binding opens by accident:
   `data` is what was posted: `new MessageEvent` reads an `undefined` member
   as none and makes it `null`, which is right for a page's event and was
   every posted `undefined`'s.
+  A canvas goes to a realm of this page's agent cluster alone, linked or not
+  (`K`'s `c`), and to a linked realm last of all: its `__message` copies the
+  message around a shell and only then asks for the canvas (`canvasText`), so a
+  copy that throws gives nothing up. And **what a realm on a port's way cannot
+  make is told on along the wire** (`_refused`), or the port it was sent to
+  hears nothing.
   **What a `postMessage` transfers is converted once, as Web IDL converts
   it** (`transferListOf`, `windowTransfer`, `optionsTransfer`): a
   `sequence<object>` read through its iterator, or a dictionary's

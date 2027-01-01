@@ -58,16 +58,25 @@ function sharp(
   const way = field[at] > SDF_EDGE * 255 ? -1 : 1;
   nx *= way / length;
   ny *= way / length;
-  let least = 255;
-  let most = 0;
-  for (let step = -1.5; step <= 1; step += 1) {
-    const ex = Math.round(x + nx * (distance + step));
-    const ey = Math.round(y + ny * (distance + step));
-    if (ex < 0 || ey < 0 || ex >= width || ey >= height) return false;
-    const a = alpha[ey * width + ex];
-    if (a > 0 && a < 255) return false;
-    least = Math.min(least, a);
-    most = Math.max(most, a);
-  }
-  return most - least === 255;
+  const across = (ux: number, uy: number): boolean => {
+    let least = 255;
+    let most = 0;
+    for (let step = -1.5; step <= 1; step += 1) {
+      const ex = Math.round(x + ux * (distance + step));
+      const ey = Math.round(y + uy * (distance + step));
+      if (ex < 0 || ey < 0 || ex >= width || ey >= height) return false;
+      const a = alpha[ey * width + ex];
+      if (a > 0 && a < 255) return false;
+      least = Math.min(least, a);
+      most = Math.max(most, a);
+    }
+    return most - least === 255;
+  };
+  if (across(nx, ny)) return true;
+  // as near to two edges, inside a corner, where the field rises to neither:
+  // each is straight across or straight down
+  return (
+    Math.min(Math.abs(nx), Math.abs(ny)) > 0.3 &&
+    (across(Math.sign(nx), 0) || across(0, Math.sign(ny)))
+  );
 }
