@@ -36,9 +36,11 @@ import {
   XK_ESCAPE,
   XK_END,
   XK_HOME,
+  XK_KP_ENTER,
   XK_LEFT,
   XK_PAGE_DOWN,
   XK_PAGE_UP,
+  XK_RETURN,
   XK_RIGHT,
   XK_SPACE,
   XK_TAB,
@@ -3382,7 +3384,8 @@ function useDocumentEvents(
         : ev.keysym === XK_LEFT || ev.keysym === XK_UP
           ? false
           : null;
-    if (forward === null) return;
+    const enter = ev.keysym === XK_RETURN || ev.keysym === XK_KP_ENTER;
+    if (forward === null && !enter) return;
     // what has the focus, as Space finds it: a focus a script's `focus()`
     // owes reaches the radio through the stand-in until its widget is in
     const el =
@@ -3391,8 +3394,14 @@ function useDocumentEvents(
       forms.controlOf(ev.target as DrawnNode) ??
       keyedAt(ev.target as DrawnNode);
     if (!el || tagOf(el) !== 'input') return;
-    if ((attr(el, 'type') ?? '').trim().toLowerCase() !== 'radio') return;
-    forms.radioStep(el, forward);
+    const type = (attr(el, 'type') ?? '').trim().toLowerCase();
+    // Enter on a box or a radio is the form's, and ticks nothing (HTML
+    // 4.10.21.2)
+    if (enter && (type === 'checkbox' || type === 'radio')) {
+      forms.submitFrom(el);
+    } else if (type === 'radio' && forward !== null) {
+      forms.radioStep(el, forward);
+    } else return;
     ev.preventDefault();
     ev.stopPropagation();
   };

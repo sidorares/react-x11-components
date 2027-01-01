@@ -34,6 +34,7 @@ const RECTANGULAR = new Set([
   'a98-rgb',
   'prophoto-rgb',
   'rec2020',
+  'rec2100-linear',
   'lab',
   'oklab',
   'xyz',

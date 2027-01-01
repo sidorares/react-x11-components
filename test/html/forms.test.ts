@@ -7389,3 +7389,65 @@ test('a control under a mask is mounted only where the mask shows it', async () 
   assert.strictEqual(clip('b')?.width, 100, 'half of the second');
   assert.strictEqual(clip('c'), undefined);
 });
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'a drop-down goes on showing its option as others are put in ahead of it',
+  async () => {
+    // HTML 4.10.7: an insertion sets no option's selectedness where one is
+    // selected, the first a box shows with none marked among them
+    const page = await scriptedPage(
+      `<select id="s"><option>One<option>Two</select><select id="m" size="3"><option>One</select><form id="f"><select id="g"><optgroup><option>One</optgroup></select></form><script>
+       var el = function (id) { return document.getElementById(id); }, out = [];
+       var put = function (at, more) { var o = new Option('Zero'); if (more) o.selected = true; at.prepend(o); return o; };
+       put(el('s')); out.push(el('s').value, el('s').options[1].hasAttribute('selected'));
+       put(el('s'), true); out.push(el('s').selectedIndex);
+       put(el('m')); out.push(el('m').value === '');
+       put(el('g').firstElementChild); out.push(el('g').value); el('f').reset(); out.push(el('g').value);
+       // and the padding of a select's option is no other's
+       var alone = document.body.appendChild(new Option('x'));
+       out.push(getComputedStyle(alone).paddingLeft, getComputedStyle(el('m').options[0]).paddingLeft);
+       console.log('out ' + out.join(' '));
+       </script>`,
+    );
+    assert.strictEqual(
+      await page.until('out'),
+      'One false 0 true One Zero 0px 2px',
+    );
+    page.result.unmount();
+  },
+);
+
+test('an option shows its images by their alt, an optgroup in a list box its legend, and an option in no select its text', async () => {
+  // WPT's option-image-alt, select-optgroup-legend-label and
+  // standalone-option-no-shadow-tree
+  const { result, node } = await render(
+    `<select id="s" size="4"><optgroup label="Label"><legend>Le<b>gend</b></legend><option>A<img alt="lt"></option></optgroup><optgroup label="Other"><option label="Shown">text</option></optgroup></select>
+     <option id="o" label="label">child</option>`,
+  );
+  const el = view(node);
+  const textOf = (box: unknown): string => {
+    const at = box as { text?: string; children: unknown[] };
+    return [at.text ?? '', ...at.children.map(textOf)]
+      .filter(Boolean)
+      .join('|');
+  };
+  assert.strictEqual(textOf(boxOf(el, 's')), 'Legend|Alt|Other|Shown');
+  assert.strictEqual(textOf(boxOf(el, 'o')), 'child');
+  result.unmount();
+});
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'a list box whose optgroup loses its legend shows its label',
+  async () => {
+    // WPT's select-optgroup-legend-label-mutation
+    const page = await scriptedPage(
+      `<select id="l" size="3"><optgroup label="A label much longer than its legend"><legend>L</legend><option>o</option></optgroup></select><script>
+       var l = document.getElementById('l'), was = l.offsetWidth;
+       l.querySelector('legend').remove();
+       console.log('out ' + (l.offsetWidth > was + 20));
+       </script>`,
+    );
+    assert.strictEqual(await page.until('out'), 'true');
+    page.result.unmount();
+  },
+);

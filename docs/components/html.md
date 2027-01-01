@@ -3892,12 +3892,13 @@ to the property's through a `calc()` of it, which is also what keeps one out
 of the property's range — and append only to a list-valued property.
 What was set is what the map reads back, `opacity`'s `50%` and `step-start` as
 they were, where the block writes `0.5` and `steps(1, start)`.
+`append()` takes `filter` and `backdrop-filter` too, whose list has no commas.
 What numbers a property takes as all of its value, and which of them its
 range holds below nought, is a table of the properties Typed OM 1 knows
 (`typed-om-numbers.ts`): a number of a kind a property does not take is a
 TypeError, as a time on `backdrop-filter` is. A CSS-wide keyword reads as a
 keyword whatever the property, a colour's name as a `CSSStyleValue` where
-`currentcolor` is a keyword, and a family's names, a counter, a grid line or a
+`currentcolor` is a keyword, in a computed value too where `getComputedStyle` has the colour it is used as, and a family's names, a counter, a grid line or a
 `vertical-align` as a `CSSStyleValue`, which Typed OM 1 has no class for. The colour classes are there as well, `CSSRGB` to `CSSOKLCH` and `CSSColor`,
 each holding a channel to what its function takes — a bare number the fraction
 a percentage is, or the number or the degrees it is, by the channel, and
@@ -4380,6 +4381,9 @@ only where the user's activation made its group and has not been spent by a
 - A key typed while a script has given the focus to a frame is the frame's
   document's, and its Escape a close request at the frame's window.
 
+A dialog whose `open` attribute is taken away is closed too, a modal one out
+of the top layer: it hears `close`, and the focus goes back to nothing.
+
 **`closedby` says what closes a dialog** (HTML 4.11.4), and `closedBy`
 reads it: `any` is closed by a press outside it, as well as by Escape;
 `closerequest`, the default for a modal dialog, by Escape alone; `none`,
@@ -4720,7 +4724,7 @@ break, and `outerText` joins the text either side of it.
 
 **A media element's text tracks are state a page reads, and a video's
 subtitles and captions are drawn over it** (`src/html/scripts/text-tracks.ts`). `textTracks`, `addTextTrack()`,
-`TextTrack`, its cues and active cues, `VTTCue`, `VTTRegion` and
+`removeTextTrack()`, `TextTrack`, its cues and active cues, `VTTCue`, `VTTRegion` and
 `TrackEvent` are the standard's, and a `<track>` loads its WebVTT file once
 its track is wanted — its `mode` set, or a `default` track chosen a task
 after it came — through the page's own `fetch`, so its CORS is the media
@@ -6030,7 +6034,8 @@ profile does not keep yet.
 
 **A form is a link it writes itself, and `onSubmit` is `onLink` for it.**
 Pressing a submit button — an `<input type=submit>`, a `<button>`, an
-`<input type=image>` — or pressing Enter in a text field works out what a
+`<input type=image>` — or pressing Enter in a text field, or on a box or a
+radio of a form with a submit button, works out what a
 browser would send and hands it over, sending nothing: whether a POST goes
 anywhere is the host's to decide, as whether an image loads is. Without
 `onSubmit` a form submits nothing, and is not checked either.
@@ -7823,7 +7828,9 @@ a live range keeps a place when what was at it goes.
 A press inside what has the focus moves the point too: Tab goes on past
 what of it comes before the press, and Shift+Tab back to the last of that,
 never to the focused element itself.
-So does a fragment navigation, to the element it scrolls to (HTML 7.4.6.4).
+So does a fragment navigation, to the element it scrolls to (HTML 7.4.6.4),
+and `document.setSequentialFocusStartingPoint(node)`, which leaves the focus
+where it is.
 A focused element a script disables, hides or makes unfocusable keeps the
 page's focus, as `activeElement`, until the rendering update after its
 animation frame callbacks and resize observers, which blurs it (HTML
@@ -15350,6 +15357,9 @@ In a vertical writing mode the arrows are the left and right ones.
 Typing does not find an option.
 An `<optgroup>`'s label is a row over its options, unless a `<legend>` in it
 stands for it.
+An option shows an image in it by its `alt`.
+A drop-down goes on showing the option it shows as a script puts others in
+ahead of it, whether or not one was ever chosen.
 
 **A control at `appearance: base` has its base look** (CSS Forms 1, as
 experimental Chrome draws it): its parent's font and colour, no ground and a

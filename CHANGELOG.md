@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.93.0](https://github.com/sidorares/react-x11-components/compare/v0.92.0...v0.93.0) (2027-01-01)
+
+
+### Features
+
+* **html:** `document.setSequentialFocusStartingPoint()` says where Tab goes on from ([56261cb](https://github.com/sidorares/react-x11-components/commit/56261cb764a113952fcd3bff7bcbce86daa8bf24))
+* **html:** `removeTextTrack()` takes out a track `addTextTrack()` made ([56261cb](https://github.com/sidorares/react-x11-components/commit/56261cb764a113952fcd3bff7bcbce86daa8bf24))
+* **html:** a template's `htmlFor` reflects its `for` ([56261cb](https://github.com/sidorares/react-x11-components/commit/56261cb764a113952fcd3bff7bcbce86daa8bf24))
+* **html:** an SVG text casts its `text-shadow` ([41ae494](https://github.com/sidorares/react-x11-components/commit/41ae494558f08f809746b3d755aee98eaaf7108c))
+* **html:** an SVG text's stroke is drawn, in its paint-order ([#4936](https://github.com/sidorares/react-x11-components/issues/4936)) ([41ae494](https://github.com/sidorares/react-x11-components/commit/41ae494558f08f809746b3d755aee98eaaf7108c))
+
+
+### Bug Fixes
+
+* **html:** a canvas that is `reset()` can be read again ([56261cb](https://github.com/sidorares/react-x11-components/commit/56261cb764a113952fcd3bff7bcbce86daa8bf24))
+* **html:** a dialog whose `open` attribute is taken away is closed ([56261cb](https://github.com/sidorares/react-x11-components/commit/56261cb764a113952fcd3bff7bcbce86daa8bf24))
+* **html:** a drop-down goes on showing its option as a script puts others in ahead of it ([6556a83](https://github.com/sidorares/react-x11-components/commit/6556a83d1f3f9f81c344f233dad36e1ce75014bc))
+* **html:** a drop-down keeps the option it shows, and labels from legends and images ([#4939](https://github.com/sidorares/react-x11-components/issues/4939)) ([6556a83](https://github.com/sidorares/react-x11-components/commit/6556a83d1f3f9f81c344f233dad36e1ce75014bc))
+* **html:** a form the parser gave controls it does not hold leaves them as it goes ([56261cb](https://github.com/sidorares/react-x11-components/commit/56261cb764a113952fcd3bff7bcbce86daa8bf24))
+* **html:** a form's `text/plain` body is sent as `text/plain` alone ([56261cb](https://github.com/sidorares/react-x11-components/commit/56261cb764a113952fcd3bff7bcbce86daa8bf24))
+* **html:** a popover whose attribute goes while it shows tells both its toggles ([56261cb](https://github.com/sidorares/react-x11-components/commit/56261cb764a113952fcd3bff7bcbce86daa8bf24))
+* **html:** a press whose target its `pointerdown` listener removed dismisses no popover ([56261cb](https://github.com/sidorares/react-x11-components/commit/56261cb764a113952fcd3bff7bcbce86daa8bf24))
+* **html:** a switch is never `:indeterminate` ([56261cb](https://github.com/sidorares/react-x11-components/commit/56261cb764a113952fcd3bff7bcbce86daa8bf24))
+* **html:** an optgroup in a list box is labelled by its `<legend>` ([6556a83](https://github.com/sidorares/react-x11-components/commit/6556a83d1f3f9f81c344f233dad36e1ce75014bc))
+* **html:** an option in no `<select>` is a plain block ([6556a83](https://github.com/sidorares/react-x11-components/commit/6556a83d1f3f9f81c344f233dad36e1ce75014bc))
+* **html:** an option shows an image in it by its `alt` ([6556a83](https://github.com/sidorares/react-x11-components/commit/6556a83d1f3f9f81c344f233dad36e1ce75014bc))
+* **html:** an SVG image with no `viewBox` is scaled by percentage sizes too ([41ae494](https://github.com/sidorares/react-x11-components/commit/41ae494558f08f809746b3d755aee98eaaf7108c))
+* **html:** Enter on a checkbox or a radio submits its form, and ticks nothing ([56261cb](https://github.com/sidorares/react-x11-components/commit/56261cb764a113952fcd3bff7bcbce86daa8bf24))
+* **html:** forms, dialogs and popovers, and small APIs beside them ([#4935](https://github.com/sidorares/react-x11-components/issues/4935)) ([56261cb](https://github.com/sidorares/react-x11-components/commit/56261cb764a113952fcd3bff7bcbce86daa8bf24))
+
 ## [0.92.0](https://github.com/sidorares/react-x11-components/compare/v0.91.0...v0.92.0) (2027-01-01)
 
 
