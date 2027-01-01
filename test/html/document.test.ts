@@ -19,6 +19,7 @@ import {
 import { parseColor } from '../../src/html/css/values.js';
 import { controlsOf, formOwner, optionElements } from '../../src/html/form.js';
 import type { HtmlViewNode } from '../../src/html/index.js';
+import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import {
   boxOf,
   drawnText,
@@ -31,6 +32,7 @@ import {
   render,
   view,
   type LaidBox,
+  scriptedPage,
 } from './harness.js';
 
 afterEach(cleanup);
@@ -3047,6 +3049,73 @@ test('a <template for> patches the markers it names: a start to its end replaced
     'an unmatched marker is still a processing instruction',
   );
 });
+
+test("a <template for> patches the markers of what holds it, in its target's language, and takes nothing of HTML's in an SVG one", () => {
+  const source = new HtmlSource();
+  source.setSource(
+    '<!doctype html><head><?marker name="h"></head><body>' +
+      '<div id="out"><?marker name="d"></div>' +
+      '<div id="in"><?marker name="d" name="d"><?marker name="d"><template for="d">x</template></div>' +
+      '<svg id="svg"><?marker name="s"></svg>' +
+      '<template for="s"><clippath></clippath><p>p</p></p><style>a</style></template>' +
+      '<math><mi id="mi"><?marker name="m"></mi></math><template for="m">m</template>' +
+      '<template for="h"><meta name="k"></template>' +
+      '<table><template for="none"><tr><td></td></tr></template><tr><td id="td">t</td></tr></table>',
+    true,
+  );
+  const all = (n: ChildNode): ChildNode[] => [
+    n,
+    ...((n as Element).children ?? []).flatMap(all),
+  ];
+  const nodes = all(source.document as unknown as ChildNode);
+  const byId = (id: string) =>
+    nodes.find((n) => (n as Element).attribs?.id === id) as Element;
+  const names = (n: Element) =>
+    n.children.map((c) => (c as Element).name ?? c.type);
+  assert.deepStrictEqual(names(byId('out')), ['?marker'], 'out of scope');
+  assert.deepStrictEqual(names(byId('in')), ['?marker', 'text']);
+  // a tag that would end the drawing is ignored in it
+  assert.deepStrictEqual(names(byId('svg')), ['clipPath', 'text', 'style']);
+  assert.deepStrictEqual(names(byId('mi')), ['?marker'], 'MathML text');
+  const head = nodes.find((n) => (n as Element).name === 'head') as Element;
+  assert.deepStrictEqual(names(head), ['meta'], 'the head from the body');
+  assert.strictEqual((byId('td').parent as Element).name, 'tr');
+});
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  "what a <template for> holds goes where its markers are as it is parsed: its scripts run there, it follows a target a script moves, and observers hear each step in one batch",
+  async () => {
+    // WPT's template-for-move-while-appending and -mutation-records
+    const page = await scriptedPage(
+      '<div id="t"><?start name="p">old<b>b</b><?end></div><div id="u"></div>' +
+        `<script>
+         var t = document.getElementById('t'), seen = [], batches = 0;
+         new MutationObserver(function (records) {
+           batches += 1;
+           seen.push(records.map(function (r) {
+             return [].map.call(r.addedNodes, function (n) { return '+' + n.nodeName; }).join('') +
+               [].map.call(r.removedNodes, function (n) { return '-' + n.nodeName; }).join('');
+           }).join(' '));
+         }).observe(t, { childList: true });
+         </script>` +
+        '<template for="p">A<i>i</i></template>' +
+        '<script>1</script>' +
+        '<div id="v"><?marker name="q"></div>' +
+        `<template for="q">1<script>
+         document.currentScript.remove();
+         document.getElementById('u').append(document.getElementById('v'));
+         </script>2</template>
+         <script>console.log('out ' + JSON.stringify([seen, batches, document.getElementById('u').textContent,
+           document.querySelectorAll('template').length]))</script>`,
+    );
+    const [seen, batches, moved, left] = JSON.parse(await page.until('out'));
+    assert.deepStrictEqual(seen, ['-#text -B +#text +I -start -end']);
+    assert.strictEqual(batches, 1);
+    assert.strictEqual(moved, '12');
+    assert.strictEqual(left, 0);
+    page.result.unmount();
+  },
+);
 
 test('a document whose <template for> patches draws what it brought, and draws nothing of the markers left', async () => {
   const { node } = await render(
