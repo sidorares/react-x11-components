@@ -4576,6 +4576,14 @@ not know is a `TypeError`. `scheduler.postTask`, `scheduler.yield` and
 `TaskController`
 are the Prioritized Task Scheduling API: one task to a turn, the highest
 priority first, a continuation ahead of a task of the same one.
+
+**`Observable` and `EventTarget.when()` are the WICG's Observable API**
+(`src/html/scripts/observable.ts`), in a page and in a worker, with every
+operator it has and `Observable.from()` of an iterable, an async one and a
+promise. Subscriptions to one observable share its subscriber while that is
+active, and a document that is gone is told nothing. None of it is made in a
+page that touches none of it.
+
 **`innerText` is what the document draws as text** (HTML 3.2.7,
 `src/html/inner-text.ts`): each text node's text with its white space
 collapsed and its `text-transform` applied, as the boxes have it, a line feed
