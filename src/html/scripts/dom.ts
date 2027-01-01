@@ -20998,6 +20998,13 @@ export function installDom(
     set indeterminate(v: Any) {
       call('indeterminate', this._id, !!v);
     }
+    /** What `indeterminate` is until something sets it, and after a reset. */
+    get defaultIndeterminate(): boolean {
+      return this.hasAttribute('defaultindeterminate');
+    }
+    set defaultIndeterminate(v: Any) {
+      this.toggleAttribute('defaultindeterminate', !!v);
+    }
     /** The same list until what the input holds changes (HTML 4.10.5.4). */
     _files: Any = null;
     _filesAs = '';
@@ -32384,10 +32391,28 @@ export function installDom(
     ask.ended = true;
     ask.paused = true;
     call('mediaState', el._id, 'paused', true);
+    // what ends with it of its cues is told first (4.8.11.8, "time marches
+    // on", before "reaches the end" queues its own)
+    textTracksOf?.timeMarchesOn(el, false);
+    // and its own before what a capture of it tells (`mediaSync`)
+    mediaTask(() => {
+      fireMedia(el, 'timeupdate');
+      fireMedia(el, 'pause');
+      fireMedia(el, 'ended');
+    }, el);
     mediaSync(el);
-    fireMedia(el, 'timeupdate');
-    fireMedia(el, 'pause');
-    fireMedia(el, 'ended');
+  };
+  /** Whether a media element may not start by itself: its document is not
+   *  allowed `autoplay` by its Permissions Policy and the user has not
+   *  used it, and it has a sound to make (HTML 4.8.11.8, "allowed to
+   *  play"; a muted one every browser lets play). */
+  const autoplayRefused = (el: Any): boolean => {
+    if (el.muted) return false;
+    const doc = el.ownerDocument;
+    if (doc === document ? stickyActivation : documentActivations.has(doc)) {
+      return false;
+    }
+    return call('featureAllowed', 'autoplay', doc._id) === false;
   };
   /**
    * What the player of its source said (`__player`), where `<Html>` has
@@ -32603,7 +32628,8 @@ export function installDom(
         if (
           ask.autoplaying &&
           ask.paused !== false &&
-          el.hasAttribute('autoplay')
+          el.hasAttribute('autoplay') &&
+          !autoplayRefused(el)
         ) {
           ask.paused = false;
           ask.autoplaying = false;
@@ -33684,7 +33710,13 @@ export function installDom(
     ask.ended = false;
     ask.stalled = false;
     ask.autoplaying = true;
-    if (el.hasAttribute('autoplay')) autoplayMedia.add(el);
+    if (el.hasAttribute('autoplay')) {
+      autoplayMedia.add(el);
+      // the player would start it by itself
+      if (autoplayRefused(el)) {
+        call('mediaState', el._id, 'paused', true);
+      }
+    }
     ask.player = false;
     ask.keyless = false;
     captureSync(el);
@@ -34263,6 +34295,14 @@ export function installDom(
         return Promise.reject(
           new DOMException(
             "play() can only be initiated while the frame is visible: its permissions policy disallows 'media-playback-while-not-visible'.",
+            'NotAllowedError',
+          ),
+        );
+      }
+      if (autoplayRefused(this)) {
+        return Promise.reject(
+          new DOMException(
+            "play() failed because the user didn't interact with the document first.",
             'NotAllowedError',
           ),
         );
@@ -80439,6 +80479,7 @@ export function installDom(
       // a `<track>`'s, which is no page's `fetch`
       fetch: (url: string, init: Any) =>
         fetch(url, { ...init, [DESTINATION]: 'track', [INITIATOR]: 'track' }),
+      blobAt: (url: string) => blobAt(url.replace(/#.*$/, '')) ?? null,
       document: () => document,
       decodeReferences: (text: string) => str(call('decodeReferences', text)),
       isMedia: (node: Any) => node instanceof HTMLMediaElement,

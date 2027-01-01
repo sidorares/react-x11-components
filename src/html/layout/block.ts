@@ -6490,7 +6490,8 @@ function layoutBoxAt(
  * `stretch` fall back to the start and `space-around` and `space-evenly`
  * to a safe centre, one box of content being one thing to distribute. Not
  * a flex box's or a grid's, which align their lines and tracks, nor a
- * table's, nor in a vertical writing mode, whose frame turns the axis.
+ * table's, nor an orthogonal flow's root or its frame, which the root
+ * places (`alignedAcross`).
  */
 export function contentAlignment(
   box: Box,
@@ -6505,8 +6506,12 @@ export function contentAlignment(
   ) {
     return null;
   }
-  if (box.style.writingMode !== 'horizontal-tb') return null;
   if (framed.any && (FRAMES.has(box) || FRAME_ROOTS.has(box))) return null;
+  return alignmentOf(text);
+}
+
+/** An `align-content`'s words, as `contentAlignment` answers them. */
+function alignmentOf(text: string): { along: number; unsafe: boolean } {
   const unsafe = text.startsWith('unsafe ');
   const word = text.replace(/^(?:safe|unsafe) /, '');
   const along =
@@ -6516,6 +6521,17 @@ export function contentAlignment(
         ? 1
         : 0;
   return { along, unsafe };
+}
+
+/** How far across its root, from its block start, an orthogonal flow's
+ *  `align-content` sets its frame (`contentAlignment`, turned). */
+function alignedAcross(box: Box, frame: Box, room: number): number {
+  const text = box.style.alignContentText;
+  if (text === 'normal' || !text || frame.kind !== 'block') return 0;
+  if (box.style.grid || isButtonBlock(box)) return 0;
+  const { along, unsafe } = alignmentOf(text);
+  const left = (room - frame.height) * along;
+  return Number.isFinite(left) ? (unsafe ? left : Math.max(0, left)) : 0;
 }
 
 /**
@@ -6597,6 +6613,14 @@ function layoutFramed(box: Box, frame: Box, ctx: LayoutContext): void {
   } else if (mode === 'vertical-rl' || mode === 'sideways-rl') {
     // what in it runs left to right is put back across within itself
     putFrameAcross(frame, room, false);
+  }
+  const aligned = alignedAcross(box, frame, room);
+  if (aligned) {
+    translate(
+      frame,
+      mode === 'vertical-rl' || mode === 'sideways-rl' ? -aligned : aligned,
+      0,
+    );
   }
   // top-layer siblings left on the root outside the frame (`makeFrame`):
   // a `::view-transition` is against the viewport in the page's axes
@@ -14729,6 +14753,7 @@ function positionedContaining(
   const local =
     (grid ? gridArea(box, containing, ctx) : null) ??
     viewportInRootFrame(box, containing, ctx) ??
+    roundLegend(box, containing) ??
     containingRect(containing, ctx);
   return isScroller(containing) && defaultAnchorBox(box, box.style, ctx)
     ? scrollableRect(containing, local)
@@ -15906,6 +15931,25 @@ interface CbRect {
   y: number;
   width: number;
   height: number;
+}
+
+/** The containing block a fieldset gives a box in its rendered legend: the
+ *  padding box inside its own border, which the room the legend takes
+ *  (`LegendPlace.room`) is in. Null for any other box. */
+function roundLegend(box: Box, containing: Box): CbRect | null {
+  const place = legendsPlaced.any ? LEGEND_PLACE.get(containing) : undefined;
+  if (!place || place.flipped) return null;
+  let at: Box | null = box.parent;
+  while (at && at !== containing && at !== place.legend) at = at.parent;
+  if (at !== place.legend) return null;
+  const { x, y, width, height, borderLeft, borderRight, borderBottom } =
+    containing;
+  return {
+    x: x + borderLeft,
+    y: y + place.border,
+    width: Math.max(0, width - borderLeft - borderRight),
+    height: Math.max(0, height - place.border - borderBottom),
+  };
 }
 
 /**

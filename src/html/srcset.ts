@@ -56,6 +56,9 @@ import { parseLength } from './css/values.js';
 export interface Candidate {
   url: string;
   width?: number;
+  /** Its `h` descriptor, which says its ratio where `sizes` says a width
+   *  and a height (`FittedSize`). */
+  height?: number;
   density?: number;
 }
 
@@ -96,11 +99,48 @@ export interface SourceEnv {
 export interface SizeEntry {
   media: MediaCondition[] | null;
   length: string;
+  /** What a size of both axes, `cover 300px 200px`, says besides. */
+  fit?: 'cover' | 'contain';
+  height?: string;
 }
 
-/** What a `<source>` with no `sizes` before an image that allows `auto`
- *  says (HTML 4.8.2, "the source element"). */
-const AUTO_SIZES: SizeEntry[] = [{ media: null, length: 'auto' }];
+/** A source size of both axes: the box an image covers or is contained in,
+ *  which each candidate's own ratio makes a width of (`widthIn`). */
+export interface FittedSize {
+  width: number;
+  height: number;
+  fit: 'cover' | 'contain';
+}
+
+/** What a `sizes` list comes to, in CSS pixels. */
+export type SourceSize = number | FittedSize;
+
+/** The width an image of `ratio` is drawn at for a source size: the box's
+ *  own where it has no ratio. */
+function widthIn(size: SourceSize, ratio: number | null): number {
+  if (typeof size === 'number') return size;
+  if (ratio === null) return size.width;
+  const scaled = size.height * ratio;
+  return size.fit === 'cover'
+    ? Math.max(size.width, scaled)
+    : Math.min(size.width, scaled);
+}
+
+function sameSize(
+  a: SourceSize | null | undefined,
+  b: SourceSize | null | undefined,
+): boolean {
+  if (a === b) return true;
+  return (
+    !!a &&
+    !!b &&
+    typeof a === 'object' &&
+    typeof b === 'object' &&
+    a.width === b.width &&
+    a.height === b.height &&
+    a.fit === b.fit
+  );
+}
 
 /** HTML's "ASCII whitespace". */
 function isSpace(c: string): boolean {
@@ -201,8 +241,7 @@ function candidateOf(url: string, descriptors: string[]): Candidate | null {
       density = Number(value);
       if (density < 0) return null;
     } else if (kind === 'h' && INTEGER.test(value)) {
-      // kept for a future that sizes by height; a candidate with one and
-      // no width is none
+      // a candidate with one and no width is none
       if (height !== undefined || density !== undefined) return null;
       height = Number(value);
       if (height === 0) return null;
@@ -212,7 +251,9 @@ function candidateOf(url: string, descriptors: string[]): Candidate | null {
   }
   if (height !== undefined && width === undefined) return null;
   return width !== undefined
-    ? { url, width }
+    ? height !== undefined
+      ? { url, width, height }
+      : { url, width }
     : density !== undefined
       ? { url, density }
       : { url };
@@ -225,6 +266,9 @@ function candidateOf(url: string, descriptors: string[]): Candidate | null {
  * length is no non-negative length — a percentage, a number, `-10px` — or
  * whose condition is no condition — `screen` — is passed over. `auto` is
  * kept, for `sourceSize` to pass over where it has no width for it.
+ *
+ * A size may be a width and a height after `cover` or `contain`
+ * (whatwg/html's two-dimensional source sizes): `cover 300px 200px`.
  */
 export function parseSizes(input: string): SizeEntry[] {
   const out: SizeEntry[] = [];
@@ -236,28 +280,76 @@ export function parseSizes(input: string): SizeEntry[] {
     const entry = closeBrackets(written);
     const at = lastComponent(entry);
     if (at < 0) continue;
-    let length = entry.slice(at).trim();
-    const number = /^[-+]?(?:\d*\.)?\d+(?:e[-+]?\d+)?/i.exec(length)?.[0];
-    if (number && length.includes('\\')) {
-      const unit = readIdent(length, number.length);
-      if (unit.end === length.length) length = number + unit.value;
-    }
+    let length = writtenLength(entry.slice(at));
     const auto = /^auto$/i.test(length);
     if (auto) length = 'auto';
     else if (!isSourceSize(length)) continue;
-    const condition = entry.slice(0, at).trim();
+    let condition = entry.slice(0, at).trim();
+    const size: Omit<SizeEntry, 'media'> = { length };
+    const fitted = auto ? null : fittedSize(condition);
+    if (fitted) {
+      size.fit = fitted.fit;
+      size.height = length;
+      size.length = fitted.width;
+      condition = fitted.before;
+    }
     if (!condition) {
-      out.push({ media: null, length });
+      out.push({ media: null, ...size });
       // a size with no condition is the size; what follows it is never
       // reached — but past an `auto` it is, where there is no width
       if (!auto) break;
       continue;
     }
     // a `<media-condition>`, which has no media type: `(…)` or `not (…)`
-    if (!/^(?:not\s+)?\(/i.test(condition)) continue;
-    out.push({ media: parseMediaQuery(condition), length });
+    // and no `auto` is under one
+    if (auto || !/^(?:not\s+)?\(/i.test(condition)) continue;
+    if (straysFrom(condition)) continue;
+    out.push({ media: parseMediaQuery(condition), ...size });
   }
   return out;
+}
+
+/** A length as written, its unit's escapes read. */
+function writtenLength(text: string): string {
+  const length = text.trim();
+  const number = /^[-+]?(?:\d*\.)?\d+(?:e[-+]?\d+)?/i.exec(length)?.[0];
+  if (number && length.includes('\\')) {
+    const unit = readIdent(length, number.length);
+    if (unit.end === length.length) return number + unit.value;
+  }
+  return length;
+}
+
+/** The fit and the width ahead of an entry's height, and what is before
+ *  them; null where the entry is of one length. */
+function fittedSize(
+  text: string,
+): { fit: 'cover' | 'contain'; width: string; before: string } | null {
+  const at = lastComponent(text);
+  if (at <= 0) return null;
+  const fit = /(?:^|[\s)])(cover|contain)\s*$/i.exec(text.slice(0, at))?.[1];
+  const width = writtenLength(text.slice(at));
+  if (!fit || !isSourceSize(width)) return null;
+  return {
+    fit: fit.toLowerCase() as 'cover' | 'contain',
+    width,
+    before: text.slice(0, at).trimEnd().slice(0, -fit.length).trim(),
+  };
+}
+
+/** Whether a media condition has a token between its brackets that is none
+ *  of a condition's: `(min-width: 0) cover 10px`. */
+function straysFrom(condition: string): boolean {
+  let depth = 0;
+  let outside = '';
+  for (const c of condition) {
+    if (c === '(') {
+      if (!depth) outside += ' ';
+      depth += 1;
+    } else if (c === ')') depth -= 1;
+    else if (!depth) outside += c;
+  }
+  return /\b(?:cover|contain)\b|(?:^|\s)[-+.\d]/i.test(outside);
 }
 
 /** Where the last component value of an entry starts: a function with its
@@ -311,9 +403,9 @@ function isSourceSize(length: string): boolean {
 export function sourceSize(
   entries: SizeEntry[],
   env: SourceEnv,
-  width: number | null = null,
-): number {
-  for (const { media, length } of entries) {
+  width: SourceSize | null = null,
+): SourceSize {
+  for (const { media, length, fit, height } of entries) {
     const auto = length === 'auto';
     if (auto && width === null) continue;
     if (
@@ -331,14 +423,20 @@ export function sourceSize(
       continue;
     }
     if (auto) return width ?? env.width;
-    const px = parseLength(length, {
+    const units = {
       em: 16,
       rem: 16,
       vw: env.width,
       vh: env.height,
       scale: 1,
-    });
-    if (typeof px === 'number') return Math.max(0, px);
+    };
+    const px = parseLength(length, units);
+    if (typeof px !== 'number') continue;
+    if (!fit) return Math.max(0, px);
+    const down = parseLength(height!, units);
+    if (typeof down === 'number') {
+      return { width: Math.max(0, px), height: Math.max(0, down), fit };
+    }
   }
   return env.width;
 }
@@ -347,12 +445,22 @@ export function sourceSize(
  * Each candidate's pixel density (HTML's "normalize the source densities"):
  * an `x` as written, a `w` over the source size, and `1x` for neither. A
  * size of 0 makes every `w` candidate infinitely dense, and its image no
- * size at all, as in every browser.
+ * size at all, as in every browser. Under a size of both axes each is over
+ * the width its own ratio comes to there, its `h` descriptor's or else
+ * `ratio`, the dimension attributes'.
  */
-export function normalize(set: Candidate[], size: number): ImageSource[] {
+export function normalize(
+  set: Candidate[],
+  size: SourceSize,
+  ratio: number | null = null,
+): ImageSource[] {
   return set.map((c) => ({
     url: c.url,
-    density: c.density ?? (c.width !== undefined ? c.width / size : 1),
+    density:
+      c.density ??
+      (c.width !== undefined
+        ? c.width / widthIn(size, c.height ? c.width / c.height : ratio)
+        : 1),
   }));
 }
 
@@ -431,6 +539,20 @@ function dimensionsOf(img: Element, source: Element | null): Element {
     : img;
 }
 
+/** The ratio an element's `width` and `height` make (HTML 15.4.3), where
+ *  both are numbers and neither is zero. */
+function attributeRatio(el: Element): number | null {
+  const width = plainNumber(attr(el, 'width'));
+  const height = plainNumber(attr(el, 'height'));
+  return width && height ? width / height : null;
+}
+
+/** An attribute that is a dimension value and no percentage. */
+function plainNumber(value: string | undefined): number | null {
+  const m = /^[\t\n\f\r ]*(\d+(?:\.\d*)?)(%?)/.exec(value ?? '');
+  return m && !m[2] ? Number(m[1]) : null;
+}
+
 /** The store a choice asks for its URLs through, and asks the state of:
  *  `'pending'` until an image's pixels are in, and whether its size is
  *  known, which its header may say before them (`ResourceStore`). Asked
@@ -471,7 +593,9 @@ interface Choice {
   auto: boolean;
   /** The laid-out width it was picked at, in CSS pixels, where `auto`:
    *  null where it had none, and undefined until it is picked. */
-  width: number | null | undefined;
+  width: SourceSize | null | undefined;
+  /** The dimension attributes' ratio it was picked with. */
+  ratio: number | null;
   chosen: ImageSource | null;
   /** What the element showed when this was chosen, which it goes on
    *  showing while `chosen` is on its way: HTML's current request, beside
@@ -506,7 +630,7 @@ export class ImageSources {
   private _choices = new WeakMap<Element, Choice>();
   /** HTML's "last auto-sizes width": what an image was last laid out at,
    *  which `auto` is while it is not laid out at all. */
-  private _widths = new WeakMap<Element, number>();
+  private _widths = new WeakMap<Element, SourceSize>();
   /** Whether any image was measured for an `auto` (`_widths`). */
   measured = false;
   /** Whether each image allows `auto` in its `sizes`, as it did at the end
@@ -573,6 +697,7 @@ export class ImageSources {
         sizes,
         auto: this._allowsAuto(el) && sizes.some((s) => s.length === 'auto'),
         width: undefined,
+        ratio: null,
         chosen: kept?.chosen ?? null,
         previous: kept?.previous ?? null,
       };
@@ -591,7 +716,8 @@ export class ImageSources {
 
   /**
    * Pick the candidate of each image whose `sizes` is `auto`, for the width
-   * it was laid out at — `widthOf`, its content box's, in CSS pixels, or
+   * it was laid out at — `widthOf`, its content box's, in CSS pixels, its
+   * height with it where its `object-fit` covers or contains, or
    * null where it is not laid out, which is the width it last had or none
    * — and ask for it. Picked again only where that width moved. Whether
    * what any of them draws changed: an image that has arrived, or its
@@ -599,7 +725,7 @@ export class ImageSources {
    */
   chooseLaidOut(
     elements: readonly Element[],
-    widthOf: (el: Element) => number | null,
+    widthOf: (el: Element) => SourceSize | null,
   ): boolean {
     const env = this._env;
     if (!env) return false;
@@ -613,7 +739,16 @@ export class ImageSources {
         this._widths.set(el, width);
         this.measured = true;
       }
-      if (choice.width === width) continue;
+      if (
+        choice.width !== undefined &&
+        sameSize(choice.width, width) &&
+        // a box of both axes reads the dimension attributes' ratio as well
+        (typeof width !== 'object' ||
+          width === null ||
+          choice.ratio === attributeRatio(dimensionsOf(el, choice.source)))
+      ) {
+        continue;
+      }
       const before = this._drawn(el);
       this._pick(el, choice, width, env);
       const after = this._drawn(el);
@@ -674,12 +809,27 @@ export class ImageSources {
     let out = '';
     for (const el of sourcesOf(img)) {
       if (el === img) {
+        // and its dimensions, where a size of both axes reads their ratio
+        if (/cover|contain/i.test(out + attr(img, 'sizes'))) {
+          for (const from of sourcesOf(img)) {
+            if (!isElement(from)) continue;
+            out += `\u0002${attr(from, 'width')}\u0001${attr(from, 'height')}`;
+          }
+        }
         return `${out}\u0000${attr(img, 'srcset')}\u0001${attr(img, 'sizes')}\u0001${attr(img, 'src')}\u0001${this._allowsAuto(img)}\u0001${imageCors(img)}`;
       }
       if (!isElement(el) || tagOf(el) !== 'source') continue;
       out += `\u0000${attr(el, 'srcset')}\u0001${attr(el, 'sizes')}\u0001${attr(el, 'media')}\u0001${attr(el, 'type')}`;
     }
     return out;
+  }
+
+  /** Whether a candidate costs no download: asked for already, or in its
+   *  own URL. */
+  private _held(url: string): boolean {
+    if (/^data:/i.test(url)) return true;
+    const state = this._store.state(url);
+    return state === 'ready' || state === 'pending';
   }
 
   /** Whether a URL chosen is still to arrive: asked for, or waiting to be
@@ -740,18 +890,17 @@ export class ImageSources {
   private _pick(
     el: Element,
     choice: Choice,
-    width: number | null,
+    width: SourceSize | null,
     env: SourceEnv,
   ): void {
     const before = this.shown(el);
+    const ratio = attributeRatio(dimensionsOf(el, choice.source));
     const sources = normalize(
       choice.set,
       sourceSize(choice.sizes, env, choice.auto ? width : null),
+      ratio,
     );
-    const chosen = pick(sources, env.scale, (url) => {
-      const state = this._store.state(url);
-      return state === 'ready' || state === 'pending';
-    });
+    const chosen = pick(sources, env.scale, (url) => this._held(url));
     // what is on screen stays there while its successor is asked for — at
     // the density the new choice gives its URL, where it is among the
     // candidates still, so that an image whose size follows `sizes` goes on
@@ -768,6 +917,7 @@ export class ImageSources {
     choice.chosen = chosen;
     choice.previous = previous;
     choice.width = width;
+    choice.ratio = ratio;
     if (chosen) this._store.request(chosen.url, el);
   }
 
@@ -781,17 +931,18 @@ export class ImageSources {
    */
   speculate(img: Element, env: SourceEnv): string | null {
     const read = this.readsHeight;
-    const { set, sizes } = this._select(img, env);
+    const { source, set, sizes } = this._select(img, env);
     // nothing is chosen again for a stand-in's sake
     this.readsHeight = read;
     if (this._allowsAuto(img) && sizes.some((s) => s.length === 'auto')) {
       return null;
     }
-    const sources = normalize(set, sourceSize(sizes, env, null));
-    const chosen = pick(sources, env.scale, (url) => {
-      const state = this._store.state(url);
-      return state === 'ready' || state === 'pending';
-    });
+    const sources = normalize(
+      set,
+      sourceSize(sizes, env, null),
+      attributeRatio(dimensionsOf(img, source)),
+    );
+    const chosen = pick(sources, env.scale, (url) => this._held(url));
     return chosen?.url ?? null;
   }
 
@@ -872,16 +1023,11 @@ export class ImageSources {
       if (media !== undefined && !this._matches(media, env)) continue;
       const type = attr(child, 'type');
       if (type !== undefined && !env.decodes(type)) continue;
-      // a source's `sizes` left out before an image that allows `auto` is
-      // `auto` (HTML 4.8.2), as Chrome, Firefox and WebKit all read it
-      const sizes = attr(child, 'sizes');
+      // a source's `sizes` left out is its image's (HTML 4.8.2)
       return {
         source: child,
         set,
-        sizes:
-          sizes === undefined && this._allowsAuto(img)
-            ? AUTO_SIZES
-            : this._sizesOf(sizes),
+        sizes: this._sizesOf(attr(child, 'sizes') ?? attr(img, 'sizes')),
       };
     }
     return { source: null, set: [], sizes: [] };
@@ -904,7 +1050,9 @@ export class ImageSources {
       this._sizes.set(text, (entries = parseSizes(text)));
     }
     for (const entry of entries) {
-      if (/v(?:h|b|min|max)\b/i.test(entry.length)) this.readsHeight = true;
+      if (/v(?:h|b|min|max)\b/i.test(entry.length + (entry.height ?? ''))) {
+        this.readsHeight = true;
+      }
       if (entry.media && readsHeight(entry.media)) this.readsHeight = true;
     }
     return entries;

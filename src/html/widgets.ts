@@ -1580,6 +1580,12 @@ export function useForms(options: FormsOptions): Forms {
   };
 
   /** How far a text field's widget has scrolled what it holds. */
+  // Where a page scrolled a text area with no widget yet, which it is put at
+  // once it is laid out.
+  const scrollOwed = React.useMemo(
+    () => new Map<Element, { x?: number; y?: number }>(),
+    [],
+  );
   const fieldScrolled: Forms['scrolled'] = (el) => {
     if (!isTextField(el)) return null;
     // `contentBox` is core's `Node`'s, which its `TextInputNode` declares
@@ -1625,6 +1631,14 @@ export function useForms(options: FormsOptions): Forms {
     checkRadio,
     press,
     click,
+    scrollOwed: (el) => {
+      if (!scrollOwed.has(el)) return undefined;
+      return () => {
+        const owed = scrollOwed.get(el);
+        if (!scrollOwed.delete(el)) return;
+        scrollField(el, owed?.x, owed?.y);
+      };
+    },
     textScrolled: (el) => {
       if (scrolling.current !== el) onElementScroll?.(el);
     },
@@ -1655,6 +1669,43 @@ export function useForms(options: FormsOptions): Forms {
 
   const rendered = React.useRef<readonly ControlRect[]>([]);
   React.useEffect(() => autofocus(rendered.current));
+
+  const scrollField: Forms['scrollField'] = (el, x, y) => {
+    if (!isTextField(el)) return false;
+    // core's `<textarea>` scrolls by an amount and keeps where it is to
+    // itself, so a place is the start and then that far on
+    // (`scrollBy({ x, y })`, logical, `x` only where it does not wrap)
+    const field = widgets.fieldOf(el) as {
+      scrollBy?(by: { x?: number; y?: number }): void;
+    } | null;
+    if (!field && tagOf(el) === 'textarea') {
+      // none mounted yet: where its widget starts
+      scrollOwed.set(el, {
+        ...scrollOwed.get(el),
+        ...(x !== undefined && { x }),
+        ...(y !== undefined && { y }),
+      });
+      return true;
+    }
+    if (typeof field?.scrollBy !== 'function') return false;
+    const far = 1e9;
+    const was = fieldScrolled(el);
+    scrolling.current = el;
+    try {
+      field.scrollBy({
+        x: x === undefined ? 0 : -far,
+        y: y === undefined ? 0 : -far,
+      });
+      field.scrollBy({ x: x ?? 0, y: y ?? 0 });
+    } finally {
+      scrolling.current = null;
+    }
+    const now = fieldScrolled(el);
+    if (was?.along !== now?.along || was?.down !== now?.down) {
+      ctx.textScrolled(el);
+    }
+    return true;
+  };
 
   return {
     onMouseDown,
@@ -1849,33 +1900,7 @@ export function useForms(options: FormsOptions): Forms {
       noteRange(el);
       return true;
     },
-    scrollField: (el, x, y) => {
-      if (!isTextField(el)) return false;
-      // core's `<textarea>` scrolls by an amount and keeps where it is to
-      // itself, so a place is the start and then that far on
-      // (`scrollBy({ x, y })`, logical, `x` only where it does not wrap)
-      const field = widgets.fieldOf(el) as {
-        scrollBy?(by: { x?: number; y?: number }): void;
-      } | null;
-      if (typeof field?.scrollBy !== 'function') return false;
-      const far = 1e9;
-      const was = fieldScrolled(el);
-      scrolling.current = el;
-      try {
-        field.scrollBy({
-          x: x === undefined ? 0 : -far,
-          y: y === undefined ? 0 : -far,
-        });
-        field.scrollBy({ x: x ?? 0, y: y ?? 0 });
-      } finally {
-        scrolling.current = null;
-      }
-      const now = fieldScrolled(el);
-      if (was?.along !== now?.along || was?.down !== now?.down) {
-        ctx.textScrolled(el);
-      }
-      return true;
-    },
+    scrollField,
     scrolled: fieldScrolled,
     showPicker: (el) => {
       // a date field's picker is the widget's own popup, dropped from its
@@ -2418,6 +2443,9 @@ interface ControlContext {
   /** A field's widget took the focus, or gave it up. */
   focused: (el: Element, on: boolean) => void;
   /** A text area's widget scrolled its text: its `scroll`. */
+  /** What puts a text area at where a page scrolled it before it had a
+   *  widget, once that is laid out; none where nothing did. */
+  scrollOwed: (el: Element) => (() => void) | undefined;
   textScrolled: (el: Element) => void;
   /** Something was typed into a field: its `input`. */
   input: (el: Element) => void;
@@ -2513,7 +2541,7 @@ function renderControl(
       : null;
   const field = rect.bare
     ? bareField(rect.bare)
-    : fieldChrome(look, browser, rect.inset);
+    : fieldChrome(look, browser, rect);
   const order = tabOrder(el);
   // what an assistive technology is told the control is called: its
   // accessible name, a `<label>`'s or an `aria-label`'s, which core's own
@@ -2829,6 +2857,7 @@ function renderControl(
         ...selectionWatch,
         onFocus: () => ctx.focused(el, true),
         onBlur: () => ctx.focused(el, false),
+        onLayout: ctx.scrollOwed(el),
         onScroll: () => ctx.textScrolled(el),
       });
       break;
@@ -3561,20 +3590,39 @@ function renderMessage(
 function fieldChrome(
   look: RootLook,
   browser: 'light' | 'dark' | null,
-  /** What the page's own padding keeps clear inside the frame. */
-  inset?: ControlRect['inset'],
+  /** The box it fills, and what the page's own padding keeps clear in it. */
+  { inset, width, height }: Pick<ControlRect, 'inset' | 'width' | 'height'>,
 ): Style {
   const palette = browser && BROWSER_CONTROLS[browser];
+  const edges = look.controlBorder * 2;
+  const [paddingLeft, paddingRight] = fitted(
+    6 + (inset?.left ?? 0),
+    6 + (inset?.right ?? 0),
+    width - edges,
+  );
+  const [paddingTop, paddingBottom] = fitted(
+    inset?.top ?? 0,
+    inset?.bottom ?? 0,
+    height - edges,
+  );
   return {
     backgroundColor: palette ? palette.background : look.surface,
     borderWidth: look.controlBorder,
     borderColor: palette ? palette.border : look.borderColor,
     borderRadius: look.controlRadius,
-    paddingLeft: 6 + (inset?.left ?? 0),
-    paddingRight: 6 + (inset?.right ?? 0),
-    ...(inset && { paddingTop: inset.top, paddingBottom: inset.bottom }),
+    paddingLeft,
+    paddingRight,
+    ...(inset && { paddingTop, paddingBottom }),
     color: browser ? browserSystemColor('fieldtext', browser) : look.color,
   };
+}
+
+/** Two paddings on one axis, no more than there is room for: a box is as
+ *  large as its paddings at least, and a frame would be larger than the
+ *  element's. */
+function fitted(a: number, b: number, room: number): [number, number] {
+  const over = Math.max(1, (a + b) / Math.max(1, room));
+  return [a / over, b / over];
 }
 
 /**
