@@ -39,7 +39,7 @@
 // as a subgrid's do, one with no line at every start it could have
 // (`lanesSubgridItems`).
 //
-// Not here: baseline alignment down a lane, and fragmentation.
+// Not here: baseline alignment down a lane.
 import { gapOf, isPct, resolve } from '../css/values.js';
 import type { GridTrack } from '../css/style.js';
 import { AUTO } from '../css/values.js';
@@ -62,8 +62,9 @@ import {
   wholeAgain,
 } from './block.js';
 import type { LayoutContext } from './block.js';
-import { FRAMES, framed } from './writing.js';
+import { FRAMES, framed, inFrame, putBackAcross } from './writing.js';
 import {
+  alignBaselines,
   alignColumnBaselines,
   autoMargins,
   clampTo,
@@ -467,6 +468,37 @@ export function layoutGridLanes(
       if (start !== null) given[i] = at[Math.min(start, at.length - 1)];
     });
   }
+  // The items aligned by their baselines across a lane of rows share those of
+  // the row they are in, as a grid's do (CSS Grid 3, 6.3): before placement,
+  // those a line puts in one, which their rows are sized with, and after it
+  // every one
+  const alignRows = (row: (item: Item) => number | null): void => {
+    for (const item of items) {
+      const start = row(item);
+      if (start !== null) item.row = start;
+    }
+    const upright = style.writingMode === 'horizontal-tb';
+    const turned = framed.any && inFrame(box);
+    alignBaselines(
+      items,
+      style,
+      (item) =>
+        row(item) === null ||
+        // one whose height turns on a row its content sizes takes no part
+        // (CSS Grid 1, 11.5)
+        (percentOwn(item.box) &&
+          kept.slice(item.row, item.row + item.rows).some((track) => {
+            const { min, max } = sizing(track, definite);
+            return typeof min !== 'number' || typeof max !== 'number';
+          })),
+      putBackAcross(box),
+      !(upright && turned),
+      upright ? null : ctx.engine,
+      sub?.baselines,
+      !(upright && turned),
+    );
+  };
+  if (rows) alignRows((item) => given[items.indexOf(item)]);
   const sizeLanes = (base: number, available: number, atLeast: number) => {
     const tracks = kept.map((track) => sizing(track, base));
     return sizeTracks(tracks, contributions(tracks, given), {
@@ -535,8 +567,15 @@ export function layoutGridLanes(
       ? definite
       : Math.max(own ? definite : least, used)
     : gridSize;
-  const startsOf = (sizes: number[]): number[] =>
-    starts(
+  const startsOf = (sizes: number[]): number[] => {
+    const text = rows ? style.alignContentText : style.justifyContentText;
+    // lanes filled from the last overflow past the first
+    const over =
+      trackReverse &&
+      sum(sizes, gridGap) > gridRoom + EPS &&
+      (/^safe /.test(text) || text === 'normal' || text === 'stretch');
+    if (over) return starts(sizes, gridGap, 'end', gridRoom);
+    return starts(
       sizes,
       gridGap,
       flowContent(
@@ -551,6 +590,7 @@ export function layoutGridLanes(
         'safe ',
       ),
     );
+  };
   let lefts = fromAbove ? fromAbove.at : startsOf(sizes);
 
   // the tie threshold: `normal` is 1em here, a percentage is of the grid
@@ -829,6 +869,8 @@ export function layoutGridLanes(
       (item) => laneOf.get(item) ?? item.col,
       ctx.engine,
     );
+  } else {
+    alignRows((item) => item.row);
   }
   const seen: [number, number][] = [];
   placed.forEach((p, k) => {
@@ -923,6 +965,10 @@ export function layoutGridLanes(
       across = item.shimXEnd
         ? area - crossOuter - item.shimX
         : Math.max(0, item.shimX);
+    } else if (rows && item.shim !== undefined) {
+      across = item.shim;
+    } else if (rows && item.shimEnd !== undefined) {
+      across = area - crossOuter - item.shimEnd;
     } else {
       const flow = flowAlign(textAcross, trackReverse);
       const kind = flow ?? selfAcross;
@@ -1251,7 +1297,8 @@ function stackingShift(
       // `normal`, `stretch`, `flex-start`, `flow-start`, `space-between`
       at = fillReverse ? free : 0;
   }
-  if (safe && free < 0) at = 0;
+  // what overflows a `safe` one goes past the end the lanes fill to
+  if (safe && free < 0) at = fillReverse ? free : 0;
   return at;
 }
 

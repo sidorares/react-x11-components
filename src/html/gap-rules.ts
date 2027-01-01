@@ -496,13 +496,14 @@ function laneSegments(
         end: junction(true, j.span[1] - j.span[0], j.index, j.of),
         join: true,
       })),
-    ].sort((x, y) => x.span[0] - y.span[0]);
+      // the gap beside a spanner is a junction first
+    ].sort((x, y) => x.span[0] - y.span[0] || Number(y.join) - Number(x.join));
     for (const stop of stops) {
       if (stop.span[1] <= from + 1e-6) {
         if (!stop.join) {
           from = Math.max(from, stop.span[1]);
           startEnd = CAP;
-        }
+        } else if (stop.span[1] >= from - 1e-6) startEnd = stop.end;
         continue;
       }
       if (stop.span[0] > from) {

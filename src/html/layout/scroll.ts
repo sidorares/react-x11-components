@@ -64,6 +64,7 @@ import {
 import type { Box, BoxTree, LineBox } from './boxes.js';
 import { GUTTERS, NO_GUTTER, gutters } from './gutters.js';
 import type { Gutter } from './gutters.js';
+import { lanesAreRows } from './css-grid.js';
 import { uncutLine } from './inline.js';
 import { clipsOverflow, containingBlockOf, hasRect, holds } from '../paint.js';
 
@@ -203,6 +204,21 @@ export function endOrigins(box: Box): [boolean, boolean] {
     if (style.flexWrap === 'wrap-reverse') {
       if (row !== vertical) y = !y;
       else x = !x;
+    }
+  }
+  // and grid lanes start where they are filled from, down the lanes with
+  // `fill-reverse` and across them with `track-reverse` (CSS Grid 3, 2.4)
+  if (style.gridLanes) {
+    const fill = style.gridLanesDirection.includes('fill-reverse');
+    const track = style.gridLanesDirection.includes('track-reverse');
+    const rows = lanesAreRows(style);
+    if (rows ? fill : track) {
+      if (vertical) y = !y;
+      else x = !x;
+    }
+    if (rows ? track : fill) {
+      if (vertical) x = !x;
+      else y = !y;
     }
   }
   // and in the axes of the frames around it (`layout/writing.ts`), by its
