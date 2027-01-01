@@ -5899,6 +5899,10 @@ atomic, `Lifts` for an inline box), and one whose shift is `top`, `center` or
 `onBaseline`**, and a paragraph's one layout asks `offDominant` too: a font
 whose BASE table puts its alphabetic baseline off its glyphs' origin raises a
 box of another size that says nothing (`baselinesOf`).
+`atomicRaise` is from the box an atomic is in, and `finishLine` adds what that
+box and those around it are raised by (`Lifts.around`), or sets it with the
+`top` or `bottom` one: **anything new that reads an atomic's `raise` before the
+line is finished reads its own part alone**.
 Which baseline a box goes by is `alignmentOf`'s to say, its own or the
 `dominant-baseline` around it. And `vertical-align: middle` is kept as
 `box-middle`, which reads back as `middle`: every browser keeps CSS 2.1's
