@@ -4908,6 +4908,10 @@ with the rest, a neutral keyframe starting from what the element inherits.
 Its CSS animations are listed by `getAnimations()`, paused, sought and heard
 as a box's are, and each `<use>` runs its own in its copy, which no page
 lists.
+Its CSS transitions run the same way, an icon's `fill` on hover or a part of it
+that moves, from what it was last drawn as: of a colour, a number, a length, a
+path of the same commands, a dash pattern, a clip shape and a transform.
+No `transitionend` is told of one, and `getAnimations()` lists none.
 A text's characters are laid out as SVG 2's text
 layout has them (`placedChars`), white space collapsed, each at the `x`
 and `y` its element's lists give it or where the one before ended, moved by
@@ -13357,6 +13361,13 @@ image draw them there as the file has them, where an sRGB canvas, and the
 document, draw them clipped to sRGB.
 A `display-p3` canvas is had as a file in P3, a PNG whose `cICP` says so,
 and a bitmap of a P3 canvas or a P3 `ImageData` keeps its colours.
+A `colorType: 'float16'` canvas holds floats, so nothing drawn on it is
+rounded to a byte or cut to its gamut, by any way of drawing but a `filter`,
+and `getImageData` reads them back as `rgba-float16`.
+An `ImageBitmap` of one, or of an `ImageData` of half floats, keeps them, and
+an `ImageData` keeps its colour space and its format as it is cloned.
+It takes four times the memory of a canvas of bytes and is had as a file of 8
+bits a channel, and it is shown as sRGB.
 A colour inside another, a `color-mix()`'s or a relative colour's origin, is
 computed from as it was given, and `el.style` reads a legacy one there as an
 `rgb()` of whole bytes: `hsl(180 0% 50%)` in one reads `rgb(128, 128, 128)`

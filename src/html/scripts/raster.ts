@@ -81,7 +81,9 @@ export interface Paint {
 
 /** A canvas's bitmap: straight RGBA bytes. */
 export interface Bitmap {
-  data: Uint8ClampedArray;
+  /** Straight RGBA bytes, or a `float16` canvas's floats in the units of a
+   *  byte, which nothing rounds or clamps. */
+  data: Uint8ClampedArray | Float32Array;
   width: number;
   height: number;
   /** Native canvas spike: where a draw is recorded instead of rasterized. */
@@ -211,7 +213,14 @@ export interface RasterInstall {
   solid(rgba: number[]): Paint;
   /** A gradient's or a pattern's paint, under the matrix it is drawn
    *  through; null for what is neither. */
-  paintOf(style: unknown, m: Matrix): Paint | null;
+  /** A gradient's or a pattern's paint under a transform, in the colour
+   *  space of the canvas it is for; `exact` for a `float16` one. */
+  paintOf(
+    style: unknown,
+    m: Matrix,
+    space?: string,
+    exact?: boolean,
+  ): Paint | null;
   /** Native canvas spike: a gradient as data, or null. */
   describe(style: unknown): unknown;
   makeLinear(x0: number, y0: number, x1: number, y1: number): unknown;
@@ -229,6 +238,11 @@ export interface RasterInstall {
 
 export function installRaster(
   colourOf: (text: string) => number[] | null,
+  /** A colour as sRGB in the units of a byte, neither rounded nor clipped,
+   *  and such a colour, 0 to 1, made another space's in place: a gradient's
+   *  on a canvas that is not of sRGB bytes. */
+  exactColourOf: (text: string) => number[] | null,
+  toSpace: (rgb: number[], space: string) => void,
 ): RasterInstall {
   'use strict';
   type Any = any;
@@ -1719,11 +1733,13 @@ export function installRaster(
       // a legacy sRGB colour, which a gradient of nothing else mixes in
       // sRGB; one stop of any other kind mixes all of it in Oklab (CSS
       // Color 4, 12.1), as browsers mix a canvas's
-      const text = String(color).trim();
+      const text = String(color)
+        .replace(/currentcolor/gi, '#000')
+        .trim();
       const legacy =
         !/\bnone\b/i.test(text) &&
         /^(?:#|[a-z]+$|(?:rgba?|hsla?|hwb)\((?![^)]*\bfrom\b))/i.test(text);
-      g.stops.push({ offset: o, rgba, legacy });
+      g.stops.push({ offset: o, rgba, legacy, text });
       g.stops.sort((a: Any, b: Any) => a.offset - b.offset);
       g.lut = null;
     }
@@ -1761,10 +1777,15 @@ export function installRaster(
       4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
       -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
       -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
-    ].map((c) => Math.min(1, Math.max(0, toGamma(Math.max(0, c)))));
+    ].map((c) => (c < 0 ? -toGamma(-c) : toGamma(c)));
   };
   /** A gradient's table mixed in Oklab, its alpha premultiplied there. */
-  const oklabLut = (stops: Any[], lut: Float64Array, N: number): void => {
+  const oklabLut = (
+    stops: Any[],
+    lut: Float64Array,
+    N: number,
+    exact: boolean,
+  ): void => {
     const lab = stops.map((st: Any) => {
       const [L, a, b] = oklabOf(
         st.rgba[0] / 255,
@@ -1788,22 +1809,59 @@ export function installRaster(
         lut[4 * i] = lut[4 * i + 1] = lut[4 * i + 2] = lut[4 * i + 3] = 0;
         continue;
       }
-      const [r, g, b] = srgbOf(mix(0) / alpha, mix(1) / alpha, mix(2) / alpha);
+      const [r, g, b] = srgbOf(
+        mix(0) / alpha,
+        mix(1) / alpha,
+        mix(2) / alpha,
+      ).map((c) => (exact ? c : Math.min(1, Math.max(0, c))));
       lut[4 * i] = r * alpha;
       lut[4 * i + 1] = g * alpha;
       lut[4 * i + 2] = b * alpha;
       lut[4 * i + 3] = alpha;
     }
   };
-  const lutOf = (g: Any): Float64Array | null => {
+  /** A gradient's table, mixed in sRGB or in Oklab, in the space of the
+   *  canvas it is painted on, and `exact` for a `float16` one: of colours
+   *  nothing rounded or clipped. */
+  const lutOf = (
+    g: Any,
+    space: string,
+    exact: boolean,
+  ): Float64Array | null => {
     if (!g.stops.length) return null;
-    if (g.lut) return g.lut;
+    const key = `${space}${exact}`;
+    if (g.lut && g.lutOf === key) return g.lut;
+    const plain = space === 'srgb' && !exact;
+    const lut = mixedLut(
+      plain
+        ? g.stops
+        : g.stops.map((st: Any) => ({
+            ...st,
+            rgba: exactColourOf(st.text) ?? st.rgba,
+          })),
+      !plain,
+    );
+    if (!plain) {
+      const rgb = [0, 0, 0];
+      for (let o = 0; o < lut.length; o += 4) {
+        const a = lut[o + 3];
+        if (!(a > 0)) continue;
+        for (let k = 0; k < 3; k += 1) rgb[k] = lut[o + k] / a;
+        if (space !== 'srgb') toSpace(rgb, space);
+        for (let k = 0; k < 3; k += 1) {
+          lut[o + k] = (exact ? rgb[k] : Math.min(1, Math.max(0, rgb[k]))) * a;
+        }
+      }
+    }
+    g.lut = lut;
+    g.lutOf = key;
+    return lut;
+  };
+  const mixedLut = (stops: Any[], exact: boolean): Float64Array => {
     const N = 1024;
     const lut = new Float64Array(N * 4);
-    const stops = g.stops;
     if (!stops.every((st: Any) => st.legacy)) {
-      oklabLut(stops, lut, N);
-      g.lut = lut;
+      oklabLut(stops, lut, N, exact);
       return lut;
     }
     for (let i = 0; i < N; i += 1) {
@@ -1821,7 +1879,6 @@ export function installRaster(
       lut[4 * i + 2] = (ch(2) / 255) * alpha;
       lut[4 * i + 3] = alpha;
     }
-    g.lut = lut;
     return lut;
   };
 
@@ -1863,11 +1920,16 @@ export function installRaster(
   }
 
   const NOTHING = new Float64Array(4);
-  const paintOf = (style: unknown, m: Matrix): Paint | null => {
+  const paintOf = (
+    style: unknown,
+    m: Matrix,
+    space = 'srgb',
+    exact = false,
+  ): Paint | null => {
     const back = invert(m);
     const g = style && typeof style === 'object' ? GRADIENTS.get(style) : null;
     if (g) {
-      const lut = lutOf(g);
+      const lut = lutOf(g, space, exact);
       if (!lut || !back) return null;
       const pick = (t: number, out: Float64Array) => {
         if (!Number.isFinite(t)) {
@@ -2072,7 +2134,7 @@ export function installRaster(
    *  its premultiplied colour and alpha already scaled by the coverage, and
    *  the same bytes as `blend` would make of it. */
   const srcOver = (
-    data: Uint8ClampedArray,
+    data: Bitmap['data'],
     o: number,
     s0: number,
     s1: number,
@@ -2096,7 +2158,7 @@ export function installRaster(
     data[o + 3] = ra * 255;
   };
   const blend = (
-    data: Uint8ClampedArray,
+    data: Bitmap['data'],
     o: number,
     src: Float64Array,
     c: number,
@@ -2606,8 +2668,11 @@ export function installRaster(
    *  platform is little-endian. */
   const LITTLE = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
   /** A bitmap's bytes as words, where they can be. */
-  const words = (data: Uint8ClampedArray): Uint32Array | null =>
-    LITTLE && data.byteOffset % 4 === 0 && data.length % 4 === 0
+  const words = (data: Bitmap['data']): Uint32Array | null =>
+    LITTLE &&
+    data instanceof Uint8ClampedArray &&
+    data.byteOffset % 4 === 0 &&
+    data.length % 4 === 0
       ? new Uint32Array(data.buffer, data.byteOffset, data.length >> 2)
       : null;
 

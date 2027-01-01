@@ -18526,7 +18526,7 @@ const UNMOVED: ShapeMotion = {
 };
 
 const INLINE_MOTION =
-  /(?:^|[;\s])(?:transform(?:-origin|-box)?|translate|rotate|scale|animation(?:-[a-z-]+)?|offset-(?:path|distance|rotate|anchor|position))\s*:/i;
+  /(?:^|[;\s])(?:transform(?:-origin|-box)?|translate|rotate|scale|animation(?:-[a-z-]+)?|transition(?:-[a-z-]+)?|offset-(?:path|distance|rotate|anchor|position))\s*:/i;
 
 /** A style's `animation-composition` as a list, from its passive record,
  *  empty where it is all `replace`. */
