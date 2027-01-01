@@ -13,7 +13,7 @@ import {
   columned,
 } from '../../src/html/layout/boxes.js';
 import type { Box } from '../../src/html/layout/boxes.js';
-import { REPEATED, stripReach } from '../../src/html/layout/multicol.js';
+import { repeatsOf, stripReach } from '../../src/html/layout/multicol.js';
 import { gapSegments } from '../../src/html/gap-rules.js';
 import { resolvedInsets } from '../../src/html/layout/block.js';
 import {
@@ -6885,7 +6885,7 @@ test('a table repeats its header group at the head of each column it breaks into
     'the body between the header and the footer in each column',
   );
   assert.strictEqual(
-    REPEATED.get(boxOf(el, 't') as never)?.length,
+    repeatsOf(boxOf(el, 't') as never).length,
     6,
     'three headers and three footers drawn again',
   );

@@ -3200,6 +3200,8 @@ export function layoutColumns(
     !Number.isFinite(limit)
       ? about.height - ((top - about.base + EPS) % about.height)
       : 0;
+  /** Whether a box that avoids a break inside it has one for that. */
+  let forced = false;
   if (Number.isFinite(known)) {
     const tall = new Set<Box>();
     for (let pass = 0; pass < 8; pass += 1) {
@@ -3220,6 +3222,7 @@ export function layoutColumns(
       if (tall.size === before) break;
       gathered = gatherAll(tall);
     }
+    forced = headed > 0 && tall.size > 0;
   }
   const grid = row ? row.grid : rowGridOf(box, limit);
   // not wrapping, the columns are as tall as `column-height` says
@@ -3454,11 +3457,12 @@ export function layoutColumns(
           // lines `orphans` keeps together go on in the row they start in
           // where they are the first of the container and it avoids a break
           // before it, which leaving that row empty would be (WPT's
-          // multicol-nested-019, and -016 after something)
+          // multicol-nested-019, and -016 after something) — and so do lines
+          // after a box it has broken against its wish already (-015)
           const j = Math.floor(c / count);
           if (
             soft &&
-            j === 0 &&
+            (c === 0 || (j === 0 && forced)) &&
             box.style.passive['break-before'] === 'avoid'
           ) {
             return 0;
@@ -4704,7 +4708,9 @@ function clonesOf(
     const footerAt = groupOf(footer, false);
     const last =
       footerAt !== undefined
-        ? footerAt - 1
+        ? // the break before the footer itself among them, which its place at
+          // every column's foot leaves no room for
+          footerAt
         : index.get(span[1].ends ?? span[1].group);
     if (first === undefined || last === undefined || last < first) continue;
     list.push({
@@ -4815,11 +4821,11 @@ function repeatedOf(
   return header || footer ? { header, footer } : null;
 }
 
-/** Where a table's header and footer groups are painted again: the group,
- *  and how far from where it was laid out (`place`). */
+/** The tables columns break whose header group or footer group is painted
+ *  again at each break (`repeatsOf`). */
 export const REPEATED = new WeakMap<
   Box,
-  { group: Box; dx: number; dy: number }[]
+  { header: Box | null; footer: Box | null }
 >();
 
 /** A table's children in the order its layout stacks them: its captions
@@ -4847,35 +4853,65 @@ function laidOrder(children: Box[]): Box[] {
   ];
 }
 
-/** Note where a table's repeated header and footer go (`REPEATED`): the
- *  header at the head of each of its pieces after the first, and the footer
- *  at the foot of each before the last, from where each was laid out. */
-function noteRepeated(
+/**
+ * Where a table's header and footer groups are painted again, and how far
+ * from where each was laid out: the header at the head of each of its pieces
+ * after the one it is in, as far as its rows go on, and the footer at the
+ * foot of each its rows are in before its own. A piece of a caption alone
+ * has neither (WPT's css-break/table/repeated-section/captions.tentative).
+ * Read as they are painted, since columns about the table's move its pieces
+ * after they were cut (`moveNested`).
+ */
+export function repeatsOf(
   table: Box,
-  pieces: ColumnPiece[],
-  { header, footer }: { header: Box | null; footer: Box | null },
-): void {
+): { group: Box; dx: number; dy: number }[] {
+  const repeat = REPEATED.get(table);
+  const pieces = COLUMN_PIECES.get(table);
+  if (!repeat || !pieces) return [];
+  const { header, footer } = repeat;
   const out: { group: Box; dx: number; dy: number }[] = [];
-  const last = pieces.length - 1;
-  for (let k = 0; k <= last; k += 1) {
+  /** The piece a box starts in, or ends in. */
+  const pieceOf = (box: Box, end: boolean): number => {
+    const own = COLUMN_PIECES.get(box);
+    const part = own?.[end ? own.length - 1 : 0] ?? box;
+    const y = end ? part.y + part.height : part.y;
+    const k = pieces.findIndex(
+      (p) =>
+        part.x + part.width > p.x + EPS &&
+        part.x < p.x + p.width - EPS &&
+        (end
+          ? y > p.y + EPS && y <= p.y + p.height + EPS
+          : y >= p.y - EPS && y < p.y + p.height - EPS),
+    );
+    return k < 0 ? (end ? pieces.length - 1 : 0) : k;
+  };
+  const rows = laidOrder(table.children).filter(
+    (c) => c.kind === 'table-row-group' || c.kind === 'table-row',
+  );
+  const body = rows.filter((c) => c !== header && c !== footer);
+  if (!body.length) return out;
+  const from = header ? pieceOf(header, false) : pieceOf(body[0], false);
+  const to = footer
+    ? pieceOf(footer, false)
+    : pieceOf(body[body.length - 1], true);
+  for (let k = from; k <= to; k += 1) {
     const piece = pieces[k];
-    if (header && k > 0) {
+    if (header && k > from) {
       out.push({
         group: header,
-        dx: piece.x - pieces[0].x,
+        dx: piece.x - pieces[from].x,
         dy: piece.y - header.y,
       });
     }
-    if (footer && k < last) {
+    if (footer && k < to) {
       out.push({
         group: footer,
-        dx: piece.x - pieces[last].x,
+        dx: piece.x - pieces[to].x,
         dy: piece.y + piece.height - footer.height - footer.y,
       });
     }
   }
-  if (out.length) REPEATED.set(table, out);
-  else REPEATED.delete(table);
+  return out;
 }
 
 /** Whether a box is another or inside it. */
@@ -6760,7 +6796,8 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
     box.height = y2 - y1;
     if (nested) setNested(box, beyond(to, flowReach(box)));
     const repeat = gathered.repeats?.get(box);
-    if (repeat) noteRepeated(box, pieces, repeat);
+    if (repeat) REPEATED.set(box, repeat);
+    else REPEATED.delete(box);
   }
   for (const [child, c] of asides) {
     const at = child.staticPosition!;
