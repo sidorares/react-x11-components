@@ -7198,6 +7198,8 @@ export class DomHost {
    *  asked for. */
   private _worklets(): PageWorklets {
     return (this._workletsMade ??= new PageWorklets({
+      // the document's clock, which starts at its own time origin
+      now: () => performance.now() - this.clockFrom,
       fetch: (url, destination, credentials) =>
         this.workletFetch?.(url, destination, credentials) ??
         Promise.resolve(null),
