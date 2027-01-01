@@ -88,3 +88,30 @@ export function setScrollMarkerGroupFocus(el: Element, on: boolean): boolean {
   else GROUP_FOCUS.delete(el);
   return true;
 }
+
+/** The scroll controls the pointer is over and those it holds pressed, by
+ *  element: a `::scroll-marker`, its `::scroll-marker-group`, and a
+ *  `::scroll-button()` as `scroll-button <direction>`. */
+const POINTED = new WeakMap<Element, Set<string>>();
+
+/** What `:hover` and `:active` after one of them read. */
+export function scrollPartPointed(
+  el: Element,
+  part: string,
+  state: 'hover' | 'active',
+): boolean {
+  return POINTED.get(el)?.has(`${state} ${part}`) ?? false;
+}
+
+/** Say whether the pointer is over a scroll control, or holds it. */
+export function setScrollPartPointed(
+  el: Element,
+  part: string,
+  state: 'hover' | 'active',
+  on: boolean,
+): void {
+  let of = POINTED.get(el);
+  if (!of) POINTED.set(el, (of = new Set()));
+  if (on) of.add(`${state} ${part}`);
+  else of.delete(`${state} ${part}`);
+}

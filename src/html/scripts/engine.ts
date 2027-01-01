@@ -1063,6 +1063,11 @@ export class ScriptEngine {
    *  `CSSStyleSheet`, a worker's. */
   private readonly _makeSheet:
     ((text: string, baseURL: string) => unknown) | null;
+  private readonly _handSheet: ((slot: number, sheet: unknown) => void) | null;
+  /** Each CSS module's sheet, by its key in the module map, once it is
+   *  there. */
+  private readonly _sheets = new Map<string, unknown>();
+  private _sheetSlots = 0;
   /** `import.meta.resolve` for a module at a base URL, made in the page's
    *  realm (HTML 8.1.6.4): it hands the specifier and the base over as
    *  strings, and throws its own `TypeError`. */
@@ -1187,6 +1192,16 @@ export class ScriptEngine {
       })()`,
       FACADE,
     ) as ((text: string) => unknown) | null;
+    // what hands the facade a module's sheet, which no entry's input can
+    this._handSheet = run(
+      `(() => {
+        const entry = globalThis.__adoptDeclared;
+        const hand = entry?.hand ?? null;
+        if (hand) delete entry.hand;
+        return hand;
+      })()`,
+      FACADE,
+    ) as ((slot: number, sheet: unknown) => void) | null;
     ENGINES.set(this._promises, this);
     watchRejections();
   }
@@ -1576,6 +1591,70 @@ export class ScriptEngine {
   }
 
   /**
+   * The CSS modules a declarative shadow root adopts
+   * (`shadowrootadoptedstylesheets`), in order: each that is in the module
+   * map, or that `now` has the text of, at once, and an empty sheet for each
+   * other, which its own takes the place of as it comes, wherever the page
+   * has it by then. A specifier that resolves to nothing adopts nothing, and
+   * one that does not come leaves the empty sheet.
+   */
+  adoptModules(
+    root: number,
+    specifiers: readonly string[],
+    base: string,
+    at: {
+      options: unknown;
+      now: (url: string) => string | null;
+      live: () => boolean;
+    },
+  ): void {
+    const hand = this._handSheet;
+    if (!hand) return;
+    const first = this._sheetSlots + 1;
+    const coming: [number, string][] = [];
+    for (const specifier of specifiers) {
+      let url: string;
+      try {
+        url = resolveSpecifier(
+          specifier,
+          base,
+          this._importMap,
+          this._resolved,
+        );
+      } catch {
+        continue;
+      }
+      const key = `css ${url}`;
+      if (!this._modules.has(key)) {
+        const text = at.now(url);
+        if (text !== null) {
+          this._modules.set(
+            key,
+            Promise.resolve(this._synthetic(text, url, 'css')),
+          );
+        }
+      }
+      const slot = (this._sheetSlots += 1);
+      const sheet = this._sheets.get(key);
+      if (sheet) hand(slot, sheet);
+      else coming.push([slot, url]);
+    }
+    if (this._sheetSlots < first) return;
+    this.call('__adoptDeclared', [root, first, this._sheetSlots]);
+    for (const [slot, url] of coming) {
+      const done = (): void => {
+        const sheet = at.live() ? this._sheets.get(`css ${url}`) : undefined;
+        if (sheet) hand(slot, sheet);
+        this.call('__adoptedModule', [slot]);
+      };
+      this._fetch(url, 'css', false, { url: '', options: at.options }).then(
+        done,
+        done,
+      );
+    }
+  }
+
+  /**
    * Whether the module at a URL came, where the module map has it or it is
    * on its way there, and null where it has not been asked for: a `<script
    * type=module src>` of it is that module, with no request of its own
@@ -1651,7 +1730,9 @@ export class ScriptEngine {
         'TypeError',
       );
     }
-    return this._makeSheet(code, base);
+    const sheet = this._makeSheet(code, base);
+    this._sheets.set(`css ${url}`, sheet);
+    return sheet;
   }
 
   /**

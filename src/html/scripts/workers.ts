@@ -1528,6 +1528,7 @@ export class PageWorkers implements PageWorkersLike {
          *  response names. */
         reporting?: EmbedderReporting;
         endpoints?: [string, string][];
+        permissions?: [string, string][];
         /** Where it came from, after its redirects. */
         url?: string;
         status?: number;
@@ -1618,6 +1619,9 @@ export class PageWorkers implements PageWorkersLike {
               /^(content-security-policy|connection-allowlist)(-report-only)?$/i.test(
                 k,
               ),
+            ),
+            permissions: response.headers.filter(
+              ([k]) => k.toLowerCase() === 'permissions-policy',
             ),
             // and its embedder policy, a worker's own (HTML 7.1.4)
             embedder: embedderPolicyOf(

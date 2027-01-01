@@ -2285,6 +2285,25 @@ export function installDom(
       return retargetTo(this._sourceElement, this.currentTarget);
     }
   }
+  /** An interest invoker's `interest` and `loseinterest`, at the element
+   *  its `interestfor` names (Interest Invokers). */
+  class InterestEvent extends Event {
+    declare _sourceElement: Any;
+    constructor(type: Any, init: Any = {}) {
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to construct 'InterestEvent': 1 argument required, but only 0 present.",
+        );
+      }
+      init ??= {};
+      super(type, init);
+      this._sourceElement = sourceInit(init, 'InterestEvent');
+    }
+    /** Retargeted as a `ToggleEvent`'s is. */
+    get source(): Any {
+      return retargetTo(this._sourceElement, this.currentTarget);
+    }
+  }
   /** A snap container's `scrollsnapchange` and `scrollsnapchanging` (CSS
    *  Scroll Snap 2, 6.1): the elements it is snapped to, or about to be, in
    *  its block axis and its inline axis. */
@@ -3416,7 +3435,9 @@ export function installDom(
     // the node the path would go on to, as a relatedTarget does, and is
     // otherwise no relatedTarget (`event-path.ts`)
     const source =
-      event instanceof CommandEvent || event instanceof ToggleEvent
+      event instanceof CommandEvent ||
+      event instanceof ToggleEvent ||
+      event instanceof InterestEvent
         ? event._sourceElement
         : null;
     const packed = String(
@@ -11962,6 +11983,7 @@ export function installDom(
   /** The mouse, the one pointer there is, and what a page hears of it
    *  (`pointers.ts`). */
   const POINTERS: Any = pointersApi({
+    overMoved: (now: Any) => interestMoved('hover', now),
     PointerEvent,
     MouseEvent,
     TouchEvent,
@@ -12080,7 +12102,8 @@ export function installDom(
    *  set it to goes, as an ARIA reference's does (HTML 2.6.1, the attribute
    *  change steps; WPT's popovertarget-reflection). */
   const elementReferenceChanged = (el: Any, n: string): void => {
-    if (n === 'popovertarget') explicitPopoverTargets.delete(el);
+    if (n === 'interestfor') interestReferenceChanged(el);
+    else if (n === 'popovertarget') explicitPopoverTargets.delete(el);
     else explicitCommandTargets.delete(el);
   };
 
@@ -13113,23 +13136,18 @@ export function installDom(
             child = next;
             continue;
           }
-          // DOM 4.4's order: the contiguous texts' data appended, then each
-          // one's live ranges moved into this one, then each taken out
-          const merged: Any[] = [];
-          let data = '';
+          // each contiguous text in turn (DOM 4.4): its data appended, its
+          // live ranges moved into this one, then it taken out, and an
+          // empty one only taken out
           while (next && next.nodeType === 3) {
-            merged.push(next);
-            data += next.data;
-            next = next.nextSibling;
-          }
-          if (merged.length) {
-            let length = child.length - 0;
-            child.appendData(data);
-            for (const current of merged) {
-              call('normalizeMerged', child._id, current._id, length);
-              length += current.length;
+            const after = next.nextSibling;
+            const length = child.length;
+            if (next.length) {
+              child.appendData(next.data);
+              call('normalizeMerged', child._id, next._id, length);
             }
-            for (const current of merged) current.remove();
+            next.remove();
+            next = after;
           }
           child = next;
         }
@@ -13591,6 +13609,71 @@ export function installDom(
   // never made here — HTML has no CDATA outside foreign content, and no
   // processing instruction — but a polyfill patches their prototypes
   class CDATASection extends Text {}
+  /** A string of XML's `Char`s alone. */
+  const XML_CHARS = /^[\t\n\r\x20-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]*$/u;
+  const PREDEFINED: Any = {
+    __proto__: null,
+    amp: '&',
+    lt: '<',
+    gt: '>',
+    quot: '"',
+    apos: "'",
+  };
+  const pseudoName = (name: Any): string => {
+    const wanted = str(name);
+    if (XML_NAME.test(wanted)) return wanted;
+    throw new DOMException(
+      `'${wanted}' is not a valid attribute name.`,
+      'InvalidCharacterError',
+    );
+  };
+  /** A pseudo-attribute's value with its references read, or null where one
+   *  of them is none. */
+  const pseudoValue = (raw: string): string | null => {
+    let bad = raw.includes('<') || !XML_CHARS.test(raw);
+    const value = raw.replace(/&([^;&]*)(;?)/g, (_, ref: string, end) => {
+      const code = /^#(?:x([\da-fA-F]+)|(\d+))$/.exec(ref);
+      const n = code ? parseInt(code[1] ?? code[2], code[1] ? 16 : 10) : NaN;
+      const c =
+        n <= 0x10ffff ? String.fromCodePoint(n) : (PREDEFINED[ref] ?? '');
+      if (!end || !c || !XML_CHARS.test(c)) bad = true;
+      return c;
+    });
+    return bad ? null : value;
+  };
+  /** A processing instruction's pseudo-attributes, in order (the
+   *  `xml-stylesheet` Recommendation's `PseudoAtts`): none where any of its
+   *  data is no part of one, or a name comes twice. */
+  const pseudoAttributesOf = (data: string): [string, string][] => {
+    const out: [string, string][] = [];
+    const one =
+      /(^|[ \t\r\n]+)([^ \t\r\n="'<>&]+)[ \t\r\n]*=[ \t\r\n]*(?:"([^"]*)"|'([^']*)')/y;
+    let at = 0;
+    for (let m = one.exec(data); m; m = one.exec(data)) {
+      const value = pseudoValue(m[3] ?? m[4]);
+      if (
+        value === null ||
+        !XML_NAME.test(m[2]) ||
+        out.some(([name]) => name === m![2])
+      ) {
+        return [];
+      }
+      out.push([m[2], value]);
+      at = one.lastIndex;
+    }
+    return /^[ \t\r\n]*$/.test(data.slice(at)) ? out : [];
+  };
+  const pseudoText = (list: [string, string][]): string =>
+    list
+      .map(([name, value]) => {
+        const safe = value
+          .replace(/&/g, '&amp;')
+          .replace(/"/g, '&quot;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;');
+        return `${name}="${safe}"`;
+      })
+      .join(' ');
   class ProcessingInstruction extends CharacterData {
     get target(): string {
       return this._name;
@@ -13600,6 +13683,51 @@ export function installDom(
     get sheet(): Any {
       const link = String(call('instructionSheet', this._id));
       return link ? sheetOf(wrap(Number(link))) : null;
+    }
+    // its pseudo-attributes, read from its data and written back into it, a
+    // string that is not all pseudo-attributes having none (DOM 4.13)
+    hasAttributes(): boolean {
+      return pseudoAttributesOf(this.data).length > 0;
+    }
+    getAttributeNames(): string[] {
+      return pseudoAttributesOf(this.data).map(([name]) => name);
+    }
+    getAttribute(name: Any): string | null {
+      const wanted = str(name);
+      const found = pseudoAttributesOf(this.data).find(([n]) => n === wanted);
+      return found ? found[1] : null;
+    }
+    hasAttribute(name: Any): boolean {
+      return this.getAttribute(name) !== null;
+    }
+    setAttribute(name: Any, value: Any): void {
+      const wanted = pseudoName(name);
+      const text = str(value);
+      if (!XML_CHARS.test(text)) {
+        throw new DOMException(
+          'The value holds a character no XML document may.',
+          'InvalidCharacterError',
+        );
+      }
+      const list = pseudoAttributesOf(this.data);
+      const found = list.find(([n]) => n === wanted);
+      if (found) found[1] = text;
+      else list.push([wanted, text]);
+      this.data = pseudoText(list);
+    }
+    removeAttribute(name: Any): void {
+      const wanted = str(name);
+      const list = pseudoAttributesOf(this.data);
+      const left = list.filter(([n]) => n !== wanted);
+      if (left.length < list.length) this.data = pseudoText(left);
+    }
+    toggleAttribute(name: Any, force?: Any): boolean {
+      const wanted = pseudoName(name);
+      const has = this.hasAttribute(wanted);
+      const wants = force === undefined ? !has : !!force;
+      if (wants && !has) this.setAttribute(wanted, '');
+      else if (has && !wants) this.removeAttribute(wanted);
+      return wants;
     }
   }
   Object.defineProperty(Comment.prototype, 'nodeType', nodeTypeOf(8));
@@ -15557,7 +15685,7 @@ export function installDom(
       // before it is set, so that a handler finds the attribute it replaces
       if (n.startsWith('on')) handlerAttributeChanged(this, n.slice(2), true);
       if (n.startsWith('aria-')) ariaReferenceChanged(this, n);
-      if (n === 'popovertarget' || n === 'commandfor') {
+      if (n === 'popovertarget' || n === 'commandfor' || n === 'interestfor') {
         elementReferenceChanged(this, n);
       }
       const popoverWas = n === 'popover' ? popoverType(this) : undefined;
@@ -15672,7 +15800,7 @@ export function installDom(
       }
       if (n === 'nonce') nonces.delete(this);
       if (n.startsWith('aria-')) ariaReferenceChanged(this, n);
-      if (n === 'popovertarget' || n === 'commandfor') {
+      if (n === 'popovertarget' || n === 'commandfor' || n === 'interestfor') {
         elementReferenceChanged(this, n);
       }
       const popoverWas = n === 'popover' ? popoverType(this) : undefined;
@@ -16517,6 +16645,10 @@ export function installDom(
       // of the element (CSSOM View 7.1, "scroll a target into view")
       const onward = (sx: number, sy: number): void => {
         if (nearest || fragmentKeepsIn) return;
+        // `vertical-scroll` taken from a frame keeps its scrolls in it
+        if (call('featureAllowed', 'vertical-scroll', own._id) === false) {
+          return;
+        }
         const frame =
           own === document
             ? frameElementNow()
@@ -21460,6 +21592,10 @@ export function installDom(
         beforeToggle(el, 'open', 'closed', source);
         if (!popoverValid(el, true, raise)) return;
       }
+      if (interests.size) {
+        loseInterestIn(el, fireEvents);
+        if (!popoverValid(el, true, raise)) return;
+      }
       call('popoverOpen', el._id, false);
       if (state.watcher) destroyCloseWatcher(state.watcher);
       state.watcher = null;
@@ -21477,7 +21613,16 @@ export function installDom(
       if (previous) {
         state.previous = null;
         const active = focusedIn(document);
-        if (focusPrevious && active && el.contains(active)) previous.focus();
+        if (focusPrevious && active && el.contains(active)) {
+          // given back, the focus is no interest the user shows
+          const was = interestQuiet;
+          interestQuiet = true;
+          try {
+            previous.focus();
+          } finally {
+            interestQuiet = was;
+          }
+        }
       }
     } finally {
       if (!nested) state.hiding = false;
@@ -21593,6 +21738,270 @@ export function installDom(
       ? root.getElementById(id)
       : (root.querySelector?.(`#${cssEscape(id)}`) ?? null);
   };
+  // --- interest invokers -----------------------------------------------------
+  //
+  // `interestfor` on a button, a link or an area (Interest Invokers, as
+  // Chromium has it): the pointer or the focus that stays on one for its
+  // `interest-delay-start` shows interest in the element it names, which is
+  // told `interest` and, a popover, shown; and where it has been off both for
+  // its `interest-delay-end`, that is told `loseinterest` and hidden. What is
+  // in the element keeps the interest, its own invokers' targets among it.
+  // What shows interest is the host's to hold, which takes it from what
+  // leaves the document and answers `:interest-source` by it.
+
+  /** What each invoker shows interest in, and the timers on their way. */
+  const interests = new Map<Any, Any>();
+  const interestStarts = new Map<Any, number>();
+  const interestEnds = new Map<Any, number>();
+  /** The invokers what the pointer is over, and what has the focus, keep. */
+  const interestKept: { hover: Set<Any>; focus: Set<Any> } = {
+    hover: new Set(),
+    focus: new Set(),
+  };
+  /** While the focus is given back by a popover that hides. */
+  let interestQuiet = false;
+  const explicitInterestTargets = new WeakMap<Any, Any>();
+  const interestForAttribute = (el: Any): Any => {
+    const id = attrValue(el, 'interestfor');
+    if (id === null) return null;
+    const set = explicitInterestTargets.get(el);
+    if (set && id === '') return reflectedInScope(el, set) ? set : null;
+    if (!id) return null;
+    const root = el.getRootNode();
+    return root.getElementById
+      ? root.getElementById(id)
+      : (root.querySelector?.(`#${cssEscape(id)}`) ?? null);
+  };
+  /** What an element is an interest invoker of, or null: a button that is
+   *  not disabled, or a link that goes somewhere. */
+  const interestTargetOf = (el: Any): Any => {
+    if (attrValue(el, 'interestfor') === null) return null;
+    const invokes =
+      el instanceof HTMLButtonElement
+        ? !isDisabled(el)
+        : el instanceof SVGAElement
+          ? attrValue(el, 'href') !== null ||
+            attrValue(el, 'xlink:href') !== null
+          : (el instanceof HTMLAnchorElement ||
+              el instanceof HTMLAreaElement) &&
+            attrValue(el, 'href') !== null;
+    return invokes ? interestForAttribute(el) : null;
+  };
+  const interestTimer = (timers: Map<Any, number>, el: Any): void => {
+    const id = timers.get(el);
+    if (id === undefined) return;
+    timers.delete(el);
+    clearTimer(id);
+  };
+  const interestLater = (
+    timers: Map<Any, number>,
+    el: Any,
+    property: 'interestDelayStart' | 'interestDelayEnd',
+    run: () => void,
+  ): void => {
+    const delay = str(getComputedStyle(el)[property]);
+    const ms =
+      delay === 'normal'
+        ? property === 'interestDelayStart'
+          ? 500
+          : 250
+        : parseFloat(delay) * 1000;
+    if (ms === 0) return run();
+    timers.set(
+      el,
+      setTimer(
+        () => {
+          timers.delete(el);
+          run();
+        },
+        ms,
+        [],
+        false,
+      ),
+    );
+  };
+  /** What an invoker shows interest in, where it still does: the host took
+   *  it from one that left the document. */
+  const interestHeld = (el: Any): Any => {
+    const target = interests.get(el);
+    if (!target) return null;
+    if (call('interest', el._id) === true) return target;
+    interests.delete(el);
+    return null;
+  };
+  const interestDropped = (el: Any): void => {
+    interestTimer(interestStarts, el);
+    interestTimer(interestEnds, el);
+    if (interests.delete(el)) call('interest', el._id, 0);
+  };
+  /** An `interestfor` set or taken away: what it showed goes unsaid. */
+  const interestReferenceChanged = (el: Any): void => {
+    explicitInterestTargets.delete(el);
+    interestDropped(el);
+    call('interestSeen', true);
+  };
+  const interestEvent = (
+    type: string,
+    invoker: Any,
+    target: Any,
+    cancelable: boolean,
+  ): boolean =>
+    dispatch(
+      target,
+      trusted(
+        new InterestEvent(type, {
+          cancelable,
+          composed: true,
+          source: invoker,
+        }),
+      ),
+    );
+  /** Interest lost, unless the page cancels it where it may: whether it
+   *  was. The target is hidden where `hide` says. */
+  const loseInterest = (
+    invoker: Any,
+    cancelable: boolean,
+    hide: boolean,
+  ): boolean => {
+    interestTimer(interestStarts, invoker);
+    interestTimer(interestEnds, invoker);
+    const target = interestHeld(invoker);
+    if (!target) return false;
+    if (interestTargetOf(invoker) === target) {
+      const go = interestEvent('loseinterest', invoker, target, cancelable);
+      if (!go && cancelable) return false;
+      // a listener that took it away has it lost, and hides nothing
+      if (interestHeld(invoker) !== target) return true;
+    }
+    interestDropped(invoker);
+    if (hide && popoverShowing(target)) {
+      hidePopoverOf(target, true, true, false);
+    }
+    return true;
+  };
+  /** A popover hides, and with it the interest shown in it. */
+  const loseInterestIn = (target: Any, fireEvents: boolean): void => {
+    for (const [invoker, at] of [...interests]) {
+      if (at !== target) continue;
+      if (fireEvents) loseInterest(invoker, false, false);
+      else interestDropped(invoker);
+    }
+  };
+  /** Escape loses all interest at once: whether there was any to lose. */
+  const loseAllInterest = (): boolean => {
+    for (const el of [...interestStarts.keys()]) {
+      interestTimer(interestStarts, el);
+    }
+    let lost = false;
+    for (const invoker of [...interests.keys()].reverse()) {
+      if (loseInterest(invoker, false, true)) lost = true;
+    }
+    return lost;
+  };
+  const showInterest = (invoker: Any): void => {
+    const target = interestTargetOf(invoker);
+    if (!target || !invoker.isConnected || interestHeld(invoker)) return;
+    // one invoker at a time shows interest in an element, which the last
+    // one loses at once
+    for (const [other, at] of [...interests]) {
+      if (at === target && !loseInterest(other, true, true)) {
+        if (interestHeld(other)) return;
+      }
+    }
+    if (!interestEvent('interest', invoker, target, true)) return;
+    if (interestTargetOf(invoker) !== target || !invoker.isConnected) return;
+    interests.set(invoker, target);
+    call('interest', invoker._id, target._id);
+    if (popoverType(target) !== null && !popoverShowing(target)) {
+      showPopoverOf(target, false, invoker);
+    }
+  };
+  /** The invokers `from` keeps: each around it, and each that shows
+   *  interest in something around it, with what those keep in turn. */
+  const interestKeepers = (from: Any): { kept: Set<Any>; nearest: Any } => {
+    const kept = new Set<Any>();
+    let nearest: Any = null;
+    const up = (start: Any, direct: boolean): void => {
+      for (
+        let at = start;
+        at;
+        // out of a frame's document at the frame
+        at = flatParentNode(at) ?? at.defaultView?.frameElement
+      ) {
+        if (!(at instanceof Element)) continue;
+        if (interestTargetOf(at) && !kept.has(at)) {
+          kept.add(at);
+          if (direct) nearest ??= at;
+        }
+        for (const [invoker, target] of interests) {
+          if (target !== at || kept.has(invoker)) continue;
+          kept.add(invoker);
+          up(invoker, false);
+        }
+      }
+    };
+    up(from, true);
+    return { kept, nearest };
+  };
+  /** What the pointer is over, or what has the focus, is another element. */
+  const interestMoved = (by: 'hover' | 'focus', now: Any): void => {
+    if (call('interestSeen') !== true) return;
+    const was = interestKept[by];
+    const { kept, nearest } = interestKeepers(now);
+    interestKept[by] = kept;
+    for (const invoker of kept) interestTimer(interestEnds, invoker);
+    for (const invoker of was) {
+      if (kept.has(invoker)) continue;
+      interestTimer(interestStarts, invoker);
+      if (!interestHeld(invoker) || interestEnds.has(invoker)) continue;
+      interestLater(interestEnds, invoker, 'interestDelayEnd', () =>
+        loseInterest(invoker, true, true),
+      );
+    }
+    if (!nearest || interestStarts.has(nearest) || interestHeld(nearest))
+      return;
+    if (by === 'focus' && interestQuiet) return;
+    interestLater(interestStarts, nearest, 'interestDelayStart', () =>
+      showInterest(nearest),
+    );
+  };
+  /** The focus left an element for none of this document's: for a frame's,
+   *  which the host has once its op is over, or for nothing. */
+  const interestUnfocused = (): void => {
+    if (!interestKept.focus.size) return;
+    queueMicrotask(() => interestMoved('focus', focusedIn(document)));
+  };
+  for (const Kind of [
+    HTMLButtonElement,
+    HTMLAnchorElement,
+    HTMLAreaElement,
+    SVGAElement,
+  ]) {
+    const member: Any = {
+      get interestForElement(): Any {
+        return interestForAttribute(this);
+      },
+      set interestForElement(v: Any) {
+        if (v === null || v === undefined) {
+          this.removeAttribute('interestfor');
+          return;
+        }
+        if (!(v instanceof Element)) {
+          throw new TypeError(
+            `Failed to set the 'interestForElement' property on '${Kind.name}': Failed to convert value to 'Element'.`,
+          );
+        }
+        this.setAttribute('interestfor', '');
+        explicitInterestTargets.set(this, v);
+      },
+    };
+    Object.defineProperty(
+      Kind.prototype,
+      'interestForElement',
+      Object.getOwnPropertyDescriptor(member, 'interestForElement')!,
+    );
+  }
+
   /** HTML's commands, which a `command` attribute names in any case; a
    *  custom one starts with two dashes and is kept as written. */
   const BUTTON_COMMANDS = new Set([
@@ -24806,7 +25215,8 @@ export function installDom(
   });
   let makingPolicy = false;
   const policies = new WeakMap<object, Any>();
-  const policyOf = (of: Any): Any => {
+  const policyOf = (of: Any, Interface: Any): Any => {
+    if (!(of instanceof Interface)) throw new TypeError('Illegal invocation');
     // which a prototype has none of, and throws
     void of._id;
     let policy = policies.get(of);
@@ -24824,7 +25234,7 @@ export function installDom(
   };
   class HTMLIFrameElement extends HTMLElement {
     get permissionsPolicy(): Any {
-      return policyOf(this);
+      return policyOf(this, HTMLIFrameElement);
     }
     get contentDocument(): Any {
       return holdsNavigable(this) ? heldDocumentOf(this) : null;
@@ -38512,13 +38922,20 @@ export function installDom(
     // dispatch, steps 5.5 and 5.9): a listener that takes the target out of
     // the tree, a span in a button, leaves the button to be pressed
     // — and what is around the target only by a click that bubbles
-    const around = elementPath(target);
+    const around = elementPath(
+      target instanceof CharacterData && event.bubbles
+        ? target.parentNode
+        : target,
+    );
     const path = event.bubbles ? around : around.slice(0, 1);
     const owner: Any = path.find(
       (at) =>
         at instanceof HTMLButtonElement ||
         at instanceof HTMLInputElement ||
         at instanceof HTMLLabelElement ||
+        // a details' summary opens it, whatever control is around that
+        (at.localName === 'summary' &&
+          at.parentNode instanceof HTMLDetailsElement) ||
         isHyperlink(at),
     );
     const held = holdSubmissions(
@@ -38527,11 +38944,11 @@ export function installDom(
         : null,
     );
     try {
-      const input = target instanceof HTMLInputElement ? target : null;
+      // the control itself, or one around what was clicked; a disabled box is
+      // ticked too, by a click a page dispatches (DOM 2.9 asks nothing of it)
+      const input = owner instanceof HTMLInputElement ? owner : null;
       const checkable =
-        input &&
-        (input.type === 'checkbox' || input.type === 'radio') &&
-        !isDisabled(input);
+        input && (input.type === 'checkbox' || input.type === 'radio');
       const was = checkable ? input.checked : false;
       // a box's click settles it, and a cancelled one leaves it as it was
       // (HTML 4.10.5.1.15)
@@ -39593,7 +40010,7 @@ export function installDom(
     _ready = 'loading';
     _current: Any = null;
     get permissionsPolicy(): Any {
-      return policyOf(this);
+      return policyOf(this, Document);
     }
     /** An XML document's content type; null for an HTML one. */
     _type: string | null = null;
@@ -41504,6 +41921,7 @@ export function installDom(
         shadowRootSerializable: FLAG,
         shadowRootSlotAssignment: keyword(['named', 'manual'], 'named'),
         shadowRootCustomElementRegistry: TEXT,
+        shadowRootAdoptedStyleSheets: TEXT,
       },
     ],
     [HTMLSlotElement, { name: TEXT }],
@@ -44044,10 +44462,16 @@ export function installDom(
           ),
         ),
       );
-      const qualified =
-        qualifiedName === null || qualifiedName === undefined
-          ? ''
-          : str(qualifiedName);
+      const qualified = qualifiedName === null ? '' : str(qualifiedName);
+      if (
+        doctype !== null &&
+        doctype !== undefined &&
+        doctype.nodeType !== 10
+      ) {
+        throw new TypeError(
+          "Failed to execute 'createDocument' on 'DOMImplementation': parameter 3 is not of type 'DocumentType'.",
+        );
+      }
       const root = qualified
         ? made.createElementNS(namespace, qualified)
         : null;
@@ -48523,6 +48947,8 @@ export function installDom(
   /** The fetch group a request counts against, where it is not the page's.
    *  No page has the key. */
   const KEEPALIVE_GROUP = Symbol('keepaliveGroup');
+  /** That no service worker hears a request (`fetchLater()`'s). */
+  const NO_WORKER = Symbol('noWorker');
   /** What gives back a keepalive request's quota whose body is still
    *  arriving, by its fetch: its fetch is not done until the body is in
    *  (Fetch 4.1, "fetch", the keepalive step's in-flight records). */
@@ -49084,6 +49510,7 @@ export function installDom(
             stream: true,
             ...(init[UA_HEADERS] ? { uaHeaders: init[UA_HEADERS] } : null),
             ...(init[USE_PREFLIGHT] ? { preflight: true } : null),
+            ...(init[NO_WORKER] ? { noWorker: true } : null),
             ...(init[URL_CREDENTIALS]
               ? { userinfo: init[URL_CREDENTIALS] }
               : null),
@@ -49122,6 +49549,113 @@ export function installDom(
         });
       } else send(extracted?.bytes ?? null);
     });
+
+  // `fetchLater()` (Fetch 4.12 and 5.6): a request kept until its document
+  // goes, or for `activateAfter` milliseconds, and then sent as any
+  // `keepalive` request of the page's is. What a document may keep is the
+  // host's to say (`deferFetch`), since the documents of a page share it.
+  const deferredFetches = new Map<number, { doc: Any; send: () => void }>();
+  const activatedResults = new WeakSet<object>();
+  class FetchLaterResult {
+    constructor(key?: Any) {
+      if (key !== NO_WORKER) throw new TypeError('Illegal constructor');
+    }
+    get activated(): boolean {
+      return activatedResults.has(this);
+    }
+  }
+  idlAttributes(FetchLaterResult);
+  Object.defineProperty(FetchLaterResult.prototype, Symbol.toStringTag, {
+    value: 'FetchLaterResult',
+    configurable: true,
+  });
+  const fetchLaterOf = (doc: Any, input: Any, init: Any): Any => {
+    const refuse = (why: string): never => {
+      throw new TypeError(`Failed to execute 'fetchLater' on 'Window': ${why}`);
+    };
+    const request = new Request(input, init ?? {});
+    const signal = request._signal;
+    if (signal?.aborted) throw signal.reason;
+    let after: number | null = null;
+    const asked = init?.activateAfter;
+    if (asked !== undefined) {
+      after = +asked;
+      if (!(after - after === 0)) refuse('activateAfter is not finite.');
+      if (after < 0) {
+        throw new RangeError(
+          "Failed to execute 'fetchLater' on 'Window': activateAfter is negative.",
+        );
+      }
+    }
+    if (!documentRuns(doc)) refuse('the document is not active.');
+    const url = str(request._url);
+    if (!/^https?:/i.test(url)) refuse('only HTTP(S) URLs can be deferred.');
+    // a body with a source, whose length is known
+    if (request._stream !== null && request._raw === null) {
+      refuse('a request with a streaming body cannot be deferred.');
+    }
+    const bare = (address: string): number =>
+      address.replace(/#.*$/, '').length;
+    let size = bare(url);
+    if (request._referrer === 'client') size += bare(str(doc.URL));
+    else if (request._referrer !== 'no-referrer') {
+      size += str(request._referrer).length;
+    }
+    for (const [name, value] of request._headers._list) {
+      size += str(name).length + str(value).length;
+    }
+    if (hasBody(request)) size += bodyBytes(request).length;
+    const id = Number(call('deferFetch', doc._id, url, size));
+    if (id === 0) refuse('the URL is not potentially trustworthy.');
+    if (id < 0) {
+      throw new QuotaExceededError(
+        "Failed to execute 'fetchLater' on 'Window': the request is over the deferred-fetch quota.",
+        { quota: -1 - id, requested: size },
+      );
+    }
+    const result = new FetchLaterResult(NO_WORKER);
+    let timer: number | null = null;
+    const over = (): boolean => {
+      if (!deferredFetches.delete(id)) return false;
+      call('deferredDone', id);
+      if (timer !== null) clearTimer(timer);
+      return true;
+    };
+    const send = (): void => {
+      if (!over()) return;
+      request._keepalive = true;
+      // nothing aborts it from here
+      request._signal = new AbortController().signal;
+      fetch(request, {
+        // its body was held to the deferred quota, and not to the one of
+        // `keepalive` requests in flight
+        [KEEPALIVE_GROUP]: { inFlight: 0 },
+        [NO_WORKER]: true,
+      }).then(
+        () => {},
+        () => {},
+      );
+      setTimer(
+        () => {
+          activatedResults.add(result);
+        },
+        0,
+        [],
+        false,
+      );
+    };
+    deferredFetches.set(id, { doc, send });
+    signal?._algorithms.push(over);
+    if (after !== null) timer = setTimer(send, after, [], false);
+    return result;
+  };
+  /** A document is going: what it deferred is sent (Fetch 4.12, "process
+   *  deferred fetches"). */
+  const sendDeferred = (doc: Any): void => {
+    for (const held of [...deferredFetches.values()]) {
+      if (held.doc === doc) held.send();
+    }
+  };
 
   /** What a `RequestInit`'s enumerations take (Fetch 6.3). */
   const REQUEST_ENUMS: Record<string, string[]> = {
@@ -55059,7 +55593,7 @@ export function installDom(
     ...(
       'AbstractRange Attr AudioTrack AudioTrackList CDATASection CommandEvent ' +
       'CustomElementRegistry CustomStateSet DOMStringMap DOMTokenList Document ' +
-      'ElementInternals History MediaError MimeTypeArray MutationObserver ' +
+      'ElementInternals History InterestEvent MediaError MimeTypeArray MutationObserver ' +
       'MutationRecord NamedNodeMap NavigateEvent Navigation NavigationActivation ' +
       'NavigationCurrentEntryChangeEvent NavigationDestination ' +
       'NavigationHistoryEntry NavigationPrecommitController NavigationTransition ' +
@@ -55070,6 +55604,9 @@ export function installDom(
     ).split(' '),
     // HTML's legacy `find()`, a window's alone
     'find',
+    // what a document sends as it goes (Fetch 5.6, `[Exposed=Window]`)
+    'fetchLater',
+    'FetchLaterResult',
     // what a worker's `buffered` answers is one, whose interface HTML exposes
     // to a window alone
     'TimeRanges',
@@ -55515,6 +56052,7 @@ export function installDom(
         'classic',
         'WorkerType',
       );
+      const allow = named.allow === undefined ? '' : str(named.allow);
       const { resolved, source } = workerScript(url, 'Worker');
       const id = call(
         'workerStart',
@@ -55523,6 +56061,7 @@ export function installDom(
           type,
           name,
           ...(credentials && { credentials }),
+          ...(allow && { allow }),
         }),
         source,
       );
@@ -55668,12 +56207,19 @@ export function installDom(
           'SecurityError',
         );
       }
+      const allow = named.allow === undefined ? '' : str(named.allow);
       const extendedLifetime = !!named.extendedLifetime;
       const optionsKey = JSON.stringify([
         type,
         credentials,
         extendedLifetime,
         sameSiteCookies,
+        // what it may use, whatever order it was said in
+        allow
+          .split(';')
+          .map((entry) => entry.trim().split(/\s+/).join(' '))
+          .filter(Boolean)
+          .sort(),
       ]);
       // one that runs already is found by its URL, which another window of
       // the page made the blob of, or has let go since (HTML 10.2.6.4, by
@@ -55706,6 +56252,7 @@ export function installDom(
               credentials,
               shared: true,
               sharedOptions: optionsKey,
+              ...(allow && { allow }),
               ...(extendedLifetime && { extended: true }),
               ...(sameSiteCookies === 'none' && { sameSiteCookies }),
             }),
@@ -67919,11 +68466,30 @@ export function installDom(
         // timers, and the old document's loop took the messages meant for
         // the new one's (cross-origin-opener-policy/javascript-url)
         dropDocumentTasks();
+        // what it deferred goes as it does, after the fetches it takes with it
+        sendDeferred(document);
         // and its transient activation, where a new document's window has the
         // sticky one alone (HTML 7.4.6.2)
         lastActivation = -Infinity;
         activationSpent = activations;
+        // the window of an initial `about:blank` is the next document's too
+        // (HTML 7.4.6.2), and what its opener listens for on it with it,
+        // where `open` erases a window's listeners
+        const kept = pageSession.session.ctx.initial?.()
+          ? {
+              listeners: Object.entries(windowTarget._listeners ?? {}).map(
+                ([type, list]) => [type, [...(list as Any[])]] as const,
+              ),
+              handlers: { ...windowTarget._handlers },
+            }
+          : null;
         ownOpen.call(document);
+        if (kept) {
+          for (const [type, list] of kept.listeners) {
+            windowTarget._listeners[type].push(...list);
+          }
+          Object.assign(windowTarget._handlers, kept.handlers);
+        }
         ownWrite.call(document, html);
         ownClose.call(document);
       },
@@ -68210,6 +68776,7 @@ export function installDom(
     if (call('unloadAllowed', doc._id) !== false) {
       dispatchOverridden(target, doc, asTrusted(new Event('unload')));
     }
+    sendDeferred(doc);
     // a document unloaded lets its screen go (Screen Wake Lock, 8.3)
     releaseWakeLocks(doc);
     // and exits Picture-in-Picture (Picture-in-Picture, 4.3)
@@ -68319,6 +68886,9 @@ export function installDom(
         ]) {
           if (!el.paused) pauseMedia.call(el);
         }
+        // as Chromium has it, kept or not: a kept document may never be
+        // shown again, and nothing of it runs to send them
+        sendDeferred(d);
       } finally {
         d._unloadCounter -= 1;
       }
@@ -74549,6 +75119,7 @@ export function installDom(
     NavigationPrecommitController,
     ToggleEvent,
     CommandEvent,
+    InterestEvent,
     SnapEvent,
     AnimationPlaybackEvent,
     AnimationEffect,
@@ -75396,6 +75967,30 @@ export function installDom(
       },
     }.fetch,
   );
+  if (call('secureContext') === true) {
+    define('FetchLaterResult', FetchLaterResult);
+    define(
+      'fetchLater',
+      {
+        fetchLater(this: Any, input: Any, init: Any = undefined): Any {
+          if (arguments.length < 1) {
+            throw new TypeError(
+              "Failed to execute 'fetchLater' on 'Window': 1 argument required, but only 0 present.",
+            );
+          }
+          const frame =
+            this && this !== G && typeof this === 'object'
+              ? proxiedFrames.get(this)
+              : undefined;
+          return fetchLaterOf(
+            (frame && keptFrameWindows.get(frame)?.doc) ?? document,
+            input,
+            init,
+          );
+        },
+      }.fetchLater,
+    );
+  }
   // WebAssembly's compile, as the page's. The runtime's asynchronous one
   // settles its promise from a task of the host's, in a context that runs
   // its microtasks only when the engine enters it, so what waited on it
@@ -80593,7 +81188,8 @@ export function installDom(
         // invoker this one's, and a link's `navigate` the page's first
         if (go && e.type === 'click' && (e.button ?? 0) === 0) {
           popoverActivation(target, path);
-          const anchor = path.find((at) => at.matches('a[href], area[href]'));
+          const anchor =
+            !e.scrolls && path.find((at) => at.matches('a[href], area[href]'));
           // and one that is being edited goes nowhere, here or by the host
           // (WPT's anchor-contenteditable-navigate)
           if (anchor && (anchor.isContentEditable || !followLink(anchor, true)))
@@ -80720,7 +81316,8 @@ export function installDom(
         }
         // Escape the page let be is a close request, at the close watchers
         // of the window it was typed in (HTML 6.10.1)
-        if (go && key === 'Escape') {
+        // interest the user shows is what it loses first
+        if (go && key === 'Escape' && !loseAllInterest()) {
           closeRequest(target.nodeType === 9 ? target : target.ownerDocument);
         }
         // Escape lets a lock go, whatever the page did with it (Pointer
@@ -80927,14 +81524,15 @@ export function installDom(
             }),
           ),
         );
+        interestMoved('focus', target);
         return go;
       }
-      case 'focusout':
+      case 'focusout': {
         dispatchTask(
           target,
           trusted(focusEvent('blur', target, { relatedTarget: related })),
         );
-        return dispatchTask(
+        const go = dispatchTask(
           target,
           trusted(
             focusEvent('focusout', target, {
@@ -80943,6 +81541,9 @@ export function installDom(
             }),
           ),
         );
+        if (!related) interestUnfocused();
+        return go;
+      }
       case 'toggle':
         return dispatchTask(
           target,
@@ -82661,6 +83262,7 @@ export function installDom(
         ),
       );
     }
+    if (focused && !element) interestUnfocused();
     if (element && focused) {
       dispatch(element, trusted(focusEvent('focus', element)));
     }
@@ -83964,6 +84566,52 @@ export function installDom(
     enumerable: false,
   });
 
+  // the sheets a declarative shadow root adopts, a slot each: a CSS
+  // module's, which the engine hands over first (`hand`), or an empty one in
+  // its place until it comes (`ScriptEngine.adoptModules`)
+  const moduleSheets: Any = { __proto__: null };
+  const placeSheet = (sheets: Any[], at: number, sheet: Any): void => {
+    // defined, never set, as `setAdopted` has it
+    Object.defineProperty(sheets, at, {
+      value: sheet,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  };
+  entry('__adoptDeclared', () => {
+    const [id, first, last] = input();
+    const root = wrap(Number(id));
+    const held = rootSheets(root);
+    for (let slot = Number(first); slot <= last; slot += 1) {
+      let sheet = moduleSheets[slot];
+      if (sheet) delete moduleSheets[slot];
+      else {
+        sheet = new CSSStyleSheet();
+        sheet._maker = root.ownerDocument;
+        moduleSheets[slot] = { held, waiting: sheet };
+      }
+      placeSheet(held.sheets, held.sheets.length, sheet);
+    }
+    held.changed();
+  });
+  (globalThis as Any).__adoptDeclared.hand = (slot: number, sheet: Any) => {
+    const waiting = moduleSheets[slot];
+    if (waiting) waiting.sheet = sheet;
+    else moduleSheets[slot] = sheet;
+  };
+  entry('__adoptedModule', () => {
+    const [slot] = input();
+    const { held, waiting, sheet } = moduleSheets[Number(slot)];
+    delete moduleSheets[Number(slot)];
+    if (!sheet) return;
+    const sheets = held.sheets;
+    for (let i = 0; i < sheets.length; i += 1) {
+      if (sheets[i] === waiting) placeSheet(sheets, i, sheet);
+    }
+    held.changed();
+  });
+
   // the text a blob URL this realm made holds, for a `<script>` whose `src`
   // names one, which the host has no network to fetch from; null for one
   // it did not make, or revoked
@@ -84531,6 +85179,7 @@ export function installDom(
     ['UserActivation', 'hasBeenActive isActive', ''],
     ['ToggleEvent', 'oldState newState source', ''],
     ['CommandEvent', 'source command', ''],
+    ['InterestEvent', 'source', ''],
     ['BarProp', 'visible', ''],
     ['NavigationDestination', 'key id', 'getState:0'],
     ['PopStateEvent', 'state hasUAVisualTransition', ''],
@@ -84679,7 +85328,7 @@ export function installDom(
   // reads `item`, `length` and `namedItem`.
   for (const name of Object.getOwnPropertyNames(G)) {
     if (
-      !/^(?:HTML\w+|Document|XMLDocument|DocumentFragment|ShadowRoot|Node|NodeList|RadioNodeList|Element|Attr|CharacterData|Range|MathMLElement|DOMStringList|DOMStringMap|DOMTokenList|DOMParser|XMLSerializer|CanvasGradient|CanvasPattern|TextMetrics|Path2D|ImageBitmap|ImageBitmapRenderingContext|OffscreenCanvas|MessageEvent|MessageChannel|MessagePort|BroadcastChannel|EventSource|Worker|SharedWorker|TextTrack\w*|TimeRanges|TrackEvent|ValidityState|CustomElementRegistry|ElementInternals|DataTransfer\w*|History|Navigat(?:ion|eEvent|ionHistoryEntry|ionDestination|ionPrecommitController)|PluginArray|MimeTypeArray|Worklet|Storage|StorageEvent|MediaError|VideoTrackList|AudioTrackList|UserActivation|ToggleEvent|CommandEvent|BarProp|PopStateEvent|Page\w+Event|BeforeUnloadEvent)$/.test(
+      !/^(?:HTML\w+|Document|XMLDocument|DocumentFragment|ShadowRoot|Node|NodeList|RadioNodeList|Element|Attr|CharacterData|Range|MathMLElement|DOMStringList|DOMStringMap|DOMTokenList|DOMParser|XMLSerializer|CanvasGradient|CanvasPattern|TextMetrics|Path2D|ImageBitmap|ImageBitmapRenderingContext|OffscreenCanvas|MessageEvent|MessageChannel|MessagePort|BroadcastChannel|EventSource|Worker|SharedWorker|TextTrack\w*|TimeRanges|TrackEvent|ValidityState|CustomElementRegistry|ElementInternals|DataTransfer\w*|History|Navigat(?:ion|eEvent|ionHistoryEntry|ionDestination|ionPrecommitController)|PluginArray|MimeTypeArray|Worklet|Storage|StorageEvent|MediaError|VideoTrackList|AudioTrackList|UserActivation|ToggleEvent|CommandEvent|InterestEvent|BarProp|PopStateEvent|Page\w+Event|BeforeUnloadEvent)$/.test(
         name,
       )
     ) {

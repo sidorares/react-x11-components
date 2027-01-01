@@ -2293,6 +2293,12 @@ function isSelector(s: string, supports = false): boolean {
                 /^:(?:is|where|not)\(\s*:(?:hover|active|focus|focus-visible|focus-within)\s*\)/i.test(
                   s.slice(i),
                 )) ||
+              // and a scroll control's, in the same
+              (shadowed === null &&
+                /^scroll-(?:button|marker|marker-group)$/.test(endedBy ?? '') &&
+                /^:(?:is|where|not)\(\s*:(?:hover|active|focus|focus-visible|focus-within|enabled|disabled|target-current|target-before|target-after)\s*\)/i.test(
+                  s.slice(i),
+                )) ||
               // a scroll button's state (CSS Overflow 5, 4.1)
               (endedBy === 'scroll-button' &&
                 /^(?:enabled|disabled)$/i.test(readIdent(s, i + 1).value)) ||
@@ -2780,6 +2786,8 @@ const PSEUDO_CLASSES = new Set([
   'placeholder-shown',
   'playing',
   'popover-open',
+  'interest-source',
+  'interest-target',
   // a WebXR DOM overlay's root, which no session here shows (WebXR DOM
   // Overlays, 3)
   'xr-overlay',

@@ -2786,6 +2786,17 @@ its body, and the document whose view heard it hears nothing (`_keyedFrame`).
 Esc is a close request in the focused document's window so, where it was the
 window of whichever view held core's focus.
 
+**A reading flow container and each of its items are focus scopes as well**
+(`inFlow` in `tabOrder`, CSS Display 4, 4.1), so a positive `tabindex` in one
+orders nothing outside it and no item among the others.
+But they hold no focus back: a negative `tabindex` on one passes over what it
+holds only where it is a scope for another reason.
+What order its items go in is `itemOrder`'s (`reading.ts`), which reads the
+layout's tracks and never the boxes' rects, since columns may have cut those;
+a grid lanes item's place is `stack.seen`.
+An element of `display: contents` is read as one unit, but a slot, whose
+assigned elements are the container's items.
+
 **A radio button group is one stop for Tab** (`radiosPassed`, HTML
 4.10.5.1.18): its checked button where that is a focusable area, else its
 first in tree order, whichever way Tab goes, as Chromium and Gecko have it.
@@ -6181,6 +6192,15 @@ style says so**: its `::backdrop`'s transitions and animations are dropped
 as its own style comes to an `overlay` of `none` (`leftTopLayer`), since
 nothing styles a backdrop that has no box, and one run out kept a frame
 asked for at every turn for as long as the document stood.
+
+**What an interest invoker shows interest in is the host's to hold, and what
+it waits for is the realm's** (`setInterest` in `dom.ts`, `interestMoved` in
+the facade). The host takes it from what leaves the document, unsaid, and
+`:interest-source` and `:interest-target` read it; the realm has the timers,
+and asks `interestHeld` before it believes its own table. **Anything new that
+moves the focus or what the pointer is over ends in `interestMoved`**, and
+anything that gives the focus back, and is no interest of the user's, sets
+`interestQuiet` around it, or the popover that just hid shows again.
 
 **A fullscreen request or exit takes effect at the next rendering update**
 (`atFullscreenFrame`, Fullscreen 2): what is checked as it is asked is
@@ -10611,6 +10631,12 @@ a `DataCloneError`.
   the realm is captured before a page can have replaced it. WPT's mocks of these are the runner's (`fake-devices.ts`), and
   tell it what a test set by a line on the console, which is heard before
   the page's next statement.
+- **What a document deferred is sent as it goes, kept or not**
+  (`sendDeferred`, after its `unload` or as it is hidden). Its quota is the
+  host's to say (`deferFetch`), since the documents of a page share it
+  whichever realm runs them: **anything new that ends a document without
+  `unloadOne` or `hideTree` calls `sendDeferred`**, or what it deferred is
+  lost.
 - **An observable's source is run once for all that subscribe to it while its
   subscriber is active** (`observable.ts`), and an operator here observes its
   source as a page does, through `subscribe()` with an internal observer: none
@@ -10760,10 +10786,18 @@ Bun, so the handshake carries the opener's `Origin`, the network's
 is read only where undici publishes it (`undici:websocket:open`, Node 24
 and later), and stored before the page hears `open`. **Anything new the
 adapter tells waits behind `open`** (`held`), since the cookie is stored
-a microtask after the runtime's `open` event. **And an `error` is the
+a microtask after the runtime's `open` event. And `open` is told a task
+after it, once undici has read what came in the handshake's own packet: a
+close frame there is answered as the server's, where a page that closes as
+it hears `open` had sent a close of its own first. **What waits as the
+server closes is cut** (`cut`, read as the send watch asks
+`bufferedAmount()`): undici goes on writing it, and says the close was
+clean. **And an `error` is the
 socket's end**, told as `failed` there, whatever `close` comes after it:
 Node 22's undici fires none after a refused handshake, and a socket that
-waited for one hung in CONNECTING. **A `wss:` socket goes over the
+waited for one hung in CONNECTING. But one after the page has closed an
+open socket is a close of 1006 and no error: nothing failed, the connection
+went before the server's close frame, which undici errors for too. **A `wss:` socket goes over the
 `undici` peer's `WebSocket` where it is 8.11.2 or later**
 (`loadHttp2WebSocket`, `socketsVersion`): the runtime's offers HTTP/1.1
 alone, so a socket to a server that speaks only HTTP/2 never opened, which
@@ -11352,6 +11386,11 @@ connection meets that first.
   And what is asked of a document whose frame may be out already passes `gone`
   (`unloadAllowed`), or a frame taken out has no feature and is told no
   `unload`.
+- **A page's `focus()` is the calling document's to make** (`_mayFocus`, HTML's
+  allow focus steps): `runningHost()`, and not the document focused, is asked
+  for `focus-without-user-activation`, a user's activation or the focus itself.
+  **Anything new that moves the focus for a page's script asks it**, and what
+  the user agent does of itself goes through the handle and is not asked.
 - **`Notification` is there with no seam, and a seam's origin is the host's**
   (`notifications.ts` twice: the seam in `src/html/`, the page's in `scripts/`).
   Leaving it out would send a page down a path no browser takes, so a host with
@@ -15389,6 +15428,15 @@ root of its chain the style says `palette`, and `paintSelection` fills the
 palette's band there, where a style with no background drew none. **Anything
 that reads a selection's colours where its style is not null asks
 `palette` first.**
+A highlight's colour of null is `currentColor`, its initial value, and that is
+the colour of the layer under it (3.6.3), which changes along the text: so the
+cascade leaves what waits for it waiting, the background, the lines and the
+shadow's colour, and `selectionPieces` cuts the text where a layer under it
+starts or ends and works each out (`inkUnder`, `withInk`). **Anything new a
+highlight draws in its text's colour joins `needsInk` and `withInk`.** The
+order is the text's own shadows, every layer's background, the highlights'
+shadows, and the text; and the text's own lines are drawn twice, clipped to
+where nothing recolours it and then in the highlight's colour (`paintRules`).
 
 **`::target-text` is a highlight like the page's, and the fragment
 directive is nobody's URL.** The text a `#:~:text=…` names
@@ -15824,6 +15872,17 @@ reads back are as written, with only the text the cascade is handed resolved
 (the `cssAbsolute` op). So **anything new that hands the host a constructed
 sheet's rules goes through `hostSheetText`**, or its images are looked for
 beside the page.
+
+**What a declarative shadow root adopts by name is asked for once the page is
+told of what the parser made** (`_adoptDeclared`), and not as the template is
+read: only the realm has the import map and makes a sheet.
+It walks the document only where a root has named any since (`adoptsDeclared`),
+and no further than an import map nothing has registered yet.
+So **anything new that parses declarative roots outside the document's parser,
+or copies one, calls `_adoptDeclared` with what it made**, or the root adopts
+nothing until the next script.
+A module's sheet reaches the facade by `hand`, a slot each, since an entry is
+handed text alone.
 
 **A sheet a shadow root adopts is the tree's last sheet, and the host has it
 once.** `root.adoptedStyleSheets` is the document's array (`adoptedArray`,
@@ -16666,7 +16725,8 @@ lines under the first column with it.
 **A gap's rules are worked out in one place and drawn in another**
 (`src/html/gap-rules.ts`, `paintGapRules`; CSS Gap Decorations 1). What a
 container's layout left — a grid's `GRID_TRACKS`, a grid lanes container's
-`lanes.stack`, a multicol container's `COLUMN_BOXES`, a flex box's items —
+`lanes.stack`, a multicol container's `COLUMN_BOXES`, a flex box's
+`FLEX_LINES` —
 comes to `RuleSegment`s: a piece of a gap, which gap of how many it is, and
 what each end meets, a junction with a gap across that is drawn there or a
 cap, with that gap's size. Paint reads the rule's lists by the gap, moves the
@@ -16689,7 +16749,26 @@ after placement keeps that record true. And **a box columns broke draws its
 rules a piece at a time** (`pieceRules`): a grid's from its tracks, which
 are the whole box's, a flex box's from its items put back through the piece
 each stands in, at its first piece's size, since a broken item's rect is a
-union across columns; a row gap a break falls in is drawn in no piece.
+union across columns; a row gap a break falls in is drawn in no piece. An end
+at a break is a cap, a grid's column rule goes on to the break through a gap
+the break cuts, and a flex box's stops where its line does. **A flex box's
+lines are noted as it is laid out, and only where it draws rules**
+(`noteRuledLines`): a line is as large as `align-content` made it, which its
+items do not say. So a restyle that gives a flex box its first rule lays it
+out (`hoverChange`), and anything new that moves a flex box's lines after
+`layoutFlex` moves `FLEX_LINES` too, as `reflectFrame` does.
+**A gap rule's list reads back as it was written** (`RuleList.written`): its
+`repeat(3, …)` is expanded for the gaps and kept beside for a page, and every
+name of the family, the insets' eight longhands and their shorthands among
+them, is in `gap-rule-specified.ts`, which `el.style` and
+`getComputedStyle` both compose from.
+**A gap a break falls in is dropped in every lane of a grid**
+(`Parallel.gaps`): the rows after it start the next column, whatever item
+goes on beside them through the gap, and are as tall there as that item makes
+them (`growToRow`). A grid's empty rows and a subgrid's are rooms of their own
+(`gridRooms`), so neither is cut through a gap as one box. A subgrid is as
+short as its rows come to, and the rows around it are as tall as though
+nothing in it were dropped (`LanePlace.within` and `reach`).
 And **a child that moves, comes or goes moves the rules its container
 draws** (`drawsGapRules`), which are where the items are and no part of
 the child's ink: both claims, an owed layout's (`_claimLaidOut`) and a
@@ -17156,6 +17235,14 @@ groups themselves are kept until the tree, its nodes or its styles change
 scroll asks at every step, so chrome.dev's two walks were some 7 ms of each
 frame. **Anything new that changes which boxes are a group without a
 restyle or a build calls `_stylesMoved`.**
+What a page's or a marker's scroll brought into view is the scroller's aim
+(`_aims`, CSS Overflow 5, 3.1.6), which names the active one over where the
+scroll is for as long as the scroller stays where that left it: **anything new
+that scrolls for an element says so through `_aimAt`**, or a slide the scroller
+cannot bring to its start never lights its marker. And **a marker's text is
+its slide's element's in the box tree, ahead of the slide where the group is
+`before`**, so anything that finds an element's box by walking the tree passes
+over a `scroll-marker-group`, as `_firstBoxesOf` does.
 
 **`float` and `clear` of `inline-start` and `inline-end` keep the keyword
 for a page and the side for layout** (CSS Logical Properties 1, 2.1):

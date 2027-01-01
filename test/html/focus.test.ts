@@ -630,7 +630,7 @@ metric(
         // item holds goes as the markup has it, inside where the item goes
         '<div style="reading-flow:source-order">' +
         '<p><a id="k" href="#">k</a><a id="l" href="#">l</a></p>' +
-        '<p style="reading-order:-1"><a id="j" href="#">j</a></p></div>' +
+        '<p style="reading-order:calc(-.6)"><a id="j" href="#">j</a></p></div>' +
         // a flex flow's, by `order`
         '<div style="display:flex;reading-flow:flex-flow">' +
         '<a id="n" href="#" style="order:2">n</a>' +
@@ -678,6 +678,88 @@ metric(
       'o3',
       'o4',
       'o5',
+      'after',
+    ]);
+  },
+);
+
+metric(
+  'grid lanes are read a lane at a time or across them in rows, each item once, whichever way they were filled',
+  async () => {
+    const lanes = (flow: string, style: string, items: string[]): string =>
+      `<div style="display:grid-lanes;grid-template-columns:repeat(3,60px);width:180px;reading-flow:${flow};${style}">` +
+      items
+        .map((item) => {
+          const [id, height, more = ''] = item.split(' ');
+          return `<div id="${id}" tabindex="0" style="height:${height}px;${more}"></div>`;
+        })
+        .join('') +
+      '</div>';
+    const order = async (html: string, n: number): Promise<string> => {
+      const { focused } = await renderBetween(html);
+      const got = (await tabs(n + 2, focused)).slice(1, -1).join();
+      const back = (await tabs(n, focused, true)).slice(1).join();
+      assert.equal(back, got.split(',').reverse().slice(1).join());
+      cleanup();
+      return got;
+    };
+    // a | b | c, with d and e under b
+    const five = ['a 70', 'b 20', 'c 50', 'd 15', 'e 10'];
+    assert.equal(
+      await order(lanes('grid-lanes-track', '', five), 5),
+      'a,b,d,e,c',
+    );
+    // s over two lanes, c and d under it; b ends far past the row s and a are
+    const span = [
+      's 60 grid-column:span/**/2',
+      'a 20',
+      'b 100',
+      'c 20',
+      'd 20',
+    ];
+    assert.equal(
+      await order(lanes('grid-lanes-flow', '', span), 5),
+      's,a,c,d,b',
+    );
+    // filled from the far end and from the right, read from the top left
+    assert.equal(
+      await order(
+        lanes(
+          'grid-lanes-flow',
+          'grid-lanes-direction:column fill-reverse track-reverse',
+          ['s 20 grid-column:span/**/2', ...span.slice(1)],
+        ),
+        5,
+      ),
+      'd,c,b,a,s',
+    );
+    // none of them is a plain grid's, which the markup's order is
+    assert.equal(
+      await order(
+        lanes('grid-lanes-track', 'display:grid', ['a 9', 'b 9 order:-1']),
+        2,
+      ),
+      'a,b',
+    );
+  },
+);
+
+metric(
+  'a reading flow is read in a vertical flow, its display: contents elements each as one, and no positive tabindex moves its items',
+  async () => {
+    const { focused } = await renderBetween(
+      '<div style="display:flex;flex-direction:row-reverse;writing-mode:vertical-lr;reading-flow:flex-visual">' +
+        '<a id="b" href="#">b</a><a id="a" href="#">a</a></div>' +
+        '<div style="display:grid;reading-flow:grid-order">' +
+        '<div style="display:contents"><a id="f" href="#" style="order:3">f</a><a id="c" href="#" style="order:1">c</a>' +
+        '<div style="display:contents"><a id="e" href="#" style="order:4">e</a><a id="d" href="#" style="order:2">d</a></div></div></div>' +
+        '<div style="display:grid;reading-flow:grid-order">' +
+        '<a id="h" href="#" tabindex="1" style="order:2">h</a><a id="g" href="#">g</a>' +
+        '<div style="order:3"><a id="j" href="#">j</a><a id="i" href="#" tabindex="1">i</a></div></div>',
+    );
+    assert.deepStrictEqual(await tabs(12, focused), [
+      'before',
+      ...'abcdefghij',
       'after',
     ]);
   },
@@ -2028,7 +2110,7 @@ metric(
     });
     await act();
     await act();
-    assert.strictEqual(carouselScroll(el), 87.5);
+    assert.strictEqual(carouselScroll(el), 85);
     // and now inline-start can scroll back, and is a stop before it
     assert.deepStrictEqual(await tabs(1, at, true), ['inline-start']);
   },
