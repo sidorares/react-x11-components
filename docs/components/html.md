@@ -12265,6 +12265,8 @@ has its header row at the left with the rows under it.
   with edges the whole paragraph's words are cut; and text in a script written
   without spaces is cut regardless, as the engine finds no words in it —
   CoreText, on macOS, cuts a word too long whatever the style says)
+- `text-group-align` (CSS Text 4, 7.4): a block's lines moved as one, each
+  where `text-align` has it in the width of the widest; not beside a float
 - `wrap-inside: avoid` on an inline box (CSS Text 4, 6.5), which a line breaks
   inside only where it may break nowhere outside it, and in the outer of two
   before the inner; not in a paragraph that holds an image, a float or a box

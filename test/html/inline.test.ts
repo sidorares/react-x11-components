@@ -2841,3 +2841,45 @@ metric(
     }
   },
 );
+
+metric(
+  "text-group-align moves a block's lines as one, each where text-align has it in their width",
+  async () => {
+    // WPT's css-text/text-group-align/
+    const { node } = await render(
+      '<style>body{margin:0}p,div{margin:0;font:20px monospace;width:300px}</style>' +
+        '<p id="plain">aaaa<br>aa</p>' +
+        ['start', 'end', 'left', 'right', 'center']
+          .map(
+            (v) =>
+              `<p id="${v}" style="text-group-align:${v}">aaaa<br>aa</p>` +
+              `<p id="${v}-r" dir="rtl" style="text-align:right;text-group-align:${v}">aaaa<br>aa</p>`,
+          )
+          .join('') +
+        // lines beside a block are the box's they are in
+        '<div style="text-group-align:right"><i id="i">aa</i><p style="width:50px">b</p></div>',
+      300,
+    );
+    const el = view(node);
+    const wide = linesOf(el, 'plain')[0].width;
+    const at = (id: string) => linesOf(el, id).map((l) => Math.round(l.x));
+    const near = (id: string, want: number[]) =>
+      at(id).forEach((x, i) =>
+        assert.ok(Math.abs(x - want[i]) <= 1, `${id}: ${at(id)} for ${want}`),
+      );
+    const room = 300 - wide;
+    near('plain', [0, 0]);
+    near('start', [0, 0]);
+    near('left', [0, 0]);
+    near('end', [room, room]);
+    near('right', [room, room]);
+    near('center', [room / 2, room / 2]);
+    // each line at the right of the four letters' width
+    near('start-r', [room, room + wide / 2]);
+    near('left-r', [0, wide / 2]);
+    near('end-r', [0, wide / 2]);
+    near('center-r', [room / 2, room / 2 + wide / 2]);
+    const rect = el.elementRect(findById(el.document, 'i')!)!;
+    assert.ok(Math.abs(rect.x + rect.width - 300) <= 1, `${rect.x}`);
+  },
+);

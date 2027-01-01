@@ -15916,7 +15916,6 @@ const UNASKED = new Set([
   'text-align-all',
   'text-decoration',
   'text-decoration-line',
-  'text-group-align',
   'text-overflow',
   'text-spacing',
   'word-break',

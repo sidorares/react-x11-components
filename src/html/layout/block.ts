@@ -4438,6 +4438,10 @@ function layoutInlineContent(
       ...faceExtentOf(ctx.fonts, firstLine),
     };
   }
+  const grouped = floats.isEmpty
+    ? groupAligned(box, result.lines, contentWidth)
+    : 0;
+  if (grouped) contentLeft += grouped;
   // The inline pass works in content-box coordinates; move the result into
   // document space now, so nothing below this line has to know the
   // difference.
@@ -4457,6 +4461,37 @@ function layoutInlineContent(
   }
   box.lines = result.lines;
   return result.height + lead;
+}
+
+/**
+ * How far along a block's lines go as one for `text-group-align` (CSS Text 4,
+ * 7.4): the least box that holds them all aligned in the block, each line
+ * where `text-align` has it in that box. An anonymous block's lines are its
+ * container's. None beside a float, whose lines have no one room.
+ */
+function groupAligned(
+  box: Box,
+  lines: readonly LineBox[],
+  width: number,
+): number {
+  let of = box;
+  while (!of.el && !of.pseudo && of.parent) of = of.parent;
+  const said = of.style.passive['text-group-align'];
+  if (!said || said === 'none' || !lines.length || !Number.isFinite(width)) {
+    return 0;
+  }
+  let from = Infinity;
+  let to = -Infinity;
+  for (const line of lines) {
+    from = Math.min(from, line.x);
+    to = Math.max(to, line.x + line.width);
+  }
+  const room = width - (to - from);
+  if (!(room > 0)) return 0;
+  const rtl = of.style.direction === 'rtl';
+  const atRight = said === 'right' || said === (rtl ? 'start' : 'end');
+  const at = said === 'center' ? room / 2 : atRight ? room : 0;
+  return at - from;
 }
 
 /** A block's initial letter, and where it stands on the block's lines. */
