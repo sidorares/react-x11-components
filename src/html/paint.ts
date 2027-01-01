@@ -114,6 +114,8 @@ import {
 import { LARGEST } from './css/calc.js';
 import { gradientInInk, lineAngle, stopOffsets } from './css/style.js';
 import { PaintedImage } from './painted.js';
+import { FadedImage } from './faded.js';
+import type { FadePainter } from './faded.js';
 export { lineAngle, stopOffsets };
 import { svgTransformMatrix } from './css/shape-animations.js';
 import { passiveValue, storedAsWritten } from './css/passive-properties.js';
@@ -25278,7 +25280,11 @@ function drawSvg(
     let n = DRAWINGS.get(svg);
     if (n === undefined) DRAWINGS.set(svg, (n = ++drawings));
     const kept = options.drawingKept(
-      `${n}|${w}x${h}|${scale}|${scheme}${laid ? `|${laid.join('x')}` : ''}`,
+      `${n}|${w}x${h}|${scale}|${scheme}${laid ? `|${laid.join('x')}` : ''}` +
+        // and a `cross-fade()`'s `currentcolor` is the box's
+        (svg instanceof FadedImage && svg.inks
+          ? `|${painting?.style.color}`
+          : ''),
       Math.ceil(w),
       Math.ceil(h),
       (sctx) =>
@@ -25356,6 +25362,71 @@ function drawSvg(
     laid,
   );
 }
+
+/**
+ * A `cross-fade()` drawn (CSS Images 4, 2.6.1): each of its images as large
+ * as the whole, added together at their shares on a surface of its own, so
+ * what is translucent mixes premultiplied, and that drawn over the page.
+ */
+export const paintCrossFade: FadePainter = (
+  faded,
+  target,
+  x,
+  y,
+  w,
+  h,
+  scale,
+  scheme = 'light',
+  surface = null,
+) => {
+  const ctx = target as unknown as PaintContext;
+  const across = Math.min(Math.ceil(w), PIXMAP_SIDE);
+  const along = Math.min(Math.ceil(h), PIXMAP_SIDE);
+  const make = (): {
+    getContext(kind: '2d'): PaintContext;
+    destroy?(): void;
+  } | null => surface?.(across, along) as never;
+  const sum = ctx.drawImage ? make() : null;
+  if (!sum) return;
+  const ink = painting?.style.color ?? '#000000';
+  // as the page has it, and squeezed only where no surface is as large
+  const width = across < Math.ceil(w) ? across : w;
+  const height = along < Math.ceil(h) ? along : h;
+  try {
+    const sctx = sum.getContext('2d');
+    for (const { part, image, share } of faded.parts) {
+      const gradient = gradientOf(part.image);
+      const color = part.color === 'currentColor' ? ink : part.color;
+      if (!(share > 0) || (!image && !gradient && !color)) continue;
+      const one = make();
+      if (!one) return;
+      try {
+        const octx = one.getContext('2d');
+        if (image instanceof SvgDrawing) {
+          const at = [0, 0, width, height, scale, scheme, surface] as const;
+          image.drawImage(octx as never, ...at);
+        } else if (image) drawImageSized(octx, image, 0, 0, width, height);
+        else if (gradient) {
+          const r = { x: 0, y: 0, w: width, h: height };
+          const fill = gradientFill(octx, gradient, 0, 0, width, height, ink);
+          if (fill) fillGradient(octx, fill, r);
+        } else if (color) {
+          octx.fillStyle = color;
+          octx.fillRect(0, 0, width, height);
+        }
+        sctx.globalAlpha = share;
+        sctx.globalCompositeOperation = 'lighter';
+        drawImageAt(sctx, one, 0, 0);
+      } finally {
+        one.destroy?.();
+      }
+    }
+    if (width === w && height === h) drawImageAt(ctx, sum, x, y);
+    else drawImageSized(ctx, sum, x, y, w, h);
+  } finally {
+    sum.destroy?.();
+  }
+};
 
 /**
  * An SVG image whose root has a `filter`, drawn through it: where the

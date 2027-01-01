@@ -22,6 +22,7 @@ const PASSIVE_NAMES = Object.keys(PASSIVE);
 /** The passive properties whose value is a colour, which read as one. */
 const PASSIVE_COLORS = new Set(['accent-color', 'text-emphasis-color']);
 import { paintOf } from './css/paint-image.js';
+import { fadeOf } from './css/cross-fade.js';
 import { insetEdges } from './css/basic-shape.js';
 import type { BasicShape, Radius } from './css/basic-shape.js';
 import type { ObjectViewBox } from './css/object-view-box.js';
@@ -785,10 +786,12 @@ export function backgroundImageText(
    *  Firefox read one in `border-image-source`; kept as the keyword where
    *  none is given. */
   current: string | null = null,
+  /** What `currentcolor` in a `cross-fade()` is, a mix of it among them. */
+  ink: string | null = null,
 ): string {
   if (text === null) return 'none';
   return splitCommas(text)
-    .map((layer) => imageText(layer.trim(), current))
+    .map((layer) => imageText(layer.trim(), current, ink))
     .join(', ');
 }
 
@@ -822,7 +825,11 @@ function cursorText(cursor: string | null): string {
     .join(', ');
 }
 
-function imageText(text: string, current: string | null = null): string {
+function imageText(
+  text: string,
+  current: string | null = null,
+  ink: string | null = null,
+): string {
   const lower = text.toLowerCase();
   if (lower === 'none') return 'none';
   if (lower.startsWith('url(')) {
@@ -869,6 +876,24 @@ function imageText(text: string, current: string | null = null): string {
   // as it (CSS Images 4, 2.4)
   if (name === 'image-set' || name === '-webkit-image-set') {
     return `image-set(${args.map(imageSetOptionText).join(', ')})`;
+  }
+  // each image as it computes, and then its percentage
+  if (name === 'cross-fade') {
+    const parts = args.map((arg) => {
+      const words = splitValue(arg);
+      const share = words.find((w) => /^[+-]?[\d.]+%$/.test(w));
+      const image = words.filter((w) => w !== share).join(' ');
+      const written =
+        parseColor(image) === null
+          ? imageText(image, current, ink)
+          : (colorText(
+              ink ? image.replace(/\bcurrentcolor\b/gi, ink) : image,
+            ) ?? image);
+      return share === undefined
+        ? written
+        : `${written} ${num(Math.min(100, Math.max(0, parseFloat(share))))}%`;
+    });
+    return `cross-fade(${parts.join(', ')})`;
   }
   if (GRADIENT.test(name)) {
     const canonical = gradientText(name, args, {
@@ -993,6 +1018,8 @@ function emphasisStyleText(value: string, style: ComputedStyle): string {
 function urlText(url: string): string {
   const paint = paintOf(url);
   if (paint) return `paint(${[paint.name, ...paint.args].join(', ')})`;
+  const fade = fadeOf(url);
+  if (fade) return imageText(fade.text);
   const escaped = url
     .replace(/[\\"]/g, '\\$&')
     .replace(/[\n\r\f]/g, (c) => `\\${c.charCodeAt(0).toString(16)} `);
@@ -1822,7 +1849,11 @@ function cssomAt(
       color,
       style.colorSource,
     ),
-    'background-image': backgroundImageText(style.backgroundImageText),
+    'background-image': backgroundImageText(
+      style.backgroundImageText,
+      null,
+      style.color,
+    ),
     'font-family': fontFamilyText(style),
     'font-size': px(style.fontSize, scale),
     'font-weight': float6(style.fontWeight),
