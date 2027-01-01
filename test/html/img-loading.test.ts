@@ -803,6 +803,20 @@ test('decode() waits for the image and says what it came to', async () => {
   ]);
 });
 
+test('decode() resolves in a task of its own, and refuses a broken image at once', async () => {
+  // WPT's image-decode-settlement-timing
+  const page = await show(
+    '<img id="a" src="a.png"><img id="b" src="no.png"><script>' +
+      'onload = function () { var r = [];' +
+      ' a.decode().then(function () { r.push("decoded"); });' +
+      ' b.decode().then(null, function () { r.push("refused"); });' +
+      ' var n = 50; (function f() { if (n--) queueMicrotask(f); else r.push("microtasks"); })();' +
+      ' setTimeout(function () { log(r.join(" ")); }, 20); };</script>',
+    { 'a.png': RED_PNG },
+  );
+  assert.deepEqual(await logged(page, 1), ['refused microtasks decoded']);
+});
+
 test('decode() rejects where a src takes over its request, or its document is not fully active', async () => {
   const page = await show(
     '<script>var e = function (x) { return x.name; };' +

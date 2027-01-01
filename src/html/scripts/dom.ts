@@ -18941,6 +18941,7 @@ export function installDom(
    * and rejects where the document stops being fully active or "update the
    * image data" takes another request first (`imageRequestChanged`): a
    * `src` set straight after it rejects the decode of the image before it.
+   * What is not refused in that microtask settles in a task of its own.
    */
   const decodeImage = (img: Any): Promise<void> => {
     const complete = (): boolean => call('image', img._id, 'complete') === true;
@@ -18959,6 +18960,8 @@ export function installDom(
             'EncodingError',
           ),
         );
+      const later = (settled: () => void): void =>
+        void setTimer(settled, 0, [], false);
       queueMicrotask(() => {
         const doc = img.ownerDocument;
         if (!documentFullyActive(doc)) {
@@ -18970,7 +18973,7 @@ export function installDom(
         // cached image in an empty picture), but a `<picture>` with a
         // source of its own, which is another request's image
         if (came && (imagesSourced.get(img) ?? 0) === sourced) {
-          resolve();
+          later(resolve);
           return;
         }
         if ((imageRequests.get(img) ?? 0) !== asked) {
@@ -18992,16 +18995,18 @@ export function installDom(
             documentFullyActive(doc) &&
             available()
           ) {
-            resolve();
-          } else fail();
+            later(resolve);
+          } else later(fail);
         };
         const abort = (): void => finish(false);
         const settle = (): void => finish(true);
-        pending.add(abort);
         if (complete()) {
-          settle();
+          // broken as it is asked, it is refused here
+          if (!available()) fail();
+          else settle();
           return;
         }
+        pending.add(abort);
         img.addEventListener('load', settle);
         img.addEventListener('error', settle);
       });
