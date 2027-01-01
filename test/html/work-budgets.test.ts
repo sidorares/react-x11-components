@@ -467,6 +467,35 @@ metric('work budget: the list scrolled by a row', async (t) => {
   within(t, work, { paints: 3, area: 14000, pixmaps: 8, uploads: 9 });
 });
 
+metric(
+  'work budget: the list scrolled by a row, with layers fixed behind the page and in a footer below it',
+  async (t) => {
+    // river.ai keeps two patterns fixed to the viewport, one behind the body
+    // and one clipped to its footer: each was drawn at every step, on
+    // surfaces the window's size, and made each scroll a repaint
+    const layers = [
+      'html{background:#fff}body{background:#eee}',
+      'html::before,footer::after{content:"";position:fixed;inset:0;',
+      'background:repeating-linear-gradient(45deg,#f00 0 4px,#0000 4px 9px);',
+      'mask:linear-gradient(#0000,#000)}',
+      'html::before{z-index:-1}',
+      'footer{clip-path:inset(0);height:80px}',
+    ].join('');
+    const { el, result } = await renderScrolled(
+      `<!doctype html>${listPage(ROWS, `${ALL}\n${layers}`)}<footer>f</footer>`,
+      300,
+    );
+    const pane = paneOf(screen.getByTestName('doc') as DrawnNode);
+    await act();
+    await act(() => pane.scrollTo({ y: 20 }));
+    const work = await workOf(el, result.app, () =>
+      act(() => pane.scrollTo({ y: 40 })),
+    );
+    // the strip that came in, and no surface made for either layer
+    within(t, work, { paints: 3, area: 14000, uploads: 2 });
+  },
+);
+
 metric('work budget: a window a few pixels narrower', async (t) => {
   // the whole layout a narrower window owes waits for the width to rest: held,
   // or a slow machine runs it in the middle of the step's count

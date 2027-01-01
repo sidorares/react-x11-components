@@ -453,7 +453,7 @@ export type FontFaceSource =
  *  scheme, and a preference for motion. A query's `or` is more than one
  *  condition, and its `not` the bounds on the other side, the other scheme
  *  or the other preference (`parseMediaQuery`). Anything else — `print`,
- *  `hover`, `prefers-contrast` — is decided once, at parse time, by
+ *  `hover`, `forced-colors` — is decided once, at parse time, by
  *  `staticPass`. */
 export interface MediaCondition {
   min?: number;
@@ -492,6 +492,11 @@ export interface MediaCondition {
   /** `prefers-reduced-motion`, answered from the desktop's setting
    *  (`mediaMatches`' `reducedMotion`). */
   motion?: 'reduce' | 'no-preference';
+  /** `prefers-contrast`, `prefers-reduced-transparency` and
+   *  `prefers-reduced-data`, answered from what the reader prefers
+   *  (`ReaderPreferences`): for each that is tested, the values it holds
+   *  under. */
+  reader?: ReaderTests;
   /** `scripting`, answered from whether the host runs the document's
    *  scripts (`mediaMatches`' `scripting`): `enabled` or `none`, since
    *  `initial-only` holds for neither. */
@@ -510,6 +515,55 @@ export interface MediaCondition {
    *  `true` keeps the rule, `false` drops it, and neither depends on the
    *  viewport or the theme. */
   staticPass?: boolean;
+}
+
+/** What the reader prefers, past the colour scheme: what the user
+ *  preference features are answered from. A page sets each for itself
+ *  through `navigator.preferences` (Media Queries 5, 13). */
+export interface ReaderPreferences {
+  reducedMotion: boolean;
+  contrast: string;
+  reducedTransparency: string;
+  reducedData: string;
+}
+
+type ReaderFeature = 'contrast' | 'reducedTransparency' | 'reducedData';
+type ReaderTests = Partial<Record<ReaderFeature, readonly string[]>>;
+
+/** The features of `MediaCondition.reader`, each by its name in a query,
+ *  with every value it takes, `no-preference` first. */
+const READER_FEATURES = new Map<string, [ReaderFeature, readonly string[]]>([
+  [
+    'prefers-contrast',
+    ['contrast', ['no-preference', 'more', 'less', 'custom']],
+  ],
+  [
+    'prefers-reduced-transparency',
+    ['reducedTransparency', ['no-preference', 'reduce']],
+  ],
+  ['prefers-reduced-data', ['reducedData', ['no-preference', 'reduce']]],
+]);
+
+/** What a reader who said nothing prefers, past less motion. */
+export function readerPreferences(
+  reducedMotion: boolean,
+  said?: Partial<ReaderPreferences> | null,
+): ReaderPreferences {
+  return {
+    reducedMotion,
+    contrast: 'no-preference',
+    reducedTransparency: 'no-preference',
+    reducedData: 'no-preference',
+    ...said,
+  };
+}
+
+/** What a reader prefers as text, two alike only where every query is
+ *  answered alike. */
+export function readerKey(reader: boolean | ReaderPreferences): string {
+  return typeof reader === 'boolean'
+    ? String(reader)
+    : `${reader.reducedMotion} ${reader.contrast} ${reader.reducedTransparency} ${reader.reducedData}`;
 }
 
 /** A size's bound in a viewport unit: its value as written, and which
@@ -5634,9 +5688,12 @@ function mediaInParens(cursor: MediaCursor): MediaPart | null {
   }
   if (token?.kind !== 'block') return null;
   cursor.at += 1;
-  // only a parenthesis or a `not` starts a condition; anything else in
+  // only a parenthesis, a `not` or a function starts a condition; anything else in
   // parentheses is a feature, or nothing anybody knows either way
-  if (cursor.depth < MAX_MEDIA_DEPTH && /^\s*(?:\(|not\s)/i.test(token.text)) {
+  if (
+    cursor.depth < MAX_MEDIA_DEPTH &&
+    /^\s*(?:\(|not\s|-?[a-z_][\w-]*\()/i.test(token.text)
+  ) {
     const inner = {
       tokens: mediaTokens(token.text),
       at: 0,
@@ -5731,6 +5788,16 @@ function meet(a: MediaCondition, b: MediaCondition): MediaCondition | null {
     if (out.motion !== undefined && out.motion !== b.motion) return null;
     out.motion = b.motion;
   }
+  if (b.reader) {
+    const reader: ReaderTests = { ...out.reader };
+    for (const [feature, values] of Object.entries(b.reader)) {
+      const key = feature as ReaderFeature;
+      const both = reader[key]?.filter((v) => values.includes(v)) ?? values;
+      if (!both.length) return null;
+      reader[key] = both;
+    }
+    out.reader = reader;
+  }
   if (b.scripting !== undefined) {
     if (out.scripting !== undefined && out.scripting !== b.scripting) {
       return null;
@@ -5766,6 +5833,14 @@ function opposites(test: MediaCondition): MediaCondition[] {
   }
   if (test.motion) {
     out.push({ motion: test.motion === 'reduce' ? 'no-preference' : 'reduce' });
+  }
+  if (test.reader) {
+    for (const [feature, every] of READER_FEATURES.values()) {
+      const held = test.reader[feature];
+      if (!held) continue;
+      const rest = every.filter((v) => !held.includes(v));
+      if (rest.length) out.push({ reader: { [feature]: rest } });
+    }
   }
   if (test.scripting) {
     out.push({ scripting: test.scripting === 'none' ? 'enabled' : 'none' });
@@ -5827,6 +5902,8 @@ function featureTest(term: string): MediaCondition | boolean | null {
     }
     // true where it is anything but `no-preference`, which is `reduce`
     if (key === 'prefers-reduced-motion') return { motion: 'reduce' };
+    const reader = READER_FEATURES.get(key);
+    if (reader) return { reader: { [reader[0]]: reader[1].slice(1) } };
     // and anything but `none`, which is `enabled`
     if (key === 'scripting') return { scripting: 'enabled' };
     return desktopFeature(key, null);
@@ -5869,6 +5946,13 @@ function featureTest(term: string): MediaCondition | boolean | null {
     // that changes. The two schemes are the whole vocabulary.
     const scheme = value.trim().toLowerCase();
     return scheme === 'light' || scheme === 'dark' ? { scheme } : null;
+  }
+  const reader = READER_FEATURES.get(key);
+  if (reader) {
+    const said = value.trim().toLowerCase();
+    return reader[1].includes(said)
+      ? { reader: { [reader[0]]: [said] } }
+      : null;
   }
   if (key === 'prefers-reduced-motion') {
     // Answered live, from the desktop's own setting — macOS's Reduce motion,
@@ -6334,19 +6418,6 @@ function desktopFeature(key: string, value: string | null): boolean | null {
     case 'dynamic-range':
     case 'video-dynamic-range':
       return keyword({ standard: true, high: false }, true);
-    case 'prefers-contrast':
-      return keyword(
-        { 'no-preference': true, more: false, less: false, custom: false },
-        false,
-      );
-    // No preference, which is what a desktop browser answers where nothing
-    // tells it otherwise. `prefers-reduced-motion` is not one of these: the
-    // desktop has a setting for it, which core reads, so it is answered
-    // live (`featureTest`), and `animate={false}` holds the animations at
-    // rest without answering `reduce` — see there.
-    case 'prefers-reduced-transparency':
-    case 'prefers-reduced-data':
-      return keyword({ 'no-preference': true, reduce: false }, false);
     case 'forced-colors':
       return keyword({ none: true, active: false }, false);
     case 'inverted-colors':
@@ -6454,6 +6525,21 @@ function relativeHolds(
   return true;
 }
 
+/** Whether what a reader prefers is among the values a condition names. */
+function readerHolds(
+  tests: ReaderTests,
+  reader: boolean | ReaderPreferences,
+): boolean {
+  for (const [feature, values] of Object.entries(tests)) {
+    const said =
+      typeof reader === 'boolean'
+        ? 'no-preference'
+        : reader[feature as ReaderFeature];
+    if (!values.includes(said)) return false;
+  }
+  return true;
+}
+
 /** Whether a rule's `@media` blocks all hold at this viewport width, under
  *  this colour scheme and this preference for motion. */
 /** What a display's shape answers media queries with (`mediaMatches`'
@@ -6474,9 +6560,10 @@ export function mediaMatches(
   height = NaN,
   /** The display's scale, device pixels to the CSS pixel. */
   resolution = 1,
-  /** Whether the desktop has asked for less motion: what
-   *  `prefers-reduced-motion` is answered from. */
-  reducedMotion = false,
+  /** What the reader prefers, or only whether the desktop has asked for
+   *  less motion: what `prefers-reduced-motion` and the features of
+   *  `MediaCondition.reader` are answered from. */
+  reader: boolean | ReaderPreferences = false,
   /** Whether the host runs the document's scripts: what `scripting` is
    *  answered from. */
   scripting = false,
@@ -6494,6 +6581,8 @@ export function mediaMatches(
   const posture = display?.posture ?? 'continuous';
   const deviceWidth = screen ? screen.width : width;
   const deviceHeight = screen ? screen.height : height;
+  const reducedMotion =
+    typeof reader === 'boolean' ? reader : reader.reducedMotion;
   for (const block of media) {
     let any = false;
     for (const c of block) {
@@ -6522,6 +6611,7 @@ export function mediaMatches(
           deviceWidth <= c.maxDeviceAspect * deviceHeight) &&
         (c.scheme === undefined || c.scheme === scheme) &&
         (c.motion === undefined || (c.motion === 'reduce') === reducedMotion) &&
+        (c.reader === undefined || readerHolds(c.reader, reader)) &&
         (c.scripting === undefined ||
           (c.scripting === 'enabled') === scripting) &&
         (c.minColumns === undefined || columns >= c.minColumns) &&

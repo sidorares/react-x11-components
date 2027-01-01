@@ -1,6 +1,7 @@
 // <Html> — replaced elements: images, SVG, aspect-ratio and object-fit.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
+import { deflateSync } from 'node:zlib';
 import { readFileSync } from 'node:fs';
 import {
   act,
@@ -1137,6 +1138,8 @@ function withExif(
   png: Uint8Array,
   orientation: number,
   late = false,
+  /** In a compressed text chunk, as ImageMagick wrote it. */
+  text = false,
 ): Uint8Array {
   // a big-endian TIFF header and one entry, Orientation, a SHORT
   const tiff = [
@@ -1167,9 +1170,18 @@ function withExif(
     0x00,
     0x00,
   ];
+  const data = text
+    ? Buffer.concat([
+        Buffer.from('Raw profile type exif\0\0', 'latin1'),
+        deflateSync(
+          `\nexif\n${String(tiff.length + 6).padStart(8)}\n` +
+            `457869660000${Buffer.from(tiff).toString('hex')}\n`,
+        ),
+      ])
+    : Buffer.from(tiff);
   const body = Buffer.concat([
-    Buffer.from('eXIf', 'latin1'),
-    Buffer.from(tiff),
+    Buffer.from(text ? 'zTXt' : 'eXIf', 'latin1'),
+    data,
   ]);
   let crc = ~0;
   for (const byte of body) {
@@ -1177,10 +1189,10 @@ function withExif(
     for (let k = 0; k < 8; k += 1)
       crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
   }
-  const chunk = Buffer.alloc(12 + tiff.length);
-  chunk.writeUInt32BE(tiff.length, 0);
+  const chunk = Buffer.alloc(12 + data.length);
+  chunk.writeUInt32BE(data.length, 0);
   body.copy(chunk, 4);
-  chunk.writeUInt32BE(~crc >>> 0, 8 + tiff.length);
+  chunk.writeUInt32BE(~crc >>> 0, 8 + data.length);
   // a chunk starts four bytes before its type, with its length
   const at = Buffer.from(png).indexOf(late ? 'IEND' : 'IDAT', 0, 'latin1') - 4;
   return new Uint8Array(
@@ -1202,16 +1214,19 @@ test('a PNG is turned by an eXIf chunk before its image data, and not by one aft
   const stored = pixelsPng(3, 2, colour);
   const doc = await choosing(
     '<img id="early" src="early.png"><img id="late" src="late.png">' +
+      '<img id="text" src="text.png">' +
       '<img id="plain" src="plain.png">' +
       '<img id="none" src="early.png" style="image-orientation:none">',
     {
       'early.png': withExif(stored, 6),
       'late.png': withExif(stored, 6, true),
+      'text.png': withExif(stored, 6, false, true),
       'plain.png': stored,
     },
   );
   const el = doc.el();
   await waitFor(() => assert.deepStrictEqual(doc.size('early'), [2, 3]));
+  assert.deepStrictEqual(doc.size('text'), [2, 3], 'in a text chunk');
   assert.deepStrictEqual(doc.size('late'), [3, 2], 'too late to turn it');
   assert.deepStrictEqual(doc.size('plain'), [3, 2]);
   assert.deepStrictEqual(doc.size('none'), [3, 2], 'as stored');
@@ -1476,7 +1491,7 @@ test('sizes: the first entry whose condition holds, past entries that are none, 
     height: 700,
     scale: 1,
     scheme: 'light' as const,
-    reducedMotion: false,
+    reader: false,
     scripting: false,
     decodes: () => true,
   });

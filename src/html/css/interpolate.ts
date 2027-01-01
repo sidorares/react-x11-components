@@ -160,7 +160,7 @@ export function interpolateField(
   if (key === 'mask') return maskPositions(a, b, (x, y) => mix(x, y, q));
   // a border image's width run between a length and a percentage is a sum
   // of both at either end as well; one that cannot run is its end
-  if (key === 'borderImage' && (q === 0 || q === 1)) {
+  if ((key === 'borderImage' || key === 'maskBorder') && (q === 0 || q === 1)) {
     return interpolateBorderImage(a, b, q) ?? (q === 0 ? a : b);
   }
   if (!MIXED_AT_ENDS.has(key) && !addedAtEnd(key, a, b)) {
@@ -263,6 +263,7 @@ export function interpolateField(
       return list ? list.map(inRange) : list;
     }
     case 'borderImage':
+    case 'maskBorder':
       return interpolateBorderImage(a, b, q);
     case 'backgroundSize':
       return sizeInRange(mix(a, b, q));
