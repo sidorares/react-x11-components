@@ -56,6 +56,8 @@ export function installTextTracks(D: TextTrackDeps): {
   interfaces: Record<string, unknown>;
   internals: {
     listOf(media: unknown): unknown;
+    remove(media: unknown, track: unknown): boolean;
+    isTrack(value: unknown): boolean;
     add(
       media: unknown,
       kind: unknown,
@@ -1584,6 +1586,23 @@ export function installTextTracks(D: TextTrackDeps): {
     return track;
   };
 
+  /** Take out a track `addTextTrack` made for this element; false for any
+   *  other. */
+  const remove = (media: Any, track: Any): boolean => {
+    const m = mediaState(media);
+    const i = m.added.indexOf(track);
+    if (i < 0) return false;
+    sync(media);
+    m.added.splice(i, 1);
+    m.tracks = m.tracks.filter((t: Any) => t !== track);
+    trackState(track).media = null;
+    timeMarchesOn(media, true);
+    D.later(() => {
+      D.fire(m.list, new TrackEvent('removetrack', { track }));
+    }, 0);
+    return true;
+  };
+
   // --- time marches on (4.8.11.8) --------------------------------------------
 
   const timeMarchesOn = (media: Any, seeked: boolean): void => {
@@ -1810,6 +1829,8 @@ export function installTextTracks(D: TextTrackDeps): {
       TrackEvent,
     },
     internals: {
+      remove,
+      isTrack: (value: Any) => value instanceof TextTrack,
       listOf: (media: Any) => {
         sync(media);
         return mediaState(media).list;

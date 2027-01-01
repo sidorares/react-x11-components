@@ -9038,3 +9038,112 @@ metric(
     await at(70, 85, '#00aa00', '0: one dash without end');
   },
 );
+
+test('a nested svg with overflow: auto is cut, and what a foreignObject shows past itself is drawn where the drawing is out of sight', async (t) => {
+  // svgwg#1072, and WPT's inner-outer-svg-overflow-auto and
+  // foreignObject-visible-overflow-negative-position
+  withForeignObjects(t);
+  const { result } = await renderWithBytes(
+    `<style>body{margin:0;background:#fff}svg{display:block}foreignObject{overflow:visible}</style>
+     <svg width="40" height="40" style="overflow:visible"><svg width="20" height="20" style="overflow:auto"><rect width="40" height="40" fill="#00f"/></svg></svg>
+     <svg width="20" height="20" style="position:absolute;top:-20px;left:0;overflow:visible">
+       <foreignObject width="1" height="1"><div style="margin-top:70px;width:20px;height:20px;background:#0f0"></div></foreignObject></svg>`,
+    {},
+  );
+  await act();
+  const at = async (x: number, y: number) => [
+    ...(await pixelsIn(result.ctx, { x, y, width: 1, height: 1 })).slice(0, 3),
+  ];
+  assert.deepEqual(
+    [await at(10, 10), await at(30, 10), await at(10, 30), await at(10, 60)],
+    [
+      [0, 0, 255],
+      [255, 255, 255],
+      [255, 255, 255],
+      [0, 255, 0],
+    ],
+  );
+  result.unmount();
+});
+
+metric(
+  "what a <use> draws of another document has that document's sheets, its :target, and images relative to it",
+  async (t) => {
+    // WPT's use-external-resource-target-pseudo-002 and -nested-image
+    withForeignObjects(t);
+    const SVG = '<svg xmlns="http://www.w3.org/2000/svg" ';
+    const rect = '<rect width="20" height="20"';
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}</style>' +
+        '<svg width="20" height="20"><use href="kit/a.svg#r"/></svg>' +
+        '<svg width="20" height="20"><use href="kit/a.svg#q"/></svg>' +
+        '<svg width="20" height="20"><use href="kit/a.svg#i"/></svg>',
+      {
+        'kit/a.svg': svgBytes(
+          `${SVG}><style>:target{fill:#00ff00}.q{fill:#0000ff}</style>` +
+            `${rect} id="r"/><g id="q">${rect} class="q"/></g>` +
+            '<symbol id="i"><image width="20" height="20" href="b.svg"/></symbol></svg>',
+        ),
+        'kit/b.svg': svgBytes(
+          `${SVG}width="20" height="20">${rect} fill="#ff00ff"/></svg>`,
+        ),
+      },
+    );
+    // each is asked for by a paint, and lands after it
+    for (let i = 0; i < 3; i += 1) {
+      await act(() => new Promise((ok) => setTimeout(ok, 20)));
+      await act();
+    }
+    await expectPixel(result.ctx, 10, 10, '#00ff00', { message: ':target' });
+    await expectPixel(result.ctx, 10, 30, '#0000ff', { message: 'a class' });
+    await expectPixel(result.ctx, 10, 50, '#ff00ff', { message: 'an image' });
+  },
+);
+
+test("an SVG image with no viewBox is scaled by its width and its height's percentages too", async () => {
+  // a viewBox is made of its own size an axis at a time, a percentage being of
+  // the rectangle it is drawn in, and none where it has a size of 0 (WPT's
+  // viewBox-synthesized-in-img-001 and -002)
+  const svg = (size: string) =>
+    new TextEncoder().encode(
+      `<svg xmlns="http://www.w3.org/2000/svg" ${size}><rect x="2" y="2" width="3" height="3" fill="#00f"/></svg>`,
+    );
+  const sizes = [
+    ['width="50%" height="50%"', [4, 4, 10, 10]],
+    ['width="10" height="0%"', [2, 2, 5, 5]],
+    ['width="10"', [4, 2, 10, 5]],
+    ['width="10" height="-5%"', [4, 2, 10, 5]],
+  ] as const;
+  const images: Record<string, Uint8Array> = {};
+  sizes.forEach(([size], i) => (images[`${i}.svg`] = svg(size)));
+  const { result } = await renderWithBytes(
+    `<style>body{margin:0;background:#fff}img{display:block}</style>${sizes
+      .map((_, i) => `<img src="${i}.svg" width="20" height="30">`)
+      .join('')}`,
+    images,
+  );
+  const data = await pixelsIn(result.ctx, {
+    x: 0,
+    y: 0,
+    width: 20,
+    height: 30 * sizes.length,
+  });
+  const found = sizes.map((_, i) => {
+    const at = [Infinity, Infinity, 0, 0];
+    for (let y = 0; y < 30; y += 1) {
+      for (let x = 0; x < 20; x += 1) {
+        if (data[((i * 30 + y) * 20 + x) * 4] > 100) continue;
+        at[0] = Math.min(at[0], x);
+        at[1] = Math.min(at[1], y);
+        at[2] = Math.max(at[2], x + 1);
+        at[3] = Math.max(at[3], y + 1);
+      }
+    }
+    return at;
+  });
+  result.unmount();
+  assert.deepEqual(
+    found,
+    sizes.map(([, at]) => [...at]),
+  );
+});

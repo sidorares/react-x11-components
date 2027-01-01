@@ -264,7 +264,7 @@ test("a style rule's selectorText takes a selector that parses, and keeps its ow
   ]);
 });
 
-test('an @page rule is a CSSPageRule, its style the descriptors it declares and no other property', async () => {
+test('an @page rule is a CSSPageRule, its style with an attribute for each descriptor and for no other property', async () => {
   const out = await inPage(
     '<style id="s">@page { size: a3; margin: 1em 24px 2in 101.5mm } @page { size: 216mm }</style>',
     `var rules = document.getElementById('s').sheet.cssRules;
@@ -293,7 +293,7 @@ test('an @page rule is a CSSPageRule, its style the descriptors it declares and 
     true,
     'named:first',
     'named:first',
-    '@page named:first { size: portrait; }',
+    '@page named:first { size: portrait; float: left; }',
   ]);
 });
 
@@ -341,10 +341,10 @@ test('an @page rule takes a list of page selectors, the page context and its des
     'SyntaxError,SyntaxError,SyntaxError,SyntaxError',
     'size: jis-b4 landscape; page-orientation: rotate-left;',
     'display: block;',
-    6,
+    7,
     'auto',
     'a4',
-    'margin: auto; size: a4; color: green;',
+    'margin: auto; size: a4; color: green; float: left;',
     '',
   ]);
 });
@@ -1522,9 +1522,14 @@ test("a computed style's items are in lexicographical order, a vendor's after th
        return a < b ? -1 : 1;
      });
      return [names.length > 100, names.join() === sorted.join(),
-       names.indexOf('display') > names.indexOf('color')];`,
+       names.indexOf('display') > names.indexOf('color'),
+       // and those composed as they are read among them (WPT's
+       // css-overflow/parsing/scroll-markers-computed)
+       ['scroll-marker-group', 'scroll-axis-lock', 'pointer-events', 'offset-path']
+         .filter((name) => names.indexOf(name) < 0).join(),
+       names.length === new Set(names).size];`,
   );
-  assert.deepEqual(out, [true, true, true]);
+  assert.deepEqual(out, [true, true, true, '', true]);
 });
 
 test("a table's client box is its wrapper's, its captions and its grid's border in it, from no border", async () => {

@@ -249,6 +249,27 @@ function snapportOn(
   return { pad, end, size: Math.max(0, client - pad - end) };
 }
 
+/** How far from a scrollport's start, on an axis, the start of a box is
+ *  where a scroll brings it into view: lined up as its `scroll-snap-align`
+ *  says, or at the start where that is `none`, its `scroll-margin` and the
+ *  scrollport's `scroll-padding` with it. */
+export function alignedFrom(
+  c: SnapContainer,
+  box: Box,
+  size: number,
+  axis: Axis,
+): number {
+  const area = { box, x: 0, y: 0, width: size, height: size } as SnapArea;
+  const align = alignOn(c, area, axis);
+  const { pad, size: port } = snapportOn(c, axis);
+  const st = box.style;
+  const before = axis === 'x' ? st.scrollMarginLeft : st.scrollMarginTop;
+  const after = axis === 'x' ? st.scrollMarginRight : st.scrollMarginBottom;
+  if (align === 'end') return pad + port - size - after;
+  if (align === 'center') return pad + (port - size - after + before) / 2;
+  return pad + before;
+}
+
 /** Where a container is scrolled to on an axis to line an area up, or the
  *  range of places it may be where the area is larger than the snapport;
  *  null where the area does not line up on the axis. */
@@ -766,11 +787,22 @@ export function lineUp(
     const place = placeOf(c, area, axis);
     if (!place) continue;
     lined = axis;
+    // a container that does not snap brings it in exactly as aligned, where
+    // one that does may rest anywhere an area larger than it covers it
+    // (WPT's scroll-marker-activation-specified-direction-position)
+    const align = alignOn(c, area, axis);
+    const at = snaps
+      ? nearestIn(axis === 'x' ? x : y, place)
+      : align === 'end'
+        ? place.to
+        : align === 'center'
+          ? (place.at + place.to) / 2
+          : place.at;
     if (axis === 'x') {
-      out.x = nearestIn(x, place);
+      out.x = at;
       out.targetX = box;
     } else {
-      out.y = nearestIn(y, place);
+      out.y = at;
       out.targetY = box;
     }
   }

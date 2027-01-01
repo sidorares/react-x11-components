@@ -3373,6 +3373,16 @@ as Blink's `IsRestrictedBlockSizeTableCellChild` has it. Anything new that
 gives a cell's children a percentage base goes through `givePercentBase`,
 or that rule is skipped.
 
+**A width is shared out over a table's columns in one place** (`shareOut`,
+Blink's `DistributeInlineSizeToComputedInlineSizeAuto`), the table's over all
+of them and a spanning cell's over its own, its least and its most each in
+turn, so a later cell finds the columns as an earlier one left them.
+**Anything new a column is sized by goes in there**, or the two come apart.
+And a cell's own `vertical-align` is `middle`, so **a table's baseline is
+asked of cells on their row's baseline alone** (`onRowBaseline`): with none,
+it is the bottom content edge of the lowest cell in the row, which Chrome and
+Firefox both have.
+
 **What `hanging-punctuation` hangs is on its line with its advance taken
 back** (`hungPunctuation`, CSS Text 3, 8.2), and not measured out of it
 afterwards, so the engine's breaks, alignment and justification leave it out
@@ -3545,6 +3555,9 @@ whole and the lines are made again (`untrimmedAt`), as `text-wrap: pretty`
 makes them again. And **anything new that splits a paragraph's text items
 before `uprightItems` keeps the features object a value** (`withFeature`),
 or two runs alike are two layouts.
+A closing punctuation at a line's end is trimmed only where the line then holds
+it (`trimEnds`), which is found as `hangEnds` finds what hangs, a line at a
+time, and never where a width is asked.
 
 **A word `hyphens: auto` may break has soft hyphens in it that only the
 engine sees** (`hyphenated`, `Item.hyphens`): put into its run as the last
@@ -3669,7 +3682,8 @@ take room the engine's width may leave out.
 paragraph's words and not the rest (`wordsCutApart`), which the engine, having
 one answer a paragraph, cannot. Each says which it is, since a min-content
 width counts `anywhere`'s and neither of the others (`layoutOwnBreaks`'
-`cutsWhole`). **So anything new that reads `breakOpportunities` passes over
+`cutsWhole`). A place inside a box of `wrap-inside: avoid` counts the boxes it
+is inside (`BreakAt.avoided`), and a line takes the fewest. **So anything new that reads `breakOpportunities` passes over
 those marked**, or a phrase breaks anywhere.
 
 **An overline is the decorating box's, on its face's ascent** (`overlineOn`
@@ -6736,6 +6750,16 @@ is drawn for it, goes in `placedChars`**, with the line's own two axes apart
 until its end, so a line that runs down gets it as well. And **the copy is
 made again by `TextPlacer.key`**, so anything else a placement comes to read
 of the document joins it.
+
+**`SvgView` fills a text and does nothing else, so its stroke and its shadows
+are the copy's** (`paintedText` in `svg.ts`). The copy draws the text once for
+each thing it paints, in `paint-order`: the fill as a text, the stroke as its
+placed characters' outlines (`PlacedTexts.stroked`), and a shadow as either in
+its own colour under them, blurred as a filter job with a slot of its own
+(`DrawingFilter.shadow`). So **anything new a text paints is a layer there**,
+and a change to what makes a copy needed is a flag beside `strokes` and
+`shadows` in `_viewFor`, or a drawing with nothing else to copy draws without
+it.
 
 **What `getBBox()` is asked is not what the drawing is measured by**
 (`askedBox`, `unboxed` in `svg-geometry.ts`): a shape in a `<defs>` has a box
@@ -12767,9 +12791,10 @@ type=hidden>` in a table, a `<font color>` in a drawing and an
 - **The form pointer outlives the stack** (`Handler.form`). A `<form>` closed by
   what held it still turns the next away, and in a table one closes as it opens,
   so the rows are not in it and each control after it has the form through
-  `PARSED_FORMS`. `formOwner` and a page's `form` both end there, after what is
-  around the control, so **anything new that asks a control's form asks
-  `parsedForm` last**.
+  `PARSED_FORMS`. `formOwner` and a page's `form` both ask there, after a `form`
+  attribute and ahead of what is around the control, since the two may be moved
+  into another form together, so **anything new that asks a control's form asks
+  `parsedForm` before the forms around it**.
 - **A comment after the body goes in the `<html>`, and after the `<html>` in the
   document** (`_comment`), which is the one thing "after body" and "after after
   body" do differently: anything else after them goes back in the body.
@@ -13359,7 +13384,10 @@ and a redirect from the page's origin to another is another origin's, as for
 a `<use>` above. **What resolves an id in the copy knows the ids the
 copy brings in** (`readReferences`' `find` asks `fromData` first): a rule's
 `fill:url(…);` ends in a `;`, which sends it there, and a gradient brought in
-came to its fallback. And **the images a rule masks a drawing's elements by
+came to its fallback. **Each such document is kept under a CORS key**
+(`corsKeyed`, in `urlDocuments` and `filterDocument`), so what asks for one,
+notes it and finds it uses that key and never the URL as written; a `<use>`'s
+is its `href` as it is. And **the images a rule masks a drawing's elements by
 are asked for as the drawing is painted** (`shapeMaskImages`), whatever its
 elements draw: one filled with a paint server that is not there draws
 nothing, and its mask was asked for by nothing. **What an element's own
@@ -17549,6 +17577,17 @@ scrolled down hides it for a `scrollTo()`.
 A smooth `scrollBy()`'s steps go that way too, though only the last snaps
 (`step`), and the window's place is noted as moved all the same, since what is
 snapped and stuck is asked again by that.
+
+**A scroll container may be a pseudo-element's box** (`pseudoScrolls`): a
+`::before`, an `::after` and a `::scroll-marker-group`, which have no element
+of their own. Its offset, its gestures and its bars are kept by a stand-in, one
+for each element and pseudo-element (`pseudoScrollElement`), as a picker's are.
+So **anything that reaches a scroll container's key goes through
+`scrollElementOf`, never `box.el`**, anything that finds the box from a key goes
+through `_scrollerOf`, and what the page hears is told at the element it is of
+(`pseudoScrollOf`). And a fieldset's legend is outside what its `overflow`
+clips, as a table's caption is (`outsideClip`), and is no part of what it
+scrolls.
 
 **A scroll marker group's active link is worked out where a scroll button's
 state is** (`scroll-target-group.ts`, `_noteScrollMarkers`): after each

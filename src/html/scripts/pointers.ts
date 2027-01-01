@@ -647,6 +647,11 @@ export function installPointers(deps: PointerDeps): PointerInternals {
       lightDismiss(type, to, at.init.clientX, at.init.clientY);
     }
     const pointerGo = tell(to, atPointer(type, at, undefined));
+    // a press its own listener took the target out of has no release in the
+    // same place, so dismisses nothing
+    if (type === 'pointerdown' && stillHere(to) !== to) {
+      lightDismiss(type, to, at.init.clientX, at.init.clientY);
+    }
     // a cancelled pointerdown keeps the mouse's events back until the
     // release, and its default with them (11.2), as Chrome has it
     if (type === 'pointerdown') state.quiet = !pointerGo;
