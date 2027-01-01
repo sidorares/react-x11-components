@@ -3663,6 +3663,15 @@ TodoMVC's labels, `word-break: break-all`, had their places to break worked
 out at every layout of the list. `break-spaces` is not one, whose spaces
 take room the engine's width may leave out.
 
+**A place to break that a line takes only where it has no other is marked**
+(`BreakAt.within`): one inside a phrase (`word-break: auto-phrase`,
+`phraseStarts`), and one `overflow-wrap` cuts where it cuts some of a
+paragraph's words and not the rest (`wordsCutApart`), which the engine, having
+one answer a paragraph, cannot. Each says which it is, since a min-content
+width counts `anywhere`'s and neither of the others (`layoutOwnBreaks`'
+`cutsWhole`). **So anything new that reads `breakOpportunities` passes over
+those marked**, or a phrase breaks anywhere.
+
 **An overline is the decorating box's, on its face's ascent** (`overlineOn`
 in `collect`, `paintOverlines` in `richtext/runs.ts`, CSS Text Decoration 3,
 2.1). It is drawn with the underline, under the glyphs, its bottom on that
@@ -3735,7 +3744,8 @@ So are the joiners at an inline box's edge (`joinedAtEdges`), which keep
 Arabic letters joined where no edge parts them and a line that turns lays each
 side out apart. A right-to-left mark is on the outside of each: a joiner at
 the end of a left-to-right line is at that line's level without one, and joins
-nothing.
+nothing. They go in wherever the two sides are in two faces or at two sizes
+as well (`oneFace`), which no engine shapes as one.
 
 **What `text-overflow` cut is as long as it was to all but its drawing**
 (`uncutLine`): anything new that measures a line — how far a scroll container
@@ -3767,6 +3777,17 @@ layout, and a wider box would draw a hole where the icon was. And **a line
 cut so tells an intrinsic width it was** (`CUT_LINES`, beside the engine's
 `truncated`), as one the engine cut does: it is wider than it was drawn,
 and what a probe measured of it is of what was drawn.
+
+**What a clamp hides is nowhere to everything, its widgets included**
+(`pastClamp`). A box past a clamp point, and an atomic on a line the clamp
+drops (`countLines`), is in `CLAMPED`: it is not painted, mounted or counted
+in what a container scrolls (`reachOf`), but for what escapes it
+(`CLAMP_ESCAPES`). So **anything new mounted for a box, or measured of one,
+asks `pastClamp` once `layerMarks.moved` says a clamp has hidden anything**, or
+a field past the last line is drawn over the one before. And a clamp's last
+line with no word that fits beside the ellipsis is cut at a letter, as
+Chromium and Firefox cut it, where Safari drops the line whole (WPT's
+block-ellipsis-043 against -018).
 
 **Only one line that does not wrap, ending in `…`, is the engine's to
 cut** (`cutOf`, `linesCut`, `cutApart`). The engines draw no ellipsis but
@@ -5729,9 +5750,10 @@ new told to Yoga that moves an item along a line or sizes one is read from the
 node there, as a baseline's margin is. An inline box keeps no rectangle, and an
 offset moves what is placed in it and not the lines it could be worked out from
 again, so `positionedIn` notes where a box stands in one (`PLACED_IN_INLINE`).
-**An inline box reads as it computes** (`UsedBox.inline`,
-`resolvedInsets`), a percentage as a percentage, as Chrome answers for a box
-with no rectangle of its own. **What takes the computed value asks a box for
+**An inline box reads as it computes** (`UsedBox.inline`), a percentage as a
+percentage, as Chrome answers for a box with no rectangle of its own — but for
+its insets, which are the lengths it is moved by (`resolvedInsets`; WPT's
+getComputedStyle-insets-relpos-inline-002). **What takes the computed value asks a box for
 its edges at most**: the frame `getKeyframes()` makes up reads margins and
 padding as Chrome does in either read of them, a length as the style under the
 animation has it and anything else off the box as the animation has moved it
@@ -6714,6 +6736,16 @@ is drawn for it, goes in `placedChars`**, with the line's own two axes apart
 until its end, so a line that runs down gets it as well. And **the copy is
 made again by `TextPlacer.key`**, so anything else a placement comes to read
 of the document joins it.
+
+**`SvgView` fills a text and does nothing else, so its stroke and its shadows
+are the copy's** (`paintedText` in `svg.ts`). The copy draws the text once for
+each thing it paints, in `paint-order`: the fill as a text, the stroke as its
+placed characters' outlines (`PlacedTexts.stroked`), and a shadow as either in
+its own colour under them, blurred as a filter job with a slot of its own
+(`DrawingFilter.shadow`). So **anything new a text paints is a layer there**,
+and a change to what makes a copy needed is a flag beside `strokes` and
+`shadows` in `_viewFor`, or a drawing with nothing else to copy draws without
+it.
 
 **What `getBBox()` is asked is not what the drawing is measured by**
 (`askedBox`, `unboxed` in `svg-geometry.ts`): a shape in a `<defs>` has a box
@@ -8975,6 +9007,8 @@ closes a way out a DOM binding opens by accident:
   it drew would tell where the user has been; the run says so with its
   answer (`'!'`), and anything new a filter can read of a link's state
   taints the same way.
+  So does a colour a rule gives a visited link's (`Cascade.visitedSets`), asked
+  of whatever link the primitive is in, and another origin's `feImage`.
   **A context's `filter` may be a `CanvasFilter`**, an object whose text is
   kept beside it (`CANVAS_FILTERS`), so anything that runs it or asks what it
   is reads `_filterText()`, and only the getter reads `_state.filter`. One
@@ -14347,7 +14381,9 @@ anchor is found again as its element's nth text box, anything else by its
 element. **A snap container, and a scroll container only a layout scrolled
 — to its `scroll-initial-target` — take no anchor**: the layout puts them
 where they are to be (`_resnap`, `_toInitialTargets`), and anchoring would
-undo it. **What moves the
+undo it. So one that came to snap since its anchor was taken keeps none either,
+and a snap container is one only while it has an area it may line up
+(`_snapsAgain`). **What moves the
 anchor itself is no anchoring's** (2.4, `suppressionKeys`): a change to the
 position, offsets, margins, padding, size or transform of a box from the
 anchor up to its scroller, or to how many of the elements beside one are out
@@ -16076,6 +16112,11 @@ rules' with it. **Anything new that changes a sheet's rules goes through
 `syncRules`**, never `_list = null`, or a page holding the list reads the
 old rules, and a rule it holds of the old ones still says it is the
 sheet's. `replaceSync` makes every rule new, as CSSOM has it (`fresh`).
+An imported sheet's edits are kept by the element whose sheet imports it and
+its URL (`editedImport`), so **anything new that reads what an import brought
+reads `_importedSheet`**, never the store's own text, or the edit is not seen
+or a cascade is kept over it. And a `<style>` a page put rules in while it held
+nothing holds them as text here and has no child to the page (`SheetState.written`).
 
 **A block CSS Nesting reads is a rule's own declarations, then its rules and
 the runs of declarations after them** (`blockPartsOf`, over the parser's
@@ -19119,6 +19160,15 @@ stretched until the mouse was let go, while `bun examples/browser/browser.tsx`
 laid it out at every step. So **a fault seen in the package and not from a
 clone starts at the launcher**, and anything new that starts the browser by an
 `import()` asks for the worker first.
+
+**And it hands over to Bun where `bunx` started it.** `bunx` runs what the
+`#!` line names, which is Node, so `bunx bradawl` scored 5.0 in Speedometer
+where the same package on Bun scores 6.6, and read as a regression. The
+launcher goes by what `bunx` leaves in the environment
+(`npm_config_user_agent`, `npm_execpath`) and replaces the process with
+`process.execve`, and every pane is its host's runtime. So **a score is
+compared with one on the same runtime**, and a fault seen under `npx` is
+looked for under `bunx` too. CI's smoke run names the runtime it has to find.
 
 It runs in **manifest mode**: the strategy is in `release-please-config.json`
 and the current version in `.release-please-manifest.json`, not in the

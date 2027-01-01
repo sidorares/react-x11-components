@@ -5,11 +5,17 @@
 // holds the rest; what each case expects is what Chromium answers.
 import assert from 'node:assert/strict';
 import { afterEach, test as nodeTest } from 'node:test';
-import { cleanup, renderX11 } from 'react-x11/test';
+import { act, cleanup, renderX11 } from 'react-x11/test';
 
 import { Html, preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { FONTS, h, pixelsIn, scriptedPage } from './harness.js';
+import {
+  FONTS,
+  h,
+  pixelsIn,
+  renderWithBytes,
+  scriptedPage,
+} from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -453,4 +459,110 @@ test('a mark is where the letter it combines with is, a turned character ends al
   const out = JSON.parse(await page.until('out'));
   page.result.unmount();
   assert.deepEqual(out, [50, 90, true, 0, true, true, true]);
+});
+
+test("an SVG text's stroke is drawn, in paint-order's place, and its shadows are cast under it", async () => {
+  // ntk's SvgView fills a text and no more: a chart's label with a halo,
+  // `paint-order: stroke` under it, had none, and an outlined word, filled
+  // with none, was not there (WPT's svg/painting/reftests/text-shadow-01
+  // to -03)
+  const source = (style: string, inner = 'HH', svg = '') =>
+    `<style>body{margin:0;background:#fff}svg{display:block;${svg}}</style>
+     <svg width="160" height="60"><text x="20" y="45" font-size="40" style="${style}">${inner}</text></svg>`;
+  const shown = async (style: string, inner?: string, svg?: string) => {
+    const { result } = await renderWithBytes(
+      source(style, inner, svg),
+      {},
+      160,
+    );
+    for (let i = 0; i < 6; i += 1) await act();
+    const data = await pixelsIn(result.ctx, {
+      x: 0,
+      y: 0,
+      width: 160,
+      height: 60,
+    });
+    result.unmount();
+    const count = (is: (r: number, g: number, b: number) => boolean) => {
+      let n = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (is(data[i], data[i + 1], data[i + 2])) n += 1;
+      }
+      return n;
+    };
+    return {
+      red: count((r, g, b) => r > 200 && g < 60 && b < 60),
+      blue: count((r, g, b) => b > 200 && r < 60 && g < 60),
+      green: count((r, g, b) => g > 200 && r < 60 && b < 60),
+      inked: count((r, g, b) => r + g + b < 740),
+    };
+  };
+  const plain = await shown('fill:#f00');
+  assert.ok(plain.red > 200, `${plain.red}`);
+  // a halo under it leaves the fill whole, and is all round it
+  const halo = await shown(
+    'fill:#f00;stroke:#00f;stroke-width:6px;paint-order:stroke',
+  );
+  assert.equal(halo.red, plain.red);
+  assert.ok(halo.blue > 300, `${halo.blue}`);
+  // and a stroke over it, as is usual, covers much of it
+  const over = await shown('fill:#f00;stroke:#00f;stroke-width:6px');
+  assert.ok(over.red < plain.red / 2, `${over.red}`);
+  const outline = await shown('fill:none;stroke:#00f;stroke-width:2px');
+  assert.ok(outline.blue > 100 && outline.red === 0, `${outline.blue}`);
+  // a tspan's own stroke is its own alone
+  const one = await shown(
+    'fill:#f00',
+    'H<tspan stroke="#00f" stroke-width="3">H</tspan>',
+  );
+  assert.ok(
+    one.blue > 20 && one.red >= plain.red / 2,
+    `${one.blue} ${one.red}`,
+  );
+  // shadows are under the text, the first over the second
+  const cast = await shown(
+    'fill:#f00;text-shadow:3px 3px #0f0, 50px 0 0 rgba(0,0,255,1)',
+  );
+  assert.equal(cast.red, plain.red);
+  assert.ok(cast.green > 50 && cast.blue > 50, `${cast.green} ${cast.blue}`);
+  // as opaque as what casts it
+  const faint = await shown('fill:rgba(255,0,0,.5);text-shadow:50px 0 #00f');
+  assert.ok(faint.blue === 0 && faint.inked > plain.inked, `${faint.blue}`);
+  // one a rule gives the drawing is its text's, in the text's own size
+  const inherited = await shown(
+    'fill:none;stroke:#f00;stroke-width:4px',
+    'HH',
+    'text-shadow:#00f 10px 10px',
+  );
+  assert.ok(inherited.blue > 100, `${inherited.blue}`);
+  // and a blurred one spreads past it
+  const soft = await shown('fill:#f00;text-shadow:0 0 8px #000');
+  assert.equal(soft.red, plain.red);
+  assert.ok(soft.inked > plain.inked * 2, `${soft.inked} ${plain.inked}`);
+});
+
+test("an SVG text's stroke that does not scale is as wide however it is drawn", async () => {
+  // WPT's svg/painting/reftests/non-scaling-stroke-text-css-transform
+  const blue = async (attributes: string) => {
+    const { result } = await renderWithBytes(
+      `<style>body{margin:0;background:#fff}svg{display:block}</style>
+       <svg width="160" height="60"><g transform="scale(4)">
+         <text x="5" y="12" font-size="10" fill="none" stroke="#00f" ${attributes}>HH</text>
+       </g></svg>`,
+      {},
+      160,
+    );
+    await act();
+    const data = await pixelsIn(result.ctx, {
+      x: 0,
+      y: 0,
+      width: 160,
+      height: 60,
+    });
+    result.unmount();
+    return data.join();
+  };
+  const two = await blue('stroke-width="2" vector-effect="non-scaling-stroke"');
+  assert.ok(two === (await blue('stroke-width="0.5"')), 'not two pixels wide');
+  assert.ok(two !== (await blue('stroke-width="2"')), 'scaled');
 });

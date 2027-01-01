@@ -1422,8 +1422,8 @@ export interface ComputedStyle {
   /** `word-break` (CSS Text 3, 5.2): `break-all` and `break-word` cut a
    *  word too long for its line whatever `overflow-wrap` says, which is
    *  as near as the engines come to breaking between any two letters.
-   *  `auto-phrase` breaks as `normal` does but in Japanese, which no engine
-   *  here sets by phrases. */
+   *  `auto-phrase` breaks as `normal` does but in Japanese, whose phrases it
+   *  keeps whole (`phraseStarts`), and holds back a soft hyphen. */
   wordBreak: 'normal' | 'break-all' | 'keep-all' | 'break-word' | 'auto-phrase';
   /** `line-break: anywhere` (CSS Text 3, 5.3) breaks between any two
    *  letters, which the engines come nearest to by cutting a word where
@@ -13099,7 +13099,7 @@ function parseAspectRatio(
 /** `box-shadow`'s shadows, or with `text` `text-shadow`'s, which have no
  *  spread and are never inset (CSS Text Decoration 3, 4): null for none,
  *  and undefined for a value that is not one. */
-function parseBoxShadow(
+export function parseBoxShadow(
   value: string,
   ctx: UnitContext,
   text = false,

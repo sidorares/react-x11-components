@@ -2585,15 +2585,16 @@ function turnedText(text: Element, measure: SvgMeasure): boolean {
  * A `<text>`'s characters where `SvgView` would set them otherwise: placed
  * one by one, or, for a context that sets glyphs level however it is turned
  * (`outlines`), in a drawing that turns them. Null for one it sets as this
- * would.
+ * would, but where it is asked for `anyway`.
  */
 export function placedText(
   text: Element,
   measure: SvgMeasure,
   outlines: boolean,
+  anyway = false,
 ): { chars: PlacedChar[]; turned: boolean } | null {
   const turned = outlines && turnedText(text, measure);
-  return turned || needsPlacing(text, measure)
+  return anyway || turned || needsPlacing(text, measure)
     ? { chars: placedChars(text, measure), turned }
     : null;
 }

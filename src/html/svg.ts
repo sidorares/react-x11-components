@@ -61,13 +61,13 @@ import type {
   ShapeMaskImage,
   ShapeMaskStack,
 } from './css/shape-masks.js';
-import { SVG_INHERITED } from './css/style.js';
-import type { ComputedStyle, RootLook } from './css/style.js';
+import { SVG_INHERITED, drawnShadows, parseBoxShadow } from './css/style.js';
+import type { BoxShadow, ComputedStyle, RootLook } from './css/style.js';
 import type { FontFamilies } from './fonts.js';
 import type { FilterFunction } from './css/filter.js';
 import { parseFilter } from './css/filter.js';
 import { parseMath } from './css/calc.js';
-import { LIGHT_DARK, lightDark, rgbaOf } from './css/color.js';
+import { LIGHT_DARK, fadeColor, lightDark, rgbaOf } from './css/color.js';
 import {
   AUTO,
   inkColor,
@@ -192,6 +192,20 @@ export function svgIntrinsics(el: Element, fontSize = 16): IntrinsicSize {
   // one, and so does a height of 0 with no `viewBox`, in all three.
   if (height === 0 && width !== null && width > 0 && ratio > 0) height = null;
   return { width: laidOut(width), height: laidOut(height), ratio };
+}
+
+/** What a root's `width` or `height` that is a percentage comes to in a
+ *  rectangle `of` long that way; null for any other, and for one below 0,
+ *  which is none. */
+function percentageSize(
+  root: Element,
+  name: 'width' | 'height',
+  of: number,
+): number | null {
+  const m = /^\s*\+?(\d*\.?\d+(?:e[-+]?\d+)?)%\s*$/i.exec(
+    svgAttr(root, name) ?? '',
+  );
+  return m ? (of * Number(m[1])) / 100 : null;
 }
 
 /** A size as an engine lays one out, to a sixty-fourth of a pixel: an image
@@ -506,6 +520,9 @@ export interface DrawingFilter {
    *  draws each mark as the luminance it makes, erasing what is under it by
    *  its alpha first: what the filter made is drawn the same way. */
   luminance: boolean;
+  /** Which of a text's shadows it is, where it is one: each is drawn from a
+   *  read of its own. */
+  shadow?: number;
 }
 
 /** The drawing a `data:image/svg+xml` URL holds, its root fitted by
@@ -765,11 +782,13 @@ export interface TextPlacer {
   /** What its answers go by besides the drawing: the faces that are in. */
   readonly key: string;
   /** A `<text>`'s characters, and whether all of it is drawn turned; null
-   *  for one `SvgView` sets as they would be. `outlines` is whether the
-   *  context sets glyphs level whatever its matrix, as ntk's does. */
+   *  for one `SvgView` sets as they would be, but where it is asked for
+   *  `anyway`, to be stroked. `outlines` is whether the context sets glyphs
+   *  level whatever its matrix, as ntk's does. */
   place(
     text: Element,
     outlines: boolean,
+    anyway?: boolean,
   ): { chars: readonly PlacedChar[]; turned: boolean } | null;
   /** A character of an element's text as the outlines of its glyphs, each a
    *  flat list of points in user units from its origin, down positive; null
@@ -1258,6 +1277,9 @@ function anyShapeFilter(shapes: ShapeStyles): boolean {
       if (f && f.trim() !== 'none') return true;
       const blend = style['mix-blend-mode'];
       if (blend && blend !== 'normal') return true;
+      // a text's shadow is blurred as a filter blurs it
+      const shadow = style['text-shadow'];
+      if (shadow && shadow !== 'none') return true;
     }
     return false;
   };
@@ -1274,7 +1296,9 @@ function holdsFilters(root: Element): boolean {
     if (at.type !== 'tag') continue;
     const el = at as Element;
     if (el.attribs.filter && el.attribs.filter.trim() !== 'none') return true;
-    if (el.attribs.style && /filter\s*:/i.test(el.attribs.style)) return true;
+    if (el.attribs.style && /filter\s*:|text-shadow/i.test(el.attribs.style)) {
+      return true;
+    }
     if (blendDeclared(el.attribs)) return true;
     stack.push(...el.children);
   }
@@ -1994,6 +2018,8 @@ export class SvgDrawing {
    *  colour in it waits for an element's own (`readsInk`). */
   private _orders = false;
   private _nestedAuto = false;
+  private _shadows = false;
+  private _textStrokes = false;
   private _inks = false;
   /** Whether a `<foreignObject>` in it is hidden (`hiddenObjects`). */
   private _hiddenObjects = false;
@@ -2455,15 +2481,18 @@ export class SvgDrawing {
     // box (WPT's grid-item-no-aspect-ratio-stretch-4 and 5)
     let kx = 1;
     let ky = 1;
+    // a percentage is of the rectangle, and one of nothing is a size of 0
     const own = this.intrinsics;
-    if (!box && this._standalone && own.width !== 0 && own.height !== 0) {
-      if (own.width !== null && own.width > 0) {
-        kx = vw / own.width;
-        vw = own.width;
+    const width = own.width ?? percentageSize(root, 'width', vw);
+    const height = own.height ?? percentageSize(root, 'height', vh);
+    if (!box && this._standalone && width !== 0 && height !== 0) {
+      if (width !== null && width > 0) {
+        kx = vw / width;
+        vw = width;
       }
-      if (own.height !== null && own.height > 0) {
-        ky = vh / own.height;
-        vh = own.height;
+      if (height !== null && height > 0) {
+        ky = vh / height;
+        vh = height;
       }
     }
     this._scheme = scheme;
@@ -3264,6 +3293,8 @@ export class SvgDrawing {
       this._texts = holdsText(root);
       this._orders = ordersPaint(root);
       this._nestedAuto = scrollsNested(root);
+      this._shadows = this._texts && castsShadows(root);
+      this._textStrokes = this._texts && strokesText(root, false);
       this._inks = readsInk(root);
     }
     const setter = this._texts ? texts : null;
@@ -3286,11 +3317,20 @@ export class SvgDrawing {
     const scheme = this._colours ? this._scheme : null;
     const inked = this._inks || !!shapes?.key.includes('color-interpolation');
     const orders = this._orders || !!shapes?.key.includes('paint-order');
+    const shadows =
+      this._shadows ||
+      (!!this._texts &&
+        (!!shapes?.key.includes('text-shadow') ||
+          inherited.includes('text-shadow')));
+    const strokes =
+      this._textStrokes ||
+      (!!this._texts &&
+        (!!shapes?.key.includes('stroke') || paint.includes('stroke')));
     // what its animations set now, where an image's run (`SmilImage`)
     const smil = this._smil ?? null;
     // or, in the document, what the page's SMIL set (`ANIMATED`)
     const pageSmil = this._pageSmil ? animatedGeneration : null;
-    const painted = `${paint}|${inherited}|${scheme}|${shapes?.key ?? ''}|${failed.join(' ')}|${smil?.version ?? ''}|${pageSmil ?? ''}|${inked ? ink : ''}${setter ? `|${setter.key}|${font}|${outlines}` : ''}`;
+    const painted = `${paint}|${inherited}|${scheme}|${shapes?.key ?? ''}|${failed.join(' ')}|${smil?.version ?? ''}|${pageSmil ?? ''}|${inked || shadows ? ink : ''}${setter ? `|${setter.key}|${font}|${outlines}` : ''}`;
     if (
       this._view &&
       !grown &&
@@ -3307,7 +3347,7 @@ export class SvgDrawing {
     try {
       const view = this._view ?? new View(null);
       const named: Named = new Map();
-      const placed = setter && placedTexts(root, setter, outlines);
+      const placed = setter && placedTexts(root, setter, outlines, strokes);
       const tree =
         sized ||
         shapes ||
@@ -3326,6 +3366,7 @@ export class SvgDrawing {
         inked ||
         orders ||
         this._nestedAuto ||
+        shadows ||
         root.name.includes(':')
           ? copyTree(
               root,
@@ -3340,6 +3381,8 @@ export class SvgDrawing {
               placed,
               ink,
               orders,
+              shadows,
+              paint + inherited,
             )
           : root;
       noteNamed(root, named);
@@ -3386,6 +3429,10 @@ interface PlacedTexts {
   of(text: Element): ReturnType<TextPlacer['place']>;
   /** Null for a context that turns glyphs with its matrix. */
   outline: TextPlacer['outline'] | null;
+  /** One's characters and the outlines they are stroked by, which
+   *  `SvgView` strokes none of. */
+  stroked(text: Element): readonly PlacedChar[];
+  glyphs: TextPlacer['outline'];
 }
 
 /** A drawing's texts as they are placed, or null where it holds none that
@@ -3394,6 +3441,8 @@ function placedTexts(
   root: Element,
   texts: TextPlacer,
   outlines: boolean,
+  /** Whether a text in it may be stroked. */
+  strokes: boolean,
 ): PlacedTexts | null {
   const kept = new Map<Element, ReturnType<TextPlacer['place']>>();
   const of = (text: Element): ReturnType<TextPlacer['place']> => {
@@ -3414,9 +3463,12 @@ function placedTexts(
     }
   };
   walk(root);
-  return any
+  return any || strokes
     ? {
         of,
+        stroked: (text) =>
+          (of(text) ?? texts.place(text, outlines, true))?.chars ?? [],
+        glyphs: (el, text) => texts.outline(el, text),
         outline: outlines ? (el, text) => texts.outline(el, text) : null,
       }
     : null;
@@ -3614,6 +3666,14 @@ export function textInherited(style: ComputedStyle, scale: number): string {
     out += `text-transform:${style.textTransform};`;
   }
   if (style.whiteSpace !== 'normal') out += `white-space:${style.whiteSpace};`;
+  const shadows = drawnShadows(style.textShadow);
+  if (shadows) {
+    const said = shadows.map(
+      ({ x, y, blur, color }) =>
+        `${x / scale}px ${y / scale}px ${blur / scale}px ${color}`,
+    );
+    out += `text-shadow:${said.join(',')};`;
+  }
   return out;
 }
 
@@ -5539,6 +5599,11 @@ function copyTree(
   rootInk = '#000000',
   /** Whether something in it says what it paints first (`paint-order`). */
   orders = false,
+  /** Whether a text in it casts a shadow (`text-shadow`). */
+  shadows = false,
+  /** What the root is given once it is copied, as declarations
+   *  (`withPaint`), which what is in it inherits. */
+  rootStyle = '',
 ): Element {
   const colon = root.name.indexOf(':');
   const prefix = colon < 0 ? null : `${root.name.slice(0, colon)}:`;
@@ -5576,6 +5641,116 @@ function copyTree(
    *  shape is painted in there, both inherited. */
   let ink = rootInk;
   let order: string[] | null = null;
+  /** The shadows a text casts there, inherited as well. */
+  let shadow: BoxShadow[] | null = null;
+  if (shadows) {
+    // what the root's box casts, its rules' among them (`textInherited`)
+    const said = declared({ style: rootStyle }, 'text-shadow');
+    const list =
+      said && parseBoxShadow(said, unitsOf(lengths.em, lengths), true);
+    if (list) shadow = drawnShadows(list);
+  }
+  /** What an element of its attributes fills or strokes with, in the
+   *  ancestors the copy is in: `none` where it does not. */
+  const paintIn = (
+    attribs: Record<string, string>,
+    what: 'fill' | 'stroke',
+  ): string => {
+    const said = (of: Record<string, string>): string | undefined => {
+      const value = declared(of, what) ?? of[what]?.trim();
+      return value === 'inherit' ? undefined : value;
+    };
+    let value = said(attribs);
+    for (let i = ancestry.length - 1; value === undefined && i >= 0; i -= 1) {
+      value =
+        (i === 0 ? said({ style: rootStyle }) : undefined) ?? said(ancestry[i]);
+    }
+    return value ?? (what === 'fill' ? '#000000' : 'none');
+  };
+  /**
+   * A `<text>` with its shadows under it, and its fill and its stroke in the
+   * order `paint-order` says (SVG 2, 11.10 and 13.8), where `SvgView` fills
+   * it and no more: once for each, in a group that does what is done to all
+   * of it. Only what is painted first casts a shadow, as in
+   * Chrome, or a stroke's would be over the fill. Null where `SvgView` draws
+   * it right.
+   */
+  const paintedText = (
+    el: Element,
+    attribs: Record<string, string>,
+    shadow: readonly BoxShadow[] | null,
+    order: readonly string[] | null,
+    ink: string,
+    /** Whether any of it is stroked. */
+    strokes: boolean,
+    shape: (own: Record<string, string>, outlined?: boolean) => Element,
+  ): Element | null => {
+    const paints = (order ?? ['fill', 'stroke']).filter(
+      (what): what is 'fill' | 'stroke' =>
+        what !== 'markers' &&
+        (what === 'stroke' ? strokes : paintIn(attribs, 'fill') !== 'none'),
+    );
+    if (!paints.length || !(shadow || strokes)) return null;
+    const [own, after] = splitAfterFilter(attribs);
+    // a stroke is drawn along the outlines of its glyphs, and a fill as text
+    const drawn = (what: 'fill' | 'stroke', colour?: string): Element =>
+      onlyPaint(shape(own, what === 'stroke'), what, colour);
+    const layers: Element[] = [];
+    for (const [i, cast] of [...(shadow ?? []).entries()].reverse()) {
+      // as opaque as what casts it
+      const colour = fadeColor(
+        inkColor(cast.color, ink),
+        paintAlpha(paintIn(attribs, paints[0])),
+      );
+      let made = drawn(paints[0], colour);
+      if (cast.blur > 0 && (filtering ??= drawsForeignObjects())) {
+        made = stood(
+          {
+            element: el,
+            // a shadow's blur is twice its deviation (CSS Backgrounds 3, 6.2)
+            list: [{ fn: 'blur', radius: cast.blur / 2 }],
+            filters: new Map(),
+            solo: null,
+            viewport: viewport ?? [300, 150],
+            imageIds: [],
+            images: new Map(),
+            dataImages: new Map(),
+            blend: null,
+            isolate: false,
+            luminance: inLuminance,
+            shadow: i,
+          },
+          made,
+        );
+      }
+      layers.push(
+        new Element('g', { transform: `translate(${cast.x} ${cast.y})` }, [
+          made,
+        ]),
+      );
+    }
+    for (const what of paints) layers.push(drawn(what));
+    return new Element('g', after, layers);
+  };
+  /** An object that stands for what a job draws, which is `made`. */
+  const stood = (job: DrawingFilter, made: Element): Element => {
+    jobs.push({ job, made, chain: ancestry.slice() });
+    const stand = new Element(
+      'foreignObject',
+      {
+        x: '-1e6',
+        y: '-1e6',
+        width: '2e6',
+        height: '2e6',
+        // handed over however hidden its element is, which only the
+        // element's own drawing is: a filter's result is drawn
+        visibility: 'visible',
+      },
+      [],
+    );
+    FILTER_JOBS.set(stand, job);
+    return stand;
+  };
   /** An element of the document by its id, in the root first. */
   const byId = (id: string): Element | null => {
     ids ??= idsUnder(root);
@@ -6419,6 +6594,7 @@ function copyTree(
     dataRefs(attribs);
     const outerInk = ink;
     const outerOrder = order;
+    const outerShadow = shadow;
     const colour = own?.color ?? declared(attribs, 'color') ?? attribs.color;
     if (colour && colour !== 'inherit') {
       const color = parseColor(colour);
@@ -6480,6 +6656,15 @@ function copyTree(
     const size = fontSizeOf(attribs, inherited, lengths, (px) => {
       attribs.style = `${attribs.style ? `${attribs.style};` : ''}font-size:${px}`;
     });
+    if (shadows) {
+      const said = own?.['text-shadow'] ?? declared(attribs, 'text-shadow');
+      if (said && said !== 'inherit') {
+        const list = parseBoxShadow(said, unitsOf(size, lengths), true);
+        if (list !== undefined) shadow = drawnShadows(list);
+      }
+    }
+    const cast = shadow;
+    const inked = ink;
     if (localName(el.name) === 'use') {
       // One in a `<clipPath>` clips as the shape or the text it names, and
       // a group clips as nothing (CSS Masking 1, 6.3): it stays a use.
@@ -6491,6 +6676,7 @@ function copyTree(
         if (group) {
           ink = outerInk;
           order = outerOrder;
+          shadow = outerShadow;
           return group;
         }
       }
@@ -6646,17 +6832,19 @@ function copyTree(
     if (el !== root && localName(el.name) === 'symbol') inSymbol = true;
     // a `<clipPath>`'s text clips as a text and no group (CSS Masking 1,
     // 6.3)
-    const placed =
-      texts &&
+    const isText =
       local === 'text' &&
       !(
         el.parent?.type === 'tag' &&
         localName((el.parent as Element).name) === 'clippath'
-      )
-        ? texts.of(el)
-        : null;
+      );
+    const placed = texts && isText ? texts.of(el) : null;
+    const strokes =
+      !!texts &&
+      isText &&
+      (paintIn(attribs, 'stroke') !== 'none' || strokesIn(el, styles));
     const outerText = inText;
-    if (placed) inText = new Map();
+    if (placed || strokes) inText = new Map();
     if (localName(el.name) === 'mask') inLuminance = !masksByAlpha(attribs);
     const gradient = SERVER_TRANSFORM[local] && local !== 'pattern';
     const stops = gradient ? settleGradient(el, attribs, size, styles) : null;
@@ -6684,7 +6872,36 @@ function copyTree(
     }
     ink = outerInk;
     order = outerOrder;
-    const shape = (own: Record<string, string>): Element =>
+    shadow = outerShadow;
+    /** A text's attributes with its stroke as wide as `drawnBy` is to make
+     *  it, where it does not scale. */
+    const unscaledText = (
+      own: Record<string, string>,
+    ): Record<string, string> => {
+      const made =
+        drawnBy &&
+        nonScalingStroke(
+          'path',
+          'path',
+          own,
+          [],
+          drawnBy,
+          ancestry,
+          splitAfterFilter,
+        );
+      return made?.name === 'path' ? made.attribs : own;
+    };
+    const plain = (own: Record<string, string>, outlined = false): Element =>
+      (outlined && letters
+        ? lettered(
+            unscaledText(own),
+            el,
+            texts!.stroked(el),
+            letters,
+            texts!.glyphs,
+            true,
+          )
+        : null) ??
       (placed &&
         letters &&
         lettered(
@@ -6707,6 +6924,10 @@ function copyTree(
         )) ??
       (painted && inOrder(strip(el.name), local, own, painted)) ??
       new Element(strip(el.name), own, children);
+    const shape = (own: Record<string, string>): Element =>
+      (isText && (cast || strokes)
+        ? paintedText(el, own, cast, painted, inked, strokes, plain)
+        : null) ?? plain(own);
     // an `<image>` is an object the document draws the image into
     const picture =
       localName(el.name) === 'image'
@@ -6757,22 +6978,7 @@ function copyTree(
         isolate,
         luminance: inLuminance,
       };
-      jobs.push({ job, made, chain: ancestry.slice() });
-      const stand = new Element(
-        'foreignObject',
-        {
-          x: '-1e6',
-          y: '-1e6',
-          width: '2e6',
-          height: '2e6',
-          // handed over however hidden its element is, which only the
-          // element's own drawing is: a filter's result is drawn
-          visibility: 'visible',
-        },
-        [],
-      );
-      FILTER_JOBS.set(stand, job);
-      return new Element('g', after, [stand]);
+      return new Element('g', after, [stood(job, made)]);
     }
     if (picture) return picture;
     const made = shape(attribs);
@@ -6852,6 +7058,85 @@ function inOrder(
           [],
         ),
     ),
+  );
+}
+
+/** How opaque a paint is: a colour's alpha, and 1 for any other. */
+function paintAlpha(paint: string): number {
+  const color = parseColor(paint);
+  return (color ? rgbaOf(color)?.[3] : null) ?? 1;
+}
+
+/** A copy of a text, and of all in it, that paints one of the two things it
+ *  paints alone, in `colour` where one is given: a shadow's. */
+function onlyPaint(
+  el: Element,
+  what: 'fill' | 'stroke',
+  colour: string | null = null,
+  top = true,
+): Element {
+  const attribs = { ...el.attribs };
+  delete attribs.id;
+  const other = what === 'fill' ? 'stroke' : 'fill';
+  const says = (name: string): string | undefined =>
+    declared(attribs, name) ?? attribs[name]?.trim();
+  let added = '';
+  if (top || says(other) !== undefined) added += `${other}:none;`;
+  const own = says(what);
+  if (colour !== null && own !== 'none' && (top || own !== undefined)) {
+    added += `${what}:${colour};`;
+  }
+  if (added) {
+    attribs.style = `${attribs.style ? `${attribs.style};` : ''}${added}`;
+  }
+  return new Element(
+    el.name,
+    attribs,
+    el.children.map((c) =>
+      c.type === 'tag'
+        ? onlyPaint(c as Element, what, colour, false)
+        : cloneNode(c, true),
+    ),
+  );
+}
+
+/** Whether anything in a text is given a stroke of its own. */
+function strokesIn(
+  el: Element,
+  styles: ReadonlyMap<Element, ShapeStyle> | null,
+): boolean {
+  return el.children.some((c) => {
+    if (c.type !== 'tag') return false;
+    const said =
+      styles?.get(c as Element)?.stroke ??
+      declared((c as Element).attribs, 'stroke') ??
+      (c as Element).attribs.stroke;
+    return (
+      (!!said && said !== 'none' && said !== 'inherit') ||
+      strokesIn(c as Element, styles)
+    );
+  });
+}
+
+/** Whether a text in a drawing, or anything in one, is stroked as its
+ *  attributes have it; `stroked` is what it inherits. */
+function strokesText(el: Element, stroked: boolean, text = false): boolean {
+  const said = declared(el.attribs, 'stroke') ?? el.attribs.stroke?.trim();
+  if (said && said !== 'inherit') stroked = said !== 'none';
+  const local = localName(el.name);
+  // what a `<use>` names may be a text, which it strokes
+  text ||= local === 'text' || local === 'use';
+  if (text && stroked) return true;
+  return el.children.some(
+    (c) => c.type === 'tag' && strokesText(c as Element, stroked, text),
+  );
+}
+
+/** Whether something in a drawing says it casts a `text-shadow`. */
+function castsShadows(root: Element): boolean {
+  return (
+    !!root.attribs.style?.includes('text-shadow') ||
+    root.children.some((c) => c.type === 'tag' && castsShadows(c as Element))
   );
 }
 
@@ -7824,8 +8109,16 @@ function reachOf(
     scale < 1 &&
     propertyOf(el, 'vector-effect', ctx.styles)?.trim() ===
       'non-scaling-stroke';
+  // a length a rule or a `style` gives over its attribute, as it is drawn
   const len = (attr: string, of: number): number =>
-    reachLength(svgAttr(el, attr), of, size, ctx);
+    reachLength(
+      (GEOMETRY_OF[attr]?.has(name)
+        ? propertyOf(el, attr, ctx.styles)
+        : undefined) ?? svgAttr(el, attr),
+      of,
+      size,
+      ctx,
+    );
   // a stroke past the geometry, as far as a miter at the default limit
   // takes it; and the markers on its vertices
   const shape = (edges: Edges | null): Edges | null => {

@@ -4062,6 +4062,19 @@ function scopeProbes(rule: StyleRule): readonly string[] {
     }
   }
   kept = [rooted(rule.selector), ...limits];
+  // one that names its root only to say what it is not, `:not(:scope)`, is
+  // in the scope all the same, which its root's start decides
+  if (
+    around &&
+    around !== '*' &&
+    /:scope(?![\w-])/i.test(rule.selector) &&
+    !/^:where\(:scope\)/i.test(rule.selector) &&
+    !/:scope(?![\w-])/i.test(
+      rule.selector.replace(/\((?:[^()]|\([^()]*\))*\)/g, '()'),
+    )
+  ) {
+    kept = [...kept, `:is(${around}) ${kept[0]}`];
+  }
   SCOPE_PROBES.set(rule, kept);
   return kept;
 }
@@ -17126,6 +17139,31 @@ export class Cascade {
       consider(index.rootRules);
     }
     consider(index.universal);
+  }
+
+  /** Whether what the rules set of `props` for an element in a link, or of
+   *  one, is otherwise where the link is visited: whether it is or not, so
+   *  that the answer says nothing of where the user has been. */
+  visitedSets(el: Element, props: readonly string[]): boolean {
+    const link = this._nearestLink(el);
+    if (!link) return false;
+    const won = (): string => {
+      const { normal, important } = this.declarationsOf(el);
+      const values: Record<string, string> = {};
+      for (const d of [...normal, ...important]) {
+        if (props.includes(d.prop)) values[d.prop] = d.value;
+      }
+      return props.map((name) => values[name] ?? '').join('\n');
+    };
+    const plain = won();
+    this._visitedMode = true;
+    this._visitedFor = link;
+    try {
+      return won() !== plain;
+    } finally {
+      this._visitedMode = false;
+      this._visitedFor = null;
+    }
   }
 
   /** The declarations that reach an element, in cascade order, its
