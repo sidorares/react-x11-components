@@ -613,6 +613,7 @@ export function installDom(
     'cssEventsHeard',
     'selectionHeard',
     'slotsHeard',
+    'focusResets',
     'signalSlots',
     'ceIs',
     'parent',
@@ -2834,6 +2835,7 @@ export function installDom(
   /** Whether a page listens for `slotchange`, which has the host watch
    *  slot assignment (`_slotsMoved`) from then on. */
   let slotsHeard = false;
+  let focusResetHeard = false;
   /** Whether a script has attached a shadow root, from which the host
    *  watches slot assignment too (`attachShadow`): what is signalled is
    *  taken at each microtask, and dispatched where a listener is there to
@@ -2856,6 +2858,10 @@ export function installDom(
     if (type === 'slotchange' && !slotsHeard) {
       slotsHeard = true;
       call('slotsHeard');
+    }
+    if (type === 'focusreset' && !focusResetHeard) {
+      focusResetHeard = true;
+      call('focusResets', 1);
     }
     if (
       !cssEventsHeard &&
@@ -35983,7 +35989,7 @@ export function installDom(
         return;
       }
       // one nested in a style rule is relative to it, `&` standing for it
-      if (nestedInStyle(this)) {
+      if (this.parentRule && inNesting(this.parentRule)) {
         if (!nestedSelectorValid(given)) return;
       } else {
         // a namespace prefix is the sheet's, which a query knows nothing of
@@ -36263,6 +36269,12 @@ export function installDom(
       if (this._sheet) return this._sheet;
       const href = this.href;
       if (!href) return null;
+      // none where its `supports()` does not hold, which asks for none
+      // (CSS Conditional 5, 6.4's `@import`)
+      const supports = this.supportsText;
+      if (supports !== null && call('supports', `(${supports})`) !== true) {
+        return null;
+      }
       // its URL against the sheet that imports it, as it was fetched
       let url = href;
       try {
@@ -36380,6 +36392,17 @@ export function installDom(
         `${at ?? '@keyframes'} ${written} {${blockOf(this._text)}}`,
       );
     }
+    // a name written as a string is the identifier it holds, where it may
+    // be one (CSSOM 6.4.2)
+    override get cssText(): string {
+      const raw = conditionOf(this._text);
+      if (!/^["']/.test(raw)) return this._text;
+      const name = raw.slice(1, -1);
+      if (!keyframesNameValid(name) || /^["']/.test(name)) return this._text;
+      const at = this._text.indexOf(raw);
+      return this._text.slice(0, at) + name + this._text.slice(at + raw.length);
+    }
+    override set cssText(_v: Any) {}
     _childList: Any = null;
     _childText: string | null = null;
     get cssRules(): Any {
@@ -38501,7 +38524,7 @@ export function installDom(
           if (this._owner) this._owner.setAttribute('media', text);
           else {
             this._media = text;
-            if (this._constructed) readopt(this);
+            rulesMoved(this);
           }
         },
       ));
@@ -38578,7 +38601,7 @@ export function installDom(
         // a list held from before the insert lists the new rule
         // (`sheet.cssRules[sheet.insertRule(…)]` reads the list first)
         if (this._list) void this.cssRules;
-        if (this._constructed) readopt(this);
+        rulesMoved(this);
         return at;
       }
       // a rule the host would keep and CSS drops (`droppedRule`)
@@ -38655,7 +38678,7 @@ export function installDom(
           this._listOf = this._rules;
           detachRule(gone);
         }
-        if (this._constructed) readopt(this);
+        rulesMoved(this);
         return;
       }
       const map = this._hostMap();
@@ -39219,6 +39242,21 @@ export function installDom(
   const readopt = (sheet: Any): void => {
     if (adoptedSheets.includes(sheet)) adopt();
     if (sheet._adopted) tellSheet(sheet);
+  };
+  /** The rules a sheet keeps for itself changed: a constructed one's, or an
+   *  imported one's, which the host reads in place of what was fetched for
+   *  the element whose sheet, or a sheet it imports, imports it. */
+  const rulesMoved = (sheet: Any): void => {
+    if (sheet._constructed) {
+      readopt(sheet);
+      return;
+    }
+    let top = sheet;
+    // none, where the rule was taken out of its sheet
+    while (top?._ownerRule) top = top._ownerRule.parentStyleSheet;
+    if (top?._owner) {
+      call('importEdited', top._owner._id, sheet.href, sheet._rules.join('\n'));
+    }
   };
 
   class HTMLStyleElement extends HTMLElement {
@@ -45403,6 +45441,7 @@ export function installDom(
     enumerable: true,
   });
   handlerProperty(Document.prototype, 'readystatechange');
+  handlerProperty(Document.prototype, 'focusreset');
   // Fullscreen 2's handlers are Element's and Document's, and no window's,
   // each checking what it is called on
   for (const type of ['fullscreenchange', 'fullscreenerror']) {
@@ -63272,7 +63311,9 @@ export function installDom(
       // (DOM 4.3, "notify mutation observers", steps 2 and 3)
       const signalled =
         slotsHeard || slotsTracked ? idList(call('signalSlots')) : [];
-      for (const id of observing.size ? idList(call('observed')) : []) {
+      for (const id of observing.size || focusResetHeard
+        ? idList(call('observed'))
+        : []) {
         const observer = observing.get(id);
         if (!observer) continue;
         const records = observer.takeRecords();
@@ -63286,6 +63327,11 @@ export function installDom(
       // a slot nobody listens for hears nothing, and costs no path
       for (const id of slotsHeard ? signalled : []) {
         dispatch(wrap(id), trusted(new Event('slotchange', { bubbles: true })));
+      }
+      // a document whose focused element was taken out, with no focus given
+      // since, hears so in the same microtask (whatwg/html#11995)
+      for (const id of focusResetHeard ? idList(call('focusResets')) : []) {
+        dispatch(wrap(id), trusted(new Event('focusreset')));
       }
     });
   };
@@ -81182,7 +81228,7 @@ export function installDom(
   // the host queued a record for an observer of this realm's, or observes
   // a removed node for one: the mutation observer microtask, queued now
   entry('__moQueued', () => {
-    if (observing.size) notifyObservers();
+    if (observing.size || focusResetHeard) notifyObservers();
     return true;
   });
   // the parser put nodes in the document since a script ran — the host

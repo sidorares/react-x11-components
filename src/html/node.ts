@@ -164,6 +164,7 @@ import type { InvalidateReason } from '../internal/invalidate.js';
 import {
   attr,
   choosesSource,
+  editedImport,
   editedLinkSheet,
   flatChildrenOf,
   flatParentOf,
@@ -451,6 +452,7 @@ import {
   WILL_STACK,
   WILL_STACK_BOX,
   onBaseline,
+  selectsNone,
 } from './css/style.js';
 import {
   BOTTOM_EDGE,
@@ -938,6 +940,7 @@ import {
   isTabbable,
   precedes,
   tabindexStays,
+  readInteractivity,
 } from './focus.js';
 import {
   buttonStandIn,
@@ -7611,6 +7614,10 @@ export class HtmlViewNode extends Node {
         kept.cascade.quirks === isQuirksDocument(this._source.document) &&
         (kept.cascade === this._styledWith ||
           kept.cascade === this._acrossSheets);
+      readInteractivity(
+        this._source.document,
+        (el) => this._styleOf(el)?.passive.interactivity,
+      );
       this._cascade = new Cascade(
         sheets,
         look,
@@ -7757,7 +7764,7 @@ export class HtmlViewNode extends Node {
       const scopes =
         step.scope === null ? within : [...(within ?? []), step.scope];
       this._resources.request({ url, kind: 'stylesheet', element });
-      const fetched = this._resources.stylesheet(url, [encoding]);
+      const fetched = this._importedSheet(element, url, encoding);
       const base = this._resources.sheetBase(url);
       if (fetched?.text) this._noteSheet(fetched.text, base, url, false);
       seen.push({ url, text: fetched?.text ?? null, base });
@@ -7909,6 +7916,19 @@ export class HtmlViewNode extends Node {
     return true;
   }
 
+  /** What an import of an element's sheet, or of one it imports, brought,
+   *  as a page's script left it where it edited it (`editedImport`). */
+  private _importedSheet(
+    element: Element | null,
+    url: string,
+    encoding: string | undefined,
+  ): ReturnType<ResourceStore['stylesheet']> {
+    const came = this._resources.stylesheet(url, [encoding]);
+    const edited =
+      came && element ? editedImport(element, corsOfKey(url).url) : undefined;
+    return edited === undefined ? came : { ...came!, text: edited };
+  }
+
   /**
    * Whether what a sheet imports reads as it did. The encodings an import
    * falls back to are its importer's, which only a parse knows; the text an
@@ -7922,7 +7942,7 @@ export class HtmlViewNode extends Node {
         kind: 'stylesheet',
         element: r.element,
       });
-      const fetched = this._resources.stylesheet(url, [r.encoding]);
+      const fetched = this._importedSheet(r.element, url, r.encoding);
       if ((fetched?.text ?? null) !== text) return false;
       if (this._resources.sheetBase(url) !== base) return false;
     }
@@ -15704,7 +15724,7 @@ export class HtmlViewNode extends Node {
           // an inline drawing's text is what is selected of it, and is drawn
           // so (`_svgSelected`)
           box.replaced === 'svg' ||
-          box.style.userSelect === 'none'
+          selectsNone(box.style)
         ) {
           continue;
         }
@@ -16735,9 +16755,9 @@ export class HtmlViewNode extends Node {
           at && isElement(at);
           at = at.parent
         ) {
-          const select = styleOf(at)?.userSelect;
-          if (select === 'none') return true;
-          if (select && select !== 'auto') return false;
+          const style = styleOf(at);
+          if (style && selectsNone(style)) return true;
+          if (style && style.userSelect !== 'auto') return false;
         }
         return false;
       },
@@ -18897,7 +18917,7 @@ export class HtmlViewNode extends Node {
    *  selection. */
   private _keptOut(hit: SelectionHit): boolean {
     if (hit.text) return withinRuns(this._tree!.unselectable, hit.run);
-    return hit.box?.style.userSelect === 'none';
+    return !!hit.box && selectsNone(hit.box.style);
   }
 
   /** Whether a logical window point is over such content. */
@@ -39844,7 +39864,7 @@ const CASCADE_TAGS = new Set(['style', 'link', 'meta', 'base']);
  * (`DocumentSource.facts`, `metaColorScheme`, `pragmaLanguage`) — a
  * `<style>`'s `media` and `type`, a sheet's `<link>`'s `href` and `media` and any
  * `<link>`'s `rel`, a sheet a script disabled (`-rx-sheet-disabled`) or a
- * `<link>`'s a script edited (`-rx-sheet-edited`), a
+ * sheet a script edited (`-rx-sheet-edited`), a
  * pragma `<meta>`'s, before or after (`pragmaMeta`), a
  * `<base>`'s `href`. Any other is an attribute as any element's is: a
  * bundler marks the `<link>` it is loading (rspack's
@@ -39902,6 +39922,7 @@ function changesCascade(
         (name === 'media' ||
           name === 'type' ||
           name === 'title' ||
+          name === '-rx-sheet-edited' ||
           name === '-rx-sheet-disabled') &&
         isStyleOrScript(el)
       );
