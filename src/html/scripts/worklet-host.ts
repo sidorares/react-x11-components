@@ -31,6 +31,9 @@ import { paintScope } from './paint-scope.js';
 import { FACADE, lockStacks } from './stacks.js';
 import { workletScope } from './worklet-scope.js';
 
+// the runtime's own, which the build's types leave out
+declare const performance: { now(): number };
+
 /** What locks a scope's stacks (`lockStacks`), run in it as the engine runs
  *  it in a page's realm, with the one name a transpiler may call that it does
  *  not define (tsx keeps a function's name with a `__name` helper). The
