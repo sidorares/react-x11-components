@@ -2550,8 +2550,11 @@ them, and to another peer the host can reach.
   property shows a frame late, the picture before standing until then.
   Its context writes down what is drawn, which the page's canvas code draws
   again, so gradients, filters and shadows are a `<canvas>`'s.
-  What a property reads back is what was set, and `getTransform`,
-  `isPointInPath` and `isPointInStroke` are not there.
+  What a property reads back is what was set, `getTransform` answers the
+  painter's own, and `isPointInPath` and `isPointInStroke` are not there.
+  It draws an inline box too, a `::before`'s or a `::first-letter`'s as much,
+  by that box's styles.
+  What it draws after an `await` is not drawn.
   An image `drawImage` is handed from the style map is drawn where the page
   could read it, and otherwise not.
 - **A canvas's text is drawn in the document's fonts**: `fillText`,

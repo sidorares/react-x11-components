@@ -113,6 +113,7 @@ import {
 } from './css/style.js';
 import { LARGEST } from './css/calc.js';
 import { gradientInInk, lineAngle, stopOffsets } from './css/style.js';
+import { paintImages, paintOf } from './css/paint-image.js';
 import { PaintedImage } from './painted.js';
 export { lineAngle, stopOffsets };
 import { svgTransformMatrix } from './css/shape-animations.js';
@@ -29425,7 +29426,20 @@ function paintInlineFragment(
       // the outer shadows under the background, the inset ones over it and
       // under the border, as a block's (CSS Backgrounds 3, 7.1)
       if (shadows) paintFragmentShadows(ctx, fragment, caster, options, false);
-      paintLayers(ctx, fragment, options, frameImages(ctx, fragment, options));
+      // a painter's picture is the inline box's, whose styles it reads, and
+      // not the block's its lines are in
+      const was = painting;
+      if (paintImages.seen && drawsPaint(style)) painting = box;
+      try {
+        paintLayers(
+          ctx,
+          fragment,
+          options,
+          frameImages(ctx, fragment, options),
+        );
+      } finally {
+        painting = was;
+      }
       if (shadows) paintFragmentShadows(ctx, fragment, caster, options, true);
       paintBorders(ctx, fragment, options);
       if (faded) ctx.restore();
@@ -29552,6 +29566,21 @@ function paintFragmentShadows(
   ctx.clip();
   paintShadows(ctx, caster, options, inset);
   ctx.restore();
+}
+
+/** Whether a style draws a `paint()` image, whose painter may read any of
+ *  its properties. */
+export function drawsPaint(style: ComputedStyle): boolean {
+  const draws = (image: Parameters<typeof urlOf>[0]): boolean => {
+    const url = urlOf(image);
+    return url !== null && paintOf(url) !== null;
+  };
+  return (
+    draws(style.backgroundImage) ||
+    !!style.backgroundImages?.some(draws) ||
+    draws(style.borderImage.source) ||
+    style.mask.images.some(draws)
+  );
 }
 
 /** Whether an inline box places background images or gradients, which
