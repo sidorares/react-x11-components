@@ -5574,6 +5574,13 @@ function copyTree(
   let order: string[] | null = null;
   /** The shadows a text casts there, inherited as well. */
   let shadow: BoxShadow[] | null = null;
+  if (shadows) {
+    // what the root's box casts, its rules' among them (`textInherited`)
+    const said = declared({ style: rootStyle }, 'text-shadow');
+    const list =
+      said && parseBoxShadow(said, unitsOf(lengths.em, lengths), true);
+    if (list) shadow = drawnShadows(list);
+  }
   /** What an element of its attributes fills or strokes with, in the
    *  ancestors the copy is in: `none` where it does not. */
   const paintIn = (

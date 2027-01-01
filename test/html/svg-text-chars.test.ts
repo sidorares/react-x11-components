@@ -438,11 +438,15 @@ test("an SVG text's stroke is drawn, in paint-order's place, and its shadows are
   // `paint-order: stroke` under it, had none, and an outlined word, filled
   // with none, was not there (WPT's svg/painting/reftests/text-shadow-01
   // to -03)
-  const source = (style: string, inner = 'HH') =>
-    `<style>body{margin:0;background:#fff}svg{display:block}</style>
+  const source = (style: string, inner = 'HH', svg = '') =>
+    `<style>body{margin:0;background:#fff}svg{display:block;${svg}}</style>
      <svg width="160" height="60"><text x="20" y="45" font-size="40" style="${style}">${inner}</text></svg>`;
-  const shown = async (style: string, inner?: string) => {
-    const { result } = await renderWithBytes(source(style, inner), {}, 160);
+  const shown = async (style: string, inner?: string, svg?: string) => {
+    const { result } = await renderWithBytes(
+      source(style, inner, svg),
+      {},
+      160,
+    );
     for (let i = 0; i < 6; i += 1) await act();
     const { data } = await result.ctx.getImageData(0, 0, 160, 60);
     result.unmount();
@@ -478,13 +482,23 @@ test("an SVG text's stroke is drawn, in paint-order's place, and its shadows are
     'fill:#f00',
     'H<tspan stroke="#00f" stroke-width="3">H</tspan>',
   );
-  assert.ok(one.blue > 20 && one.red >= plain.red / 2, `${one.blue} ${one.red}`);
+  assert.ok(
+    one.blue > 20 && one.red >= plain.red / 2,
+    `${one.blue} ${one.red}`,
+  );
   // shadows are under the text, the first over the second
   const cast = await shown(
     'fill:#f00;text-shadow:3px 3px #0f0, 50px 0 0 rgba(0,0,255,1)',
   );
   assert.equal(cast.red, plain.red);
   assert.ok(cast.green > 50 && cast.blue > 50, `${cast.green} ${cast.blue}`);
+  // one a rule gives the drawing is its text's, in the text's own size
+  const inherited = await shown(
+    'fill:none;stroke:#f00;stroke-width:4px',
+    'HH',
+    'text-shadow:#00f 10px 10px',
+  );
+  assert.ok(inherited.blue > 100, `${inherited.blue}`);
   // and a blurred one spreads past it
   const soft = await shown('fill:#f00;text-shadow:0 0 8px #000');
   assert.equal(soft.red, plain.red);
