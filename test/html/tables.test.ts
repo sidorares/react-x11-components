@@ -4025,3 +4025,42 @@ test('collapsed borders are drawn past the table they are centred on, and not in
     `${u.boundsY + u.boundsHeight}`,
   );
 });
+
+test('a table stands on the bottom of what a baseline cell with no line holds, and not of the row it is stretched to', async () => {
+  // Chrome's offsets, css-align/baseline-rules/synthesized-baseline-table-
+  // cell-001's reference among them: from the top of the table to the line
+  const block = '<div style="height:20px"></div>';
+  const cases: [string, number][] = [
+    [`<td style="vertical-align:baseline;height:60px">${block}</td>`, 20],
+    [
+      `<td style="vertical-align:baseline;padding:10px 0 30px;height:60px">${block}</td>`,
+      30,
+    ],
+    [
+      `<td style="vertical-align:baseline">${block}</td><td style="height:90px"></td>`,
+      20,
+    ],
+    // one with nothing in it on its own content edge, and so one in the middle
+    ['<td style="vertical-align:baseline;height:60px"></td>', 60],
+    [`<td style="height:60px">${block}</td>`, 60],
+  ];
+  const { node } = await render(
+    '<!doctype html><style>td{padding:0;width:9px}</style>' +
+      cases
+        .map(
+          ([cells], n) =>
+            '<div style="line-height:0;font-size:0"><i id="i' +
+            `${n}" style="display:inline-block;width:5px;height:100px"></i>` +
+            `<table id="t${n}" cellspacing="0" style="display:inline-table"><tr>${cells}</tr></table></div>`,
+        )
+        .join(''),
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    cases.map((_, n) => {
+      const line = boxOf(el, `i${n}`);
+      return line.y + line.height - boxOf(el, `t${n}`).y;
+    }),
+    cases.map(([, offset]) => offset),
+  );
+});

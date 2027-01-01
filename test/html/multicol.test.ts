@@ -5523,6 +5523,33 @@ test("a table's repeated header is drawn with what is positioned in it, a positi
   }
 });
 
+test("a table's repeated header and footer are moved by their own offsets in every column", async () => {
+  // WPT css-break/table/repeated-section/block-in-inline.tentative
+  for (const moved of [
+    'position:relative;top:5px;left:5px',
+    'transform:translate(5px,5px)',
+  ]) {
+    const rects = await rulesIn(
+      '<div style="columns:3;column-gap:0;column-fill:auto;width:90px;height:100px">' +
+        '<div style="display:table">' +
+        ['header', 'footer']
+          .map(
+            (kind) =>
+              `<div style="display:table-${kind}-group;break-inside:avoid;${moved}">` +
+              '<div style="width:20px;height:20px;background:#00ff00"></div></div>',
+          )
+          .join('') +
+        '<div style="width:30px;height:180px"></div></div></div>',
+      '#00ff00',
+    );
+    assert.deepStrictEqual(
+      rects.map((r) => r.slice(0, 2).join()).sort(),
+      ['35,5', '35,85', '5,5', '5,85', '65,5', '65,85'],
+      moved,
+    );
+  }
+});
+
 test('a column rule in a row of columns a spanner ends stops at the spanner, unless it runs on through it', async () => {
   // WPT's multicol-gap-decorations-002 and -012: two boxes 60px tall
   // balanced into three columns 40px tall before a spanner, in rows of
@@ -8452,4 +8479,266 @@ test('a document with a ruby in it leaves the columns of the next as they were',
   await render('<ruby>a<rt>b</rt></ruby>');
   await cleanup();
   assert.deepStrictEqual(await set(), before);
+});
+
+/** The pieces of each `.t` in each `.c` of a document, from that `.c`'s
+ *  corner: `x,y,height` of each, those of no height after the first left
+ *  out. */
+async function piecesIn(html: string): Promise<string[]> {
+  const { node } = await render(html);
+  const found: string[] = [];
+  let at: Box | null = null;
+  const walk = (box: Box): void => {
+    const name = box.el?.attribs.class;
+    if (name === 'c') {
+      at = box;
+      found.push('');
+    } else if (name === 't' && at && !/text|break/.test(box.kind)) {
+      const said = (COLUMN_PIECES.get(box) ?? [box])
+        .filter((p, i) => i === 0 || p.height > 0)
+        .map((p) => [p.x - at!.x, p.y - at!.y, p.height].map(Math.round).join())
+        .join(' ');
+      found[found.length - 1] += (found[found.length - 1] && ' | ') + said;
+    }
+    box.children.forEach(walk);
+  };
+  walk((view(node) as unknown as { _tree: { root: Box } })._tree.root);
+  return found;
+}
+
+test('a break drops none of the top margin of a flex item, and a forced one comes before it', async () => {
+  // every rectangle is Chrome's, in columns of 20 by 100
+  const columns = (style: string, items: string) =>
+    '<div class="c" style="columns:5;column-gap:0;column-fill:auto;width:100px;height:100px">' +
+    `<div style="display:flex;${style}">${items}</div></div>`;
+  const item = (style: string) =>
+    `<div class="t" style="flex:none;${style}"></div>`;
+  const three = (margin: number, before = '') =>
+    '<div style="width:100%;height:50px"></div>' +
+    item(`width:100%;${before}margin-top:${margin}px;height:50px`) +
+    item('width:100%;margin-top:50px;height:200px');
+  const force = 'break-before:column;';
+  const cases: [string, string, string][] = [
+    [
+      'flex-direction:column',
+      three(100),
+      '20,50,50 | 40,50,50 60,0,100 80,0,50',
+    ],
+    ['flex-direction:column', three(100, force), '40,0,50 | 60,0,100 80,0,100'],
+    [
+      'flex-direction:column',
+      three(150, force),
+      '40,50,50 | 60,50,50 80,0,100 100,0,50',
+    ],
+    [
+      'flex-wrap:wrap',
+      three(40, force),
+      '20,40,50 | 40,40,60 60,0,100 80,0,40',
+    ],
+    ['flex-wrap:wrap', three(100), '20,50,50 | 40,50,50 60,0,100 80,0,50'],
+    ['flex-wrap:wrap', three(100, force), '40,0,50 | 60,0,100 80,0,100'],
+    // an item a break is forced before, and the one beside it on its own
+    // account
+    [
+      '',
+      item(`width:30%;${force}contain:size;height:130px`) +
+        item('width:30%;margin-top:100px;height:200px') +
+        item('width:30%;height:80px'),
+      '0,0,130 | 26,0,100 46,0,100 | 12,0,80',
+    ],
+  ];
+  const found = await piecesIn(cases.map(([s, i]) => columns(s, i)).join(''));
+  assert.deepStrictEqual(
+    found,
+    cases.map(([, , said]) => said),
+  );
+});
+
+test('what overflows a box goes on in the next column past a margin the break dropped', async () => {
+  // css-break/margin-at-break-005
+  const { node } = await render(
+    '<div style="columns:2;column-gap:0;column-fill:auto;width:100px;height:100px"><div style="height:70px">' +
+      '<div id="a" style="height:150px"></div></div><div id="b" style="margin-top:160px;height:20px"></div></div>',
+  );
+  const el = view(node);
+  const a = COLUMN_PIECES.get(boxOf(el, 'a') as never)!;
+  const b = boxOf(el, 'b');
+  assert.deepStrictEqual(
+    a.map((p) => [p.x - a[0].x, p.y - a[0].y, p.height]),
+    [
+      [0, 0, 100],
+      [50, 0, 50],
+    ],
+  );
+  assert.deepStrictEqual([b.x - a[0].x, b.y - a[0].y], [50, 0]);
+});
+
+test('a flex item of a height of its own ends where that does, and what it overflows goes on', async () => {
+  // every rectangle is Chrome's, in columns of 20 by 100: the item, what it
+  // holds, and what is out of the flow after that
+  const kid = (height: number) =>
+    `<div class="t" style="contain:size;height:${height}px"></div>`;
+  const aside =
+    '<div class="t" style="position:absolute;width:10px;height:10px"></div>';
+  const cases: [string, string, string][] = [
+    // a row as tall as its items, though a break pushed 80px of the first on
+    [
+      'flex-wrap:wrap',
+      `<div class="t" style="width:50%;flex:none;height:150px">${kid(70)}${kid(80)}</div>`,
+      '0,0,100 20,0,50 | 0,0,70 | 20,0,80',
+    ],
+    [
+      'flex-direction:column',
+      `<div class="t" style="margin-top:60px;flex:none;height:100px">${kid(70)}${kid(40)}${kid(20)}</div>`,
+      '20,0,100 | 20,0,70 | 40,0,40 | 40,40,20',
+    ],
+    [
+      'flex-direction:column;flex-wrap:wrap;height:300px',
+      `<div class="t" style="margin-top:60px;flex:none;height:100px;width:10px">${kid(70)}${kid(40)}${kid(20)}</div>`,
+      '20,0,100 | 20,0,70 | 40,0,40 | 40,40,20',
+    ],
+    [
+      'flex-direction:column',
+      `<div class="t" style="position:relative;flex:none;height:100px">${kid(70)}${kid(70)}${aside}</div>`,
+      '0,0,100 | 0,0,70 | 20,0,70 | 20,70,10',
+    ],
+    // but one sized by its content, whatever its height (css-break/flexbox/
+    // single-line-column-flex-fragmentation-050)
+    [
+      'flex-direction:column',
+      `<div class="t" style="flex-basis:content;flex-shrink:0;height:10px">${kid(50)}${kid(100)}</div>`,
+      '0,0,100 20,0,100 | 0,0,50 | 20,0,100',
+    ],
+  ];
+  const found = await piecesIn(
+    cases
+      .map(
+        ([style, items]) =>
+          '<div class="c" style="columns:5;column-gap:0;column-fill:auto;width:100px;height:100px">' +
+          `<div style="display:flex;${style}">${items}</div></div>`,
+      )
+      .join(''),
+  );
+  assert.deepStrictEqual(
+    found,
+    cases.map(([, , said]) => said),
+  );
+});
+
+test('content under a margin it does not fit a column with starts the next one', async () => {
+  // every rectangle is Chrome's, in columns of 20 by 100: it was set under
+  // the margin, past the columns' foot
+  const kid = (style: string) => `<div class="t" style="${style}"></div>`;
+  const tall = 'margin-top:200px;contain:size;height:60px';
+  const cases: [string, string][] = [
+    [
+      `<div class="t" style="display:flow-root">${kid(tall)}</div>`,
+      '0,0,100 20,0,60 | 20,0,60 | 20,60,10',
+    ],
+    [
+      `<div class="t" style="display:flow-root">${kid('margin-top:50px;contain:size;height:60px')}</div>`,
+      '0,0,100 20,0,60 | 20,0,60 | 20,60,10',
+    ],
+    [
+      `<div class="t" style="padding-top:20px">${kid('margin-top:120px;height:130px')}</div>`,
+      '0,0,100 20,0,100 40,0,30 | 20,0,100 40,0,30 | 40,30,10',
+    ],
+    // one that fits with its margin stays
+    [
+      `<div class="t" style="display:flow-root">${kid('margin-top:10px;contain:size;height:60px')}</div>`,
+      '0,0,70 | 0,10,60 | 0,70,10',
+    ],
+    // and after a box with nothing in it
+    [`<div></div>${kid(tall)}`, '20,0,60 | 20,60,10'],
+    // but not under an edge each column has again, which no break is rid of
+    // (WPT's css-break/box-decoration-break-clone-012)
+    [
+      `<div style="box-decoration-break:clone;border-top:20px solid"><p style="margin:0;height:10px"></p>${kid('contain:size;height:150px')}</div>`,
+      '20,20,150 | 40,0,10',
+    ],
+    // nor under what its `vertical-align` leaves over it in a cell (WPT's
+    // css-break/table/monolithic-overflow-005)
+    [
+      '<div style="display:table"><div style="display:table-row"><div style="height:200px"></div></div><div style="display:table-row"><div style="display:table-cell">' +
+        '<div style="contain:size;width:8px;height:150px"></div></div><div style="display:table-cell">' +
+        `${kid('width:8px;height:200px')}</div></div></div>`,
+      '48,0,100 68,0,100 | 80,0,10',
+    ],
+  ];
+  const found = await piecesIn(
+    cases
+      .map(
+        ([html]) =>
+          '<div class="c" style="columns:5;column-gap:0;column-fill:auto;width:100px;height:100px">' +
+          `${html}${kid('height:10px')}</div>`,
+      )
+      .join(''),
+  );
+  assert.deepStrictEqual(
+    found,
+    cases.map(([, said]) => said),
+  );
+});
+
+test('a line of what is out of the flow is cut by no column, and keeps its orphans and widows', async () => {
+  // every rectangle is Chrome's, in columns of 20 by 100; css-break/
+  // out-of-flow-in-multicolumn-093 is a list's bullet so
+  const box = (top: number, style: string, held: string) =>
+    '<div class="c" style="columns:5;column-gap:0;column-fill:auto;width:100px;height:100px">' +
+    '<div style="position:relative;height:200px"><div class="t" style="position:absolute;' +
+    `top:${top}px;width:18px;font-size:10px;line-height:20px;${style}">${held}</div></div></div>`;
+  const text = (n: number) => Array(n).fill('x').join('<br>');
+  const cases: [string, string][] = [
+    // a first line that does not fit goes on, and its box is as much taller
+    [box(95, '', text(1)), '0,95,5 20,0,20'],
+    [box(185, '', text(2)), '20,85,15 40,0,40'],
+    // of six, two go to the column after
+    [box(0, '', text(6)), '0,0,100 20,0,40'],
+    [box(0, 'orphans:1;widows:1', text(6)), '0,0,100 20,0,20'],
+    [box(185, '', text(6)), '20,85,15 40,0,100 60,0,40'],
+    // and what is on a line, in the second column as in the first
+    [
+      box(
+        185,
+        'font-size:0',
+        '<i class="t" style="display:inline-block;width:8px;height:20px;vertical-align:top"></i>',
+      ),
+      '20,85,15 40,0,20 | 40,0,20',
+    ],
+  ];
+  const found = await piecesIn(cases.map(([html]) => html).join(''));
+  assert.deepStrictEqual(
+    found,
+    cases.map(([, said]) => said),
+  );
+});
+
+test('an offset down a containing block counts a whole column for each it is in', async () => {
+  // every rectangle is Chrome's, in columns of 20 by 100: a box starts 60px
+  // down, and its first content goes on to the next column, 40px sooner
+  // than the column ends
+  const kid = (height: number) =>
+    `<div class="t" style="contain:size;height:${height}px"></div>`;
+  const cases: [string, string, string][] = [
+    ['top:-10px;height:10px', kid(80) + kid(70), '20,0,80 | 40,0,70 | 0,90,10'],
+    [
+      'top:-10px;height:60px',
+      kid(70) + kid(70) + kid(20) + kid(40),
+      '20,0,70 | 40,0,70 | 40,70,20 | 60,0,40 | 0,90,10 20,0,50',
+    ],
+  ];
+  const found = await piecesIn(
+    cases
+      .map(
+        ([style, kids]) =>
+          '<div class="c" style="columns:5;column-gap:0;column-fill:auto;width:100px;height:100px">' +
+          `<div style="height:60px"></div><div style="position:relative">${kids}` +
+          `<div class="t" style="position:absolute;width:10px;${style}"></div></div></div>`,
+      )
+      .join(''),
+  );
+  assert.deepStrictEqual(
+    found,
+    cases.map(([, , said]) => said),
+  );
 });
