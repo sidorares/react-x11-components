@@ -38173,6 +38173,9 @@ export function installDom(
         at instanceof HTMLButtonElement ||
         at instanceof HTMLInputElement ||
         at instanceof HTMLLabelElement ||
+        // a details' summary opens it, whatever control is around that
+        (at.localName === 'summary' &&
+          at.parentNode instanceof HTMLDetailsElement) ||
         isHyperlink(at),
     );
     const held = holdSubmissions(

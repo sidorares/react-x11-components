@@ -2791,7 +2791,12 @@ test('a click a page dispatches ticks a disabled box, and one on what a box hold
      var alone = around.checked;
      text.dispatchEvent(new MouseEvent('click', { bubbles: true }));
      var clicked = box(true); clicked.click();
-     return [off.checked, during, stopped.checked, alone, around.checked, clicked.checked];`,
+     var outer = box(false);
+     outer.innerHTML = '<details><summary>s</summary></details>';
+     document.body.append(outer);
+     outer.querySelector('summary').click();
+     return [off.checked, during, stopped.checked, alone, around.checked, clicked.checked,
+       outer.checked, outer.firstChild.open];`,
   );
-  assert.deepEqual(out, [true, [true], false, false, true, false]);
+  assert.deepEqual(out, [true, [true], false, false, true, false, false, true]);
 });
