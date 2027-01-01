@@ -40,7 +40,12 @@ import {
   validVars,
 } from './vars.js';
 import type { CustomFunction, FunctionItem, FunctionParam } from './vars.js';
-import { matchesSyntax, RELATIVE_LENGTH, validSyntax } from './syntax.js';
+import {
+  matchesSyntax,
+  propertyStatement,
+  RELATIVE_LENGTH,
+  validSyntax,
+} from './syntax.js';
 import { evaluateCondition } from './conditions.js';
 import type { Kleene } from './conditions.js';
 import { BROWSER_PROPERTIES } from './property-names.js';
@@ -1005,7 +1010,7 @@ export function parseStylesheet(
         } else if (name === 'font-face' && at.block !== null) {
           const face = parseFontFace(at.block, base, media);
           if (face) sheet.fontFaces.push(face);
-        } else if (name === 'property' && at.block !== null) {
+        } else if (name === 'property') {
           const registered = parseProperty(at.prelude, at.block);
           if (registered) {
             (sheet.properties ??= []).push({ ...registered, layer, media });
@@ -1897,13 +1902,19 @@ function qualifiedAttribute(
  * `random()` or, but under the universal syntax, a length of an element's
  * is none, and nor is its rule.
  */
-function parseProperty(prelude: string, block: string): PropertyRule | null {
-  const name = prelude.trim();
+function parseProperty(
+  prelude: string,
+  /** Null for a statement, `@property --x <length>: 10px;`. */
+  block: string | null,
+): PropertyRule | null {
+  const at = block === null ? prelude.search(/[\s:]|$/) : prelude.length;
+  const name = prelude.slice(0, at).trim();
   if (!/^--[^\s]/.test(name) || /[\s,;{}()]/.test(name)) return null;
-  let syntax = '*';
+  const said = propertyStatement(prelude.slice(at));
+  if (!said) return null;
+  let { syntax, initial } = said;
   let inherits = true;
-  let initial: string | null = null;
-  for (const d of parseDeclarations(block)) {
+  for (const d of parseDeclarations(block ?? '')) {
     if (d.prop === 'syntax') {
       const quoted = /^(["'])(.*)\1$/s.exec(d.value);
       if (quoted && validSyntax(quoted[2])) syntax = quoted[2].trim();
@@ -1917,7 +1928,7 @@ function parseProperty(prelude: string, block: string): PropertyRule | null {
   // an `initial-value` of nothing at all is the empty value, which the
   // universal syntax takes (csswg-drafts#9078) and the declarations' parser
   // reads as no declaration: the last one written says which it is
-  if (initial === null && lastEmptyInitial(block)) initial = '';
+  if (initial === null && lastEmptyInitial(block ?? '')) initial = '';
   if (initial !== null && syntax !== '*') {
     if (!matchesSyntax(initial, syntax) || RELATIVE_LENGTH.test(initial)) {
       return null;
@@ -3648,7 +3659,11 @@ interface AtRule {
 function readAtRule(text: string, at: number): AtRule {
   const name = readIdent(text, at + 1);
   let i = name.end;
-  while (i < text.length && text[i] !== ';' && text[i] !== '{') {
+  // an `@property` statement's value may hold a block, past its colon
+  let value = false;
+  const property = /^property$/i.test(name.value);
+  while (i < text.length && text[i] !== ';' && (text[i] !== '{' || value)) {
+    if (property && text[i] === ':') value = true;
     i = opens(text.charCodeAt(i)) ? componentEnd(text, i) : i + 1;
   }
   const prelude = text.slice(name.end, i).trim();

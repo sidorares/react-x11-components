@@ -15064,6 +15064,95 @@ test("a control's form attribute names a form in its own tree, only while it is 
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '|||true');
 });
 
+test("an @page's page-margin rules are in its cssRules, each with a style, and are put in and taken out", async () => {
+  // WPT's css/css-page/cssom/margin-*
+  const doc = await hosted(
+    '<style id="s">@page a { padding-left: 6px; @top-left { content: "x"; margin: auto } @herring {} padding-left: 10px; @RIGHT-top {} }</style><p id="out"></p><script>' +
+      'const page = s.sheet.cssRules[0], r = [], tries = (f) => { try { f(); return "no" } catch (e) { return e.name } };' +
+      'const [left] = page.cssRules;' +
+      'r.push(page.cssText, page.cssRules.length, left.constructor.name, left.name, left.type, left.style.length, left.parentRule === page);' +
+      'left.style.setProperty("widows", "3"); left.style.removeProperty("margin");' +
+      'page.style.paddingLeft = "1px"; page.selectorText = "b";' +
+      'r.push(page.cssText, page.cssRules[0] === left);' +
+      'page.insertRule("@bottom-center {}", 1); page.deleteRule(2);' +
+      'r.push(s.sheet.cssRules[0].cssText, tries(() => page.insertRule("@page {}")), tries(() => page.insertRule("div {}")), tries(() => s.sheet.insertRule("@top-left {}")));' +
+      'out.textContent = r.join("|");</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.deepEqual(text.split('|'), [
+    '@page a { padding-left: 10px; @top-left { content: "x"; margin: auto; } @right-top { } }',
+    '2',
+    'CSSMarginRule',
+    'top-left',
+    '9',
+    '5',
+    'true',
+    '@page b { padding-left: 1px; @top-left { content: "x"; widows: 3; } @right-top { } }',
+    'true',
+    '@page b { padding-left: 1px; @top-left { content: "x"; widows: 3; } @bottom-center { } }',
+    'HierarchyRequestError',
+    'HierarchyRequestError',
+    'SyntaxError',
+  ]);
+});
+
+test('an @property statement registers a property, and reads back as a block', async () => {
+  // WPT's css/css-properties-values-api/at-property-shorthand
+  const doc = await hosted(
+    '<style id="s">@property --size <length>: 10px; @property --any: {a; b}; @property --bad: {a} !important; @property --kind type(a | b); @property --bad <unknown>: 1; @property --n <integer>; #p { --n: red; width: calc(var(--size) * 2); color: var(--n, rgb(1, 2, 3)) }</style><div id="p"></div><p id="out"></p><script>' +
+      'const r = [...s.sheet.cssRules].map((rule) => rule.cssText).slice(0, 4);' +
+      'const c = getComputedStyle(p); r.push(c.width, c.color, c.getPropertyValue("--any"));' +
+      'out.textContent = r.join("|");</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.deepEqual(text.split('|').join('\n').split('\n'), [
+    '@property --size { syntax: "<length>"; inherits: true; initial-value: 10px; }',
+    '@property --any { syntax: "*"; inherits: true; initial-value: {a; b}; }',
+    '@property --kind { syntax: "a ',
+    ' b"; inherits: true; }',
+    '@property --n { syntax: "<integer>"; inherits: true; }',
+    '20px',
+    'rgb(1, 2, 3)',
+    '{a; b}',
+  ]);
+});
+
+test('color-mix() mixes any number of colours, opacity: auto is 1, and a path() reads in its commands', async () => {
+  // WPT's css/css-color/color-mix-variadic-* and parsing/opacity-auto-*
+  const doc = await hosted(
+    '<style>#a { color: color-mix(in srgb, red, lime, blue); background: color-mix(in srgb, currentcolor 50%, white 20%, black); opacity: auto; clip-path: path(evenodd, "M0,0h10V9Z") }' +
+      '#b { color: color-mix(in srgb, red 60%, lime, white, blue 50%); background-color: color-mix(in srgb, red 10%, lime 20%, blue 20%) }' +
+      '#c { color: color-mix(in hsl, red, yellow, lime); background-color: color-mix(red) }</style><i id="a"></i><i id="b"></i><i id="c"></i><p id="out"></p><script>' +
+      'const r = []; for (const el of [a, b, c]) { const s = getComputedStyle(el); r.push(s.color, s.backgroundColor) }' +
+      'r.push(getComputedStyle(a).opacity, getComputedStyle(a).clipPath, CSS.supports("opacity", "auto auto"));' +
+      'out.textContent = r.join("|");</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.deepEqual(text.split('|'), [
+    'color(srgb 0.333333 0.333333 0.333333)',
+    'color(srgb 0.366667 0.366667 0.366667)',
+    'color(srgb 0.545455 0 0.454545)',
+    'color(srgb 0.2 0.4 0.4 / 0.5)',
+    'color(srgb 1 1 0)',
+    'oklab(0.627955 0.224863 0.125846)',
+    '1',
+    'path(evenodd, "M 0 0 h 10 V 9 Z")',
+    'false',
+  ]);
+});
+
+test("a page that awaited a face's load is in time for the set's loadingdone", async () => {
+  // WPT's css/css-font-loading/fontfaceset-loading{done,error}-event
+  const doc = await hosted(
+    '<p id="out"></p><script>(async () => {' +
+      'await document.fonts.ready; const f = new FontFace("No", "url(/none.ttf)"); document.fonts.add(f);' +
+      'await f.load().catch(() => {});' +
+      'document.fonts.addEventListener("loadingerror", (e) => { out.textContent = f.status + e.fontfaces.length + (e.fontfaces[0] === f) });' +
+      '})()</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'error1true');
+});
+
 test('scrollIntoView brings what an svg holds into view, where it is drawn', async () => {
   // CSSOM View 7.1 (WPT's css/cssom-view/scrollIntoView-svg-shape and
   // -svg-container): a shape has no box, and nothing scrolled for one

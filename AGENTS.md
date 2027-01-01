@@ -15776,7 +15776,16 @@ as a descriptor, and as a property it takes no page size, so a block read as a
 style rule's drops `size: a4`. An insert the sheet's `insertRule` hands to the
 host checks its rule first (`oneRule`) only for the at-rules it names, `@page`
 and the page-margin rules among them: **an at-rule `droppedRule` refuses joins
-that list**, or `insertRule` takes what `cssRules` will not list.
+that list**, or `insertRule` takes what `cssRules` will not list. What an
+`@page` holds is its page-margin rules alone, which `keptRules` drops anywhere:
+so **what lists an `@page`'s rules asks the rule's `_texts`**, and what writes
+its text again hands `pageText` those with the declarations, or a page that
+sets `style.margin` loses them.
+
+**An `@property` with no block runs to its `;`, whatever braces its value
+holds** (`PROPERTY_STATEMENT`): a colon in the prelude says so, in the
+cascade's `readAtRule` and in `cssRulesOf` alike, which have to agree on where
+a rule ends.
 
 **A style map holds what was set, and its block what that comes to**
 (`StylePropertyMap._held`, CSS Typed OM 1, 4.1.2): a block writes `opacity:

@@ -5137,7 +5137,9 @@ export function applyDeclaration(
       return;
     }
     case 'opacity': {
-      const a = parseAlpha(value, lengthIn(ctx));
+      // `auto` is 1 but for a highlight's
+      const a =
+        value.toLowerCase() === 'auto' ? 1 : parseAlpha(value, lengthIn(ctx));
       if (a !== null) style.opacity = a;
       return;
     }
@@ -15486,8 +15488,7 @@ const UNASKED = new Set([
  * comment, a math function
  * (whose ranges a property clamps at computed-value time, and which
  * `specifiedMath` answers for where it is the whole value), CSS Color 5's
- * `alpha()` and `color-layers()`, a `color-mix()` of other than two colours
- * or with a calculation in it, the `display` values no box here is, and
+ * `alpha()` and `color-layers()`, a `color-mix()` with a calculation in it, the `display` values no box here is, and
  * `font`'s system fonts.
  */
 function unreadValue(prop: string, value: string): boolean {
@@ -15517,7 +15518,7 @@ function unreadValue(prop: string, value: string): boolean {
       );
     }
   }
-  return prop === 'opacity' && v === 'auto';
+  return false;
 }
 
 /** A word of `text-emphasis-style`, which `text-emphasis` tells from its
@@ -15536,7 +15537,7 @@ const LIST_ITEM_WITH = new Set([
   'run-in',
 ]);
 
-/** Whether every `color-mix()` in a value mixes two colours, with no
+/** Whether every `color-mix()` in a value mixes colours with no
  *  calculation, and percentages that come to more than nothing. */
 function plainMixes(value: string): boolean {
   let at = value.indexOf('color-mix(');
@@ -15557,7 +15558,6 @@ function plainMixes(value: string): boolean {
     }
     parts.push(value.slice(from, i - 1).trim());
     const colours = parts[0]?.startsWith('in ') ? parts.slice(1) : parts;
-    if (colours.length !== 2) return false;
     const shares = colours.map((p) => /(-?[\d.]+)%$/.exec(p));
     if (shares.every(Boolean) && shares.every((m) => Number(m![1]) === 0)) {
       return false;

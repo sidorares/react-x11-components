@@ -34965,7 +34965,16 @@ export function installDom(
           'IndexSizeError',
         );
       }
-      const given = str(rule);
+      texts.splice(at, 0, this._ruleFor(str(rule)));
+      setRules(this, texts);
+      // a list held from before the insert lists the new rule
+      // (`group.cssRules[group.insertRule(…)]` reads the list first)
+      if (this._childList) void this.cssRules;
+      return at;
+    }
+    /** The text of the one rule `given` is, where it may stand in this
+     *  rule's block, or an error for `insertRule` to throw. */
+    _ruleFor(given: string): string {
       const nesting = this._nesting();
       let text: string;
       try {
@@ -35021,12 +35030,7 @@ export function installDom(
           'HierarchyRequestError',
         );
       }
-      texts.splice(at, 0, text);
-      setRules(this, texts);
-      // a list held from before the insert lists the new rule
-      // (`group.cssRules[group.insertRule(…)]` reads the list first)
-      if (this._childList) void this.cssRules;
-      return at;
+      return text;
     }
     deleteRule(index?: Any): void {
       if (arguments.length === 0) {
@@ -35062,7 +35066,9 @@ export function installDom(
         ? String(
             call('blockText', blockPartsOf(blockOf(rule._text)).own) ?? '',
           ).trim()
-        : '';
+        : rule._type === 6
+          ? pageBody(rule)
+          : '';
     const inner = [own, ...texts.map(unmarked)].filter(Boolean).join(' ');
     putRule(rule, `${rule._text.slice(0, open).trimEnd()} { ${inner} }`);
   };
@@ -36280,6 +36286,12 @@ export function installDom(
     'margin-right',
     'margin-bottom',
     'margin-left',
+    // a page box's padding, which every engine's has beside them
+    'padding',
+    'padding-top',
+    'padding-right',
+    'padding-bottom',
+    'padding-left',
     'page-orientation',
     'size',
   ];
@@ -36312,8 +36324,12 @@ export function installDom(
     return out.join(', ');
   };
   /** A `@page` rule as CSSOM serializes it. */
-  const pageText = (selector: string, body: string): string =>
-    `@page ${selector ? `${selector} ` : ''}{ ${body ? `${body} ` : ''}}`;
+  const pageText = (
+    selector: string,
+    body: string,
+    margins: string[],
+  ): string =>
+    `@page ${[selector, '{', body, ...margins, '}'].filter(Boolean).join(' ')}`;
   /** An `@page` rule's declarations as the host serializes them (its
    *  `page` blocks), its margin rules aside. */
   const pageBody = (rule: Any): string =>
@@ -36352,7 +36368,7 @@ export function installDom(
   const pageStyle = (rule: Any): Any => {
     const block = (): string => blockOf(rule._text);
     const write = (body: string): void =>
-      replaceRule(rule, pageText(rule.selectorText, body));
+      putRule(rule, pageText(rule.selectorText, body, rule._texts()));
     const style = Object.create(CSSPageDescriptors.prototype);
     declarationBlocks.set(style, {
       value: (name) => String(call('blockValue', block(), name, 'page') ?? ''),
@@ -36383,7 +36399,7 @@ export function installDom(
     set selectorText(v: Any) {
       const selector = pageSelector(str(v));
       if (selector === null) return;
-      replaceRule(this, pageText(selector, pageBody(this)));
+      putRule(this, pageText(selector, pageBody(this), this._texts()));
     }
     get style(): Any {
       return (this._style ??= pageStyle(this));
@@ -36392,11 +36408,59 @@ export function installDom(
       this.style.cssText = v;
     }
     override get cssText(): string {
-      return pageText(this.selectorText, pageBody(this));
+      const margins = [...this.cssRules].map((rule: Any) => rule.cssText);
+      return pageText(this.selectorText, pageBody(this), margins);
+    }
+    override set cssText(_v: Any) {}
+    /** Its page-margin rules, which are all it holds besides declarations. */
+    override _texts(): string[] {
+      return blockPartsOf(blockOf(this._text), false).items.filter((text) =>
+        PAGE_MARGIN_RULE.test(text),
+      );
+    }
+    override _children(): string[] {
+      return this._texts();
+    }
+    override _ruleFor(given: string): string {
+      const rules: string[] = JSON.parse(String(call('cssRules', given, true)));
+      if (rules.length === 1 && PAGE_MARGIN_RULE.test(rules[0])) {
+        return rules[0];
+      }
+      throw new DOMException(
+        `Failed to insert the rule '${oneRule(given)}': an @page holds page-margin rules alone.`,
+        'HierarchyRequestError',
+      );
+    }
+  }
+  idlAttributes(CSSPageRule);
+  /** A page-margin rule (CSSOM 6.4.7, CSS Paged Media 3, 5.1), which an
+   *  `@page` alone holds: no page is laid out here, so it is drawn nowhere. */
+  class CSSMarginRule extends CSSRule {
+    override _type = 9;
+    _style: Any = null;
+    // made by a sheet alone (Web IDL: no constructor)
+    constructor(...args: Any[]) {
+      if (typeof args[0] !== 'string') {
+        throw new TypeError('Illegal constructor');
+      }
+      super(args[0], args[1]);
+    }
+    get name(): string {
+      return preludeOf(this._text).slice(1).trim().toLowerCase();
+    }
+    get style(): Any {
+      return (this._style ??= ruleStyleOf(this));
+    }
+    set style(v: Any) {
+      this.style.cssText = v;
+    }
+    override get cssText(): string {
+      const body = this.style.cssText;
+      return `@${this.name} { ${body ? `${body} ` : ''}}`;
     }
     override set cssText(_v: Any) {}
   }
-  idlAttributes(CSSPageRule);
+  idlAttributes(CSSMarginRule);
   /** A `@position-try` rule (CSS Anchor Positioning 1, 8.1): its name, and
    *  its declarations, which a page may set. */
   class CSSPositionTryRule extends CSSRule {
@@ -37282,8 +37346,7 @@ export function installDom(
     // 4.1), or it is no rule: `@page :visited {}`, `@page a, {}`
     (/^@page(?![\w-])/i.test(text) &&
       pageSelector(conditionOf(text)) === null) ||
-    // a page-margin rule stands only in an `@page` (CSS Paged Media 3, 5.1),
-    // and its boxes are drawn nowhere here: none is in a list of rules
+    // a page-margin rule stands only in an `@page` (CSS Paged Media 3, 5.1)
     PAGE_MARGIN_RULE.test(text) ||
     // a `@position-try` names one dashed ident (CSS Anchor Positioning 1,
     // 4.2), or is no rule
@@ -37490,6 +37553,11 @@ export function installDom(
       rule._parent = parent;
       return rule;
     }
+    if (parent instanceof CSSPageRule) {
+      const rule = new CSSMarginRule(text, sheet);
+      rule._parent = parent;
+      return rule;
+    }
     const kind = atRuleKind(text);
     // `@layer` with no block is a statement of the layers it names
     const Rule =
@@ -37526,7 +37594,12 @@ export function installDom(
     }
     const items: Any[] = [];
     const used = new Set<Any>();
-    for (const i of keptRules(texts, !!parent, !!parent?._inStyle?.())) {
+    // an `@page`'s are its page-margin rules and no others (`_texts`)
+    const kept =
+      parent instanceof CSSPageRule
+        ? texts.keys()
+        : keptRules(texts, !!parent, !!parent?._inStyle?.());
+    for (const i of kept) {
       const text = texts[i];
       const rule = pool.get(text)?.shift() ?? ruleOf(text, sheet, parent);
       used.add(rule);
@@ -39399,6 +39472,11 @@ export function installDom(
       const failed = this._failed;
       this._came = [];
       this._failed = [];
+      // in a task of its own, which what awaited a face's `loaded` is in
+      // time to listen for
+      setTimer(() => this._tellSettled(came, failed), 0, [], false);
+    }
+    _tellSettled(came: Any[], failed: Any[]): void {
       dispatch(
         this,
         trusted(new FontFaceSetLoadEvent('loadingdone', { fontfaces: came })),
@@ -75252,6 +75330,7 @@ export function installDom(
     CSSPositionTryDescriptors,
     CSSFontFaceDescriptors,
     CSSPageRule,
+    CSSMarginRule,
     CSSPageDescriptors,
     CSSNamespaceRule,
     CSSStyleProperties,
