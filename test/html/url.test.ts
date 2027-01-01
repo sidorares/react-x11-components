@@ -143,3 +143,41 @@ test("a link whose URL does not parse, or that has none, is of the protocol ':' 
     ].join('|'),
   );
 });
+
+test("an @import's and a src's request URL modifiers read back in the grammar's order, and one that is none is no rule and no source", async () => {
+  assert.equal(
+    await said(`
+      const rule = (text) => {
+        const style = document.createElement('style');
+        style.textContent = text;
+        document.head.append(style);
+        const first = style.sheet.cssRules[0];
+        style.remove();
+        return first;
+      };
+      const url = 'url("https://a.example/x"';
+      const imported = (rest) => rule('@import ' + rest + ';');
+      const src = (value) =>
+        rule('@font-face { font-family: F; src: ' + value + ' }').style
+          .getPropertyValue('src');
+      console.log('out ' + [
+        imported(url + ' referrer-policy(origin) /* a ) */ cross-origin(ANONYMOUS)) layer(a) print').cssText,
+        imported(url + ' integrity("sha256-)")) print').media.mediaText,
+        imported(url + ' /* none */ )').cssText,
+        imported(url + ' cross-origin(anonymous) cross-origin(anonymous))'),
+        imported('url(https://a.example/x cross-origin(anonymous))'),
+        src(url + ' integrity("i") cross-origin(anonymous)) format("woff")'),
+        src(url + ' foo(bar))'),
+      ].join('|'));
+    `),
+    [
+      '@import url("https://a.example/x" cross-origin(anonymous) referrer-policy(origin)) layer(a) print;',
+      'print',
+      '@import url("https://a.example/x");',
+      '',
+      '',
+      'url("https://a.example/x" cross-origin(anonymous) integrity("i")) format("woff")',
+      '',
+    ].join('|'),
+  );
+});

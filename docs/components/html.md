@@ -809,7 +809,8 @@ marker draws the `list-style-type`'s marker, as a gradient
 
 A `url()` of a string takes request URL modifiers after it (CSS Values 5,
 4.5.1.3) wherever an image goes — a background layer, an `image-set()`
-option, a border image, a mask, a list marker:
+option, a border image, a mask, a list marker — and in an `@import` and a
+`@font-face`'s `src`:
 
 - **`cross-origin(anonymous | use-credentials)`:** the image is asked for by
   CORS, as an `<img crossorigin>`'s is, and another origin's answer that
@@ -822,7 +823,14 @@ option, a border image, a mask, a list marker:
 
 Each is said at most once, in any order, and they read back in that order.
 An unquoted `url(` takes none, and a modifier that is none of these drops
-the declaration.
+the declaration, the `@import` or the `src` entry.
+An imported sheet and a font are held to them as an image is, and a font,
+which is always asked for by CORS, is sent cookies under `use-credentials`
+alone.
+So is the document a box's `filter` names a `<filter>` of, which the
+document has to be let read: one of its own origin, or let through by CORS
+under `cross-origin()`.
+Modifiers in a drawing's own `filter` are not read yet.
 
 Not yet: an `@import` and a `@font-face` `src` read no modifiers.
 
@@ -8783,6 +8791,8 @@ Its first header group and its first footer group, where they say
 a break inside it reaches, the body taking the room that leaves, as Blink
 repeats them (CSS Tables 3, 9.4); not where a box between the table and the
 columns clips, since that box's height would not count the room.
+What is positioned in one goes with each copy, but not a box placed against
+something outside it.
 A box with a height and nothing in it, a float among them, is cut wherever a
 column ends and goes on at the head of the next.
 A block that is a formatting context of its own, a `flow-root` say, breaks as
@@ -8798,6 +8808,11 @@ A break `break-before` or `break-after` avoids (`avoid`, `avoid-column`), on a
 box or on what is about it, a flex item's included, goes to the last break
 before it in the column that is not avoided and has something with a height
 before it, and falls where it would where there is none.
+Each line of a column flex box that wraps is broken on its own, by the rules
+of its own items; a break forced or avoided after a line's last item is one
+after the flex box.
+An item that starts a column after a forced break keeps its margin above it, a
+negative one too.
 A box taller than its content, by a height of its own or one a column flex box
 gave it, that a break falls inside uses up the rest of that column, as Blink
 counts it: its height is not pushed on by what the break left at the column's
@@ -8809,6 +8824,7 @@ does — the content's height shared out between the columns, no less than the
 tallest thing that cannot break, then as much taller as lets the next line or
 box into a column, until they hold it all — so a page breaks where Chrome
 breaks it.
+What overflows a flex item past a forced break counts as content there.
 What is absolutely positioned in the columns, against a box in their flow, is
 shared out with the content, but for a box no break may fall inside:
 positioned boxes are laid out after the columns are set, so the container
@@ -11181,6 +11197,11 @@ Any containment on `<html>` or `<body>` keeps the body's background and
 laid out, no text to select, nothing to press or focus and no widget — where
 size containment applies to it, as it does not to an inline box (CSS
 Containment 2, 4.1).
+An `auto` one that the focus, an open popover or a view transition's element
+is moved into shows at the next read, far off or not, and is skipped again as
+they leave.
+What a page measures in a skipped one is laid out for the read, but for a
+popover or a dialog in it, which has no box.
 What animates in what it skips is not updated, as Chromium has it: a CSS
 animation's or transition's events wait, and its `finished` holds, until the
 box is shown again, while a seek and `getComputedStyle` still answer for it.
@@ -11499,11 +11520,23 @@ root's, and the image's natural ratio is the view's (SVG 2, 16.1.3); a
 `viewBox` that is no view keeps the root's, and one of no width or height
 draws nothing.
 A spatial media fragment, `#xywh=x,y,w,h` in whole pixels or
-`#xywh=percent:…`, cuts the image to that region of its natural size, or of
-its `viewBox` or 300 by 150 where it has none, and the region is its natural
-size; the last of several `&`-separated wins, one past the image's edge is
-cut to it, and a fragment with an `svgView()` in it is neither (Media
+`#xywh=percent:…`, shows that region of its natural size, or of its `viewBox`
+or 300 by 150 where it has none, in place of its `viewBox`, the image as large
+as it was; the last of several `&`-separated wins, one past the image's edge
+is cut to it, and a fragment with an `svgView()` in it is neither (Media
 Fragments URI 1.0, 4.2.2).
+A percentage past 100, a sign or white space in either kind makes it none, and
+a fragment directive (`:~:`) is no part of it.
+An SVG image is drawn with the parameters its element hands it (CSS Linked
+Parameters 1): `link-parameters: param(--tint: teal), param(color)`, `param()`s
+after the string of a `url()`, and `param()`s in the URL's fragment directive,
+`icon.svg#:~:param(--tint:teal)`.
+Each is an environment variable in the image, `env(--tint, black)`, which two
+elements showing one image each have their own of; `color` is its root's too.
+A value of a type, `param(--tint <color>: currentcolor)`, is computed against
+the element.
+A `<feImage>` takes them from its `style` attribute, and an `<iframe>` and an
+`<object>` that holds a document hand on none.
 XHTML's `<svg:svg>`, under a prefix declared for the SVG namespace, is the
 same element.
 A drawing `SvgView` cannot read — a colour it does not know, such as a root's
@@ -15080,6 +15113,11 @@ colour over it.
 It is pushed in the cascade as the UA's where the author's winning
 `appearance` is `base-select`, so a page's own rules for it win, and its
 options' rules are under an internal `:-rx-base-select`.
+Its options take the focus and the list box none, but by a `tabindex`: it is
+one stop for Tab, its first selected option or else its first.
+The arrow keys, Page Up, Page Down, Home, End and what is typed move the focus
+and select nothing; Space and Enter turn the option they are on over, and so
+does a click in one that takes many, leaving the rest as they are.
 **A drop-down at `appearance: base-select` is drawn by the document**, its
 button and its picker each by its own `appearance`, as Chrome has it.
 One whose `::picker(select)` is not at `base-select` has its button drawn all
@@ -15118,8 +15156,12 @@ A closed picker is `display: none`, so its options have no boxes, unless the
 page gives it another `display`.
 It takes a starting style as it opens, and a transition of its `display` keeps
 it while it shuts, as a popover's does.
-Not yet: a `<select multiple>` drop-down, which
-Chrome draws as a popup of checkboxes.
+**A `<select multiple size=1>` is a drop-down that takes many**
+(whatwg/html#8189), as in Chrome.
+Its button says how many are selected, or the one that is, and a press, Space
+or Enter on an option turns it over and leaves the picker open.
+It is drawn as a customizable one whatever its `appearance`, since no widget
+here takes many from a menu.
 
 **A meter and a progress bar are the size HTML gives them.** 5em and 10em
 wide, 1em tall, border-box, as Blink and WebKit size them; they took no room

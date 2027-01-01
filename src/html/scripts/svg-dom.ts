@@ -397,6 +397,7 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
   };
   /** What a write through an object does to what it reflects. */
   const wrote = (s: Any): void => {
+    if (s.waits) s.waits = null;
     if (s.synced) s.synced(s);
     if (s.owner) {
       wrote(s.owner);
@@ -408,6 +409,9 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
       setAttr(r.el, r.attr, text);
       r.raw = text;
       r.at = epoch();
+      // one the attribute does not take is read back as markup's is (SVG 2,
+      // 4.2): its initial value
+      if (s.positive && s.n < 0) s.load(s, text);
     }
   };
   /** Whether an object may be written, and fresh before it is. */
@@ -467,19 +471,23 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
    *  WPT holds Firefox to, where Chromium and WebKit keep it), and a
    *  corner's radius `auto` is the number 0, as all three read it. */
   const loadLength = (s: Any, raw: string | null): void => {
-    let got = lengthOf(raw);
+    // one a `var()` is in is no length until it is substituted, which only
+    // the property is
+    s.waits = raw !== null && /\bvar\(/i.test(raw) ? raw : null;
+    let got = lengthOf(s.waits === null ? raw : '0');
     if (got && s.positive && got[0] < 0) got = null;
     got ??= lengthOf(s.initial);
     s.n = got ? got[0] : 0;
     s.unit = got ? got[1] : '';
   };
-  const lengthText = (s: Any): string => fmt(s.n) + s.unit;
+  const lengthText = (s: Any): string => s.waits ?? fmt(s.n) + s.unit;
   const lengthMade = (n: number, unit: string, axis: string): Any =>
     made(SVGLength, {
       kind: 'length',
       n,
       unit,
       axis,
+      waits: null,
       ro: false,
       list: null,
       ref: null,
@@ -495,7 +503,7 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
     get unitType(): number {
       const s = slotOf(this, 'length');
       fresh(s);
-      return UNIT_TYPES[s.unit] ?? 0;
+      return s.waits === null ? (UNIT_TYPES[s.unit] ?? 0) : 0;
     }
     get value(): number {
       const s = slotOf(this, 'length');
