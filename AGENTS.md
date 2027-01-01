@@ -2139,6 +2139,20 @@ value asks `_partHosts` first**, or a part reads its own attribute.
 checks in `style.ts` and `specified.ts` that leave a value for later each name
 all, and one that left out `inherit` refused `color: inherit(--x, {…})`.
 
+**What a call of an `@function` comes to is the element's wherever a function
+reads it** (`FunctionRule.readsElement`, `_callsElement`, `callFunction`). A
+declaration says only `--f()`, so what it reads is in the function, and may be
+in one that calls: once any function of a document has a type, an `attr()`, a
+`style()`, a `random()`, an `inherit()` or an `@container`, or is a shadow
+tree's, every value with a call is handed all of it (`_customFor`,
+`_declarationEnv`) and remembered for no other element. So **anything new a
+function's body can read joins `FUNCTION_READS`**, or a call keeps the first
+element's answer. A call is looked for in the tree its declaration is of
+(`IfEnvironment.tree`, `trees`), which a body's calls take from the function's
+rule, and a local or a default is worked out whether or not anything reads it,
+since a cycle through one is a cycle; what it read counts as read only where the
+body reads it (`measured`, `read`).
+
 **What an `attr()` reads never reaches a URL** (CSS Values 5, 8.7.2). The
 value an `attr()` substitutes is tainted, and so is the whole of anything
 a substitution made with one: a custom property (`CustomProps.taint`), a
@@ -3649,6 +3663,15 @@ TodoMVC's labels, `word-break: break-all`, had their places to break worked
 out at every layout of the list. `break-spaces` is not one, whose spaces
 take room the engine's width may leave out.
 
+**A place to break that a line takes only where it has no other is marked**
+(`BreakAt.within`): one inside a phrase (`word-break: auto-phrase`,
+`phraseStarts`), and one `overflow-wrap` cuts where it cuts some of a
+paragraph's words and not the rest (`wordsCutApart`), which the engine, having
+one answer a paragraph, cannot. Each says which it is, since a min-content
+width counts `anywhere`'s and neither of the others (`layoutOwnBreaks`'
+`cutsWhole`). **So anything new that reads `breakOpportunities` passes over
+those marked**, or a phrase breaks anywhere.
+
 **An overline is the decorating box's, on its face's ascent** (`overlineOn`
 in `collect`, `paintOverlines` in `richtext/runs.ts`, CSS Text Decoration 3,
 2.1). It is drawn with the underline, under the glyphs, its bottom on that
@@ -3721,7 +3744,8 @@ So are the joiners at an inline box's edge (`joinedAtEdges`), which keep
 Arabic letters joined where no edge parts them and a line that turns lays each
 side out apart. A right-to-left mark is on the outside of each: a joiner at
 the end of a left-to-right line is at that line's level without one, and joins
-nothing.
+nothing. They go in wherever the two sides are in two faces or at two sizes
+as well (`oneFace`), which no engine shapes as one.
 
 **What `text-overflow` cut is as long as it was to all but its drawing**
 (`uncutLine`): anything new that measures a line — how far a scroll container

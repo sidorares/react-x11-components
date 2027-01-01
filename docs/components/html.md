@@ -7828,6 +7828,11 @@ A focused element a script disables, hides or makes unfocusable keeps the
 page's focus, as `activeElement`, until the rendering update after its
 animation frame callbacks and resize observers, which blurs it (HTML
 8.1.7.3, the focus fixup); one taken out loses it at once.
+Its document hears `focusreset` in the mutation observers' microtask, unless
+something is focused before then.
+`interactivity: inert` makes an element and what it holds inert as the `inert`
+attribute does, and `interactivity: auto` in it takes that back. One set back
+with `initial` is still as its parent is, where CSS has it `auto`.
 That update asks the element itself, as the change left it, so the first
 frame after the change blurs it however late the document is redrawn.
 A focus no widget or stop has taken yet is fixed up the same way, a host its
@@ -12126,6 +12131,8 @@ has its header row at the left with the rows under it.
   shapes it (on ntk's engine; CoreText drops a spaced glyph's pairs)
 - text shaped across text nodes and elements as one, but for across an inline
   box's margin, border or padding
+- Arabic, Syriac, N'Ko and Mongolian letters joined to the ones beside them
+  in another face or size, as one bold letter of a word is
 - no `letter-spacing` in a word of a script whose letters join, Arabic among
   them (CSS Text 4, 8.2.1), which a gap would break; the text around it is
   spaced
@@ -12256,10 +12263,18 @@ has its header row at the left with the rows under it.
   runs out — but where `break-all` or `anywhere` has already worked out where
   a line may break and no `overflow-wrap` says so, what is wider than the room
   between two of those places overflows, as `a‐` does, a hyphen keeping the
-  letter before it; the text engine answers for a whole paragraph, so an
-  element in it that asks has its every word cut, and text in a script written
+  letter before it; an element that asks in a paragraph that does not has its
+  own words cut, and a line breaks between two `nowrap` boxes where the box
+  around them asks, but in a paragraph that holds an image, a float or a box
+  with edges the whole paragraph's words are cut; and text in a script written
   without spaces is cut regardless, as the engine finds no words in it —
   CoreText, on macOS, cuts a word too long whatever the style says)
+- `word-break: auto-phrase`: a line of Japanese ends where a phrase does, a
+  word with the particles and endings after it, and breaks inside one only
+  where the line holds no phrase whole; in any language no word is hyphenated
+  that a line holds, and `hyphens: auto` adds nothing.
+  The words are `Intl.Segmenter`'s and which of them start a phrase is a rule
+  of a few lines, where Chrome has a model, so the two may part now and then
 - a quotation mark between two East Asian characters, which UAX #14 lets a
   line break beside (LB19a): before an opening quote and after a closing one,
   as Chrome breaks `中“中` and `中”中`
@@ -13390,22 +13405,33 @@ The body's descriptors are `result` and custom properties, which are the
 function's locals, read in the order written with the last of each standing;
 an `@media` block in the body holds more of them, and a `@supports` block is
 read as the sheet's are.
+An `@container` block is asked of the containers around the element the call is
+on, as a rule's is, and a document that calls one is styled again as they move.
 In the body a `var()` finds a local, then a parameter, then what the caller
 sees — the element's custom properties, or the locals of the function whose
 body made the call — and a default reads the other parameters and what the
 caller sees.
-A `returns` type holds the result to it.
-A call with more arguments than parameters, of a function nobody declared, of
-itself however far round, or whose function has no `result`, has no value.
+`inherit`, `unset` and an `inherit()` there find what the caller sees too, and
+`initial` is the parameter of the name.
+A parameter's type is a registration of its name in the body: an argument, a
+default and a local of the name are each computed as it, `1em` against the
+element's own font, and `style()` compares them so.
+A `returns` type holds the result to it, and computes it.
+An `attr()` in the body reads the element, and a `url()` there is the sheet's.
+A call with more arguments than parameters, or none for one with no default, of
+a function nobody declared, of itself however far round, a default or a local
+nothing reads included, or whose function has no `result`, has no value.
 Where two `@function` rules have one name, the one in the stronger layer wins,
 and the later of two in one; one under an `@media` block counts where its
 query holds.
 A function whose body, or whose rule, reads a media query makes a document
 that calls it restyle when the viewport moves, as `media()` in an `if()` does.
-Types are checked and not computed: an argument is handed on as written, so
-`1em` is resolved where the result is used, against the element's own font.
-A shadow tree's `@function` rules are not read: the document's are what a call
-finds.
+A function is of the tree its rule is in: a call looks in the tree the value
+was written in and then in each around it, so a `::part()` rule of the page's
+calls the page's, and a body calls what its own tree sees.
+Where a function reads the element — a type, an `attr()`, an `@container` or its
+kin in it — a custom property that calls one is worked out for each element
+rather than once for all that set it alike.
 
 **CSS-wide keywords:**
 
@@ -15054,7 +15080,8 @@ github.com's login field takes Primer's accent border and inset shadow,
 where it kept its grey border. The field's ring is its element's
 `outline`, which the document draws round the border box — the UA sheet's
 `:focus-visible { outline: auto 1px -webkit-focus-ring-color }`, Chrome's,
-which is the palette's ring — and
+which is the palette's ring, in the element's `accent-color` where it has
+one — and
 the widget draws none of its own, so a page's `outline: none` takes it
 away and a ring of the page's own takes its place. Core's ring, round a
 widget that is only the content box of a field the page drew, stood inside
@@ -15653,7 +15680,15 @@ passes over, as Blink's does, and which a selection across it neither
 lights nor sets in its `::selection` colour. The caret and the bands of text fixed to
 the viewport are where the scroll draws it.
 
+**A `<frameset>` divides the window among its frames** (HTML 15.6), a
+grid whose tracks its `cols` and `rows` list: pixels while there is room,
+percentages, and `*` for what is left.
+Its `border`, 6 pixels where nothing says, is drawn between the frames in its
+`bordercolor`, and a `frameborder` of 0 takes it away.
+A frame is mounted as an `<iframe>` is, and no edge of one is dragged.
+
 **What `user-select: none` keeps out is no part of a selection.**
+An `auto` in one reads `auto` and does as its parent does.
 `user-select` (and `-webkit-user-select`) is CSS UI 4's: `none` leaves
 an element's text out, and `auto` inside it is `none` too, so a toolbar's
 labels are out however deep, while `text` takes a descendant back in. On a

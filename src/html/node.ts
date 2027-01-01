@@ -451,6 +451,7 @@ import {
   WILL_STACK,
   WILL_STACK_BOX,
   onBaseline,
+  selectsNone,
 } from './css/style.js';
 import {
   BOTTOM_EDGE,
@@ -938,6 +939,7 @@ import {
   isTabbable,
   precedes,
   tabindexStays,
+  readInteractivity,
 } from './focus.js';
 import {
   buttonStandIn,
@@ -7611,6 +7613,10 @@ export class HtmlViewNode extends Node {
         kept.cascade.quirks === isQuirksDocument(this._source.document) &&
         (kept.cascade === this._styledWith ||
           kept.cascade === this._acrossSheets);
+      readInteractivity(
+        this._source.document,
+        (el) => this._styleOf(el)?.passive.interactivity,
+      );
       this._cascade = new Cascade(
         sheets,
         look,
@@ -15704,7 +15710,7 @@ export class HtmlViewNode extends Node {
           // an inline drawing's text is what is selected of it, and is drawn
           // so (`_svgSelected`)
           box.replaced === 'svg' ||
-          box.style.userSelect === 'none'
+          selectsNone(box.style)
         ) {
           continue;
         }
@@ -16735,9 +16741,9 @@ export class HtmlViewNode extends Node {
           at && isElement(at);
           at = at.parent
         ) {
-          const select = styleOf(at)?.userSelect;
-          if (select === 'none') return true;
-          if (select && select !== 'auto') return false;
+          const style = styleOf(at);
+          if (style && selectsNone(style)) return true;
+          if (style && style.userSelect !== 'auto') return false;
         }
         return false;
       },
@@ -18897,7 +18903,7 @@ export class HtmlViewNode extends Node {
    *  selection. */
   private _keptOut(hit: SelectionHit): boolean {
     if (hit.text) return withinRuns(this._tree!.unselectable, hit.run);
-    return hit.box?.style.userSelect === 'none';
+    return !!hit.box && selectsNone(hit.box.style);
   }
 
   /** Whether a logical window point is over such content. */

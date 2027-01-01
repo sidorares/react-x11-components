@@ -17,7 +17,7 @@
 import type { Element } from 'domhandler';
 
 import { parseMath, parseMathNumberWith } from './calc.js';
-import { hasRandom, validRandoms } from './random.js';
+import { hasRandom, representative, validRandoms } from './random.js';
 import { specifiedValue, unescapeIdent } from './specified.js';
 import { requestKeyed, resolveUrl } from '../url.js';
 import { parseContainerPrelude } from './containers.js';
@@ -112,6 +112,14 @@ export interface FunctionRule extends CustomFunction {
   /** Whether its body has an `@media` block, which makes what a call
    *  comes to the viewport's to say. */
   readsMedia: boolean;
+  /** Whether it has an `@container` block. */
+  containers: boolean;
+  /** Whether what it comes to is the element's to say: a type, which
+   *  computes in the element's units, an `@container`, or a function that
+   *  reads the element or what is around the call. */
+  readsElement: boolean;
+  /** The attributes its `attr()`s name, `*` for one only reading tells. */
+  attributes: string[];
 }
 
 export interface StyleRule {
@@ -1099,7 +1107,8 @@ export function parseStylesheet(
             });
           }
         } else if (name === 'function' && at.block !== null) {
-          const fn = parseFunction(at.prelude, at.block, note);
+          const fn = parseFunction(at.prelude, at.block, note, base);
+          if (fn?.containers) sheet.containers = true;
           if (fn) (sheet.functions ??= []).push({ ...fn, media, layer });
         } else if (name === 'font-feature-values' && at.block !== null) {
           const rule = parseFeatureValues(at.prelude, at.block);
@@ -2040,6 +2049,7 @@ function parseFunction(
   prelude: string,
   block: string,
   note: (conditions: MediaCondition[]) => void,
+  base: string | null,
 ): Omit<FunctionRule, 'media' | 'layer'> | null {
   const head = /^(--(?:[\w-]|[^\x00-\x7f])+)\(/.exec(prelude);
   if (!head) return null;
@@ -2064,6 +2074,18 @@ function parseFunction(
     returns = type;
   }
   let readsMedia = false;
+  let containers = false;
+  let readsElement = returns !== null || params.some((p) => p.syntax !== null);
+  const attributes: string[] = [];
+  /** A value the function holds, its URLs the sheet's. */
+  const held = (value: string): string => {
+    readsElement ||= FUNCTION_READS.test(value);
+    for (const m of value.matchAll(/(?<![\w-])attr\(\s*([^\s,)]+)/gi)) {
+      attributes.push(/[|(]/.test(m[1]) ? '*' : m[1].toLowerCase());
+    }
+    return base === null ? value : absoluteUrls(value, base);
+  };
+  for (const p of params) if (p.fallback) p.fallback = held(p.fallback);
   const body = (text: string): FunctionItem[] => {
     const out: FunctionItem[] = [];
     let i = 0;
@@ -2087,6 +2109,12 @@ function parseFunction(
             condition: at.prelude,
             body: body(at.block),
           });
+        } else if (kind === 'container') {
+          const queries = parseContainerPrelude(at.prelude);
+          if (queries) {
+            containers = readsElement = true;
+            out.push({ kind: 'container', queries, body: body(at.block) });
+          }
         } else if (kind === 'supports') {
           if (supportsCondition(at.prelude) !== false)
             out.push(...body(at.block));
@@ -2096,15 +2124,34 @@ function parseFunction(
       const end = scanTo(text, i, ';');
       for (const d of parseDeclarations(text.slice(i, end))) {
         if (d.custom || d.prop === 'result') {
-          out.push({ kind: 'descriptor', name: d.prop, value: d.value });
+          out.push({
+            kind: 'descriptor',
+            name: d.prop,
+            value: held(d.value),
+          });
         }
       }
       i = end + 1;
     }
     return out;
   };
-  return { name, params, returns, body: body(block), readsMedia };
+  const items = body(block);
+  return {
+    name,
+    params,
+    returns,
+    body: items,
+    readsMedia,
+    containers,
+    readsElement,
+    attributes,
+  };
 }
+
+/** What in a `@function` reads the element a call is on, or what is around
+ *  the call, and not its arguments and the custom properties alone. */
+const FUNCTION_READS =
+  /(?<![\w-])(?:attr|inherit|random-item|random|style)\(|(?<![\w-])(?:revert|inherit)/i;
 
 /** One of a `@function`'s parameters, or null where it is none. */
 function parseFunctionParam(raw: string): FunctionParam | null {
@@ -2130,7 +2177,10 @@ function parseFunctionParam(raw: string): FunctionParam | null {
     fallback !== null &&
     syntax !== null &&
     !hasVar(fallback) &&
-    !matchesSyntax(fallback, syntax)
+    !matchesSyntax(
+      hasRandom(fallback) ? (representative(fallback) ?? '') : fallback,
+      syntax,
+    )
   ) {
     return null;
   }
