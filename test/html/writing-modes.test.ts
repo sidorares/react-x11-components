@@ -879,6 +879,36 @@ test('a document in no vertical writing mode makes no frame', async () => {
   );
 });
 
+test("align-content sets a vertical block's lines across it", async () => {
+  // WPT's align-content-block-float-vertical
+  const at = async (mode: string, align: string) => {
+    const box = (style: string, inside: string) =>
+      `<div style="${style}">${inside}</div>`;
+    const inner = '<div id="c" style="width:20px;height:30px"></div>';
+    const { node, result } = await render(
+      `<style>body{margin:0}</style>` +
+        box(
+          `writing-mode:${mode};width:100px;height:50px;align-content:${align}`,
+          inner,
+        ),
+    );
+    const x = rectOf(view(node), 'c').x;
+    result.unmount();
+    return Math.round(x);
+  };
+  assert.deepStrictEqual(
+    [
+      await at('vertical-rl', 'start'),
+      await at('vertical-rl', 'center'),
+      await at('vertical-rl', 'end'),
+      await at('vertical-lr', 'center'),
+      await at('vertical-lr', 'end'),
+      await at('sideways-lr', 'end'),
+    ],
+    [80, 40, 0, 40, 80, 80],
+  );
+});
+
 metric(
   'a vertical block is as wide as its line, not its container, and as tall as the line that runs down it',
   async () => {
@@ -4127,32 +4157,81 @@ test('a fixed popover in a vertical page in a scroll pane is seen, its anchor be
   assert.deepStrictEqual([...(await at(350))], [255, 0, 0, 255]);
 });
 
-test("align-content sets a vertical block's lines across it", async () => {
-  // WPT's align-content-block-float-vertical
-  const at = async (mode: string, align: string) => {
-    const box = (style: string, inside: string) =>
-      `<div style="${style}">${inside}</div>`;
-    const inner = '<div id="c" style="width:20px;height:30px"></div>';
-    const { node, result } = await render(
-      `<style>body{margin:0}</style>` +
-        box(
-          `writing-mode:${mode};width:100px;height:50px;align-content:${align}`,
-          inner,
-        ),
-    );
-    const x = rectOf(view(node), 'c').x;
-    result.unmount();
-    return Math.round(x);
-  };
-  assert.deepStrictEqual(
-    [
-      await at('vertical-rl', 'start'),
-      await at('vertical-rl', 'center'),
-      await at('vertical-rl', 'end'),
-      await at('vertical-lr', 'center'),
-      await at('vertical-lr', 'end'),
-      await at('sideways-lr', 'end'),
-    ],
-    [80, 40, 0, 40, 80, 80],
+test('text set upright runs left to right, whatever its direction, and so does a table in it', async () => {
+  // CSS Writing Modes 4, 5.1, as Firefox has it (WPT's direction-upright-001
+  // and -002, and table-progression-vrl-003)
+  const { node } = await render(
+    PAGE +
+      '<style>div{direction:rtl;writing-mode:vertical-rl;height:200px}' +
+      '.u{text-orientation:upright}table{border-spacing:0}td{padding:0;' +
+      'height:20px}</style>' +
+      '<div class="u" id="u"><span id="a">\u05d0</span><span id="b">\u05d1</span></div>' +
+      '<div id="m"><span id="c">\u05d0</span><span id="d">\u05d1</span>' +
+      ' <i class="u"><span id="e">\u05d0</span><span id="f">\u05d1</span></i></div>' +
+      '<div class="u"><table><tr><td id="g">x</td><td id="h">x</td></tr></table></div>' +
+      '<div class="u" id="p" style="padding-inline-start:7px"></div>',
   );
+  const el = view(node);
+  const top = (id: string) => rectOf(el, id).y;
+  assert.ok(top('a') < top('b'), 'upright: down the page');
+  assert.ok(top('a') < top('u') + 1, 'and from its top');
+  assert.ok(top('c') > top('d'), 'mixed: up it');
+  assert.ok(top('e') < top('f'), 'an upright part of a mixed line: down it');
+  assert.ok(top('g') < top('h'), 'the columns of a table: down it');
+  const edges = boxOf(el, 'p') as unknown as { padTop: number };
+  assert.strictEqual(edges.padTop, 7);
+});
+
+test('the spaces at either end of a combined text are no part of its cell', async () => {
+  // WPT's tcy-white-space-processing-001
+  const widthOf = async (text: string, style = '') => {
+    const { node } = await render(
+      PAGE +
+        `<div style="writing-mode:vertical-rl"><b id="t" style="text-combine-upright:all;${style}">x<br>${text}</b></div>`,
+    );
+    type Laid = {
+      lines?: { texts: { layout: never; layoutLine: number }[] }[];
+      children: Laid[];
+    };
+    const out: number[] = [];
+    const walk = (box: Laid) => {
+      for (const line of box.lines ?? []) {
+        for (const text of line.texts) {
+          const cells = uprightCells(text.layout)?.[text.layoutLine] ?? [];
+          out.push(...cells.map(({ glyph }) => glyph.width));
+        }
+      }
+      for (const child of box.children) walk(child);
+    };
+    const el = view(node);
+    walk((el as unknown as { _tree: { root: Laid } })._tree.root);
+    return out.at(-1)!;
+  };
+  const bare = await widthOf('1');
+  assert.ok(bare > 0);
+  assert.strictEqual(await widthOf('  1  '), bare);
+  assert.ok((await widthOf('  1  ', 'white-space:pre')) > bare);
+});
+
+test('text-combine-upright takes an integer a calculation comes to, and the root follows its first body', async () => {
+  const page = await scriptedPage(
+    `<p id="t"></p><script>
+var t = document.getElementById('t');
+var read = function (v) { t.style.textCombineUpright = 'none'; t.style.textCombineUpright = v; return getComputedStyle(t).textCombineUpright; };
+var first = document.createElement('body'), body = document.body, html = document.documentElement;
+body.style.cssText = 'display: inline; direction: rtl; margin: 0';
+var ends = function () { var b = t.getBoundingClientRect(); return b.left < 100; };
+t.style.cssText = 'display: inline-block; width: 50px; margin: 0';
+first.style.display = 'none';
+body.before(first);
+var before = ends();
+first.remove();
+console.log('out ' + JSON.stringify([['digits calc(1 + 1)', 'digits +3', 'digits+4', 'digits calc(2 * 1.0)', 'digits 5'].map(read), before, ends()]));
+</script>`,
+  );
+  assert.deepStrictEqual(JSON.parse(await page.until('out ')), [
+    ['digits 2', 'digits 3', 'digits 4', 'none', 'none'],
+    true,
+    false,
+  ]);
 });
