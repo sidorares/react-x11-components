@@ -11618,10 +11618,15 @@ or one CORS let through, is drawn from: another origin's sprite names
 nothing, as an id the page does not have names nothing, and a redirect from
 the page's origin to another counts as another origin's.
 The document's rules do not reach what such a `<use>` copies.
+The sprite's own sheets do, with the element named as their `:target`, and an
+`<image>` in it is named from the sprite's address.
 A `fill`, a `stroke`, a `clip-path`, a `filter`, a `marker` and a `mask` that
 name another document's element, `fill="url(/paints.svg#g)"`, are drawn the
 same way, from an attribute, a `style` or a rule, and a rule's ask is
 referred by its sheet (CSS Masking 1, 5.1).
+Each is asked for by CORS, with no credentials (`request.cors`), a box's
+`filter` and `clip-path` among them, so another origin's is drawn where its
+response allows it.
 Only a document of the page's origin, by every address its way went through,
 or one CORS let through, is drawn from: another origin's names nothing, as an
 id the page does not have names nothing, and a redirect from the page's
