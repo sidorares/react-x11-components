@@ -16965,8 +16965,13 @@ export class HtmlViewNode extends Node {
       (parent && this._styleOf(parent)) ?? tree.root.style,
     );
     // a text field's used line height, which a page reads, is no less than
-    // `normal` makes it (HTML 15.5.1)
-    if (!computed && read.lineHeight !== 'normal') {
+    // `normal` makes it (HTML 15.5.1), but in its base look, which has its
+    // parent's (CSS Forms 1)
+    if (
+      !computed &&
+      read.lineHeight !== 'normal' &&
+      read.appearanceText !== 'base'
+    ) {
       const line = usedEntryLine(element, read, this._layoutFonts());
       if (line !== null) {
         read = copyStyle(read);
@@ -26456,8 +26461,13 @@ export class HtmlViewNode extends Node {
       // a direction a text turned, which a hint gives the element and all
       // in it inherit (`autoDirected`)
       const turned = name === '-rx-dir' && cascade.directionHinted;
+      // and the mark of a box in its base look is a box of its own
+      const marks =
+        (name === 'checked' || name === '-rx-form') &&
+        tree.styles.get(el)?.style.appearanceText === 'base';
       const quiet =
         !turned &&
+        !marks &&
         (stops ||
           STYLE_ONLY_ATTRIBUTE.test(name) ||
           defaultValueOnly(el, name));
