@@ -261,14 +261,15 @@ function ownerOf(
     const named = byId ? (byId.get(id) ?? null) : elementById(root, id);
     return named && tagOf(named) === 'form' ? named : null;
   }
+  // the parser's form pointer associates no form-associated custom element
+  // (HTML 13.2.6.1, "create an element for a token"), and what it did
+  // associate stays so as the two are moved into another form together
+  const parsed = FORM_ASSOCIATED.has(el) ? null : parsedForm(el);
+  if (parsed && rootOf(parsed) === root) return parsed;
   for (let at = el.parent; at && isElement(at); at = at.parent) {
     if (tagOf(at) === 'form') return at;
   }
-  // the parser's form pointer associates no form-associated custom element
-  // (HTML 13.2.6.1, "create an element for a token")
-  if (FORM_ASSOCIATED.has(el)) return null;
-  const parsed = parsedForm(el);
-  return parsed && rootOf(parsed) === root ? parsed : null;
+  return null;
 }
 
 /**
@@ -1606,7 +1607,7 @@ export function formSubmission(
       method,
       url: action,
       body: codecs.encodeForForm(encoding, plainText(entries)),
-      contentType: `text/plain;charset=${encoding}`,
+      contentType: 'text/plain',
     };
   }
   return {
@@ -1617,8 +1618,7 @@ export function formSubmission(
       enctype === 'text/plain'
         ? plainText(entries)
         : urlencoded(entries, encoding),
-    contentType:
-      enctype === 'text/plain' ? 'text/plain;charset=UTF-8' : enctype,
+    contentType: enctype,
   };
 }
 
@@ -2635,7 +2635,10 @@ export function isIndeterminate(el: Element): boolean {
   if (tag === 'progress') return attr(el, 'value') === undefined;
   if (tag !== 'input') return false;
   const type = inputType(el);
-  if (type === 'checkbox') return INDETERMINATE.has(el);
+  // a switch is on or off (HTML 4.10.5.1.15)
+  if (type === 'checkbox') {
+    return INDETERMINATE.has(el) && attr(el, 'switch') === undefined;
+  }
   return type === 'radio' && !groupChecked(el);
 }
 

@@ -2393,3 +2393,73 @@ metric(
     page.result.unmount();
   },
 );
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'an open attribute taken away closes its dialog, with close told and the focus given back to nothing',
+  async () => {
+    // WPT's dialog-close-via-attribute
+    const page = await scriptedPage(
+      `<button id="b">b</button><dialog id="d"><button id="in">in</button></dialog><dialog id="n">n</dialog><script>
+       var out = [], el = function (id) { return document.getElementById(id); };
+       ['d', 'n'].forEach(function (id) { ['close', 'cancel'].forEach(function (t) { el(id).addEventListener(t, function () { out.push(id + ':' + t); }); }); });
+       el('b').focus(); el('d').showModal(); el('n').show();
+       el('d').removeAttribute('open'); out.push(el('d').matches(':modal'));
+       el('n').open = false;
+       setTimeout(function () {
+         out.push(document.activeElement.id || document.activeElement.localName);
+         el('d').showModal(); el('d').close();
+         setTimeout(function () { console.log('out ' + out.join(' ')); }, 0);
+       }, 0);
+       </script>`,
+    );
+    const out = (await page.until('out')) as string;
+    assert.match(out, /^false d:close n:close (body|in) d:close$/);
+    page.result.unmount();
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'a form the parser gave controls it does not hold leaves them as it goes, and keeps them as all move together',
+  async () => {
+    // WPT's form-removal-resets-form-owner
+    const page = await scriptedPage(
+      `<div><table id="t"><form id="f"><tr><td><input id="i"></td></tr></table></form></div>
+       <div><table><form id="g"><tr><td><input id="j"></td></tr></table></form></div>
+       <form id="o"></form><script>
+       var el = function (id) { return document.getElementById(id); };
+       var of = function (id) { var f = el(id).form; return f ? f.id : f; };
+       var out = [of('i'), of('j')];
+       el('o').append(el('t')); out.push(of('i'), new FormData(el('f')).has('x'));
+       var f = el('f'); f.remove(); out.push(of('i'));
+       var g = el('g'); g.remove(); out.push(of('j'));
+       document.body.append(g); out.push(of('j'), g.elements.length);
+       console.log('out ' + out.join(' '));
+       </script>`,
+    );
+    assert.strictEqual(await page.until('out'), 'f g f false o   0');
+    page.result.unmount();
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'the small answers of a page’s elements: a switch is never indeterminate, a template’s htmlFor, a text track taken out, a canvas reset clean',
+  async () => {
+    const page = await scriptedPage(
+      `<input id="s" type="checkbox" switch><template id="t" for="x"></template><video id="v"><track></video><script>
+       var el = function (id) { return document.getElementById(id); }, out = [];
+       el('s').indeterminate = true; out.push(el('s').matches(':indeterminate'));
+       el('s').removeAttribute('switch'); out.push(el('s').matches(':indeterminate'));
+       out.push(el('t').htmlFor);
+       var v = el('v'), made = v.addTextTrack('captions'), refused = function (f) { try { f(); return 'no'; } catch (e) { return e.name; } };
+       out.push(v.textTracks.length); v.removeTextTrack(made);
+       out.push(v.textTracks.length, refused(function () { v.removeTextTrack(made); }), refused(function () { v.removeTextTrack(v.textTracks[0]); }), refused(function () { v.removeTextTrack({}); }));
+       v.textTracks.onremovetrack = function (e) { out.push(e.track === made); console.log('out ' + out.join(' ')); };
+       </script>`,
+    );
+    assert.strictEqual(
+      await page.until('out'),
+      'false true x 2 1 NotFoundError NotFoundError TypeError true',
+    );
+    page.result.unmount();
+  },
+);

@@ -15933,7 +15933,12 @@ export function installDom(
         elementReferenceChanged(this, n);
       }
       const popoverWas = n === 'popover' ? popoverType(this) : undefined;
+      const unopened =
+        n === 'open' &&
+        this instanceof HTMLDialogElement &&
+        attrValue(this, n) !== null;
       call('delAttr', this._id, n);
+      if (unopened) dialogUnopened(this);
       // and with it the namespace it was set in, which one set in its place
       // has none of
       this._unprefixedSpaces?.delete(n);
@@ -18690,13 +18695,13 @@ export function installDom(
     past.set(key, found[0]);
     return found[0];
   };
-  /** An image's form owner (HTML 4.10.17.3): the form around it, or the
-   *  one the parser associated it with while the two share a tree. */
+  /** An image's form owner (HTML 4.10.17.3): the one the parser associated
+   *  it with while the two share a tree, or the form around it. */
   const imageFormOf = (el: Any): Any => {
-    const around = el.closest('form');
-    if (around) return around;
     const parsed = wrap(call('parsedForm', el._id));
-    return parsed && parsed.getRootNode() === el.getRootNode() ? parsed : null;
+    return parsed && parsed.getRootNode() === el.getRootNode()
+      ? parsed
+      : el.closest('form');
   };
   const formOf = (el: Any): Any => {
     // HTML 4.10.17.3: the attribute counts only while the control is
@@ -18712,13 +18717,13 @@ export function installDom(
         ? found
         : null;
     }
-    const around = el.closest('form');
-    if (around || named !== null) return around;
     // the parser's form pointer, while the two share a tree, which
     // associates no form-associated custom element (HTML 13.2.6.1)
-    if (customOf.get(el)?.def?.formAssociated) return null;
-    const parsed = wrap(call('parsedForm', el._id));
-    return parsed && parsed.getRootNode() === el.getRootNode() ? parsed : null;
+    if (named === null && !customOf.get(el)?.def?.formAssociated) {
+      const parsed = wrap(call('parsedForm', el._id));
+      if (parsed && parsed.getRootNode() === el.getRootNode()) return parsed;
+    }
+    return el.closest('form');
   };
 
   /** Where a URL is: its parts, as `location` and `a.pathname` read them. */
@@ -19680,7 +19685,12 @@ export function installDom(
     beforeToggle(el, 'open', 'closed', source);
     if (!el.hasAttribute('open')) return;
     queueToggle(el, 'open', source);
-    el.removeAttribute('open');
+    closingDialog = el;
+    try {
+      el.removeAttribute('open');
+    } finally {
+      closingDialog = null;
+    }
     const open = openDialogs.indexOf(el);
     if (open >= 0) openDialogs.splice(open, 1);
     dropDialogCloseWatcher(el);
@@ -19708,16 +19718,29 @@ export function installDom(
     // a dialog that held the focus itself, with nothing to give it back
     // to, is no longer rendered to hold it (HTML 6.6.5, the focus fixup)
     if (focusedIn(document) === el) el.blur();
-    setTimer(
-      () => {
-        const ev = new Event('close');
-        ev.isTrusted = true;
-        dispatch(el, ev);
-      },
-      0,
-      [],
-      false,
-    );
+    queueDialogClose(el);
+  };
+  const queueDialogClose = (el: Any): void => {
+    setTimer(() => dispatch(el, trusted(new Event('close'))), 0, [], false);
+  };
+  /** The dialog `close()` is taking `open` from, whose steps are its own. */
+  let closingDialog: Any = null;
+  /** An open dialog's `open` attribute was taken away by nothing that closes
+   *  it (whatwg/html#10124): it is closed all the same, a modal one out of
+   *  the top layer, with `close` told and the focus given back to nothing. */
+  const dialogUnopened = (el: Any): void => {
+    const modal = isModalDialog(el);
+    const open = openDialogs.indexOf(el);
+    if (closingDialog === el || (!modal && !el.isConnected)) return;
+    if (open >= 0) openDialogs.splice(open, 1);
+    dropDialogCloseWatcher(el);
+    if (modal) {
+      call('modal', el._id, false);
+      const i = modalDialogs.indexOf(el);
+      if (i >= 0) modalDialogs.splice(i, 1);
+    }
+    dialogState(el).previous = null;
+    queueDialogClose(el);
   };
   /** The open dialogs list as the `open` attributes have it: a dialog
    *  open by its attribute — parsed open, or set by `setAttribute` — that
@@ -22426,8 +22449,11 @@ export function installDom(
   ): void => {
     if (topPopover()) {
       const ancestor = topmostClickedPopover(target);
-      if (type === 'pointerdown') pressedPopover = ancestor;
-      else {
+      // a target its own listener took out was pressed nowhere the release
+      // can be
+      if (type === 'pointerdown') {
+        pressedPopover = target?.isConnected === false ? NO_PRESS : ancestor;
+      } else {
         const same = ancestor === pressedPopover;
         pressedPopover = null;
         if (same) hidePopoversUntil(ancestor, false, true);
@@ -27486,6 +27512,8 @@ export function installDom(
         state.base = null;
       }
       unroom(state);
+      // and nothing is left of what was drawn that a page may not read
+      state.tainted = false;
       if (state.rec) {
         state.rec.push(['X']);
         nativeDirty(this._canvas);
@@ -34084,6 +34112,19 @@ export function installDom(
         );
       }
       return textTracksOf.add(this, kind, label, language);
+    }
+    removeTextTrack(track: Any): void {
+      if (!textTracksOf.isTrack(track)) {
+        throw new TypeError(
+          "Failed to execute 'removeTextTrack' on 'HTMLMediaElement': parameter 1 is not of type 'TextTrack'.",
+        );
+      }
+      if (!textTracksOf.remove(this, track)) {
+        throw new DOMException(
+          "Failed to execute 'removeTextTrack' on 'HTMLMediaElement': The track was not added by addTextTrack() to this element.",
+          'NotFoundError',
+        );
+      }
     }
     /** Media Capture from DOM Elements, 2: a stream of what it plays. */
     captureStream(): Any {
@@ -41018,6 +41059,16 @@ export function installDom(
       return (this._fontSet ??= new FontFaceSet(FONT_SET, this));
     }
     _fontSet: Any;
+    /** Where Tab goes on from, with the focus left as it is (HTML 6.6.3). */
+    setSequentialFocusStartingPoint(node: Any): void {
+      if (!(node instanceof Node)) {
+        throw new TypeError(
+          "Failed to execute 'setSequentialFocusStartingPoint' on 'Document': parameter 1 is not of type 'Node'.",
+        );
+      }
+      const at = node instanceof Element ? node : node.parentElement;
+      if (at?.isConnected) call('focusStart', at._id);
+    }
     hasFocus(): boolean {
       return (
         call('hasFocus', this === document ? undefined : this._id) === true
@@ -42460,6 +42511,7 @@ export function installDom(
     [
       HTMLTemplateElement,
       {
+        htmlFor: named('for', TEXT),
         shadowRootMode: keyword(['open', 'closed']),
         shadowRootDelegatesFocus: FLAG,
         shadowRootClonable: FLAG,
