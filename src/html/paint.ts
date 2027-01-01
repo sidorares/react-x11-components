@@ -340,6 +340,7 @@ import {
   svgImagePlace,
   blendsUnder,
   textInherited,
+  urlFrom,
 } from './svg.js';
 import { corsKeyed } from './url.js';
 import type {
@@ -24965,8 +24966,10 @@ function paintMaskStack(
 function drawingImagePainter(box: Box, options: PaintOptions): PicturePainter {
   return (picture, on, object) => {
     const ctx = on as unknown as PaintContext;
-    const url = imageUrlOf(picture.element);
-    if (!url) return;
+    const said = imageUrlOf(picture.element);
+    if (!said) return;
+    // one in another document names its image from there
+    const url = picture.from ? urlFrom(picture.from, said) : said;
     const loaded = options.backgroundImageFor?.(url, box);
     if (!loaded) {
       options.askImage?.(url, box);

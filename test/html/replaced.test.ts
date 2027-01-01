@@ -9065,3 +9065,37 @@ test('a nested svg with overflow: auto is cut, and what a foreignObject shows pa
   );
   result.unmount();
 });
+
+metric(
+  "what a <use> draws of another document has that document's sheets, its :target, and images relative to it",
+  async (t) => {
+    // WPT's use-external-resource-target-pseudo-002 and -nested-image
+    withForeignObjects(t);
+    const SVG = '<svg xmlns="http://www.w3.org/2000/svg" ';
+    const rect = '<rect width="20" height="20"';
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}</style>' +
+        '<svg width="20" height="20"><use href="kit/a.svg#r"/></svg>' +
+        '<svg width="20" height="20"><use href="kit/a.svg#q"/></svg>' +
+        '<svg width="20" height="20"><use href="kit/a.svg#i"/></svg>',
+      {
+        'kit/a.svg': svgBytes(
+          `${SVG}><style>:target{fill:#00ff00}.q{fill:#0000ff}</style>` +
+            `${rect} id="r"/><g id="q">${rect} class="q"/></g>` +
+            '<symbol id="i"><image width="20" height="20" href="b.svg"/></symbol></svg>',
+        ),
+        'kit/b.svg': svgBytes(
+          `${SVG}width="20" height="20">${rect} fill="#ff00ff"/></svg>`,
+        ),
+      },
+    );
+    // each is asked for by a paint, and lands after it
+    for (let i = 0; i < 3; i += 1) {
+      await act(() => new Promise((ok) => setTimeout(ok, 20)));
+      await act();
+    }
+    await expectPixel(result.ctx, 10, 10, '#00ff00', { message: ':target' });
+    await expectPixel(result.ctx, 10, 30, '#0000ff', { message: 'a class' });
+    await expectPixel(result.ctx, 10, 50, '#ff00ff', { message: 'an image' });
+  },
+);

@@ -636,7 +636,7 @@ export function externalHref(use: Element): { url: string; id: string } | null {
 
 /** A URL written in another document, as the document that has that one at
  *  `base` would write it. */
-function urlFrom(base: string, url: string): string {
+export function urlFrom(base: string, url: string): string {
   if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return url;
   if (/^(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(base)) {
     const scheme = base.startsWith('//') ? 'https:' : '';
@@ -1013,6 +1013,9 @@ export interface DrawingImage {
    *  (SVG 2, 12.3.1): the stand's is a placeholder there. */
   autoWidth: boolean;
   autoHeight: boolean;
+  /** The URL of the document it is in, where a `<use>` draws it from
+   *  another: what its source is relative to. */
+  from?: string;
 }
 
 /** What draws a drawing's `<image>` (`DrawingImage`) on the context its
@@ -1156,6 +1159,8 @@ export function svgImagePlace(
 function imageStand(
   el: Element,
   attribs: Record<string, string>,
+  /** The URL of the document it is in, where that is another. */
+  from: string,
 ): Element | null {
   if (!drawsForeignObjects()) return null;
   if (!(attribs.href ?? attribs['xlink:href'] ?? '').trim()) return null;
@@ -1188,6 +1193,7 @@ function imageStand(
     fit: svgAttr(el, 'preserveAspectRatio') ?? '',
     autoWidth,
     autoHeight,
+    ...(from && { from }),
   });
   return stand;
 }
@@ -2122,6 +2128,46 @@ export class SvgDrawing {
       this._ids.set('', this._root);
     }
     return this._ids;
+  }
+
+  private _stylesAt = new Map<
+    string,
+    ReadonlyMap<Element, ShapeStyle> | null
+  >();
+
+  /** What its document's own sheets give its elements where a `<use>` of
+   *  another document names the one of this id, which is the document's
+   *  `:target` (SVG 2, 5.6.3: the sheets of the document the element is in
+   *  style the copy). Null with no sheets. */
+  stylesAt(id: string): ReadonlyMap<Element, ShapeStyle> | null {
+    let found = this._stylesAt.get(id);
+    if (found !== undefined) return found;
+    found = null;
+    const root = this._root;
+    const sheets = (this._sheets ??= ownSheets(root));
+    if (sheets.length) {
+      try {
+        const cascade = new Cascade(
+          sheets,
+          imageLook('light', 1),
+          300,
+          150,
+          1,
+          null,
+          null,
+          null,
+          this._families,
+          root,
+          this.ids().get(id) ?? null,
+        );
+        const style = cascade.styleFor(root, cascade.initial, false);
+        found = cascade.shapeStyles(root, style)?.of ?? null;
+      } catch {
+        // a sheet this cannot read leaves it as its attributes draw it
+      }
+    }
+    this._stylesAt.set(id, found);
+    return found;
   }
 
   private _external: string[] | null = null;
@@ -5510,6 +5556,8 @@ function copyTree(
   let foreignTop: Element | null = null;
   /** And its URL, which a `<use>` in it is relative to. */
   let foreignUrl = '';
+  /** And what that document's own sheets give its elements. */
+  let foreignStyles: ReadonlyMap<Element, ShapeStyle> | null = null;
   /** Whether `el` is `foreignTop` or in it: copied with it already. */
   const inForeignTop = (el: Element): boolean => {
     for (let at: Element | null = el; at; at = at.parent as Element | null) {
@@ -5782,10 +5830,12 @@ function copyTree(
     let target: Element | null;
     /** The ids of the document the target is in, where it is another. */
     let from: Map<string, Element> | null = null;
+    const wasStyles = foreignStyles;
     if (ext) {
       // an icon sprite's, which draws nothing until it is in, nor ever where
       // the document may not read it
-      from = readableDocument(root, ext.url)?.ids() ?? null;
+      const drawing = readableDocument(root, ext.url);
+      from = drawing?.ids() ?? null;
       target = from?.get(ext.id) ?? null;
     } else if (foreign?.has(id!)) {
       // one in another document into its own
@@ -5803,7 +5853,11 @@ function copyTree(
     if (from) {
       foreign = from;
       foreignTop = target;
-      if (ext) foreignUrl = ext.url;
+      if (ext) {
+        foreignUrl = ext.url;
+        foreignStyles =
+          readableDocument(root, ext.url)?.stylesAt(ext.id) ?? null;
+      }
     }
     try {
       return expandTo(use, target, inside, resolve, depth, hidden, own, size);
@@ -5811,6 +5865,7 @@ function copyTree(
       foreign = wasForeign;
       foreignTop = wasTop;
       foreignUrl = wasUrl;
+      foreignStyles = wasStyles;
     }
   };
   const expandTo = (
@@ -5867,7 +5922,7 @@ function copyTree(
       return null;
     }
     // what the rules give the copy, element by element
-    const styles = shapes?.used?.get(use) ?? null;
+    const styles = foreign ? foreignStyles : (shapes?.used?.get(use) ?? null);
     const attribs: Record<string, string> = {};
     for (const name in use.attribs) {
       if (!USE_PLACEMENT.has(name)) attribs[name] = use.attribs[name];
@@ -6654,10 +6709,14 @@ function copyTree(
       new Element(strip(el.name), own, children);
     // an `<image>` is an object the document draws the image into
     const picture =
-      localName(el.name) === 'image' ? imageStand(el, attribs) : null;
+      localName(el.name) === 'image'
+        ? imageStand(el, attribs, foreign ? foreignUrl : '')
+        : null;
     if (list || blend || isolate) {
       const [own, after] = splitAfterFilter(attribs);
-      const made = (picture && imageStand(el, own)) ?? shape(own);
+      const made =
+        (picture && imageStand(el, own, foreign ? foreignUrl : '')) ??
+        shape(own);
       if (object) FOREIGN_COPIES.set(made, el);
       const imageIds: string[] = [];
       const dataImages = new Map<string, SvgDrawing | null>();
