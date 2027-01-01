@@ -74,3 +74,20 @@ scripted(
     page.unmount();
   },
 );
+
+scripted("a drawing's link pings too", async () => {
+  // SVG 2, 16.2: an `<a>` in a drawing has HTML's `ping`
+  const page = await policed(
+    '',
+    `<svg><a id="a" href="#there" ping="/seen"><text>go</text></a></svg>
+      <script>
+        document.getElementById('a').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        console.log('clicked');
+      </script>`,
+  );
+  await page.until('clicked');
+  const [own] = await sentTo(page, 1);
+  assert.equal(own.url, 'https://example.test/seen');
+  assert.equal(header(own.headers, 'ping-to'), `${PAGE_URL}#there`);
+  page.unmount();
+});

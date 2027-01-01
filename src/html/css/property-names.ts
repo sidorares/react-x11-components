@@ -501,6 +501,7 @@ export const BROWSER_PROPERTIES: readonly string[] = [
   'lighting-color',
   'line-break',
   'line-height',
+  'link-parameters',
   'list-style',
   'list-style-image',
   'list-style-position',

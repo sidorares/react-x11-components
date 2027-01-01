@@ -315,6 +315,7 @@ import {
   atDensity,
   concreteSize,
   inlineDrawing,
+  externalIds,
   noteExternalDocument,
   shapeDocuments,
   shapeMaskImages,
@@ -349,6 +350,7 @@ import {
   backdropFilter,
   blurPixels,
   colourFilter,
+  filterDocument,
   filterOutsets,
   keepsOpaque,
   runsOverPixels,
@@ -5711,15 +5713,26 @@ function resolvedSteps(
   return out ?? steps;
 }
 
-/** The `<filter>` a `url()` names, in the document `box` is in, or in the
- *  one a `data:` URL holds: null for one it does not have, or that is no
- *  `<filter>`. */
+/** The elements by id of the document a `filter`'s `url()` names its
+ *  `<filter>` in: the one `box` is in, or another's the store has in and the
+ *  document may read (`externalIds`). */
+function filterIds(box: Box, url: string): Map<string, Element> | null {
+  const from = filterDocument(url);
+  if (!from) return documentIds(box);
+  const at = box.el ?? GENERATED_FROM.get(box);
+  return at ? externalIds(at, from.url) : null;
+}
+
+/** The `<filter>` a `url()` names, in the document `box` is in, in another
+ *  one, or in the one a `data:` URL holds: null for one it does not have, or
+ *  that is no `<filter>`. */
 function filterElementOf(box: Box, url: string): Element | null {
+  const from = filterDocument(url);
   const hash = url.indexOf('#');
-  if (hash < 0) return null;
+  if (from ? !from.id : hash < 0) return null;
   const el = /^data:/i.test(url)
     ? dataElement(url)
-    : (documentIds(box)?.get(url.slice(hash + 1)) ?? null);
+    : (filterIds(box, url)?.get(from ? from.id : url.slice(hash + 1)) ?? null);
   return el && tagOf(el) === 'filter' ? el : null;
 }
 
@@ -5756,7 +5769,7 @@ function compileFor(
 ): CompiledFilter | 'none' | null {
   const el = filterElementOf(box, url);
   if (!el) return null;
-  const ids = documentIds(box);
+  const ids = filterIds(box, url);
   const s = scale > 0 ? scale : 1;
   let ref = FILTER_REFERENCE.get(box) ?? {
     x: 0,
@@ -5829,11 +5842,11 @@ let filterVersions = 0;
  * tree at every frame of a scroll — glisse's docs — ran a displacement map
  * over its whole glass sidebar at every frame.
  */
-function filterVersion(box: Box, filter: Element): number {
+function filterVersion(box: Box, url: string, filter: Element): number {
   const generation = treeGeneration();
   const kept = FILTER_VERSIONS.get(filter);
   if (kept?.generation === generation) return kept.version;
-  const ids = documentIds(box);
+  const ids = filterIds(box, url);
   const text = filterSignature(filter, (id) => ids?.get(id) ?? null);
   if (kept && kept.text === text) {
     kept.generation = generation;
@@ -5884,7 +5897,11 @@ function graphStepsFor(
     if (made === null) return null;
     if (made === 'none') return 'none';
     if (showsRefused(made, options)) return null;
-    const version = filterVersion(box, filterElementOf(box, step.url)!);
+    const version = filterVersion(
+      box,
+      step.url,
+      filterElementOf(box, step.url)!,
+    );
     const named = namedImages(made, box, options);
     const drawn = drawnImages(made, box, step.scale, options);
     let filter = named ? { ...made, images: named.images } : made;
@@ -6476,7 +6493,7 @@ function backdropUrl(box: Box): BackdropFilter | null {
   const { url, scale } = list[0];
   const made = compileFor(box, url, scale, 0, 0);
   if (!made || made === 'none') return null;
-  const version = filterVersion(box, filterElementOf(box, url)!);
+  const version = filterVersion(box, url, filterElementOf(box, url)!);
   const key = `${url} ${made.key} ${version} ${box.style.color}`;
   return {
     colours: '',
@@ -11906,15 +11923,36 @@ function paintFlow(
   paintLater(ctx, outlines, options, false);
   // a table's header and footer groups again, at each break columns put
   // inside it (CSS Tables 3, 9.4; `REPEATED`)
-  for (const table of pass.repeats ?? []) {
+  // — its own where the table is painted by itself, as a positioned one is
+  const tables = [...(pass.repeats ?? [])];
+  if (columned.any && part !== CAPTIONS && REPEATED.has(box)) tables.push(box);
+  for (const table of tables) {
     for (const { group, dx, dy } of REPEATED.get(table) ?? []) {
-      paintBox(ctx, group, {
+      const there = {
         ...options,
         originX: options.originX + dx,
         originY: options.originY + dy,
-      });
+      };
+      paintBox(ctx, group, there);
+      for (const layer of layersIn(group)) paintBox(ctx, layer, there);
     }
   }
+}
+
+/** The layers a repeated header or footer holds, which the stacking context
+ *  around it paints: what is positioned in it goes with each copy, but not
+ *  a box placed against something outside it (WPT's css-break/table/
+ *  repeated-section/abspos.tentative and abspos-uncontained.tentative). */
+function layersIn(group: Box): Box[] {
+  let context: Box | null = group;
+  while (context && !STACKED.has(context)) context = context.parent;
+  if (!context || context === group) return [];
+  return STACKED.get(context)!.filter(
+    (layer) =>
+      layer !== group &&
+      holds(group, layer) &&
+      (!layer.outOfFlow || holds(group, containingBlockOf(layer))),
+  );
 }
 
 /** The nearest line-clamp container around a float, which cuts it
@@ -24492,15 +24530,24 @@ function drawingFilterPainter(
               .find((p) => p.kind === 'feimage' && p.params.href === id);
             const sub = prim?.whole ?? prim?.sub;
             if (drawing && sub && sub.width > 0 && sub.height > 0) {
-              drawing.draw(
+              const at = [
                 sctx as unknown as Parameters<SvgDrawing['draw']>[0],
                 sub.x - r.x,
                 sub.y - r.y + (i + 1) * r.height,
                 sub.width,
                 sub.height,
                 scale,
-                color,
-              );
+              ] as const;
+              // an image by its URL is a document of its own, which its own
+              // sheets and what it is handed style
+              if (drawings.has(id)) {
+                drawing.drawImage(
+                  ...at,
+                  box.style.colorScheme,
+                  surfaceMaker(options),
+                  String(prim!.params.fit),
+                );
+              } else drawing.draw(...at, color);
             }
           } else {
             sctx.setTransform?.(
