@@ -19212,6 +19212,11 @@ export function installDom(
         .find((t: string) => [...t].length === 1);
       if (!token || token.toLowerCase() !== want) continue;
       if (el.closest('[hidden]') || el.disabled) continue;
+      // an option is chosen where it is, its select or its picker shut
+      if (el instanceof HTMLOptionElement) {
+        if (call('commandOption', el._id)) return true;
+        continue;
+      }
       el.focus({ focusVisible: true });
       if (
         el.matches(
@@ -81410,7 +81415,7 @@ export function installDom(
           const text = key === 'Enter' ? '\r' : key;
           if ([...text].length === 1 && key !== '\u007f') {
             const charCode = text.codePointAt(0)!;
-            go = dispatchTask(
+            const pressed = dispatchTask(
               target,
               trusted(
                 new KeyboardEvent('keypress', {
@@ -81421,6 +81426,8 @@ export function installDom(
                 }),
               ),
             );
+            // an option is chosen by the `keydown`, which the page let be
+            go = pressed || target instanceof HTMLOptionElement;
           }
         }
         if (!go) return false;

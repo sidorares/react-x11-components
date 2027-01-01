@@ -1435,6 +1435,8 @@ export interface DocumentInteraction {
   /** How far a text field's widget has scrolled (`Forms.scrolled`). */
   controlScrolled?(el: Element): { along: number; down: number } | null;
   showPicker(el: Element): boolean;
+  /** An option chosen by its access key (`Forms.commandOption`). */
+  commandOption?(el: Element): boolean;
   /** Shut whatever control's picker is down (`Forms.hidePickers`). */
   hidePickers?(but?: Element): void;
   pickFiles(el: Element): void;
@@ -31176,13 +31178,69 @@ export class HtmlViewNode extends Node {
     const box = this._tree && this._firstBoxesOf(this._tree).get(option);
     if (!picker || !box) return;
     const state = scrollStateOf(picker);
-    const top = picker.y + picker.borderTop;
-    const over = box.y - top;
-    const under = box.y + box.height - (top + state.clientHeight);
-    const by = over < 0 ? over : under > 0 ? Math.min(under, over) : 0;
-    if (!by) return;
+    const by = (start: number, size: number, from: number, room: number) => {
+      const over = start - from;
+      const under = start + size - (from + room);
+      return over < 0 ? over : under > 0 ? Math.min(under, over) : 0;
+    };
+    const x = picker.x + picker.borderLeft;
+    const y = picker.y + picker.borderTop;
+    const dx = by(box.x, box.width, x, state.clientWidth);
+    const dy = by(box.y, box.height, y, state.clientHeight);
+    if (!dx && !dy) return;
     const s = this._scale;
-    this._scrollBox(picker, state.x / s, (state.y + by) / s);
+    this._scrollBox(picker, (state.x + dx) / s, (state.y + dy) / s);
+  }
+
+  /** The option Page Down or Page Up goes to in an open picker, as Chrome's
+   *  does: the last it shows whole that way, or from there a page on. */
+  pageOption(
+    select: Element,
+    list: readonly Element[],
+    at: number,
+    down: boolean,
+  ): Element | undefined {
+    this._prepare(this._width);
+    const picker = this._pickerOf(select);
+    const boxes = this._tree && this._firstBoxesOf(this._tree);
+    const from = boxes?.get(list[at]);
+    if (!picker || !boxes || !from) return list[down ? 0 : list.length - 1];
+    const state = scrollStateOf(picker);
+    const end = boxes.get(list[list.length - 1])!;
+    // along the way the rows go, which a vertical writing mode has across
+    const across =
+      Math.abs(end.x - boxes.get(list[0])!.x) >
+      Math.abs(end.y - boxes.get(list[0])!.y);
+    const start = (box: Box) => (across ? box.x : box.y);
+    const size = (box: Box) => (across ? box.width : box.height);
+    const port = across
+      ? picker.x + picker.borderLeft
+      : picker.y + picker.borderTop;
+    const room = across ? state.clientWidth : state.clientHeight;
+    // whether the rows go on towards the end of the axis
+    const ahead = down === start(end) >= start(boxes.get(list[0])!);
+    const step = down ? 1 : -1;
+    // the furthest that is within a stretch of the axis
+    const furthest = (low: number, high: number): number => {
+      let to = at;
+      for (let i = at + step; i >= 0 && i < list.length; i += step) {
+        const box = boxes.get(list[i]);
+        if (!box) continue;
+        if (start(box) < low - 0.5 || start(box) + size(box) > high + 0.5) {
+          break;
+        }
+        to = i;
+      }
+      return to;
+    };
+    let to = furthest(port, port + room);
+    if (to === at) {
+      to = ahead
+        ? furthest(start(from), start(from) + room)
+        : furthest(start(from) + size(from) - room, start(from) + size(from));
+    }
+    if (to === at) to = Math.min(Math.max(at + step, 0), list.length - 1);
+    return list[to];
   }
 
   private _scrollerOf(element: Element): Box | null {

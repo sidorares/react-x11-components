@@ -3422,6 +3422,7 @@ const NODE_READS = new Set([
   'setSelection',
   'setValue',
   'showPicker',
+  'commandOption',
   'styleProperties',
   'submit',
   'svgLength',
@@ -3447,6 +3448,7 @@ const MOUNTED_OPS = new Set([
   'setSelection',
   'setValue',
   'showPicker',
+  'commandOption',
   'submit',
   'validate',
   'value',
@@ -19170,6 +19172,14 @@ export class DomHost {
           return 'unrendered';
         }
         return this._handle.showPicker(el) ? 'shown' : 'none';
+      },
+    ],
+    // an option's command, which its access key gives (HTML 15.5.16)
+    [
+      'commandOption',
+      function (op, a, b, c, d) {
+        this.flush();
+        return this._handle.commandOption?.(this._element(a)) ?? false;
       },
     ],
     [
