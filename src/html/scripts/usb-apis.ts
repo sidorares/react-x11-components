@@ -33,7 +33,7 @@ export interface UsbApiDeps {
   /** The document a navigator is that of, or undefined for what is none. */
   docOf(navigator: unknown): unknown;
   active(doc: unknown): boolean;
-  allowed(feature: string, doc: unknown): boolean;
+  allowed(feature: string, doc: unknown, quiet?: boolean): boolean;
   /** The number the host knows a document by, or undefined for the realm's
    *  own. */
   docId(doc: unknown): number | undefined;
@@ -1040,7 +1040,7 @@ export function installUsbApis(deps: UsbApiDeps): UsbApiInternals {
         for (const owner of usbs) {
           const doc = docOf(owner.nav);
           if (doc && !D.active(doc)) continue;
-          if (!D.allowed('usb', doc)) continue;
+          if (!D.allowed('usb', doc, true)) continue;
           const device = deviceOf(owner, message.device);
           apply(device, message.state);
           D.fire(owner.usb, new USBConnectionEvent(message.event, { device }));

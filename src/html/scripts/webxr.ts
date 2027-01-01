@@ -46,7 +46,7 @@ export interface WebXRDeps {
   now(): number;
   activated(): boolean;
   /** Whether the document may use `xr-spatial-tracking`. */
-  allowed(): boolean;
+  allowed(quiet?: boolean): boolean;
   /** Report what a page's callback threw. */
   report(fn: unknown, error: unknown): void;
   /** A `Gamepad`, and what sets what it reads: null once it is gone. */
@@ -1337,7 +1337,7 @@ export function installWebXR(deps: WebXRDeps): WebXRInternals {
   const told = (message: Any): void => {
     const { id, what } = message;
     if (what === 'devicechange') {
-      if (D.allowed()) fire(xr, new Event('devicechange'));
+      if (D.allowed(true)) fire(xr, new Event('devicechange'));
       return;
     }
     if (what === 'opened') {
