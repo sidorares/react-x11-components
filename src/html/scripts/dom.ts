@@ -26835,6 +26835,18 @@ export function installDom(
           : 'rgb(0, 0, 0)';
       value = value.replace(/currentcolor/gi, current);
     }
+    // and `AccentColor` its `accent-color`, where it has one (WPT's
+    // accent-color-keyword-resolution)
+    if (
+      /\baccentcolor\b/i.test(value) &&
+      canvas instanceof HTMLCanvasElement &&
+      canvas.isConnected
+    ) {
+      const accent = str(getComputedStyle(canvas).accentColor);
+      if (accent && accent !== 'auto') {
+        value = value.replace(/\baccentcolor\b/gi, accent);
+      }
+    }
     // a `light-dark()` is picked by the canvas's own scheme, as it is set
     const scheme =
       LIGHT_DARK_COLOR.test(value) && darkScheme(canvas) ? 'dark' : 'light';

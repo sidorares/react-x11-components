@@ -1546,3 +1546,16 @@ test("a canvas's url() filter draws in the colours rules give its primitives, an
     'SecurityError',
   ]);
 });
+
+test("a canvas reads AccentColor as its element's accent-color", async () => {
+  // WPT's accent-color-keyword-resolution
+  const page = await scriptedPage(
+    `<div style="accent-color:rgb(12,34,56)"><canvas id="c"></canvas></div><script>
+     var x = document.getElementById('c').getContext('2d'), r = [];
+     x.fillStyle = 'AccentColor'; r.push(x.fillStyle);
+     c.style.accentColor = 'rgb(78,90,123)';
+     x.fillStyle = 'accentcolor'; r.push(x.fillStyle);
+     console.log('out ' + r.join(' '));</script>`,
+  );
+  assert.strictEqual(await page.until('out'), '#0c2238 #4e5a7b');
+});
