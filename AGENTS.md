@@ -6193,6 +6193,15 @@ as its own style comes to an `overlay` of `none` (`leftTopLayer`), since
 nothing styles a backdrop that has no box, and one run out kept a frame
 asked for at every turn for as long as the document stood.
 
+**What an interest invoker shows interest in is the host's to hold, and what
+it waits for is the realm's** (`setInterest` in `dom.ts`, `interestMoved` in
+the facade). The host takes it from what leaves the document, unsaid, and
+`:interest-source` and `:interest-target` read it; the realm has the timers,
+and asks `interestHeld` before it believes its own table. **Anything new that
+moves the focus or what the pointer is over ends in `interestMoved`**, and
+anything that gives the focus back, and is no interest of the user's, sets
+`interestQuiet` around it, or the popover that just hid shows again.
+
 **A fullscreen request or exit takes effect at the next rendering update**
 (`atFullscreenFrame`, Fullscreen 2): what is checked as it is asked is
 checked again there, the element made fullscreen or let go of then, and its

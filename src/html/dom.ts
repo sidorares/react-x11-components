@@ -2310,6 +2310,52 @@ export function inActiveTransition(
   return !types || types.some((t) => active.has(t));
 }
 
+/** What each interest invoker shows interest in (Interest Invokers:
+ *  `interestfor`), by the invoker, and how many show it in an element. */
+const INTERESTS = new Map<Element, Element>();
+/** Whether anything has been given an `interestfor`, by the parser or a
+ *  script: until something is, no move of the pointer looks for one. */
+let interestSeen = false;
+export function noteInterest(): void {
+  interestSeen = true;
+}
+export function anyInterest(): boolean {
+  return interestSeen;
+}
+/** An invoker shows interest in `target`, or in nothing. What it showed it
+ *  in before, or null. */
+export function setInterest(
+  invoker: Element,
+  target: Element | null,
+): Element | null {
+  const was = INTERESTS.get(invoker) ?? null;
+  if (target) INTERESTS.set(invoker, target);
+  else INTERESTS.delete(invoker);
+  return was;
+}
+/** Whether `:interest-source` matches: an invoker that shows interest. */
+export function isInterestSource(el: Element): boolean {
+  return INTERESTS.has(el);
+}
+/** Whether `:interest-target` matches: what an invoker shows interest in. */
+export function isInterestTarget(el: Element): boolean {
+  if (!INTERESTS.size) return false;
+  for (const target of INTERESTS.values()) if (target === el) return true;
+  return false;
+}
+/** The invokers showing interest that are in `nodes`, or whose target is. */
+export function interestsIn(nodes: readonly AnyNode[]): Element[] {
+  if (!INTERESTS.size) return [];
+  const held = (at: AnyNode | null): boolean => {
+    for (; at; at = flatlessParent(at)) if (nodes.includes(at)) return true;
+    return false;
+  };
+  return [...INTERESTS].filter(([a, b]) => held(a) || held(b)).map(([a]) => a);
+}
+/** A node's parent, past a shadow root its host. */
+const flatlessParent = (node: AnyNode): AnyNode | null =>
+  node.parent ?? (node instanceof ShadowRoot ? node.host : null);
+
 /** Whether `:popover-open` matches an element: one shown as a popover and
  *  not hidden or taken out of the document since. */
 export function isPopoverOpen(el: Element): boolean {
@@ -4695,6 +4741,7 @@ class Handler extends TreeHandler {
         opened.namespace = namespace;
       }
     }
+    if (attribs.interestfor !== undefined) interestSeen = true;
     if (attribs.customelementregistry !== undefined) {
       NULL_REGISTRY.add(opened);
       nullRegistriesParsed = true;

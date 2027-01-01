@@ -1489,3 +1489,106 @@ test('an input made a button while its field has the focus is clicked by a key a
     ['focus', 'click 1 text', 'ready', 'click -1 button'],
   );
 });
+
+/** A page's steps until it has said `lines`, and it is held to them. */
+async function says(
+  p: Awaited<ReturnType<typeof page>>,
+  lines: string[],
+  why: string,
+) {
+  for (let i = 0; i < 100 && p.log.length < lines.length; i += 1) {
+    await p.step();
+  }
+  assert.deepEqual(p.log.splice(0), lines, why);
+}
+
+const INVOKERS = `<style>body{margin:0}
+  button{display:block;width:100px;height:40px;margin:0;padding:0;border:0;interest-delay:0s}
+  #t{inset:auto;left:200px;top:0;margin:0;padding:0;border:0;width:100px;height:40px}
+  </style><button id="a" interestfor="t">a</button>
+  <button id="b" interestfor="t">b</button><button id="out">out</button>
+  <div id="t" popover><button id="in">in</button></div>
+  <script>const t = document.getElementById('t'), a = document.getElementById('a');
+  const state = () => [a.matches(':interest-source'), t.matches(':interest-target'), t.matches(':popover-open')].map(Number).join('');
+  for (const n of ['interest', 'loseinterest'])
+    t.addEventListener(n, (e) => console.log(n, e.source.id, e.cancelable, state()));
+  t.addEventListener('toggle', (e) => console.log(e.newState, state()));
+  onkeyup = (e) => { if (e.key === 's') console.log('state', state()); };
+  // what the keys go to
+  document.getElementById('out').focus();</script>`;
+
+test('the pointer over an interest invoker shows the popover its interestfor names, which keeps it while the pointer is in it', async () => {
+  // Interest Invokers; WPT's html/semantics/interestfor
+  const p = await page(INVOKERS);
+  await p.move(50, 20);
+  await says(
+    p,
+    ['interest a true 000', 'open 111'],
+    'told first, then shown, and the pseudo-classes match',
+  );
+  await p.move(250, 20);
+  await p.key(0x73);
+  await says(p, ['state 111'], 'in the popover the interest stays');
+  // another invoker of the same popover takes it over
+  await p.move(50, 60);
+  await says(
+    p,
+    ['loseinterest a true 111', 'interest b true 000', 'open 011'],
+    'one invoker at a time',
+  );
+  await p.move(50, 100);
+  await says(
+    p,
+    ['loseinterest b true 011', 'closed 000'],
+    'off both, it is lost and the popover hides',
+  );
+});
+
+test('the focus on an interest invoker shows interest, Escape loses it with no delay, and the focus given back shows none', async () => {
+  const p = await page(
+    `${INVOKERS}<script>
+    a.style.interestDelayEnd = '10000s';
+    a.focus();
+    onfocusin = (e) => console.log('focus', e.target.id);
+    t.addEventListener('loseinterest', (e) => e.preventDefault());</script>`,
+  );
+  await says(p, ['interest a true 000', 'open 111'], 'by the focus');
+  await p.key(0xff09);
+  await says(p, ['focus in'], 'Tab goes into the popover, which stays');
+  await p.key(0xff1b);
+  await says(
+    p,
+    ['loseinterest a false 111', 'focus a', 'closed 000'],
+    'not to be cancelled, and back at the invoker with no interest',
+  );
+});
+
+test('an interest invoker waits for its delay, a disabled one and a link that goes nowhere invoke nothing, and one taken out loses its interest unsaid', async () => {
+  const p = await page(
+    `${INVOKERS}<a id="l" interestfor="t">l</a><script>
+    a.style.interestDelayStart = '10000s';
+    const b = document.getElementById('b');
+    onkeydown = (e) => {
+      if (e.key === 'd') { b.disabled = true; }
+      if (e.key === 'e') { b.disabled = false; b.style.interestDelay = '0s'; }
+      if (e.key === 'x') { b.remove(); console.log('gone', t.matches(':interest-target')); }
+    };
+    console.log(a.interestForElement === t, new InterestEvent('x', { source: a }).source === a, getComputedStyle(a).userSelect);</script>`,
+  );
+  await says(p, ['true true none'], 'the attribute reflected, and the event');
+  await p.move(50, 20);
+  await p.key(0x73);
+  await says(p, ['state 000'], 'nothing before its delay');
+  await p.key(0x64);
+  await p.move(50, 60);
+  await p.key(0x73);
+  await says(p, ['state 000'], 'a disabled button invokes nothing');
+  await p.move(50, 130);
+  await p.key(0x73);
+  await says(p, ['state 000'], 'nor does a link with no href');
+  await p.key(0x65);
+  await p.move(50, 60);
+  await says(p, ['interest b true 000', 'open 011'], 'enabled, it does');
+  await p.key(0x78);
+  await says(p, ['gone false'], 'taken out, it tells nothing');
+});
