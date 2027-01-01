@@ -2389,6 +2389,7 @@ export function makeHtmlHandle(
     imagePixelsAt: (element, width, height) =>
       nodeRef.current?.imagePixelsAt(element, width, height) ?? null,
     sheetResponse: (element) => nodeRef.current?.sheetResponse(element) ?? null,
+    sheetFailed: (element) => nodeRef.current?.sheetFailed(element) ?? false,
     sheetPending: (element) => nodeRef.current?.sheetPending(element) ?? false,
     imageCame: (element, run) => {
       if (nodeRef.current) nodeRef.current.imageCame(element, run);

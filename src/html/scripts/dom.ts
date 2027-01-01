@@ -36166,6 +36166,9 @@ export function installDom(
      *  text for it (not yet fetched, or failed), which is asked again. */
     _sheet: Any = null;
     get styleSheet(): Any {
+      // one whose `supports()` is false is never fetched
+      const { supportsText } = this;
+      if (supportsText !== null && !CSS.supports(supportsText)) return null;
       if (this._sheet) return this._sheet;
       const href = this.href;
       if (!href) return null;
@@ -36177,7 +36180,10 @@ export function installDom(
       } catch {
         // no URL: the host's answer, or none
       }
-      let text = call('importedCss', url);
+      // by the element whose sheet it is under, whose edits of it are kept
+      let top = this.parentStyleSheet;
+      while (top?._ownerRule) top = top._ownerRule.parentStyleSheet;
+      let text = call('importedCss', url, top?._owner?._id);
       if (typeof text !== 'string') text = dataUrlText(url);
       // an empty sheet is a sheet
       if (typeof text !== 'string') return null;
@@ -36273,6 +36279,15 @@ export function installDom(
         `${at ?? '@keyframes'} ${conditionOf(this._text)} { ${frames.join(' ')} }`,
       );
     }
+    // a name in quotes that needs none is written without them (CSSOM 6.7.2)
+    override get cssText(): string {
+      const raw = conditionOf(this._text);
+      const { name } = this;
+      return /^["']/.test(raw) && keyframesNameValid(name)
+        ? this._text.replace(raw, () => name)
+        : this._text;
+    }
+    override set cssText(_v: Any) {}
     get name(): string {
       const raw = conditionOf(this._text);
       return /^["']/.test(raw) ? raw.slice(1, -1) : raw;
@@ -36450,7 +36465,9 @@ export function installDom(
           );
           if (typeof next === 'string') {
             this._replace(
-              `${preludeOf(this._text)} { ${next ? `${next} ` : ''}}`,
+              keyframeOnly(
+                `${preludeOf(this._text)} { ${next ? `${next} ` : ''}}`,
+              ),
             );
           }
         },
@@ -38312,6 +38329,19 @@ export function installDom(
     }
     /** Whether a page made it with `new CSSStyleSheet()` (CSSOM 6.1.2's
      *  constructed flag): neither an element's nor an `@import`'s. */
+    /** Its rules are others now, which is its roots' to hear, or the
+     *  document's of the sheet that imports it. */
+    _changed(): void {
+      if (this._constructed) {
+        readopt(this);
+        return;
+      }
+      if (!this._ownerRule || !this._rules) return;
+      let top = this._ownerRule.parentStyleSheet;
+      while (top?._ownerRule) top = top._ownerRule.parentStyleSheet;
+      if (!top?._owner) return;
+      call('importEdited', top._owner._id, this.href, this._rules.join('\n'));
+    }
     get _constructed(): boolean {
       return !this._owner && !this._ownerRule;
     }
@@ -38484,7 +38514,7 @@ export function installDom(
         // a list held from before the insert lists the new rule
         // (`sheet.cssRules[sheet.insertRule(…)]` reads the list first)
         if (this._list) void this.cssRules;
-        if (this._constructed) readopt(this);
+        this._changed();
         return at;
       }
       // a rule the host would keep and CSS drops (`droppedRule`)
@@ -38561,7 +38591,7 @@ export function installDom(
           this._listOf = this._rules;
           detachRule(gone);
         }
-        if (this._constructed) readopt(this);
+        this._changed();
         return;
       }
       const map = this._hostMap();

@@ -164,6 +164,7 @@ import type { InvalidateReason } from '../internal/invalidate.js';
 import {
   attr,
   choosesSource,
+  editedImport,
   editedLinkSheet,
   flatChildrenOf,
   flatParentOf,
@@ -6298,6 +6299,19 @@ export class HtmlViewNode extends Node {
     return null;
   }
 
+  /** Whether a `<link>`'s sheet was asked for and came to nothing. */
+  sheetFailed(el: Element): boolean {
+    const facts = this._source.facts();
+    for (const refs of [facts.sheets, ...facts.shadows.map((s) => s.sheets)]) {
+      for (const ref of refs) {
+        if (ref.element === el && ref.kind === 'link' && !ref.constructed) {
+          return this._resources.state(ref.href) === 'failed';
+        }
+      }
+    }
+    return false;
+  }
+
   /** Whether a `<link>`'s sheet is still to come, asked for or about to be:
    *  until it is in, a page finds no sheet on it (HTML 4.6.7.12). */
   sheetPending(el: Element): boolean {
@@ -7748,7 +7762,10 @@ export class HtmlViewNode extends Node {
       const scopes =
         step.scope === null ? within : [...(within ?? []), step.scope];
       this._resources.request({ url, kind: 'stylesheet', element });
-      const fetched = this._resources.stylesheet(url, [encoding]);
+      let fetched = this._resources.stylesheet(url, [encoding]);
+      const edited = fetched && editedImport(element, corsOfKey(url).url);
+      if (fetched && typeof edited === 'string')
+        fetched = { ...fetched, text: edited };
       const base = this._resources.sheetBase(url);
       if (fetched?.text) this._noteSheet(fetched.text, base, url, false);
       seen.push({ url, text: fetched?.text ?? null, base });
@@ -17415,7 +17432,14 @@ export class HtmlViewNode extends Node {
     }
     const used = this._usedBox(box, own);
     if (read !== own || inCollapsingTable(box)) edgesAsRead(used, read);
-    return cssomStyle(read, this._scale, used, isItem(box));
+    // and a `min-width: auto` beside an aspect ratio stays `auto` (CSS
+    // Sizing 3, 3.2.1), on any box at all
+    return cssomStyle(
+      read,
+      this._scale,
+      used,
+      isItem(box) || read.aspectRatioWritten !== null,
+    );
   }
 
   /**
@@ -39897,7 +39921,8 @@ function changesCascade(
         (name === 'media' ||
           name === 'type' ||
           name === 'title' ||
-          name === '-rx-sheet-disabled') &&
+          name === '-rx-sheet-disabled' ||
+          name === '-rx-sheet-edited') &&
         isStyleOrScript(el)
       );
     case 'link':

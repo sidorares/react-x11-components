@@ -4213,6 +4213,23 @@ export function editedLinkSheet(el: Element): string | undefined {
   return edit && edit.href === (attr(el, 'href') ?? '') ? edit.text : undefined;
 }
 
+/** The rules a page's script left in the sheets an element's sheet imports,
+ *  by URL, which are no text of the element's either. */
+const EDITED_IMPORTS = new WeakMap<Element, Map<string, string>>();
+
+/** What a page's script left of the sheet at `url` that `el`'s imports, or
+ *  undefined where it edited none. */
+export function editedImport(el: Element, url: string): string | undefined {
+  return EDITED_IMPORTS.get(el)?.get(url);
+}
+
+/** Keep what a page's script left of it. */
+export function setEditedImport(el: Element, url: string, text: string): void {
+  let edits = EDITED_IMPORTS.get(el);
+  if (!edits) EDITED_IMPORTS.set(el, (edits = new Map()));
+  edits.set(url, text);
+}
+
 /** Keep what a page's script left of a `<link>`'s sheet: whether that
  *  changed what the cascade reads. */
 export function setEditedLinkSheet(el: Element, text: string): boolean {
