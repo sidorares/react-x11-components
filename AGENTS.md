@@ -2142,6 +2142,12 @@ URL joins `URL_STRINGS`**, and a string alone is no image
 attr(data-token)` would have asked for the attribute's value. And
 **anything new that substitutes a value for a property goes through
 `substituteIn`**, not `substitute`, whose result is not checked.
+What a `@keyframes` rule set is marked the same way (`ANIMATION_TAINT`, in
+the one map of marks), and an `animation-*` property is substituted through
+`substituteUnmoved`, which finds no value there. So **anything new that puts
+a custom property's value in the cascade by itself says what it came of on
+its declaration** (`Declaration.tainted`, `animated`), as `taintedAt` works
+it out for an animation's ends.
 An `attr()` that names no namespace reads only an attribute in none
 (`attributeIn`): one `setAttributeNS` gave a namespace and no prefix is
 kept under its bare name, its namespace in `ATTRIBUTE_SPACES`, and was

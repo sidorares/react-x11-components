@@ -66,7 +66,7 @@ import type { ComputedStyle, TimelineRef, WritingMode } from './style.js';
 import { PASSIVE } from './passive-properties.js';
 import { mixRegistered, mixesRegistered } from './registered-mix.js';
 import { colorEnd, colorFieldsOf } from './values.js';
-import { CustomProps } from './vars.js';
+import { ATTR_TAINT, CustomProps } from './vars.js';
 import type { Registration } from './vars.js';
 
 /** A key for each CSS animation's run, as a page's `CSSAnimation` is
@@ -1819,7 +1819,13 @@ export class AnimationTimeline {
       // beneath an animation, to the end it had
       if (animated?.has(field)) continue;
       const to = fieldOf(a, field);
-      if (same(run.to, to)) continue;
+      if (same(run.to, to)) {
+        // the same value, but an `attr()`'s now (CSS Values 5, 8.7.2)
+        if (isCustom(field) && !run.tainted && taintedIn(a, field)) {
+          run.tainted = true;
+        }
+        continue;
+      }
       let current = drawnNow(field, run);
       if (field === 'mask') current = maskFrom(list.properties, current, to);
       const delay = item(list.delays, index);
@@ -1966,7 +1972,7 @@ export class AnimationTimeline {
       const props = new CustomProps(out.custom);
       for (const [name, { value, tainted }] of custom) {
         props.own.set(name, value);
-        if (tainted) (props.taint ??= new Set()).add(name);
+        if (tainted) props.mark(name, ATTR_TAINT);
       }
       out.custom = props;
       TRANSITIONED_CUSTOM.set(out, custom);

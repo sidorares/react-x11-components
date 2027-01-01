@@ -16421,10 +16421,14 @@ function sameCustom(a: CustomProps, b: CustomProps): boolean {
       }
     }
   }
-  // and the values an `attr()` made are the same ones (`CustomProps.taint`)
+  // and the values an `attr()` or an animation made are the same ones
+  // (`CustomProps.taint`)
   if (same && (a.taint || b.taint)) {
     same = (a.taint?.size ?? 0) === (b.taint?.size ?? 0);
-    if (same) for (const name of a.taint ?? []) same &&= !!b.taint?.has(name);
+    if (same) {
+      for (const [name, by] of a.taint ?? [])
+        same &&= b.taint?.get(name) === by;
+    }
   }
   if (same && a.parent !== b.parent) {
     same = !!a.parent && !!b.parent && sameCustom(a.parent, b.parent);
