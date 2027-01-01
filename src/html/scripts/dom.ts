@@ -3460,7 +3460,8 @@ export function installDom(
       call(
         'eventPath',
         target._id,
-        event._composed,
+        // a user's event at a `<use>` is at what it draws first
+        event._trusted && event._composed ? 'user' : event._composed,
         given ? related._id : 0,
         source instanceof Node ? source._id : 0,
       ),
