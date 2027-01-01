@@ -1058,7 +1058,7 @@ export class ScriptEngine {
    *  with what it had before page code ran: null where it has no
    *  `CSSStyleSheet`, a worker's. */
   private readonly _makeSheet:
-    ((text: string, baseURL: string) => unknown) | null;
+    ((text: string, baseURL: string, url: string) => unknown) | null;
   /** `import.meta.resolve` for a module at a base URL, made in the page's
    *  realm (HTML 8.1.6.4): it hands the specifier and the base over as
    *  strings, and throws its own `TypeError`. */
@@ -1175,14 +1175,17 @@ export class ScriptEngine {
         if (typeof Sheet !== 'function') return null;
         const replace = Sheet.prototype.replaceSync;
         const call = Function.prototype.call.bind(replace);
-        return (text, baseURL) => {
+        const made = globalThis.__moduleSheetMade;
+        delete globalThis.__moduleSheetMade;
+        return (text, baseURL, url) => {
           const sheet = new Sheet({ baseURL });
           call(sheet, text);
+          made(sheet, url);
           return sheet;
         };
       })()`,
       FACADE,
-    ) as ((text: string) => unknown) | null;
+    ) as ((text: string, base: string, url: string) => unknown) | null;
     ENGINES.set(this._promises, this);
     watchRejections();
   }
@@ -1571,6 +1574,16 @@ export class ScriptEngine {
     return this._came(this._fetch(url, type, false, { url: '', options }));
   }
 
+  /** The URL a specifier of the document's names, by its import map, or null
+   *  where it names none. */
+  resolveModule(specifier: string, base: string): string | null {
+    try {
+      return resolveSpecifier(specifier, base, this._importMap, this._resolved);
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * Whether the module at a URL came, where the module map has it or it is
    * on its way there, and null where it has not been asked for: a `<script
@@ -1647,7 +1660,7 @@ export class ScriptEngine {
         'TypeError',
       );
     }
-    return this._makeSheet(code, base);
+    return this._makeSheet(code, base, url);
   }
 
   /**

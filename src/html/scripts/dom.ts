@@ -409,6 +409,7 @@ export function installDom(
       op !== 'fieldText' &&
       op !== 'optionText' &&
       op !== 'styleBlock' &&
+      op !== 'linkSheet' &&
       op !== 'fontFaces' &&
       op !== 'fontsWatch' &&
       op !== 'fontDescriptor' &&
@@ -743,6 +744,7 @@ export function installDom(
     'fontDescriptor',
     'fontMatch',
     'sheets',
+    'linkSheet',
     'importedCss',
     'renderBlocked',
     'renderUnblock',
@@ -13875,10 +13877,7 @@ export function installDom(
           StyleSheetList,
           [],
           // none while the tree is in no document (CSSOM 6.2)
-          () =>
-            this.host?.isConnected
-              ? wrapAll(call('sheets', this._id)).map((el) => sheetOf(el))
-              : [],
+          () => (this.host?.isConnected ? sheetsIn(this) : []),
           true,
           null,
         ),
@@ -37270,8 +37269,10 @@ export function installDom(
       if (this._gone || !this._owner?.isConnected) return null;
       // a `<link>` given `disabled` has no sheet, and the one it had is
       // let go of (HTML 4.6.7.12, the `disabled` attribute)
-      if (this._owner instanceof HTMLLinkElement && linkDisabled(this._owner)) {
-        return null;
+      if (this._owner instanceof HTMLLinkElement) {
+        if (linkDisabled(this._owner)) return null;
+        // nor has one that came to be a module's
+        if (attrValue(this._owner, 'import') !== null) return null;
       }
       // an `<?xml-stylesheet?>`'s sheet is the instruction's, which the
       // host stands a `<link>` for
@@ -37317,7 +37318,10 @@ export function installDom(
           this._owner ? (this._owner.getAttribute('media') ?? '') : this._media,
         (text) => {
           if (this._owner) this._owner.setAttribute('media', text);
-          else this._media = text;
+          else {
+            this._media = text;
+            if (this._constructed) readopt(this);
+          }
         },
       ));
     }
@@ -37742,7 +37746,29 @@ export function installDom(
    *  sheet it names loads (WPT's
    *  stylesheet-not-removed-until-next-stylesheet-loads). */
   const loadedFrom = new WeakMap<object, string>();
+  /** The CSS modules' sheets, by the number the host has each by. */
+  const moduleSheets = new Map<number, Any>();
+  /** The engine made a CSS module's sheet, for the URL the module map has it
+   *  at: taken by the engine, and off the global, before page code runs. */
+  G.__moduleSheetMade = (sheet: Any, url: string): void => {
+    tellSheet(sheet);
+    moduleSheets.set(sheet._adopted, sheet);
+    call('moduleSheet', url, sheet._adopted);
+  };
   const sheetOf = (el: Any): Any => {
+    // a `<link import>`'s is its module's, one for every link of it
+    if (el instanceof HTMLLinkElement) {
+      const number = Number(call('linkSheet', el._id));
+      if (attrValue(el, 'import') !== null) {
+        linkLetGo(el);
+        loadedFrom.delete(el);
+        return moduleSheets.get(number) ?? null;
+      }
+      // and an `href`'s has none until it comes, but the one before it
+      if (attrValue(el, 'href') === null || (!number && !loadedFrom.has(el))) {
+        return null;
+      }
+    }
     let sheet = ownedSheets.get(el);
     // a `<style>` whose children changed has another sheet (HTML 4.2.6,
     // "update a style block"), its old one owned by nothing; asked of the
@@ -37770,17 +37796,22 @@ export function installDom(
     }
     return sheet;
   };
+  /** A tree's sheets, in order, those that have come. */
+  const sheetsIn = (root: Any): Any[] =>
+    wrapAll(call('sheets', root._id)).map(sheetOf).filter(Boolean);
   /** Whether a `<link>` has `disabled`, which takes its sheet away (HTML
    *  4.6.7.12): the sheet it had is owned by nothing from then on, and the
    *  one a load after the attribute goes brings in is another. */
   const linkDisabled = (el: Any): boolean => {
     if (!el.hasAttribute('disabled')) return false;
-    const sheet = ownedSheets.get(el);
-    if (sheet) {
-      sheet._gone = true;
-      ownedSheets.delete(el);
-    }
+    linkLetGo(el);
     return true;
+  };
+  const linkLetGo = (el: Any): void => {
+    const sheet = ownedSheets.get(el);
+    if (!sheet) return;
+    sheet._gone = true;
+    ownedSheets.delete(el);
   };
   /** A `<link>`'s sheet loaded from where its `href` is now: one made for
    *  another address is let go of, and the next is this one's. */
@@ -37934,7 +37965,9 @@ export function installDom(
    *  one (CSSOM 6.1.2's `baseURL`), as a CSS module's is the module's, and
    *  the rules a page reads back as it wrote them. */
   const hostSheetText = (sheet: Any): string => {
-    const text = (sheet._rules as string[]).join('\n');
+    const rules = (sheet._rules as string[]).join('\n');
+    // its own media is over all of it, wherever it is used
+    const text = sheet._media ? `@media ${sheet._media} {\n${rules}\n}` : rules;
     return sheet._base ? String(call('cssAbsolute', text, sheet._base)) : text;
   };
   /** `document.adoptedStyleSheets`: the sheets, and the array a page
@@ -39492,13 +39525,7 @@ export function installDom(
     }
     get styleSheets(): Any {
       return heldList(this, 'styleSheets', () =>
-        listMade(
-          StyleSheetList,
-          [],
-          () => wrapAll(call('sheets', this._id)).map((el) => sheetOf(el)),
-          true,
-          null,
-        ),
+        listMade(StyleSheetList, [], () => sheetsIn(this), true, null),
       );
     }
     get currentScript(): Any {

@@ -1312,7 +1312,11 @@ charset }` — the `<script>` is the request's `element`, and the root
   `text/json`, or a type ending `+json`), a CSS module's `text/css`, where a
   text module's may say anything, and its default export is its value, made
   in the page's realm. A module two `<script>`s name is one module, run once,
-  and what it threw is reported for each. A worker has no CSS modules: there
+  and what it threw is reported for each.
+  A `<link rel=stylesheet import>` applies a CSS module, its specifier
+  resolved by the import map: the sheet `import()` of it gets, in the link's
+  place among the document's or the shadow tree's sheets, under its `media`.
+  A worker has no CSS modules: there
   `type: 'css'` is a `TypeError`, and nothing is asked for. A module worker
   hears what was posted to it, and a module shared worker its `connect`, once
   its graph has run, as a classic one hears them after its script: what sets

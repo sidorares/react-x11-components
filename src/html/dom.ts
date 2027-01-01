@@ -1665,6 +1665,44 @@ export interface AdoptedSheet {
   /** The trees that hold it, which an edit is told of: shadow trees, and
    *  frames' documents of the realm's. */
   roots: Set<ShadowRoot | Document>;
+  /** The `<link import>`s of it, which an edit is told of as well. */
+  links?: Set<Element>;
+}
+
+/** The sheet each `<link rel=stylesheet import>` came to (the CSS module
+ *  links proposal): the module map's, one object for every link of its. */
+const MODULE_SHEETS = new WeakMap<Element, AdoptedSheet | null>();
+
+/** Whether a `<link>` is a CSS module's: a sheet's, with an `import`, its
+ *  specifier, over its `href`. Where no script runs there is no module map,
+ *  and it is its `href`'s, as in a browser without them. */
+export function isModuleLink(el: Element): boolean {
+  return (
+    el.attribs.import !== undefined &&
+    tagOf(el) === 'link' &&
+    !isForeign(el) &&
+    relTokens(attr(el, 'rel')).includes('stylesheet')
+  );
+}
+
+/** The sheet a module link has, or null while it has none. */
+export function moduleSheetOf(el: Element): AdoptedSheet | null {
+  return MODULE_SHEETS.get(el) ?? null;
+}
+
+/** Set it. Whether it was another. */
+export function setModuleSheet(
+  el: Element,
+  sheet: AdoptedSheet | null,
+): boolean {
+  const was = MODULE_SHEETS.get(el);
+  if (was === sheet) return false;
+  was?.links?.delete(el);
+  if (sheet) {
+    MODULE_SHEETS.set(el, sheet);
+    (sheet.links ??= new Set()).add(el);
+  } else MODULE_SHEETS.set(el, null);
+  return true;
 }
 
 /** What each frame's document of a page's realm adopted: the page's own
@@ -3693,6 +3731,7 @@ export class HtmlSource {
     }
     const facts = freshFacts();
     facts.scanned = this.revision;
+    facts.scripting = this.scripting;
     // The document's tree, then each shadow tree as the walk meets its
     // host: a sheet is its own tree's, and a `<title>` or a `<base>` in a
     // shadow tree is not the document's, which a browser looks for in the
@@ -3904,7 +3943,8 @@ function sheetSetTitle(el: Element): string {
   if (!title || isForeign(el)) return '';
   const tag = tagOf(el);
   if (tag === 'style') return title;
-  if (tag !== 'link') return '';
+  // a module's has no title (CSS module links)
+  if (tag !== 'link' || isModuleLink(el)) return '';
   const rel = relTokens(attr(el, 'rel'));
   return rel.includes('stylesheet') && !rel.includes('alternate') ? title : '';
 }
@@ -4064,6 +4104,24 @@ function scanElements(
         if (!scanGate || scanGate.sheet(el, text)) {
           sheets.push({ kind: 'inline', text, element: el, media });
         } else facts.refusedSheets.push({ element: el, text });
+      }
+    } else if (
+      tag === 'link' &&
+      // or one a page's realm runs for a frame's document with no script
+      (facts.scripting || MODULE_SHEETS.has(el)) &&
+      isModuleLink(el)
+    ) {
+      // as a sheet the tree adopted, where the link is
+      const sheet = moduleSheetOf(el);
+      const media = sheetConditions(attr(el, 'media') ?? '');
+      if (sheet && media !== false) {
+        sheets.push({
+          kind: 'inline',
+          text: sheet.text,
+          element: el,
+          media,
+          constructed: true,
+        });
       }
     } else if (tag === 'link' && !isForeign(el)) {
       const rel = (attr(el, 'rel') ?? '').toLowerCase();
@@ -4308,6 +4366,9 @@ function pieceEnd(text: string, from: number, to: number, more: boolean) {
 interface ScannedFacts extends DocumentFacts {
   /** The revision `facts()` was computed for; -1 until it has been. */
   scanned: number;
+  /** Whether the document's scripts run, where a `<link import>` is a CSS
+   *  module's. */
+  scripting: boolean;
 }
 
 function freshFacts(): ScannedFacts {
@@ -4323,6 +4384,7 @@ function freshFacts(): ScannedFacts {
     base: null,
     drawings: [],
     scanned: -1,
+    scripting: false,
   };
 }
 
