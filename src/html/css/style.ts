@@ -993,6 +993,9 @@ export interface GapRule {
   widths?: RuleList<number>;
   styles?: RuleList<BorderStyle>;
   colors?: RuleList<string>;
+  /** What each colour that is no legacy sRGB colour was written as, by the
+   *  colour it is drawn in, for a page to read (`COLOR_SOURCES`). */
+  colorTexts?: Readonly<Record<string, string>>;
   break: 'none' | 'normal' | 'intersection';
   inset: readonly [RuleInset, RuleInset, RuleInset, RuleInset];
   visibility: 'normal' | 'all' | 'around' | 'between';
@@ -12845,6 +12848,7 @@ function noRule(medium: number): GapRule {
     widths: undefined,
     styles: undefined,
     colors: undefined,
+    colorTexts: undefined,
     break: 'normal',
     inset: NO_INSET,
     visibility: 'normal',
@@ -12885,8 +12889,13 @@ function applyGapRule(
     const lower = p.trim().toLowerCase();
     return BORDER_STYLES.has(lower) ? (lower as BorderStyle) : null;
   };
-  const colorOf = (p: string) =>
-    /^repeat\(/i.test(p.trim()) ? null : parseColor(p);
+  let texts: Record<string, string> | undefined;
+  const colorOf = (p: string) => {
+    const color = /^repeat\(/i.test(p.trim()) ? null : parseColor(p);
+    const text = color && keptColorText(p.trim(), color);
+    if (text) (texts ??= {})[color] = text;
+    return color;
+  };
   switch (part) {
     case '': {
       const list = ruleList(value, (entry) => {
@@ -12907,7 +12916,7 @@ function applyGapRule(
             seen.add('w');
             continue;
           }
-          const c = parseColor(p);
+          const c = colorOf(p);
           if (c === null || seen.has('c')) return null;
           color = c;
           seen.add('c');
@@ -12931,6 +12940,7 @@ function applyGapRule(
           'colors',
           mapList(list, (r) => r.color),
         ),
+        colorTexts: texts,
       };
       break;
     }
@@ -12946,7 +12956,9 @@ function applyGapRule(
     }
     case 'color': {
       const list = ruleList(value, colorOf);
-      if (list) change = listed('color', 'colors', list);
+      if (list) {
+        change = { ...listed('color', 'colors', list), colorTexts: texts };
+      }
       break;
     }
     case 'break':

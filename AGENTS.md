@@ -16632,7 +16632,8 @@ lines under the first column with it.
 **A gap's rules are worked out in one place and drawn in another**
 (`src/html/gap-rules.ts`, `paintGapRules`; CSS Gap Decorations 1). What a
 container's layout left — a grid's `GRID_TRACKS`, a grid lanes container's
-`lanes.stack`, a multicol container's `COLUMN_BOXES`, a flex box's items —
+`lanes.stack`, a multicol container's `COLUMN_BOXES`, a flex box's
+`FLEX_LINES` —
 comes to `RuleSegment`s: a piece of a gap, which gap of how many it is, and
 what each end meets, a junction with a gap across that is drawn there or a
 cap, with that gap's size. Paint reads the rule's lists by the gap, moves the
@@ -16655,7 +16656,26 @@ after placement keeps that record true. And **a box columns broke draws its
 rules a piece at a time** (`pieceRules`): a grid's from its tracks, which
 are the whole box's, a flex box's from its items put back through the piece
 each stands in, at its first piece's size, since a broken item's rect is a
-union across columns; a row gap a break falls in is drawn in no piece.
+union across columns; a row gap a break falls in is drawn in no piece. An end
+at a break is a cap, a grid's column rule goes on to the break through a gap
+the break cuts, and a flex box's stops where its line does. **A flex box's
+lines are noted as it is laid out, and only where it draws rules**
+(`noteRuledLines`): a line is as large as `align-content` made it, which its
+items do not say. So a restyle that gives a flex box its first rule lays it
+out (`hoverChange`), and anything new that moves a flex box's lines after
+`layoutFlex` moves `FLEX_LINES` too, as `reflectFrame` does.
+**A gap rule's list reads back as it was written** (`RuleList.written`): its
+`repeat(3, …)` is expanded for the gaps and kept beside for a page, and every
+name of the family, the insets' eight longhands and their shorthands among
+them, is in `gap-rule-specified.ts`, which `el.style` and
+`getComputedStyle` both compose from.
+**A gap a break falls in is dropped in every lane of a grid**
+(`Parallel.gaps`): the rows after it start the next column, whatever item
+goes on beside them through the gap, and are as tall there as that item makes
+them (`growToRow`). A grid's empty rows and a subgrid's are rooms of their own
+(`gridRooms`), so neither is cut through a gap as one box. A subgrid is as
+short as its rows come to, and the rows around it are as tall as though
+nothing in it were dropped (`LanePlace.within` and `reach`).
 And **a child that moves, comes or goes moves the rules its container
 draws** (`drawsGapRules`), which are where the items are and no part of
 the child's ink: both claims, an owed layout's (`_claimLaidOut`) and a

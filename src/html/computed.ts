@@ -76,7 +76,6 @@ import type {
   ShapeBox,
   ComputedStyle,
   ContentSize,
-  GapRule,
   GridAreas,
   GridLine,
   GridTemplate,
@@ -113,6 +112,11 @@ import {
   resolutionOf,
 } from './css/parse.js';
 import { closingParen } from './css/vars.js';
+import {
+  GAP_RULE_SHORTHANDS,
+  RULE_INSET_LONGHANDS,
+  gapRuleComposed,
+} from './css/gap-rule-specified.js';
 import { listText, mapList } from './css/gap-rule.js';
 import { gradientText } from './css/image-text.js';
 import { listStyleText } from './css/list-specified.js';
@@ -1500,7 +1504,7 @@ function ruleAndScrollProperties(
     ['row-rule', style.rowRule],
   ] as const) {
     const ink = (c: string): string =>
-      cssomColor(c, null, color, style.colorSource);
+      cssomColor(c, rule.colorTexts?.[c] ?? null, color, style.colorSource);
     const width = (w: number): string => px(w, scale);
     // each a list of the gaps' where it says more than one
     out[`${name}-width`] = rule.widths
@@ -2341,13 +2345,6 @@ function scrollPaddings(style: ComputedStyle, scale: number): string[] {
     style.scrollPaddingBottom,
     style.scrollPaddingLeft,
   ].map((v) => len(v, scale));
-}
-
-/** A gap's rule: its style left out where it is `none`, as Chrome reads it. */
-function ruleText(rule: GapRule, style: ComputedStyle, scale: number): string {
-  const kind = rule.style === 'none' ? '' : `${rule.style} `;
-  const color = cssomColor(rule.color, null, style.color, style.colorSource);
-  return `${px(rule.width, scale)} ${kind}${color}`;
 }
 
 /** A corner's shape as it computes, whichever keyword it was written as. */
@@ -3432,7 +3429,6 @@ const SHORTHANDS: Record<string, Composer> = {
     ]
       .filter(Boolean)
       .join(' ') || 'auto',
-  'column-rule': (_, style, scale) => ruleText(style.columnRule, style, scale),
   // each kind whose longhand is `auto`, in the order CSS Fonts 4, 7.6
   // lists them, and `oblique-only` for the style's own
   'font-synthesis': (all) => {
@@ -3445,11 +3441,10 @@ const SHORTHANDS: Record<string, Composer> = {
     if (all['font-synthesis-position'] === 'auto') words.push('position');
     return words.join(' ') || 'none';
   },
-  'row-rule': (_, style, scale) => ruleText(style.rowRule, style, scale),
-  rule: (_, style, scale) => {
-    const column = ruleText(style.columnRule, style, scale);
-    return column === ruleText(style.rowRule, style, scale) ? column : '';
-  },
+  'column-rule-break': (_, style) => style.columnRule.break,
+  'row-rule-break': (_, style) => style.rowRule.break,
+  'column-rule-visibility-items': (_, style) => style.columnRule.visibility,
+  'row-rule-visibility-items': (_, style) => style.rowRule.visibility,
   transition: (_, style) => transitionText(style),
   'animation-range': (_, style, scale) => {
     const starts = style.animationRangeStart;
@@ -3498,6 +3493,16 @@ const SHORTHANDS: Record<string, Composer> = {
     return nowrap ? `nowrap ${kind}` : kind;
   },
 };
+
+for (const [name, axis, slot] of RULE_INSET_LONGHANDS) {
+  SHORTHANDS[name] = (_, style, scale) => {
+    const inset = (axis ? style.rowRule : style.columnRule).inset[slot];
+    return inset === 'join' ? 'overlap-join' : len(inset, scale);
+  };
+}
+for (const name of GAP_RULE_SHORTHANDS) {
+  SHORTHANDS[name] = (all) => gapRuleComposed(name, (n) => all[n] ?? null)!;
+}
 
 /**
  * What a record of `cssomAt`'s inherits: each shorthand as a getter. A page

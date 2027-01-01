@@ -26,7 +26,7 @@
 // put back in the other order down the frame afterwards (`reflectFrame`),
 // each moved and none mirrored, so that its glyphs stay the right way up.
 import type { Box, LineBox, TextLayoutLike } from './boxes.js';
-import { COLUMN_PIECES, RUBY_COLUMNS, columned } from './boxes.js';
+import { COLUMN_PIECES, FLEX_LINES, RUBY_COLUMNS, columned } from './boxes.js';
 import { LEGEND_PLACE, legendsPlaced } from './fieldset.js';
 import type { BoxShadow, ComputedStyle, WritingMode } from '../css/style.js';
 import { copyStyle, INLINE_BEFORE_ABSOLUTE } from '../css/style.js';
@@ -1054,6 +1054,17 @@ export function reflectFrame(
       // and a multicol container's rows of columns, which its rules are
       // worked out from as `vertical-rl`'s
       if (grid || box.style.columns) ROWS_MIRRORED.set(box, bottom - top);
+      // and a flex row's lines, each of whose items is as far from the
+      // line's other end now
+      const ruled = grid ? undefined : FLEX_LINES.get(box);
+      if (ruled && !box.style.flexDirection.startsWith('column')) {
+        for (const line of ruled) {
+          line.leads = line.leads.map((lead, i) => {
+            const b = line.items[i];
+            return line.size - lead - b.height - b.marginTop - b.marginBottom;
+          });
+        }
+      }
       if (box.lines) {
         // what is on a line is moved with it (`moveLine`)
         for (const line of box.lines) {

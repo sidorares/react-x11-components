@@ -5194,6 +5194,27 @@ const SHORTHAND_ROWS: readonly (readonly [string, string, string])[] = [
   ['rule', 'rule: 2px solid red', '2px solid rgb(255, 0, 0)'],
   ['rule', 'display: none', '3px rgb(0, 0, 0)'],
   ['rule', 'column-rule: 2px solid red', ''],
+  // a list as it was written, its repeats as they were
+  [
+    'column-rule-width',
+    'column-rule-width: repeat(calc(1 + 1), 2px, 4px), 6px',
+    'repeat(2, 2px, 4px), 6px',
+  ],
+  [
+    'column-rule',
+    'column-rule: repeat(3, 2px solid red), 4px dotted blue',
+    'repeat(3, 2px solid rgb(255, 0, 0)), 4px dotted rgb(0, 0, 255)',
+  ],
+  [
+    'column-rule-color',
+    'column-rule-color: color-mix(in srgb, red, blue), lime',
+    'color(srgb 0.5 0 0.5), rgb(0, 255, 0)',
+  ],
+  ['column-rule', 'column-rule-style: solid, dotted', ''],
+  ['rule-break', 'rule-break: intersection', 'intersection'],
+  ['row-rule-visibility-items', 'rule-visibility-items: all', 'all'],
+  ['rule-inset', 'rule-inset: 1em 50%', '16px 50% / 16px 50%'],
+  ['row-rule-inset-cap-end', 'rule-inset: 1px overlap-join', 'overlap-join'],
   ['rule', 'row-rule: 2px solid red', ''],
   [
     'rule',
