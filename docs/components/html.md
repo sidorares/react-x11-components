@@ -9557,6 +9557,8 @@ gaps the values before and after it leave; with no auto repeat the gaps take
 the list in turn, over and over, and a flex container counts its gaps on
 through every line.
 The shorthand's list is of whole rules.
+`getComputedStyle` reads each list as it was written, its repeats as they
+were, and a shorthand where its longhands' lists have one shape.
 They are painted just above the container's border and under what it holds,
 cut to its padding box where it clips its overflow and moved with its content
 as it scrolls, each on its gap's middle as wide as it says whatever the gap's
@@ -9635,6 +9637,11 @@ A grid, a flex container or a multicol container that columns break has its
 rules drawn in each piece, as the whole box has them, where its pieces stand;
 a row gap a break falls in has no rule (3.6), and nor has one a piece starts
 or ends with, since a break comes straight before or after it.
+A rule's end at a break is a cap.
+A grid's column rule runs on to the break through a gap the break falls in,
+and a flex container's ends where its line does.
+An empty grid, a grid's empty rows and a subgrid break between their rows, as
+rows with something in them do, and the gap at the break is dropped.
 A piece that clones its edges has its part of the rules inside them, where
 what the box holds stands in it.
 Not here: a grid lanes container that columns break, a container in a vertical
@@ -13320,7 +13327,8 @@ sides' shorthands, `scroll-margin` and
 flow has, `border` and its eight edges, `outline`, `overflow`, `gap`,
 `grid-gap`, `border-spacing`, `flex`, `flex-flow`, `place-content`,
 `place-items`, `place-self`, `grid-row`, `grid-column`, `grid-area`,
-`list-style`, `background`, `columns`, `column-rule`, `row-rule`, `rule`,
+`list-style`, `background`, `columns`, `column-rule`, `row-rule`, `rule` and
+their `-break`, `-visibility-items` and `-inset` families,
 `transition`, `animation`, `animation-range`, `scroll-timeline`,
 `view-timeline`, `position-try`, `container`, `text-wrap`, `text-box`,
 `text-decoration`, `font-variant` and `font`.

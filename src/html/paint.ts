@@ -183,7 +183,7 @@ import { LEGEND_PLACE, legendsPlaced } from './layout/fieldset.js';
 import { paintOrder } from './layout/planes.js';
 import type { Corner, Piece, Plane } from './layout/planes.js';
 import { ownBorders } from './layout/gutters.js';
-import { gapSegments, ruled } from './gap-rules.js';
+import { CAP, gapSegments, ruled } from './gap-rules.js';
 import type { FlexFrame, RuleEnd, RuleSegment } from './gap-rules.js';
 import { ruleValue } from './css/gap-rule.js';
 import {
@@ -10149,8 +10149,9 @@ function paintGapRules(
   options: PaintOptions,
   /** For a piece of a box columns broke, how far down it reaches: a rule
    *  across a gap the piece does not hold whole is in a gap a break took
-   *  away, and is not drawn (3.6). */
-  within?: [number, number],
+   *  away, and is not drawn (3.6). And where what it holds ends, which a
+   *  forced break has above its foot. */
+  within?: [number, number, number],
   frame?: FlexFrame,
 ): void {
   const s = box.style;
@@ -10162,6 +10163,7 @@ function paintGapRules(
     segments: RuleSegment[],
     down: boolean,
   ) => {
+    let drawn: { at: number; from: number; to: number } | null = null;
     for (const seg of segments) {
       const width = seg.of
         ? rule.widths
@@ -10186,13 +10188,41 @@ function paintGapRules(
         (Math.min(seg.at - width / 2, seg.span?.[0] ?? Infinity) <
           within[0] - 0.5 ||
           Math.max(seg.at + width / 2, seg.span?.[1] ?? -Infinity) >
-            within[1] + 0.5 ||
+            within[2] + 0.5 ||
           // and a gap the piece ends with, or starts with, is one a break
           // follows or comes after: no row of the piece is past it
           (seg.span !== undefined &&
-            (seg.span[1] >= within[1] - 0.5 || seg.span[0] <= within[0] + 0.5)))
+            (seg.span[1] >= within[2] - 0.5 || seg.span[0] <= within[0] + 0.5)))
       ) {
         continue;
+      }
+      // down a piece of a broken box, the rule is the piece's part of it,
+      // whose ends at a break are caps of its own (WPT's css-gaps/flex/
+      // fragmentation/flex-gap-decorations-fragmentation-004)
+      let { from: low, to: high, start: first, end: last } = seg;
+      if (within && seg.beside) {
+        const [top, foot] = seg.beside;
+        if (foot < within[0] + 0.01 || top > within[2] - 0.01) continue;
+      }
+      if (within && down) {
+        // and where a break falls in a gap it ends at, that gap is none to
+        // meet, and a grid's rule goes on to the break
+        const [above, below] = seg.flipped ? [last, first] : [first, last];
+        if (high < within[0] + 0.01 || low > within[2] - 0.01) continue;
+        if (
+          low < within[0] - 0.01 ||
+          (above.size > 0 && low - above.size < within[0] + 0.01)
+        ) {
+          if (s.grid || low < within[0]) low = within[0];
+          if (seg.flipped) last = CAP;
+          else first = CAP;
+        }
+        if (high + below.size > within[2] + 0.01) {
+          if (s.grid || high > within[2] + 0.01) high = within[1];
+          if (seg.flipped) first = CAP;
+          else last = CAP;
+        }
+        if (!(high > low)) continue;
       }
       const moved = (end: RuleEnd, slot: 0 | 1): number => {
         const inset = rule.inset[end.junction ? slot + 2 : slot];
@@ -10206,22 +10236,39 @@ function paintGapRules(
         return resolve(inset, end.size);
       };
       // a mirrored piece's start is at its far physical end
-      const from = seg.flipped
-        ? seg.from + moved(seg.end, 1)
-        : seg.from + moved(seg.start, 0);
-      const to = seg.flipped
-        ? seg.to - moved(seg.start, 0)
-        : seg.to - moved(seg.end, 1);
+      const from = seg.flipped ? low + moved(last, 1) : low + moved(first, 0);
+      const to = seg.flipped ? high - moved(first, 0) : high - moved(last, 1);
       if (!(to > from)) continue;
       // on whole pixels, as a border's edges are, and a pixel at least
-      const near = Math.round(seg.at - width / 2);
-      const thick = Math.max(1, Math.round(seg.at + width / 2) - near);
+      // where they are drawn: a piece of a broken box stands at a fraction
+      const over = down ? options.originX : options.originY;
+      const past = down ? options.originY : options.originX;
+      const near = Math.round(seg.at - width / 2 + over) - over;
+      const thick = Math.max(
+        1,
+        Math.round(seg.at + width / 2 + over) - over - near,
+      );
       ctx.fillStyle = inkColor(color, s.color);
       const runs: [number, number][] = [[from, to]];
       for (const [r0, r1] of runs) {
-        const a = Math.round(r0);
-        const length = Math.round(r1) - a;
+        let a = Math.round(r0 + past) - past;
+        const till = Math.round(r1 + past) - past;
+        // where two pieces of a rule reach over each other, as
+        // `overlap-join` has them at a gap they are broken at, the rule is
+        // drawn there once
+        if (
+          !s.grid &&
+          kind === 'solid' &&
+          drawn &&
+          drawn.at === seg.at &&
+          a < drawn.to &&
+          a >= drawn.from
+        ) {
+          a = drawn.to;
+        }
+        const length = till - a;
         if (length <= 0) continue;
+        drawn = { at: seg.at, from: a, to: till };
         if (kind === 'groove' || kind === 'ridge') {
           // two bands, shaded as a border's right or bottom side is: the
           // far half sunk for `groove`, the near half for `ridge`
@@ -10345,7 +10392,18 @@ function pieceRules(
   return {
     x: pieces[0].x,
     y: pieces[0].wholeY,
-    frame: { contentX: cx, contentY: cy, place },
+    frame: {
+      contentX: cx,
+      contentY: cy,
+      // the whole box's, where its own rect takes in every column
+      contentWidth:
+        pieces[0].width -
+        (box.borderLeft + box.padLeft + box.borderRight + box.padRight),
+      contentHeight:
+        pieces[0].wholeHeight -
+        (box.borderTop + box.padTop + box.borderBottom + box.padBottom),
+      place,
+    },
   };
 }
 
@@ -10392,7 +10450,7 @@ function paintColumnPieces(
   // (`paintBackgroundOf`)
   const place = legendsPlaced.any ? LEGEND_PLACE.get(box) : undefined;
   const shift = place && !place.flipped ? place.shift : 0;
-  for (const piece of pieces) {
+  for (const [k, piece] of pieces.entries()) {
     if (!(piece.height > 0 && piece.width > 0)) continue;
     if (piece.cloned) {
       // a whole box of its own, which casts its own shadow (CSS
@@ -10418,7 +10476,7 @@ function paintColumnPieces(
         ctx.beginPath();
         ctx.rect(left, top, right - left, bottom - top);
         ctx.clip();
-        pieceGapRules(ctx, box, piece, rules, options);
+        pieceGapRules(ctx, box, pieces, k, rules, options);
         ctx.restore();
       }
       continue;
@@ -10523,8 +10581,8 @@ function paintColumnPieces(
     // content may run on past its sides in (WPT's css-multicol/
     // multicol-rule-nested-balancing-004)
     const wide = box.style.columns && !box.style.grid;
-    if (rules && !wide) pieceGapRules(ctx, box, piece, rules, options);
     ctx.restore();
+    if (rules && !wide) pieceGapRules(ctx, box, pieces, k, rules, options);
     if (rules && wide) {
       const from = Math.floor(Math.min(piece.x, box.boundsX) + options.originX);
       const to = Math.ceil(
@@ -10539,7 +10597,7 @@ function paintColumnPieces(
       ctx.beginPath();
       ctx.rect(from, top - over, to - from, end - top + over);
       ctx.clip();
-      pieceGapRules(ctx, box, piece, rules, options, foot);
+      pieceGapRules(ctx, box, pieces, k, rules, options, foot);
       ctx.restore();
     }
   }
@@ -10572,13 +10630,17 @@ function columnsFoot(
 function pieceGapRules(
   ctx: PaintContext,
   box: Box,
-  piece: ColumnPiece,
+  pieces: readonly ColumnPiece[],
+  k: number,
   rules: { x: number; y: number; frame?: FlexFrame },
   options: PaintOptions,
-  foot = piece.y + piece.height,
+  foot = pieces[k].y + pieces[k].height,
 ): void {
+  const piece = pieces[k];
+  const upOf = (p: ColumnPiece) => p.wholeY + (p.unclone ?? 0) - rules.y;
   const dx = piece.x - rules.x;
-  const dy = piece.wholeY + (piece.unclone ?? 0) - rules.y;
+  const dy = upOf(piece);
+  const next = pieces[k + 1];
   paintGapRules(
     ctx,
     box,
@@ -10587,7 +10649,14 @@ function pieceGapRules(
       originX: options.originX + dx,
       originY: options.originY + dy,
     },
-    [piece.y - dy, foot - dy],
+    [
+      piece.y - dy,
+      foot - dy,
+      // what it holds of the box ends where the next goes on from, which
+      // is above its own foot where a break was forced, or nothing more
+      // fit (CSS Fragmentation 3, 4.3)
+      next ? Math.min(foot - dy, next.y - upOf(next)) : foot - dy,
+    ],
     rules.frame,
   );
 }

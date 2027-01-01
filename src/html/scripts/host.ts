@@ -19,6 +19,7 @@
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
 import type { LongFrames } from './long-frames.js';
+import { GAP_RULE_SHORTHANDS } from '../css/gap-rule-specified.js';
 import { clampLonghands, collapseClamps } from '../css/line-clamp.js';
 import { collapseMasks, maskLonghands } from '../css/mask-shorthand.js';
 import { orientationAngle } from '../display.js';
@@ -3501,10 +3502,9 @@ const LISTED_SHORTHANDS: Record<string, boolean> = Object.assign(
     'view-timeline': false,
     offset: false,
     'position-try': false,
-    'column-rule': false,
-    'row-rule': false,
-    rule: false,
   },
+  // a gap's rule's (`gap-rule-specified.ts`)
+  Object.fromEntries(GAP_RULE_SHORTHANDS.map((name) => [name, false])),
 );
 
 /** Every shorthand a block writes back from its longhands, and

@@ -44,7 +44,7 @@ import {
   withDeclaration,
 } from './resizer.js';
 import type { Resizes } from './resizer.js';
-import { drawsGapRules } from './gap-rules.js';
+import { drawsGapRules, ruled } from './gap-rules.js';
 import type { FieldRangeRects } from './widgets.js';
 import {
   frameSizingIntrinsic,
@@ -40376,6 +40376,16 @@ function hoverChange(
     // but a float's area, which a box its `shape-outside` names takes its
     // corners' shape into (CSS Shapes 1, 3.2), lays out what goes round it
     if (key === 'cornerShape' && shapedByCorners(now)) return false;
+    // and the rules in a flex box's gaps go by its lines, which a layout
+    // notes only of one that draws them (`FLEX_LINES`)
+    if (
+      (key === 'columnRule' || key === 'rowRule') &&
+      !now.grid &&
+      (now.display === 'flex' || now.display === 'inline-flex') &&
+      ruled(was[key]) !== ruled(now[key])
+    ) {
+      return false;
+    }
     if (PAINT_ONLY.has(key)) continue;
     if (key === 'opacity') {
       // a group to fade before and after, or none either time: the order
