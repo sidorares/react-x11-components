@@ -466,7 +466,7 @@ function initialLetter(word: string): string | null {
 
 /** `hanging-punctuation` (CSS Text 3, 8.2): `none`, or `first`, `last`
  *  and one of `force-end` and `allow-end`, each at most once, as written. */
-function hangingPunctuation(word: string): string | null {
+export function hangingPunctuation(word: string): string | null {
   if (/^none$/i.test(word)) return 'none';
   const words = keywordsOf(
     word,

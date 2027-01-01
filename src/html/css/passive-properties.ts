@@ -11,7 +11,12 @@
 // set, and a change makes a new record, so a style that shares one with
 // its parent or the initial style changes neither.
 
-import { GRAMMARS, readString, scrollMarkerGroup } from './grammars.js';
+import {
+  GRAMMARS,
+  hangingPunctuation,
+  readString,
+  scrollMarkerGroup,
+} from './grammars.js';
 import { parseMathFactor, parseMathNumberWith } from './calc.js';
 import { AUTO, parseLength } from './values.js';
 import type { Len, UnitContext } from './values.js';
@@ -1033,6 +1038,9 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
       if (calc !== null) return String(Math.max(0, calc));
       return /^\+?\d+$/.test(w) ? String(Number(w)) : null;
     }),
+    // CSS Text 3, 8.2: what hangs past a line's edges, read by the lines
+    // (`hungPunctuation` in layout/inline.ts)
+    'hanging-punctuation': inherited('none', hangingPunctuation),
     // CSS Text 4, 8.2: how CJK punctuation's half of blank is trimmed,
     // one keyword
     'text-spacing-trim': inherited(
