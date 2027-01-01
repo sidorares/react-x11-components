@@ -271,6 +271,7 @@ import {
   tagOf,
   typeNameOf,
   enableLink,
+  setEditedImport,
   setEditedLinkSheet,
   setSheetDisabled,
   setStyleGate,
@@ -459,6 +460,7 @@ import { propertyRuleText, readPropertyRule } from '../css/property-rule.js';
 import {
   focusableElement,
   focusDelegateOf,
+  interactivityOf,
   isInert,
   isTabbable,
 } from '../focus.js';
@@ -5036,6 +5038,9 @@ interface SheetState {
    *  none of them. */
   from?: string;
   edited?: boolean;
+  /** For a `<style>` the page put rules in while it held no text: what
+   *  they were written as, which is none of the element's to the page. */
+  written?: Text | null;
 }
 
 /** Counts the hosts made, each a token its storage changes carry, so
@@ -12216,6 +12221,17 @@ export class DomHost {
         return slots.map((slot) => this.idOf(slot)).join(',');
       },
     ],
+    // the documents whose focused element was taken out since the last
+    // microtask asked, the focus not moved since (`focusreset`)
+    [
+      'focusResets',
+      function (op, a, b, c, d) {
+        if (a === 1) this._focusResetHeard = true;
+        const docs = this._focusResets;
+        this._focusResets = [];
+        return docs.map((doc) => this.idOf(doc)).join(',');
+      },
+    ],
     [
       'cssEventsHeard',
       function (op, a, b, c, d) {
@@ -14928,6 +14944,15 @@ export class DomHost {
         return null;
       },
     ],
+    // the rules a page left in a sheet an `@import` of an element's brought
+    [
+      'importEdited',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        if (setEditedImport(el, text(b), text(c))) this._tellSheetEdited(el);
+        return null;
+      },
+    ],
     [
       'sheetDelete',
       function (op, a, b, c, d) {
@@ -16174,7 +16199,7 @@ export class DomHost {
         }
         sheet.text = text(b);
         for (const root of sheet.roots) this._tellAdopted(root);
-        for (const link of sheet.links ?? []) this._tellLinkSheet(link);
+        for (const link of sheet.links ?? []) this._tellSheetEdited(link);
         return null;
       },
     ],
@@ -17881,7 +17906,16 @@ export class DomHost {
         // a page's realm asks for the shorthands (`d`) only where it reads
         // one: they are no part of what a read of a longhand sends
         const send = (style: Record<string, string> | null): string =>
-          style ? JSON.stringify(d ? cssomShorthands(style) : style) : '';
+          style ? JSON.stringify(d ? composed(style) : style) : '';
+        // an element's `interactivity` is its ancestors' too, which its
+        // style alone does not say
+        const composed = (style: Record<string, string>) =>
+          part
+            ? cssomShorthands(style)
+            : {
+                ...cssomShorthands(style),
+                interactivity: interactivityOf(this._element(a)),
+              };
         // the computed values, which Typed OM reifies (`computedStyleMap`)
         if (d === 'values') {
           const el = this._element(a);
@@ -19550,6 +19584,7 @@ export class DomHost {
         // what a script took out with the focus has it no more (HTML's
         // removing steps), which `<Html>` still holds until its next render:
         // let go of quietly, so that a focus given back to it is told
+        this._focusResets = [];
         if (this._focusFixedUp) this._handle.forgetFocus?.(this._focusFixedUp);
         this._focusFixedUp = null;
         // whether the page asked for the focus to show, or not (FocusOptions'
@@ -19597,6 +19632,7 @@ export class DomHost {
       'blur',
       function (op, a, b, c, d) {
         this._focusAsks += 1;
+        this._focusResets = [];
         if (!this._opView || this._focusing === this._node(a)) {
           this._focusing = null;
         }
@@ -23384,6 +23420,19 @@ export class DomHost {
   /** What `parent` holds replaced by `nodes`, as one record (DOM 4.2.3,
    *  "replace all"). */
   private _replaceAll(parent: ParentNode, nodes: readonly ChildNode[]): void {
+    // a `<style>` with no child emptied is no change of its children, and
+    // keeps the rules the page put in its sheet (HTML 4.2.6; WPT's
+    // cssom/css-style-reparse)
+    if (!nodes.length && parent instanceof Element) {
+      const state = this._sheets.get(parent);
+      const only = parent.children.length === 1 && parent.children[0];
+      if (
+        state?.edited &&
+        (!parent.children.length || only === state.written)
+      ) {
+        return;
+      }
+    }
     this._takeOut(nodes, parent);
     const removed = parent.children.slice();
     const owner = this._ownerOf(parent);
@@ -23457,6 +23506,42 @@ export class DomHost {
     }
   }
 
+  /** Whether a page listens for `focusreset`, and the documents it is owed
+   *  to: their focused element was taken out, and nothing has moved the
+   *  focus since. */
+  private _focusResetHeard = false;
+  private _focusResets: Document[] = [];
+
+  /** What a script took out of `parent` held its document's focused element,
+   *  a frame the focus is in among them: the document is owed `focusreset`
+   *  in the observers' microtask (whatwg/html#11995). */
+  private _focusResetOwed(parent: AnyNode, removed: readonly AnyNode[]): void {
+    const doc = this._ownerOf(parent);
+    if (shadowIncludingRoot(parent) !== doc) return;
+    const waiting = this._focusing;
+    const active =
+      waiting && this._ownerOf(waiting) === doc
+        ? waiting
+        : (this._drawing(parent)?.activeElement as Element | null | undefined);
+    // the frame the focus is in, which is in no document by now
+    const inFrame =
+      this._s.focused !== doc && this._s.focused
+        ? this._s.frameOf.get(this._s.focused)
+        : undefined;
+    const focused = active ?? inFrame;
+    if (!focused || focused === this._focusFixedUp) return;
+    const out = new Set<AnyNode>(removed);
+    let at = focused as AnyNode | null;
+    while (at) {
+      if (out.has(at)) {
+        this._focusResets.push(doc);
+        this._moQueued();
+        return;
+      }
+      at = at instanceof ShadowRoot ? at.host : at.parent;
+    }
+  }
+
   /** Whether what a script took out held the focused element: it lost the
    *  focus as it went (`_focusFixedUp`). */
   private _focusRemoved(removed: readonly AnyNode[]): void {
@@ -23495,7 +23580,10 @@ export class DomHost {
     this._tell(parent, change);
     if (removed.length) {
       if (this._containers?.any) this._containers.removed(removed);
-      if (!this._moving) this._focusRemoved(removed);
+      if (!this._moving) {
+        if (this._focusResetHeard) this._focusResetOwed(parent, removed);
+        this._focusRemoved(removed);
+      }
       if (!this._moving && this._captureOf) this._captureOut(removed);
       this._pointerLost(parent, removed);
       if (!this._moving) this._renderBlocking.removed();
@@ -25207,7 +25295,14 @@ export class DomHost {
   /** A page set a `<style>`'s text: its sheet is that text's now, and the
    *  rules it inserted before are gone, as CSSOM has them. */
   private _sheetText(node: AnyNode): void {
-    if (!(node instanceof Element) || !this._sheets.has(node)) return;
+    if (!(node instanceof Element)) return;
+    const state = this._sheets.get(node);
+    if (!state) return;
+    // its children are what the page put there, and what stood for the
+    // rules goes with them
+    if (state.written?.parent === node && node.children.length > 1) {
+      DomUtils.removeElement(state.written);
+    }
     this._sheets.delete(node);
     this._sheetsChanged.delete(node);
   }
@@ -25232,11 +25327,7 @@ export class DomHost {
       // sheet, a `<link>`'s, had its days as wide as their labels.
       if (tagOf(el) === 'link') {
         if (setEditedLinkSheet(el, state.rules.join('\n'))) {
-          this._tell(el, {
-            type: 'attributes',
-            target: el,
-            attributeName: '-rx-sheet-edited',
-          });
+          this._tellSheetEdited(el);
         }
         continue;
       }
@@ -25249,6 +25340,13 @@ export class DomHost {
       for (const kid of removed) DomUtils.removeElement(kid);
       const written = new Text(state.rules.join('\n'));
       DomUtils.appendChild(el, written);
+      // the first write finds what the page left there, and a later one
+      // what this wrote
+      state.written =
+        !removed.length ||
+        (removed.length === 1 && removed[0] === state.written)
+          ? written
+          : null;
       const asked = this._styleAsked.get(el);
       if (asked) {
         asked.text = written.data;
@@ -29369,11 +29467,11 @@ export class DomHost {
   /** A module link's sheet is the one of a number, or none. */
   private _linkSheet(el: Element, id: number): void {
     if (setModuleSheet(el, this._adoptedSheets.get(id) ?? null)) {
-      this._tellLinkSheet(el);
+      this._tellSheetEdited(el);
     }
   }
 
-  private _tellLinkSheet(el: Element): void {
+  private _tellSheetEdited(el: Element): void {
     this._tell(el, {
       type: 'attributes',
       target: el,
