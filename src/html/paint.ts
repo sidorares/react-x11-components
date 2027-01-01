@@ -73,6 +73,7 @@ import {
 } from './css/color.js';
 import type { Len } from './css/values.js';
 import type {
+  BorderStyle,
   BackgroundClip,
   BackgroundRepeat,
   BorderShape,
@@ -3113,20 +3114,20 @@ function clipArea(
   rounded: boolean,
 ): Area | null {
   // a border drawn as a shape may reach past the border box, and a layer
-  // painted in its area reaches as far, cut to it as it is painted
-  // (`pushShapedBorderArea`)
-  if (
-    style.backgroundClip === 'border-area' &&
-    'el' in box &&
-    box.style.borderShape &&
-    !(box as Box).bordersCollapsed
-  ) {
+  // painted in its area, or out to either of its edges, reaches as far, cut
+  // to it as it is painted (`pushShapedBorderArea`, `shapedClip`)
+  const shaped =
+    'el' in box && !!box.style.borderShape && !(box as Box).bordersCollapsed;
+  if (shaped && style.backgroundClip !== 'content-box') {
+    const sb = shapedBorder(box as Box, options);
+    const { outer, inner, stroke } = sb;
     // as far as a stroke's miters, which half its width does not say
-    const { outer, inner, stroke } = shapedBorder(box as Box, options);
     const polys =
-      inner || !(stroke > 0)
-        ? outer.polys
-        : strokeBands(outer.polys, stroke, SHAPE_MITER);
+      style.backgroundClip !== 'border-area'
+        ? shapedClip(sb, box.style, style.backgroundClip).polys
+        : inner || !(stroke > 0)
+          ? outer.polys
+          : strokeBands(outer.polys, stroke, SHAPE_MITER);
     let x1 = Infinity;
     let y1 = Infinity;
     let x2 = -Infinity;
@@ -3151,13 +3152,14 @@ function clipArea(
   const right = left + box.width;
   const bottom = top + frameHeight(box);
   let [t, r, b, l] = edgeInsets(box, style.backgroundClip);
-  let corners = rounded
-    ? cornersOf(
-        style,
-        Math.round(right) - Math.round(left),
-        Math.round(bottom) - Math.round(top),
-      )
-    : null;
+  let corners =
+    rounded && !shaped
+      ? cornersOf(
+          style,
+          Math.round(right) - Math.round(left),
+          Math.round(bottom) - Math.round(top),
+        )
+      : null;
   // and in from the edge where the border hides it
   if (corners && !(t || r || b || l)) {
     [t, r, b, l] = hiddenEdges(box, style, corners);
@@ -9803,6 +9805,8 @@ interface ShapedBorder {
    *  is one with all of its sides in its corners. */
   round: RoundedRect | null;
   stroke: number;
+  /** The relevant side's style. */
+  style: BorderStyle;
   color: string;
   bounds: Rect;
 }
@@ -9899,6 +9903,7 @@ function shapedBorder(box: Box, options: ClipSpace): ShapedBorder {
     inner,
     round,
     stroke,
+    style: styles[side],
     color: inkColor(colors[side], style.color),
     bounds,
   };
@@ -10103,23 +10108,7 @@ function paintShapedBorder(
     }
   }
   if (box !== options.canvasSource) {
-    const clip = style.backgroundClip;
-    // a layer of `border-area` is cut to the border's own area as it is
-    // painted (`pushShapedBorderArea`), which a single shape's stroke
-    // reaches half a width past
-    const to = clip === 'border-area' ? null : (inner ?? outer);
-    if (canClip && to) {
-      ctx.save();
-      ctx.beginPath!();
-      traceOutline(ctx, to.polys);
-      ctx.clip!(to.rule);
-    }
-    // a shape of no area holds no background, where a clip to it is one to
-    // no path at all, which cuts nothing on every backend
-    if (!to || hasArea(to.polys)) {
-      paintLayers(ctx, box, options, frameImages(ctx, box, options));
-    }
-    if (canClip && to) ctx.restore();
+    paintShapedLayers(ctx, box, options, sb);
   }
   if (frame && !inner) paintShadows(ctx, frame, options, true);
   else if (shadows && canClip) {
@@ -10169,9 +10158,124 @@ function paintShapedBorder(
     traceOutline(ctx, inner.polys);
     ctx.fill('evenodd');
   } else if (stroke > 0) {
+    const shades = sculptedShades(sb.style, sb.color);
+    if (shades) {
+      // in from its outer edge, a band of each
+      const band = stroke / shades.length;
+      shades.forEach((shade, i) => {
+        ctx.fillStyle = shade;
+        ctx.beginPath!();
+        traceOutline(ctx, shapedEdge(sb, -band * i));
+        traceOutline(ctx, shapedEdge(sb, -band * (i + 1)));
+        ctx.fill!('evenodd');
+      });
+      return;
+    }
+    if (sb.style !== 'solid') {
+      const edgeAt = (by: number) => shapedEdge(sb, -by);
+      paintRing(ctx, options, edgeAt, stroke, sb.style, sb.color);
+      return;
+    }
     traceOutline(ctx, strokeBands(outer.polys, stroke, SHAPE_MITER));
     ctx.fill();
   }
+}
+
+/**
+ * The edge of a border drawn as a shape that a background clipped to a box
+ * is painted out to (CSS Borders 4, 7.4): its outer edge for the border box,
+ * and its inner one for the padding box and, with the content box's own
+ * edges, for that. A single shape's are its stroke's, half a width either
+ * side of it. Under a stroke that hides it, a background stops in the
+ * middle: both smoothed over the same pixels, it would show round the edge.
+ */
+function shapedClip(
+  sb: ShapedBorder,
+  style: ComputedStyle,
+  clip: BackgroundClip,
+): ShapeOutline {
+  const { outer, inner, stroke } = sb;
+  if (clip !== 'border-box') {
+    return inner ?? (stroke > 0 ? insetOutline(outer, stroke / 2) : outer);
+  }
+  const hidden =
+    stroke >= 2 &&
+    sb.style === 'solid' &&
+    (rgbaOf(inkColor(sb.color, style.color))?.[3] ?? 0) >= 1;
+  if (!(stroke > 0) || hidden || outer.rule === 'evenodd') return outer;
+  return {
+    polys: [
+      ...woundClockwise(outer.polys),
+      ...strokeBands(outer.polys, stroke, SHAPE_MITER),
+    ],
+    rule: 'nonzero',
+  };
+}
+
+/** The background of a box whose border is a shape, each layer cut to the
+ *  edge its `background-clip` paints it out to (`shapedClip`). */
+function paintShapedLayers(
+  ctx: PaintContext,
+  box: Box,
+  options: PaintOptions,
+  sb: ShapedBorder,
+): void {
+  const style = box.style;
+  if (style.backgroundClipText && style.backgroundClip !== 'border-area') {
+    return;
+  }
+  const canClip = !!(ctx.clip && ctx.rect);
+  const images = frameImages(ctx, box, options);
+  const layers = layersOf(style) ?? [style];
+  const blends = layerBlends(ctx, style, layers.length);
+  for (let i = layers.length - 1; i >= 0; i -= 1) {
+    const layer = layers[i];
+    // one of `border-area` is cut to the border's own area as it is painted
+    // (`pushShapedBorderArea`)
+    const to =
+      layer.backgroundClip === 'border-area'
+        ? null
+        : shapedClip(sb, style, layer.backgroundClip);
+    // a shape of no area holds no background, where a clip to it is one to
+    // no path at all, which cuts nothing on every backend
+    if (to && !hasArea(to.polys)) continue;
+    if (canClip && to) {
+      ctx.save();
+      ctx.beginPath!();
+      traceOutline(ctx, to.polys);
+      ctx.clip!(to.rule);
+    }
+    paintLayer(ctx, box, options, layer, images, blends?.[i] ?? null);
+    if (canClip && to) ctx.restore();
+  }
+}
+
+/**
+ * What an `inset`, an `outset`, a `groove` or a `ridge` line along a shape is
+ * drawn in, its bands from the outside in: a shape has no top or bottom for
+ * the light to fall on, so Chromium draws an inset one dark all round and an
+ * outset one light, and the other two as half of each. Null for any other.
+ */
+function sculptedShades(style: string, color: string): string[] | null {
+  if (!/^(inset|outset|groove|ridge)$/.test(style)) return null;
+  const [r, g, b, a] = rgbaOf(color) ?? [0, 0, 0, 1];
+  const most = Math.max(r, g, b);
+  const shade = (by: number): string => {
+    const k = most
+      ? Math.min(1, Math.max(0, most / 255 + by)) / (most / 255)
+      : 0;
+    const [x, y, z] = most
+      ? [r, g, b].map((v) => Math.min(255, Math.floor(v * k)))
+      : by > 0
+        ? [84, 84, 84]
+        : [0, 0, 0];
+    return `rgba(${x}, ${y}, ${z}, ${a})`;
+  };
+  const dark = shade(-0.33);
+  const light = shade(0.33);
+  if (style === 'inset') return [dark];
+  if (style === 'outset') return [light];
+  return style === 'groove' ? [dark, light] : [light, dark];
 }
 
 /**
@@ -21002,6 +21106,27 @@ function paintShapedOutline(
   const s = box.style;
   if (!ctx.beginPath || !ctx.fill || !ctx.moveTo || !ctx.lineTo) return;
   if (isTransparent(s.outlineColor)) return;
+  const shades = sculptedShades(
+    s.outlineStyle,
+    inkColor(s.outlineColor, s.color),
+  );
+  if (shades) {
+    // a solid outline for each band, the outermost first
+    const width = s.outlineWidth / shades.length;
+    shades.forEach((shade, i) => {
+      const style = copyStyle(s);
+      style.outlineStyle = 'solid';
+      style.outlineColor = shade;
+      style.outlineWidth = width;
+      style.outlineOffset = s.outlineOffset + width * (shades.length - 1 - i);
+      paintShapedOutline(
+        ctx,
+        Object.create(box, { style: { value: style } }),
+        options,
+      );
+    });
+    return;
+  }
   const sb = shapedBorder(box, options);
   const frame = roundedFrame(sb, s, options);
   if (frame) {
