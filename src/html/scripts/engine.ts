@@ -1454,12 +1454,15 @@ export class ScriptEngine {
       // takes nothing from it (URL 4.3, the blob URL entry a URL holds); one
       // it did not make is the host's to find
       const blob = BLOB_URL.test(url) ? this._blobModule(url, type) : null;
+      const declared = type === 'css' ? this._declared.get(url) : undefined;
       const fetched = (
-        blob !== null
-          ? Promise.resolve(blob === false ? null : blob)
-          : load
-            ? load(url, type, dynamic, from)
-            : Promise.resolve(null)
+        declared
+          ? Promise.resolve(declared)
+          : blob !== null
+            ? Promise.resolve(blob === false ? null : blob)
+            : load
+              ? load(url, type, dynamic, from)
+              : Promise.resolve(null)
       ).then((got) => {
         if (got === null) {
           // kept while a graph that asked for it is still being fetched and
@@ -1497,6 +1500,22 @@ export class ScriptEngine {
       this._modules.set(key, module);
     }
     return module;
+  }
+
+  /** The CSS modules the document's markup declares, by the address each has
+   *  in the import map. */
+  private readonly _declared = new Map<string, LoadedModule>();
+
+  /**
+   * A `<style type="module" specifier>`'s CSS module (declarative CSS
+   * modules): an import of `specifier` with `type: 'css'` finds it, as
+   * through an import map, which keeps the first of two of one name.
+   * `base` is what its specifier and its URLs resolve against.
+   */
+  declareCssModule(specifier: string, text: string, base: string): void {
+    const url = `about:css-module#${this._declared.size + 1}`;
+    this._declared.set(url, { text, url: base, options: undefined });
+    this.importMap(JSON.stringify({ imports: { [specifier]: url } }), base);
   }
 
   /** How many graphs are being fetched and linked (`_graph`), and the
@@ -1639,7 +1658,8 @@ export class ScriptEngine {
       }
       const key = `css ${url}`;
       if (!this._modules.has(key)) {
-        const text = at.now(url);
+        const declared = this._declared.get(url);
+        const text = declared ? declared.text : at.now(url);
         if (text !== null) {
           this._modules.set(
             key,

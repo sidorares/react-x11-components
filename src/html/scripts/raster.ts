@@ -243,6 +243,17 @@ export function installRaster(
    *  on a canvas that is not of sRGB bytes. */
   exactColourOf: (text: string) => number[] | null,
   toSpace: (rgb: number[], space: string) => void,
+  /** A gradient's stops mixed in a colour space by a hue method, at so many
+   *  steps and the two past them (`placeOf`): straight, 0 to 1, in the
+   *  space of a canvas, in its gamut unless `exact`, and alpha. */
+  mixOf: (
+    stops: [number, string][],
+    space: string,
+    hue: string,
+    steps: number,
+    into: string,
+    exact: boolean,
+  ) => number[] | null,
 ): RasterInstall {
   'use strict';
   type Any = any;
@@ -1696,6 +1707,22 @@ export function installRaster(
   };
 
   const GRADIENTS = new WeakMap<object, Any>();
+  const MIX_SPACES = new Set(
+    'srgb srgb-linear display-p3 display-p3-linear a98-rgb prophoto-rgb rec2020 lab oklab xyz xyz-d50 xyz-d65 hsl hwb lch oklch'.split(
+      ' ',
+    ),
+  );
+  const HUE_METHODS = new Set([
+    'shorter',
+    'longer',
+    'increasing',
+    'decreasing',
+  ]);
+  const methodsOf = (gradient: object): Any => {
+    const g = GRADIENTS.get(gradient);
+    if (!g) throw new TypeError('Illegal invocation');
+    return g;
+  };
   class CanvasGradient {
     constructor() {
       throw new TypeError('Illegal constructor');
@@ -1738,9 +1765,37 @@ export function installRaster(
         .trim();
       const legacy =
         !/\bnone\b/i.test(text) &&
-        /^(?:#|[a-z]+$|(?:rgba?|hsla?|hwb)\((?![^)]*\bfrom\b))/i.test(text);
+        // a `light-dark()`'s by its first colour
+        /^(?:light-dark\(\s*)*(?:#|[a-z]+(?:$|\s*,)|(?:rgba?|hsla?|hwb)\((?![^)]*\bfrom\b))/i.test(
+          text,
+        );
       g.stops.push({ offset: o, rgba, legacy, text });
       g.stops.sort((a: Any, b: Any) => a.offset - b.offset);
+      g.lut = null;
+    }
+    /** The colour space its stops are mixed in and, in a polar one, which
+     *  way round the hue goes (whatwg/html#10986, Chromium's): what is no
+     *  value of either leaves it as it was, as Web IDL has an enumeration.
+     *  Until a page sets one the stops decide, legacy colours alone mixing
+     *  in sRGB and any other in Oklab. */
+    get colorInterpolationMethod(): string {
+      return methodsOf(this).space ?? 'srgb';
+    }
+    set colorInterpolationMethod(value: Any) {
+      const g = methodsOf(this);
+      const space = String(value);
+      if (!MIX_SPACES.has(space)) return;
+      g.space = space;
+      g.lut = null;
+    }
+    get hueInterpolationMethod(): string {
+      return methodsOf(this).hue ?? 'shorter';
+    }
+    set hueInterpolationMethod(value: Any) {
+      const g = methodsOf(this);
+      const hue = String(value);
+      if (!HUE_METHODS.has(hue)) return;
+      g.hue = hue;
       g.lut = null;
     }
   }
@@ -1779,6 +1834,10 @@ export function installRaster(
       -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
     ].map((c) => (c < 0 ? -toGamma(-c) : toGamma(c)));
   };
+  /** The place along a gradient a step of its table is of: its middle, and
+   *  for the two past the last, before the first stop and after the last. */
+  const placeOf = (i: number, N: number): number =>
+    i < N ? (i + 0.5) / N : i === N ? -1 : 2;
   /** A gradient's table mixed in Oklab, its alpha premultiplied there. */
   const oklabLut = (
     stops: Any[],
@@ -1795,8 +1854,8 @@ export function installRaster(
       const alpha = st.rgba[3] / 255;
       return [L * alpha, a * alpha, b * alpha, alpha];
     });
-    for (let i = 0; i < N; i += 1) {
-      const t = i / (N - 1);
+    for (let i = 0; i < N + 2; i += 1) {
+      const t = placeOf(i, N);
       let k = 0;
       while (k < stops.length && stops[k].offset <= t) k += 1;
       const ia = Math.max(0, k - 1);
@@ -1832,16 +1891,39 @@ export function installRaster(
     const key = `${space}${exact}`;
     if (g.lut && g.lutOf === key) return g.lut;
     const plain = space === 'srgb' && !exact;
-    const lut = mixedLut(
-      plain
-        ? g.stops
-        : g.stops.map((st: Any) => ({
-            ...st,
-            rgba: exactColourOf(st.text) ?? st.rgba,
-          })),
-      !plain,
-    );
-    if (!plain) {
+    // a conic one's table is a tenth of a degree a step, as the document's
+    // is (`conicTable` in `paint.ts`), so that the two draw alike. And a mix
+    // of its own is finer, as it can leave none of a channel steeply
+    const N = g.kind === 'conic' ? 3600 : g.space ? 4096 : 1024;
+    const own = g.space
+      ? mixOf(
+          g.stops.map((st: Any) => [st.offset, st.text]),
+          g.space,
+          g.hue ?? 'shorter',
+          N,
+          space,
+          exact,
+        )
+      : null;
+    let lut: Float64Array;
+    if (own) {
+      lut = Float64Array.from(own);
+      for (let o = 0; o < lut.length; o += 4) {
+        for (let k = 0; k < 3; k += 1) lut[o + k] *= lut[o + 3];
+      }
+    } else {
+      lut = mixedLut(
+        plain
+          ? g.stops
+          : g.stops.map((st: Any) => ({
+              ...st,
+              rgba: exactColourOf(st.text) ?? st.rgba,
+            })),
+        !plain,
+        N,
+      );
+    }
+    if (!plain && !own) {
       const rgb = [0, 0, 0];
       for (let o = 0; o < lut.length; o += 4) {
         const a = lut[o + 3];
@@ -1857,15 +1939,14 @@ export function installRaster(
     g.lutOf = key;
     return lut;
   };
-  const mixedLut = (stops: Any[], exact: boolean): Float64Array => {
-    const N = 1024;
-    const lut = new Float64Array(N * 4);
+  const mixedLut = (stops: Any[], exact: boolean, N: number): Float64Array => {
+    const lut = new Float64Array((N + 2) * 4);
     if (!stops.every((st: Any) => st.legacy)) {
       oklabLut(stops, lut, N, exact);
       return lut;
     }
-    for (let i = 0; i < N; i += 1) {
-      const t = i / (N - 1);
+    for (let i = 0; i < N + 2; i += 1) {
+      const t = placeOf(i, N);
       let k = 0;
       while (k < stops.length && stops[k].offset <= t) k += 1;
       const a = stops[Math.max(0, k - 1)];
@@ -1931,12 +2012,15 @@ export function installRaster(
     if (g) {
       const lut = lutOf(g, space, exact);
       if (!lut || !back) return null;
+      const steps = lut.length / 4 - 2;
       const pick = (t: number, out: Float64Array) => {
         if (!Number.isFinite(t)) {
           out.set(NOTHING);
           return;
         }
-        const i = Math.round(Math.min(1, Math.max(0, t)) * 1023) * 4;
+        // the step a place is in, each mixed at its middle
+        const i =
+          (t < 0 ? steps : t >= 1 ? steps + 1 : Math.floor(t * steps)) * 4;
         out[0] = lut[i];
         out[1] = lut[i + 1];
         out[2] = lut[i + 2];

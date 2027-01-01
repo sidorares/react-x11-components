@@ -8548,7 +8548,11 @@ closes a way out a DOM binding opens by accident:
   host wakes a realm with no frame coming only where what it answered last
   moved, looked at after each paint (`renderingMoved`) — so **anything new
   a media query is answered from joins `mediaEnvironment`**, or a list
-  hears no `change` when it moves. A list no listener hears, and a frame's
+  hears no `change` when it moves. What the reader prefers, less motion
+  and contrast among it, is one answer, `HtmlViewNode.readerPreferences`,
+  since a page sets it for itself (`navigator.preferences`): read off
+  `props.reducedMotion`, a page's own setting reaches some of its rules and
+  not others. A list no listener hears, and a frame's
   viewport nothing watches, is let go (`_heard`, `watched`): a page that
   listens to a list while a component is mounted makes one at each mount.
 - **What an animation draws follows the timing the page reads, never
@@ -8969,6 +8973,12 @@ closes a way out a DOM binding opens by accident:
   for a `float16` one, where `colourOf` is sRGB rounded to bytes. What goes
   through the host, a filter and a file, is bytes. An `ImageBitmap` keeps
   the floats beside its sRGB bytes, in their own space (`BitmapSlot.wide`).
+  **A gradient is a table of steps, each mixed at its middle, and two past
+  them** for before the first stop and after the last (`placeOf`), which a
+  place past either end reads: a step's middle is no stop's colour. A
+  gradient with a `colorInterpolationMethod` is mixed on the host
+  (`gradientMix`) by what mixes the document's gradients (`mixedIn`), and a
+  conic one's table is as fine as `conicTable`'s, so the two draw alike.
 - **A canvas draws an SVG `<img>` from a raster made before its `load`**
   (`_svgRasterFor`): a canvas reads an `<img>`'s pixels at once
   (`imagePixels`), and a drawing has none until it is drawn on a surface
@@ -11786,7 +11796,11 @@ not before. Three things are load-bearing:
   not the fetched image's; and the root fills it whatever it says
   (`BuildOptions.rootFills`), as Blink has an SVG document in either. Three
   things are load-bearing. **`live` is no `realms`**: a service worker's client
-  has a realm and no script, and mounted it would lose `object-fit`. **Only a
+  has a realm and no script, and is drawn as well by its picture. **A drawing's
+  document is where `object-fit` has it, and that is its viewport**
+  (`framedDrawingRect`, `DRAWING_FRAMES`): anything new that reads where a
+  frame's document is, or its size, asks it and not the content box, which
+  only cuts it (`framePort`), and in a realm asks `frameFit`. **Only a
   box that is a `'frame'` is in `tree.embedded`**, so a host is never handed an
   element the document draws an image in. And **an `<embed>` holds a document
   only where it is answered one** (`_loadFrame`), and lists no blank one in

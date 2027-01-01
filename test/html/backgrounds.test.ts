@@ -4873,3 +4873,36 @@ test('a conic stop is at what its calculation comes to, and a component a stop l
   const middle = reds.filter(([pct]) => pct === 50).map(([, red]) => red);
   assert.deepEqual(middle, [128, 255], JSON.stringify(reds));
 });
+
+metric(
+  'mask-border cuts a box by an image sliced as a border image is',
+  async () => {
+    const { result } = await render(
+      '<style>body{margin:0;background:#fff}div{width:40px;height:40px;' +
+        'background:#008000}</style>' +
+        // a frame of 10, with nothing in the middle
+        '<div style="mask-border:linear-gradient(#000,#000) 10 / 10px"></div>' +
+        // all of the image over all of the box, as WebKit has it
+        '<div style="-webkit-mask-box-image:' +
+        'linear-gradient(90deg,transparent 50%,#000 50%)"></div>' +
+        // its light and not its alpha
+        '<div style="mask-border:linear-gradient(90deg,#fff 50%,#000 50%) ' +
+        '0 fill luminance"></div>' +
+        // and `mask` takes it off
+        '<div style="mask-border:linear-gradient(#000,#000) 10 / 10px;' +
+        'mask:none"></div>',
+    );
+    const data = await pixelsIn(result.ctx, {
+      x: 0,
+      y: 0,
+      width: 40,
+      height: 160,
+    });
+    const green = (x: number, y: number) => data[(y * 40 + x) * 4] < 100;
+    assert.ok(green(5, 20) && green(20, 5), 'the frame');
+    assert.ok(!green(20, 20), 'and not in it');
+    assert.ok(!green(10, 60) && green(30, 60), 'the right half');
+    assert.ok(green(10, 100) && !green(30, 100), 'the light half');
+    assert.ok(green(20, 140), 'set back by mask');
+  },
+);

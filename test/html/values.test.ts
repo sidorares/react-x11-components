@@ -7564,3 +7564,48 @@ test("Highlight is the colour the selection is lit in, in the palette's scheme",
   );
   assert.notStrictEqual(await at({}), 'rgb(179, 215, 255)');
 });
+
+test('images and masks read back as they were set', async () => {
+  const CASES: [string, string, string][] = [
+    [
+      'content',
+      "image-set(url('http://a.test/b.png') 192dpi, linear-gradient(black, white) 1x)",
+      'image-set(url("http://a.test/b.png") 2dppx, linear-gradient(rgb(0, 0, 0), rgb(255, 255, 255)) 1dppx)',
+    ],
+    ['object-fit', 'scale-down cover', 'cover scale-down'],
+    ['object-fit', 'contain scale-down', 'scale-down'],
+    ['clip-path', 'url(http://a.test/)', 'url("http://a.test/")'],
+    ['mask-border-slice', '1 2 3 4 fill', '1 2 3 4 fill'],
+    ['mask-border-width', 'auto', 'auto'],
+    ['mask-border-outset', '10px 20px', '10px 20px'],
+    ['mask-border-repeat', 'round space', 'round space'],
+    ['mask-border-mode', 'luminance', 'luminance'],
+    ['mask-border-source', 'url(http://a.test/)', 'url("http://a.test/")'],
+    ['mask-border-slice', 'initial', '0'],
+  ];
+  const { node } = await render(
+    CASES.map(
+      ([p, v], i) =>
+        `<div id="c${i}" style="${p}:${v.replace(/"/g, "'")}"></div>`,
+    ).join(''),
+  );
+  const el = view(node);
+  const wrong = CASES.flatMap(([prop, value, want], i) => {
+    const got = el.computedStyle(findById(el.document, `c${i}`)!)?.[prop];
+    return got === want ? [] : [`${prop}: ${value}: ${got}`];
+  });
+  assert.deepStrictEqual(wrong, []);
+  // and as `el.style` keeps them
+  assert.strictEqual(
+    specifiedValue('background-image', 'image(rgb(0 128 255))'),
+    'image(rgb(0, 128, 255))',
+  );
+  assert.strictEqual(
+    specifiedValue(
+      'background-image',
+      '-webkit-image-set(url("a.png") calc(1dppx * sibling-index()))',
+    ),
+    'image-set(url("a.png") calc(1dppx * sibling-index()))',
+  );
+  assert.strictEqual(specifiedValue('mask-border-mode', 'both'), null);
+});
