@@ -80971,7 +80971,8 @@ export function installDom(
         // invoker this one's, and a link's `navigate` the page's first
         if (go && e.type === 'click' && (e.button ?? 0) === 0) {
           popoverActivation(target, path);
-          const anchor = path.find((at) => at.matches('a[href], area[href]'));
+          const anchor =
+            !e.scrolls && path.find((at) => at.matches('a[href], area[href]'));
           // and one that is being edited goes nowhere, here or by the host
           // (WPT's anchor-contenteditable-navigate)
           if (anchor && (anchor.isContentEditable || !followLink(anchor, true)))

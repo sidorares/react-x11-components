@@ -79,6 +79,14 @@ export function standInOf(origin: Element): Element | null {
   return STAND_INS.get(origin) ?? null;
 }
 
+/** The stand-in made for a scroller's `::scroll-button()`, or null. */
+export function buttonStandIn(
+  scroller: Element,
+  direction: string,
+): Element | null {
+  return BUTTON_STAND_INS.get(scroller)?.get(direction) ?? null;
+}
+
 /** Whether a stand-in comes before its scroller itself, which is around
  *  it: a button, and a marker of a group placed before it (7.3). */
 export function aheadOfScroller(place: MarkerPlace): boolean {
