@@ -59,6 +59,8 @@ export interface SourceSeams {
   /** Whether the document may use a camera, a microphone or a capture of a
    *  display (Permissions Policy). Absent, it may. */
   allowed?(name: 'camera' | 'microphone' | 'display-capture'): boolean;
+  /** The same as the page asks for one, reported where a policy refuses. */
+  used?(name: 'camera' | 'microphone' | 'display-capture'): boolean;
   /** The canvas an element's number names, as a `captureStream()` reads
    *  it, or null where it names none. */
   canvas?(element: number): CanvasFeed | null;
@@ -1018,8 +1020,8 @@ export class PageSources {
     if (asked.video) wants.push(['video', asConstraints(asked.video)]);
     const kinds = wants.map(([kind]) => kind);
     if (
-      (kinds.includes('audio') && !this._usable('microphone')) ||
-      (kinds.includes('video') && !this._usable('camera'))
+      (kinds.includes('audio') && this._seams.used?.('microphone') === false) ||
+      (kinds.includes('video') && this._seams.used?.('camera') === false)
     ) {
       fail(denied());
       return;
@@ -1238,7 +1240,7 @@ export class PageSources {
     // (Screen Capture 7.1), and nobody is asked
     if (
       this._seams.originless() ||
-      this._seams.allowed?.('display-capture') === false
+      this._seams.used?.('display-capture') === false
     ) {
       fail(mediaError('NotAllowedError', 'Permission denied.'));
       return;
