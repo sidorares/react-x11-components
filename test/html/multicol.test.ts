@@ -8590,3 +8590,44 @@ test('a flex item of a height of its own ends where that does, and what it overf
     cases.map(([, , said]) => said),
   );
 });
+
+test('content under a margin it does not fit a column with starts the next one', async () => {
+  // every rectangle is Chrome's, in columns of 20 by 100: it was set under
+  // the margin, past the columns' foot
+  const kid = (style: string) => `<div class="t" style="${style}"></div>`;
+  const tall = 'margin-top:200px;contain:size;height:60px';
+  const cases: [string, string][] = [
+    [
+      `<div class="t" style="display:flow-root">${kid(tall)}</div>`,
+      '0,0,100 20,0,60 | 20,0,60 | 20,60,10',
+    ],
+    [
+      `<div class="t" style="display:flow-root">${kid('margin-top:50px;contain:size;height:60px')}</div>`,
+      '0,0,100 20,0,60 | 20,0,60 | 20,60,10',
+    ],
+    [
+      `<div class="t" style="padding-top:20px">${kid('margin-top:120px;height:130px')}</div>`,
+      '0,0,100 20,0,100 40,0,30 | 20,0,100 40,0,30 | 40,30,10',
+    ],
+    // one that fits with its margin stays
+    [
+      `<div class="t" style="display:flow-root">${kid('margin-top:10px;contain:size;height:60px')}</div>`,
+      '0,0,70 | 0,10,60 | 0,70,10',
+    ],
+    // and after a box with nothing in it
+    [`<div></div>${kid(tall)}`, '20,0,60 | 20,60,10'],
+  ];
+  const found = await piecesIn(
+    cases
+      .map(
+        ([html]) =>
+          '<div class="c" style="columns:5;column-gap:0;column-fill:auto;width:100px;height:100px">' +
+          `${html}${kid('height:10px')}</div>`,
+      )
+      .join(''),
+  );
+  assert.deepStrictEqual(
+    found,
+    cases.map(([, said]) => said),
+  );
+});

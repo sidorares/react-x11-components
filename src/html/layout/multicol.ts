@@ -144,6 +144,9 @@ interface Unit {
    *  what overflows a flex item, or a flex container of a height of its
    *  own, takes no part in where the columns break (`gather`). */
   below?: number;
+  /** Where what it is starts, under the margin over the first thing in a
+   *  box, which it has with it. */
+  lead?: number;
   /** Whether what runs past `below`'s box is held there by an `overflow:
    *  clip` box, and is cut into no column after it (`cutIntoColumns`). */
   stays?: true;
@@ -1185,6 +1188,17 @@ function gather(
       }
       force(unit);
       continue;
+    }
+    // — and the margin over the first thing in it, where that stays in the
+    // box: a break falls after it where the two do not fit a column
+    // together (`splitLeads`)
+    if (
+      !span[0].lead &&
+      span[0].top - (child.kind === 'table' ? child.y : child.contentY) > EPS &&
+      child.kind !== 'flex' &&
+      !child.style.columns
+    ) {
+      span[0].lead = span[0].top;
     }
     span[0].top = Math.min(span[0].top, child.y);
     // a table's start edges are its grid's, below its top captions (CSS
@@ -2884,6 +2898,14 @@ function fill(
         continue;
       }
     }
+    // first in its column but for boxes of no height, and under a margin it
+    // does not fit with: it goes on to the next column, the margin truncated,
+    // as Blink breaks there for want of a better place (CSS Fragmentation 3,
+    // 4.4 and 5.2)
+    if (fixed && !group.block && group.top > columnTop + EPS && bare(i, true)) {
+      next(i, group.top, false);
+      continue;
+    }
     if (
       i === head ||
       bare(i, true) ||
@@ -3358,6 +3380,7 @@ export function layoutColumns(
     !cut &&
     !(grid && Number.isFinite(grid.height));
   let laned = lanedIf(nested);
+  if (Number.isFinite(known)) splitLeads(gathered, known);
   let groups = groupsOf(gathered.units, laned ? gathered.sets : undefined);
   // a container of its own height that the column it starts in has no room
   // left for the first of its content in goes on whole to the next column,
@@ -5957,6 +5980,64 @@ interface Placing {
   base?: Placing;
   /** How far down the strip what cannot break hangs out of each column. */
   hang?: number[];
+}
+
+/** Whether a unit under a margin does not fit a column `height` tall with it
+ *  (`splitLeads`). */
+function leads(unit: Unit, height: number): boolean {
+  const over = (unit.lead ?? unit.top) - unit.top;
+  if (!(over > EPS)) return false;
+  return unit.sliced
+    ? over >= height - EPS
+    : unit.bottom - unit.top > height + EPS;
+}
+
+/** Parts the margin over the first thing in a box from that thing, in columns
+ *  `height` tall that do not hold the two together: the box starts where it
+ *  did, and what is in it goes on to the next column, the rest of the margin
+ *  truncated, as Blink breaks there for want of a better place (CSS
+ *  Fragmentation 3, 4.4 and 5.2; WPT's css-break/table/caption-margin-005). */
+function splitLeads(gathered: Gathered, height: number): void {
+  const parted = new Map<Unit, Unit>();
+  for (const unit of gathered.units) {
+    const { lead, top } = unit;
+    if (lead === undefined || !leads(unit, height)) continue;
+    const over: Unit = made({
+      top,
+      bottom: top + Math.min(height, lead - top),
+      block: null,
+      sliced: false,
+      size: 0,
+      end: 0,
+      group: NO_GROUP,
+      forced: unit.forced,
+      avoid: unit.avoid,
+      parted: unit.parted,
+    });
+    unit.top = lead;
+    unit.size = unit.bottom - lead;
+    unit.forced = undefined;
+    unit.avoid = undefined;
+    parted.set(unit, over);
+  }
+  if (!parted.size) return;
+  gathered.units = gathered.units.flatMap((unit) => {
+    const over = parted.get(unit);
+    return over ? [over, unit] : [unit];
+  });
+  for (const set of gathered.sets ?? []) {
+    set.lanes = set.lanes.map((lane) =>
+      lane.flatMap((unit) => {
+        const over = parted.get(unit);
+        return over ? [over, unit] : [unit];
+      }),
+    );
+  }
+  for (const [box, span] of gathered.spans) {
+    const over = parted.get(span[0]);
+    if (over && box.y < span[0].top - EPS)
+      gathered.spans.set(box, [over, span[1]]);
+  }
 }
 
 /** Whether a box in `box` has room under its content that a break took some
