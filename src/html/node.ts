@@ -6143,13 +6143,14 @@ export class HtmlViewNode extends Node {
     if (!href || linkApplies(el, relTokens(attr(el, 'rel'))) === 'no') {
       return false;
     }
+    const state = this._resources.state(href);
+    if (state === 'failed') return false;
+    // one the parser made has what is in already as it is made, as Chrome
+    // has it (WPT's HTMLLinkElement-load-event)
+    if (state === 'ready' && this._parserMade(el)) return false;
     // by the element, since another's of the same address may be in; and one
     // that had a sheet keeps it until the next its `href` names is in
-    return (
-      this._resources.state(href) !== 'failed' &&
-      !this._sheetsInForce.has(el) &&
-      !this._sheetTold.has(el)
-    );
+    return !this._sheetsInForce.has(el) && !this._sheetTold.has(el);
   }
 
   /**
