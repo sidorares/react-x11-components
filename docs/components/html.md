@@ -355,6 +355,12 @@ when:
     render-blocking set, and for a `<style>` the parser made anywhere, as
     Chromium has it. What it imports is its fetch's, and a preload a
     blocking sheet or script took up is theirs.
+  - **`initiatorUrl` is what asked for it**: the script whose code set an
+    element's source, called `fetch()` or armed the timer that did, the
+    stylesheet or the module that named it, and the document for what its
+    markup names.
+    A callback a worker hands `scheduler.postTask()` is the worker's own
+    script's.
   - **What a stylesheet of another origin asks for makes no entry** — its
     imports, its fonts and its images (`ResourceRequest.opaqueSheet`).
   - **Not yet:** a frame's document, and an `<object>`'s or an `<embed>`'s
@@ -1437,6 +1443,22 @@ or held by a reader is no body. A keepalive request's body counts against
 `User-Agent` is its own, a GET or a HEAD of its own origin carries no
 `Origin`, and a body of bytes goes with no `Content-Type` it did not set.
 
+**`fetchLater()` keeps a request until its document goes** (Fetch 4.12),
+unloaded or put in the back-forward cache, or for `activateAfter`
+milliseconds, and then sends it as any `keepalive` request of the page's.
+An aborted one is never sent.
+A window in a secure context has it, and no worker.
+A document and its frames of one origin may keep 64 KiB for each origin and
+512 KiB in all, counted over the URL, the referrer, the headers and the
+body, and a request over that is a `QuotaExceededError` which says how much
+was left.
+A frame of another origin has 8 KiB of its own, or 64 of the page's where
+its `allow` names `deferred-fetch`.
+What a frame is given is worked out as it is asked for, from where its
+parent's markup sent it.
+Nothing is sent early because the page is in the background, which
+Fetch allows.
+
 **A body is a byte stream, and `bodyUsed` is whether it has been read.**
 A `Request`'s and a `Response`'s body is Fetch's: a stream, and the source
 it was made of, where it was made of one. The stream is a readable byte
@@ -2294,11 +2316,31 @@ them, and to another peer the host can reach.
   resizes the element once a frame of that size is shown.
   A canvas transferred to a worker keeps the `lang` and `direction` its
   element had, for a context's `lang = 'inherit'` and `direction = 'inherit'`.
+- **Text shaped once and drawn in parts** (`ctx.shapeText()`), in a page and a
+  worker: a `ShapedText`, whose `glyphRuns()` and `glyphClusters()` are
+  measured and drawn one by one (`fillGlyphRun()`, `strokeGlyphRuns()`), each
+  where the whole string has it, in the font and direction it was shaped in.
+  It says which letter a point is nearest (`advanceToPosition()`), and what a
+  selection of a range covers (`selectionRects()`).
+  The names these had first, `TextMetrics`' `getTextClusters()` and its kin
+  with `fillTextCluster()`, are not there: Chromium has dropped them.
+  Two letters that share a pixel, drawn apart, cover it a little less than
+  drawn together. An engine that hands over no glyphs, CoreText's among them,
+  draws a letter cut at its own edges, without what leans past them.
 - **A context's `font` sets its `fontStretch`**, as Chrome does
   (whatwg/html#8103): a width named in it, or `normal`.
 - **A canvas filter's colours are CSS's** (`ctx.filter`): a `drop-shadow()` in
   a system colour or a `light-dark()` is the canvas's own, where the whole
   list was ignored.
+- **A filter of objects** (`CanvasFilter`): made from
+  `{ name: 'gaussianBlur', stdDeviation: 4 }`, or a list of such objects, it is
+  a value `ctx.filter` takes and reads back, in a page and a worker.
+  The names are the ones a layer's `filter` takes: `gaussianBlur`,
+  `dropShadow`, `colorMatrix`, `componentTransfer`, `convolveMatrix` and
+  `turbulence`.
+  One it does not know does nothing.
+- **A filter runs over what `globalAlpha` drew**, as in Chrome, where HTML has
+  the alpha after the filter.
 - **A context's colours are CSS's** (`css/color.ts`, through the host's
   `color` and `canvasColor` ops): what the cascade refuses a context
   ignores, `currentColor` is the canvas's `color` as it is set and black
@@ -3494,8 +3536,7 @@ instead, and never unloads (below). While it unloads, and after, it goes nowhere
 address assigned is dropped, and `navigation`'s methods are refused with an
 `InvalidStateError`, after the URL and the state they are handed are
 checked, as a detached frame's are. Its scripts stop with its engine, so a
-timer it sets as it goes never fires. Not yet: `navigator.sendBeacon`,
-whose request would have to outlive the document, and a page in a tab the
+timer it sets as it goes never fires. Not yet: a page in a tab the
 host puts behind another, which stays `visible`.
 
 **A step back to a document made again, or a reload of it, puts back
@@ -4422,6 +4463,26 @@ method="dialog">`, or a submitter whose `formmethod` is `dialog`, closes the
 dialog it is in** once its `submit` went on, the submitter's `value` its
 `returnValue`; an image button's would be the point it was pressed at, which
 only the host knows, so it leaves the return value as it was.
+
+**A button, a link or an area shows interest in what its `interestfor`
+names** (Interest Invokers, as Chrome has it).
+Once the pointer or the focus has stayed on one for its
+`interest-delay-start`, half a second by default, the element is told
+`interest`, and is shown where it is a popover, anchored to the invoker.
+Once both have been off it for its `interest-delay-end`, a quarter of a second
+by default, the element is told `loseinterest`, and a popover hides.
+The page may cancel either event, whose `source` is the invoker.
+The interest stays while the pointer or the focus is in the element, or in
+what an invoker in it shows interest in.
+One invoker at a time shows interest in an element, and Escape loses all of it
+at once, before it closes anything.
+`:interest-source` and `:interest-target` match the two while it lasts, and
+`interestForElement` reflects the attribute.
+A disabled button and a link with no `href` invoke nothing.
+Where no script runs, an `interestfor` does nothing.
+There is no `::interest-button` yet, which Chrome draws beside an invoker
+where the pointer is a finger, and a long press shows no interest.
+
 What is in the top layer computes to `overlay: auto`, and all else to
 `none`, a page's own `overlay` read back where it is `auto` or `none` and
 doing nothing (CSS Position 4, 3.2). A transition of `overlay` with
@@ -4455,6 +4516,8 @@ reaches each, and a change builds the host and what it holds and leaves the
 rest of the document as it was.
 A frame's document keeps its own the same way, and a document or a shadow
 root takes only the sheets its own window's `CSSStyleSheet` made.
+A declarative root adopts the CSS modules its `<template shadowrootadoptedstylesheets>` names, by specifier and through the page's import map.
+One that is in already, or is a `data:` URL, is there at once; any other has an empty sheet in its place until it comes, and keeps it where it does not.
 
 Four decisions that look like gaps and are not:
 
@@ -5448,6 +5511,18 @@ An `allow` that hands on what the page may not use is a
 `potential-permissions-policy-violation`.
 Asking whether a feature is allowed, as `document.fullscreenEnabled` does, is no
 use of it and reports nothing, and a worker reports nothing.
+
+`focus-without-user-activation` taken from a frame, by its `allow` or its own
+header, keeps its scripts' `focus()` and `window.focus()` from moving the focus
+unless it has it already, in it or in a frame under it, or a user's press or key
+is behind the call. The document whose code calls is asked, and not the one the
+focus would go to. Its `autofocus` does nothing either.
+`vertical-scroll` taken from a frame keeps a `scrollIntoView()` in it.
+
+`new Worker(url, { allow })` and `new SharedWorker(url, { allow })` say what the
+worker may use. One handed a feature its page may not use, or may not hand to the
+opaque origin of a `data:` URL, hears `error` and never runs. A worker script's
+own `Permissions-Policy` takes from that.
 
 **A frame whose document is a network error shows an error page of no
 origin** — a connection that failed, a response the runtime's HTTP parser
@@ -7610,6 +7685,8 @@ lines and along each from the start of the line, in a `row-reverse` row
 right to left as drawn; `flex-flow`, along its flex flow, by `order`;
 `grid-rows` and `grid-columns`, a grid's by the row and then the column
 each is placed in, or the other way round; `grid-order`, a grid's by
+`order`; `grid-lanes-track`, a grid lanes container's a lane after another,
+`grid-lanes-flow`, across its lanes in rows, and `grid-lanes-order`, by
 `order`; and `source-order`, a flex, grid or block container's in the
 markup's order — and under any of them, `reading-order` on an item puts it
 before those of a higher one, its equals keeping that order. What an item

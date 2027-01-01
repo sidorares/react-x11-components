@@ -12,6 +12,8 @@
 // `reading-flow` is in (`BoxTree.readingFlow`).
 import { GRID_TRACKS, PAINT_ORDER } from './layout/boxes.js';
 import type { Box } from './layout/boxes.js';
+import { FRAMES, FRAME_ROOTS } from './layout/writing.js';
+import { flatParentOf } from './dom.js';
 import type { FocusStop } from './focus.js';
 import type { Element } from './dom.js';
 
@@ -46,7 +48,7 @@ export function inReadingOrder(
       orders.set(container, order);
       // and which elements are containers now, which Tab's scopes ask
       // (`readingFlowContainer`)
-      const el = container.el;
+      const el = elementOf(container);
       if (el) {
         if (order) READING_FLOW_CONTAINERS.add(el);
         else READING_FLOW_CONTAINERS.delete(el);
@@ -56,12 +58,32 @@ export function inReadingOrder(
   };
   // for each stop, from the outermost: each reading flow container it is
   // in, and where the item it is in comes in it
+  const units = new Map<Box, Map<Element, number>>();
   const keyed = boxes.map((box, i) => {
-    const path: [Box, number][] = [];
+    const path: [Box | Element, number][] = [];
     for (let at: Box = box; at.parent; at = at.parent) {
       const order = orderOf(at.parent);
       const index = order?.get(at);
-      if (index !== undefined) path.push([at.parent, index]);
+      if (index === undefined) continue;
+      // an element of `display: contents` is read as one, where the first of
+      // what it holds is, and so is each in it
+      let within = units.get(at.parent);
+      if (!within) units.set(at.parent, (within = unitsIn(at.parent, order!)));
+      if (!within.size) {
+        path.push([at.parent, index]);
+        continue;
+      }
+      const own = stops[i].element;
+      const chain: Element[] = [];
+      const top = elementOf(at.parent);
+      const from = within.has(own) ? own : at.el && flatParentOf(at.el);
+      for (let el = from; el && el !== top; el = flatParentOf(el)) {
+        if (within.has(el)) chain.push(el);
+      }
+      if (!within.has(own)) path.push([chain[0] ?? at.parent, index]);
+      chain.forEach((el, k) =>
+        path.push([chain[k + 1] ?? at.parent!, within.get(el) ?? index]),
+      );
     }
     return { i, path: path.reverse() };
   });
@@ -81,17 +103,46 @@ export function inReadingOrder(
   };
 }
 
+/** The element a box is a container for: its own, or the one whose vertical
+ *  flow it is the frame of. */
+const elementOf = (box: Box): Element | null =>
+  box.el ?? FRAME_ROOTS.get(box)?.el ?? null;
+
+/** The `display: contents` elements between a container and its items, each
+ *  with where the first item in it comes. */
+function unitsIn(
+  container: Box,
+  order: ReadonlyMap<Box, number>,
+): Map<Element, number> {
+  const top = elementOf(container);
+  const out = new Map<Element, number>();
+  for (const [item, index] of order) {
+    if (!item.el) continue;
+    for (let el = flatParentOf(item.el); el && el !== top;) {
+      // but a slot, whose assigned elements are the container's own items
+      if (el.name !== 'slot') {
+        out.set(el, Math.min(out.get(el) ?? Infinity, index));
+      }
+      el = flatParentOf(el);
+    }
+  }
+  return out;
+}
+
 /**
  * Where each of a reading flow container's items comes in its reading
  * order, or null for a box that is none: one whose `reading-flow` is
  * `normal`, or a value of it that is not its kind of container's — the
- * `flex-` ones a flex container's, the `grid-` ones a grid's, and
+ * `flex-` ones a flex container's, the `grid-` ones a grid's, the
+ * `grid-lanes-` ones a grid lanes container's, and
  * `source-order` any of the three's. Its items are its children; one out
  * of the flow comes after those in it, in the document's order.
  */
 function itemOrder(container: Box): Map<Box, number> | null {
+  // a vertical flow's items are its frame's, and the property its own
+  if (FRAMES.has(container)) return null;
   const style = container.style;
-  const flow = style.readingFlow;
+  const flow = (FRAME_ROOTS.get(container) ?? container).style.readingFlow;
   if (flow === 'normal') return null;
   const grid = style.grid;
   const flex =
@@ -117,6 +168,15 @@ function itemOrder(container: Box): Map<Box, number> | null {
     case 'grid-order':
       if (!grid) return null;
       ordered = PAINT_ORDER.get(container) ?? kids;
+      break;
+    case 'grid-lanes-order':
+      if (!style.gridLanes) return null;
+      ordered = PAINT_ORDER.get(container) ?? kids;
+      break;
+    case 'grid-lanes-track':
+    case 'grid-lanes-flow':
+      if (!style.gridLanes) return null;
+      ordered = byLane(container, kids, flow === 'grid-lanes-flow');
       break;
     case 'source-order':
       if (!grid && !flex && !block) return null;
@@ -196,4 +256,64 @@ function byArea(container: Box, kids: readonly Box[], rows: boolean): Box[] {
     return a0 - b0 || a1 - b1;
   });
   return placed.concat(kids.filter((kid) => !area.has(kid)));
+}
+
+/** How much of an item may be past the end of a row of `grid-lanes-flow`
+ *  for it to be read in that row. */
+const PAST_ROW = 1 / 3;
+
+/**
+ * A grid lanes container's items by its lanes as they are seen, whichever
+ * way they were filled, each read once: a lane after another
+ * (`grid-lanes-track`), or across the lanes in rows (`grid-lanes-flow`).
+ * What is next in each lane starts a row, which ends where the furthest of
+ * them does, and each lane is read down for as long as its items are in the
+ * row but for a third of them at most (w3c/csswg-drafts#5675; WPT's
+ * grid-lanes-cross-track-reading-flow tests).
+ */
+function byLane(container: Box, kids: readonly Box[], flow: boolean): Box[] {
+  const tracks = GRID_TRACKS.get(container)?.lanes;
+  if (!tracks?.stack) return kids.slice();
+  const { seen, rows } = tracks.stack;
+  const lanes: number[][] = [];
+  tracks.areas.forEach(([col, cols, row, spans], i) => {
+    const from = rows ? row : col;
+    const to = from + (rows ? spans : cols);
+    for (let t = from; t < to; t += 1) (lanes[t] ??= []).push(i);
+  });
+  const out: Box[] = [];
+  const read = new Set<number>();
+  const take = (i: number): void => {
+    read.add(i);
+    out.push(tracks.items[i]);
+  };
+  const left = Object.values(lanes).map((lane) =>
+    lane.sort((a, b) => seen[a][0] - seen[b][0] || a - b),
+  );
+  if (!flow) {
+    for (const lane of left) for (const i of lane) if (!read.has(i)) take(i);
+  } else {
+    const next = new Array<number>(left.length).fill(0);
+    const nextIn = (t: number): number | undefined => {
+      while (read.has(left[t][next[t]])) next[t] += 1;
+      return left[t][next[t]];
+    };
+    while (read.size < tracks.items.length) {
+      const first = left.map((_, t) => nextIn(t));
+      const end = Math.max(
+        ...first.map((i) => (i === undefined ? 0 : seen[i][0] + seen[i][1])),
+      );
+      left.forEach((_, t) => {
+        if (first[t] !== undefined && !read.has(first[t]!)) take(first[t]!);
+        for (;;) {
+          const i = nextIn(t);
+          if (i === undefined) return;
+          const [at, size] = seen[i];
+          if (at + size - end > size * PAST_ROW + 0.01) return;
+          take(i);
+        }
+      });
+    }
+  }
+  return out.concat(kids.filter((kid) => !tracks.items.includes(kid)));
 }

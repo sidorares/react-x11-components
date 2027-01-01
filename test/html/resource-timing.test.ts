@@ -15,7 +15,9 @@ import {
   minimizedMimeType,
   navigationFields,
   resourceEntry,
+  serverTimingOf,
 } from '../../src/html/resource-timing.js';
+import { scriptedPage } from './harness.js';
 import type { ResourceClock } from '../../src/html/resource-timing.js';
 import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
@@ -111,12 +113,22 @@ nodeTest(
     assert.equal(entry.requestStart, 10);
     assert.ok(entry.transferSize > 0);
     assert.equal(entry.responseStatus, 0, 'an opaque response says no status');
-    const cors = resourceEntry(once(url, [['timing-allow-origin', '*']], 404), {
-      name: url,
-      initiatorType: 'fetch',
-      origin: ORIGIN,
-      mode: 'cors',
-    })!;
+    const cors = resourceEntry(
+      once(
+        url,
+        [
+          ['timing-allow-origin', '*'],
+          ['access-control-allow-origin', '*'],
+        ],
+        404,
+      ),
+      {
+        name: url,
+        initiatorType: 'fetch',
+        origin: ORIGIN,
+        mode: 'cors',
+      },
+    )!;
     assert.equal(cors.responseStatus, 404);
   },
 );
@@ -863,5 +875,100 @@ test('a dedicated worker’s own script is an entry of the document that made it
   assert.equal(
     await doc.until((l) => l.includes('worker:')),
     'worker:other:i.js page:other:w.js',
+  );
+});
+
+test('an entry says what asked for it: the document, the script that called or set the timer, and a library it calls for none', async () => {
+  const doc = await hosted(
+    `<script src="lib.js"></script><script src="own.js"></script>
+     <script>
+       get('by-document');
+       Promise.resolve().then(function () { get('by-promise'); });
+       setTimeout(fromTimer, 0);
+       requestAnimationFrame(function () { get('by-frame'); });
+       var img = new Image(); img.src = 'by-document.png';
+       setTimeout(function look() {
+         var all = performance.getEntriesByType('resource').map(function (e) { return e.name.split('/').pop() + '<' + e.initiatorUrl.split('/').pop(); });
+         if (all.length < 9) return void setTimeout(look, 10);
+         console.log('by:' + all.sort().join(' '));
+       }, 50);
+     </script><img src="own.png">`,
+    (url) => ok(url),
+    (request) => {
+      const at = performance.now();
+      request.timing?.hops.push({
+        url: request.url,
+        sent: at,
+        answered: at,
+        status: 200,
+        headers: [],
+      });
+      if (request.kind !== 'script') return null;
+      return {
+        kind: 'script',
+        text: request.url.endsWith('lib.js')
+          ? "function get(name) { fetch(name); } function fromTimer() { fetch('by-timer'); }"
+          : "fetch('by-script'); setTimeout(function () { get('by-script-timer'); });",
+      };
+    },
+  );
+  assert.equal(
+    await doc.until((l) => l.includes('by:')),
+    'by:by-document.png<page.html by-document<page.html by-frame<page.html by-promise<page.html by-script-timer<own.js by-script<own.js by-timer<page.html lib.js<page.html own.js<page.html own.png<page.html',
+  );
+});
+
+nodeTest('a response CORS keeps from the page says nothing of itself', () => {
+  const url = 'https://other.test/a.woff';
+  const of = (headers: [string, string][]) =>
+    resourceEntry(once(url, headers, 404), {
+      name: url,
+      initiatorType: 'css',
+      origin: ORIGIN,
+      mode: 'cors',
+    })!.responseStatus;
+  assert.equal(of([['timing-allow-origin', '*']]), 0);
+  assert.equal(of([['access-control-allow-origin', '*']]), 404);
+  assert.equal(of([['access-control-allow-origin', ORIGIN]]), 404);
+});
+
+nodeTest('a cache is named only where the timing is told', () => {
+  const url = 'https://other.test/a.js';
+  const of = (headers: [string, string][]) =>
+    resourceEntry(
+      { ...once(url, headers), cache: 'memory' },
+      { name: url, initiatorType: 'script', origin: ORIGIN, mode: 'no-cors' },
+    )!.deliveryType;
+  assert.equal(of([['x-a', 'b']]), '');
+  assert.equal(of([['timing-allow-origin', '*']]), 'cache');
+});
+
+nodeTest('Server-Timing is read a character at a time', () => {
+  const of = (value: string) =>
+    serverTimingOf([['server-timing', value]]).map((m) =>
+      [m.name, m.duration, m.description].join('|'),
+    );
+  assert.deepEqual(of('a;desc="x;,=\\"y";dur=1.5'), ['a|1.5|x;,="y']);
+  // a backslash is no token, and a string that does not end no value
+  assert.deepEqual(of('a;desc=\\, b;desc="no end'), ['a|0|', 'b|0|']);
+  // what stands after a value or a name goes, to the next of its parts
+  assert.deepEqual(of('a;desc=d1 d2;dur=2;dur=3'), ['a|2|d1']);
+  assert.deepEqual(of('a==  ""x, b'), ['a|0|', 'b|0|']);
+});
+
+test('the resource timing interfaces are Web IDL’s', async () => {
+  const page = await scriptedPage(
+    '<script>' +
+      'const R = PerformanceResourceTiming, P = Performance.prototype;' +
+      'const keys = (p) => { const out = []; for (const k in p) out.push(k); return out };' +
+      'const bad = (f) => { try { f(); return "none" } catch (e) { return e.name } };' +
+      'console.log("idl", R.length, PerformanceServerTiming.length,' +
+      ' keys(R.prototype).includes("toJSON"), keys(P).includes("onresourcetimingbufferfull"),' +
+      ' bad(() => P.clearResourceTimings.call(null)), bad(() => P.setResourceTimingBufferSize.call({}, 1)),' +
+      ' bad(() => performance.clearResourceTimings()))</script>',
+  );
+  assert.match(
+    await page.until('idl'),
+    /^0 0 true true TypeError TypeError none$/,
   );
 });

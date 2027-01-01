@@ -830,6 +830,7 @@ export function layoutGridLanes(
       ctx.engine,
     );
   }
+  const seen: [number, number][] = [];
   placed.forEach((p, k) => {
     const { item, pos } = p;
     const child = item.box;
@@ -991,6 +992,7 @@ export function layoutGridLanes(
     const stack = fillReverse ? range - fromStart - size : fromStart;
     const crossLead = rows ? child.marginTop : child.marginLeft;
     const at = shift + stack;
+    seen.push([stack, size]);
     let x = rows
       ? box.contentX + at
       : box.contentX + lefts[from] + crossLead + across;
@@ -1061,6 +1063,8 @@ export function layoutGridLanes(
           p.pos + Math.max(0, p.outer) + holesAfter[k],
         ]),
         gap: stackGap,
+        seen,
+        rows,
         range,
         reverse: fillReverse,
         shift,

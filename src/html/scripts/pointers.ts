@@ -75,6 +75,8 @@ export interface PointerDeps {
     button: number,
     extend: boolean,
   ): void;
+  /** What the mouse is over changed, its boundary events told. */
+  overMoved(now: unknown): void;
   /** What a point of a document's viewport is on now, or null. */
   hit(doc: unknown, x: number, y: number): unknown;
 }
@@ -509,6 +511,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
         dispatch(n, make(`${prefix}enter`, { ...quiet, relatedTarget: from }));
       }
     }
+    if (kind === MOUSE) deps.overMoved(now);
   };
   /** The capture asked for, let go where its element was taken out of the
    *  document since, though it is in again: a removal and an insertion in
