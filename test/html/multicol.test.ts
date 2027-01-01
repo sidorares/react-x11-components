@@ -8293,6 +8293,16 @@ test('the rules of a broken grid start where the gap a break dropped ends, and g
     [43, 0, 4, 50],
     [143, 0, 4, 40],
   ]);
+  // and none of it is dropped where an item goes on across it
+  // (css-gaps/grid/subgrid/fragmentation/…-019)
+  const across = grid(45)
+    .replace('intersection', 'none')
+    .replace('<div></div>', '<div style="grid-row:span 2"></div>')
+    .replace('<div></div></div></div>', '</div></div>');
+  assert.deepStrictEqual(await rulesIn(across, '#ff0000'), [
+    [43, 0, 4, 45],
+    [143, 0, 4, 45],
+  ]);
 });
 
 test('an overlap-join goes to the middle of a gap no rule is drawn in, and rules shown everywhere are in the columns past the edge of every row', async () => {

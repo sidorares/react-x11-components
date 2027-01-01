@@ -11259,18 +11259,22 @@ function droppedGaps(
 ): number {
   const grid =
     box.style.grid && !box.style.gridLanes ? GRID_TRACKS.get(box) : undefined;
-  const rows = grid?.lanes.rows;
-  if (!rows || rows.length < 2) return 0;
+  if (!grid || grid.lanes.rows.length < 2) return 0;
+  const { rows, areas } = grid.lanes;
   let dropped = 0;
   for (let j = 1; j <= k; j += 1) {
     const p = pieces[j];
     const at =
       p.y - (p.wholeY + (p.unclone ?? 0) - top) + dropped - box.contentY;
     for (let i = 0; i + 1 < rows.length; i += 1) {
-      if (at >= rows[i][1] - 0.5 && at < rows[i + 1][0] - 0.01) {
+      if (at < rows[i][1] - 0.5 || at >= rows[i + 1][0] - 0.01) continue;
+      // none of it where an item goes on across it, a subgrid's own gaps
+      // and all, which the break cut (WPT's css-gaps/grid/subgrid/
+      // fragmentation/subgrid-gap-decorations-fragmentation-019)
+      if (!areas.some(([, , r, rs]) => r <= i && r + rs > i + 1)) {
         dropped += rows[i + 1][0] - at;
-        break;
       }
+      break;
     }
   }
   return dropped;
