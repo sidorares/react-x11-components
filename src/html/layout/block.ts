@@ -15620,11 +15620,13 @@ function wholeInsideRect(
 /**
  * Where a margin box of a size starts in a room, `along` of the free room
  * before it from the room's start — its right end where `rtl`. A `safe` one
- * (`safe`, how far along its start side is) is held inside the room and its
- * containing block, `limit`, together, and is at their start where it is
- * larger than both, which is the overflow limit rectangle a box with its
- * insets is held to (`alignedStart`; WPT's css-grid/abspos/
- * grid-abspos-staticpos-align-self-safe-001).
+ * (`safe`, how far along its start side is) is aligned in its inset-modified
+ * containing block, which its static position makes of `limit`, its
+ * containing block: from the room's start edge on for one at it, up to the
+ * end edge for one at that, and as far either side of the centre as the
+ * nearer edge for one centred (CSS Position 3, 4.1). Where that has no room
+ * for it, it is at its start (WPT's css-flexbox/abspos/
+ * flex-abspos-align-self-safe-outer-cb-001).
  */
 function alignedIn(
   start: number,
@@ -15635,17 +15637,23 @@ function alignedIn(
   safe: number | undefined,
   limit: readonly [number, number],
 ): number {
-  const at = (from: number, room: number, by: number): number => {
-    const free = room - outer;
-    return rtl ? from + free - by * free : from + by * free;
-  };
-  const want = at(start, size, along);
+  const fraction = rtl ? 1 - along : along;
+  const want = start + fraction * (size - outer);
   if (safe === undefined) return want;
-  const lo = Math.min(start, limit[0]);
-  const hi = Math.max(start + size, limit[0] + limit[1]);
-  return outer > hi - lo
-    ? at(lo, hi - lo, safe)
-    : Math.min(Math.max(want, lo), hi - outer);
+  const point = start + fraction * size;
+  const end = limit[0] + limit[1];
+  let lo = limit[0];
+  let hi = point;
+  if (fraction === 0) {
+    lo = point;
+    hi = end;
+  } else if (fraction < 1) {
+    const reach = Math.max(0, Math.min(point - limit[0], end - point));
+    lo = point - reach;
+    hi = point + reach;
+  }
+  if (outer <= hi - lo) return want;
+  return (rtl ? 1 - safe : safe) ? hi - outer : lo;
 }
 
 /**
