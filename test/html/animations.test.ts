@@ -3716,8 +3716,7 @@ test('a transition of a box of no height in the pane runs at its frames and ends
   // a length, which the style holds as pixels here
   const left = () => empty.style('a').marginLeft as number;
   await start(empty);
-  // nothing of it is painted, so it starts at the next frame, 16ms on
-  await empty.at(96);
+  await empty.at(80);
   assert.ok(Math.abs(left() - 50) <= 1, `half way: ${left()}`);
   await empty.at(400);
   assert.strictEqual(left(), 100);

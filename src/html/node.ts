@@ -23614,16 +23614,18 @@ export class HtmlViewNode extends Node {
     // what was made since the last paint starts with no paint where nothing
     // waits to be painted: the window shows each as it starts already, and
     // no paint is coming to start it — a transition turned back from where
-    // it was drawn, a fade out from what the element looks like. At the
-    // next frame, as a browser starts one, and not in the read or the
-    // change that made it, after which a page still finds it `pending`.
+    // it was drawn, a fade out from what the element looks like. Where a
+    // page can tell — it hears CSS events, or has asked for its animations —
+    // at the next frame, as a browser starts one, and not in the read or
+    // the change that made it, after which the page still finds it
+    // `pending`. Nobody else waits a frame for a hover's answer.
     if (
       this._claims === this._claimsPainted &&
       (this._timeline.pendingSince < Infinity ||
         this._anchoredTimeline.pendingSince < Infinity) &&
       !this._suppressed()
     ) {
-      if (inFrame) {
+      if (inFrame || !this._timeline.eventsHeard?.()) {
         this._timeline.startPending(animationClock.now());
         this._anchoredTimeline.startPending(animationClock.now());
       } else this._startsAtFrame = true;

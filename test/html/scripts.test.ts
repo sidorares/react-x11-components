@@ -176,6 +176,9 @@ interface ScrollPane {
 async function hosted(
   source: string,
   options: {
+    /** Whether `<Html>` is told that the page hears CSS events, as
+     *  `useScriptedHtml` tells it. */
+    cssEventsHeard?: boolean;
     /** A script's source by its URL: as text, with the response's headers,
      *  or as what a function of the type it is imported as answers. */
     scripts?: Record<
@@ -366,6 +369,9 @@ async function hosted(
       // as `useScriptedHtml` hands them to `<Html>`, internal props
       ...({
         _onCssEventsOwed: scripts.cssEventsOwed,
+        ...(options.cssEventsHeard && {
+          _cssEventsHeard: scripts.cssEventsHeard,
+        }),
         _onSnapsOwed: scripts.snapsOwed,
         _onPaint: scripts.painted,
       } as object),
@@ -32574,6 +32580,7 @@ test('an animation of a box that draws nothing, put in as it starts, is heard to
       '  for (var n = 0; !heard && n < 60; n += 1) await frame();' +
       '  document.getElementById("out").textContent = pending + " " + (n < 6 ? "soon" : n + " frames") + " end" })();' +
       '</script>',
+    { cssEventsHeard: true },
   );
   await settled(doc, 'out', (text) => text.endsWith('end'));
   assert.strictEqual(doc.text('out'), 'true soon end', doc.logs.join('\n'));
