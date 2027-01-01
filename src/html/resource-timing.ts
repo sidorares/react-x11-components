@@ -346,38 +346,69 @@ export function contentEncodingOf(
   return CODINGS.has(codings[0]) ? codings[0] : '@unknown';
 }
 
-/** A `Server-Timing` field's metrics (Server Timing, 3). */
+/** A `Server-Timing` field's metrics (Server Timing, 3), read a character at
+ *  a time as its parsing algorithm does: what stands where a parameter's value
+ *  has ended is passed over to the next `;` or `,`, and a quoted string that
+ *  does not end is no value. */
 export const serverTimingOf = (
   headers: [string, string][] | undefined,
 ): ResourceEntryRecord['serverTiming'] => {
-  const value = field(headers, 'server-timing');
-  if (!value) return [];
+  const text = field(headers, 'server-timing') ?? '';
   const out: ResourceEntryRecord['serverTiming'] = [];
-  for (const metric of splitValues(value)) {
-    const [head, ...params] = metric.split(';').map((p) => p.trim());
-    if (!head || !TOKEN.test(head)) continue;
-    let duration = 0;
-    let description = '';
-    let sawDur = false;
-    let sawDesc = false;
-    for (const param of params) {
-      const eq = param.indexOf('=');
-      const key = (eq < 0 ? param : param.slice(0, eq)).trim().toLowerCase();
-      let v = eq < 0 ? '' : param.slice(eq + 1).trim();
-      if (v.startsWith('"') && v.endsWith('"') && v.length > 1) {
-        v = v.slice(1, -1).replace(/\\(.)/g, '$1');
+  let at = 0;
+  const blanks = (): void => {
+    while (text[at] === ' ' || text[at] === '\t') at += 1;
+  };
+  const eat = (c: string): boolean => {
+    blanks();
+    if (text[at] !== c) return false;
+    at += 1;
+    return true;
+  };
+  const token = (): string => {
+    blanks();
+    const from = at;
+    while (at < text.length && TOKEN.test(text[at])) at += 1;
+    return text.slice(from, at);
+  };
+  const value = (): string => {
+    if (!eat('"')) return token();
+    let read = '';
+    for (; at < text.length; at += 1) {
+      if (text[at] === '"') {
+        at += 1;
+        return read;
       }
-      if (key === 'dur' && !sawDur) {
-        sawDur = true;
-        const n = Number(v);
-        duration = Number.isFinite(n) ? n : 0;
-      } else if (key === 'desc' && !sawDesc) {
-        sawDesc = true;
-        description = v;
-      }
+      if (text[at] === '\\') at += 1;
+      read += text[at] ?? '';
     }
-    out.push({ name: head, duration, description });
-  }
+    return '';
+  };
+  const passTo = (...ends: string[]): void => {
+    while (at < text.length && !ends.includes(text[at])) at += 1;
+  };
+  do {
+    const name = token();
+    if (!name) {
+      passTo(',');
+      continue;
+    }
+    const said = new Map<string, string>();
+    passTo(';', ',');
+    while (eat(';')) {
+      const key = token().toLowerCase();
+      const own = eat('=') ? value() : '';
+      if (key && !said.has(key)) said.set(key, own);
+      passTo(';', ',');
+    }
+    const duration = Number(said.get('dur') ?? 0);
+    out.push({
+      name,
+      duration: Number.isFinite(duration) ? duration : 0,
+      description: said.get('desc') ?? '',
+    });
+    passTo(',');
+  } while (eat(','));
   return out;
 };
 

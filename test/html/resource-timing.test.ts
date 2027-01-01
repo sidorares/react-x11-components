@@ -15,6 +15,7 @@ import {
   minimizedMimeType,
   navigationFields,
   resourceEntry,
+  serverTimingOf,
 } from '../../src/html/resource-timing.js';
 import type { ResourceClock } from '../../src/html/resource-timing.js';
 import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
@@ -939,4 +940,34 @@ nodeTest('a cache is named only where the timing is told', () => {
     )!.deliveryType;
   assert.equal(of([['x-a', 'b']]), '');
   assert.equal(of([['timing-allow-origin', '*']]), 'cache');
+});
+
+nodeTest('Server-Timing is read a character at a time', () => {
+  const of = (value: string) =>
+    serverTimingOf([['server-timing', value]]).map((m) =>
+      [m.name, m.duration, m.description].join('|'),
+    );
+  assert.deepEqual(of('a;desc="x;,=\\"y";dur=1.5'), ['a|1.5|x;,="y']);
+  // a backslash is no token, and a string that does not end no value
+  assert.deepEqual(of('a;desc=\\, b;desc="no end'), ['a|0|', 'b|0|']);
+  // what stands after a value or a name goes, to the next of its parts
+  assert.deepEqual(of('a;desc=d1 d2;dur=2;dur=3'), ['a|2|d1']);
+  assert.deepEqual(of('a==  ""x, b'), ['a|0|', 'b|0|']);
+});
+
+test('the resource timing interfaces are Web IDL’s', async () => {
+  const page = await scriptedPage(
+    '<script>' +
+      'const R = PerformanceResourceTiming, P = Performance.prototype;' +
+      'const keys = (p) => { const out = []; for (const k in p) out.push(k); return out };' +
+      'const bad = (f) => { try { f(); return "none" } catch (e) { return e.name } };' +
+      'console.log("idl", R.length, PerformanceServerTiming.length,' +
+      ' keys(R.prototype).includes("toJSON"), keys(P).includes("onresourcetimingbufferfull"),' +
+      ' bad(() => P.clearResourceTimings.call(null)), bad(() => P.setResourceTimingBufferSize.call({}, 1)),' +
+      ' bad(() => performance.clearResourceTimings()))</script>',
+  );
+  assert.match(
+    await page.until('idl'),
+    /idl 0 0 true true TypeError TypeError none/,
+  );
 });
