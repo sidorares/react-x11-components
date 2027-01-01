@@ -12,6 +12,7 @@ import { parseMathFactor } from './calc.js';
 import { lengthIn } from './transform.js';
 import { closingParen } from './vars.js';
 import { isMathFunction } from './values.js';
+import { READY_MADE } from './ready-made-counters.js';
 
 type System =
   'cyclic' | 'numeric' | 'alphabetic' | 'symbolic' | 'additive' | 'fixed';
@@ -35,7 +36,7 @@ export interface CounterStyleRule {
   range?: [number, number][] | 'auto';
   pad?: [number, string];
   fallback?: string;
-  algorithm?: (n: number) => string;
+  algorithm?: (n: number) => string | null;
   /** Which of the disclosure styles it is, whose triangle points along the
    *  lines or across them (6.3). */
   disclosure?: 'open' | 'closed';
@@ -60,7 +61,7 @@ interface CounterStyle {
   range: [number, number][];
   pad: [number, string];
   fallback: string;
-  algorithm?: (n: number) => string;
+  algorithm?: (n: number) => string | null;
   disclosure?: 'open' | 'closed';
 }
 
@@ -77,19 +78,42 @@ const FIXED_NAMES = new Set([
 /** A representation longer than this is left to the fallback style (2). */
 const LONGEST = 60;
 
+/** The names some longhand styles had before, each a legacy alias of the one
+ *  it has now (7.1). */
+const ALIASES: Record<string, string> = {
+  __proto__: null as never,
+  'japanese-informal': 'japanese',
+  'korean-hangul-formal': 'korean-hangul',
+  'korean-hanja-informal': 'korean-hanja',
+  'simp-chinese-informal': 'simp-chinese',
+  'trad-chinese-informal': 'trad-chinese',
+  'cjk-ideographic': 'trad-chinese',
+};
+
 /**
  * A counter style's name as a style is looked up by: one the
- * specification defines is lower-cased, and any other keeps its case (3).
+ * specification defines is lower-cased, an alias is the name it is of, and
+ * any other keeps its case (2.1) — a ready-made style's too, which another
+ * document defines.
  */
 export function counterStyleName(name: string): string {
   const lower = name.toLowerCase();
-  return PREDEFINED.has(lower) ? lower : name;
+  if (PREDEFINED.has(lower)) return lower;
+  return ALIASES[lower] ?? name;
+}
+
+/** The name an `@counter-style` rule defines: its own where that is an
+ *  alias, which a value that says it does not find. */
+function ruleName(name: string): string {
+  const lower = name.toLowerCase();
+  return PREDEFINED.has(lower) || ALIASES[lower] ? lower : name;
 }
 
 /**
  * The counter styles of a tree: its `@counter-style` rules', each rule whole
  * over any before it of its name, then those of the tree around it, and the
- * predefined ones past the document's (3.1, CSS Scoping 1, 3.5).
+ * predefined ones and the ready-made ones past the document's (3.1, 8, CSS
+ * Scoping 1, 3.5).
  */
 export class CounterStyles {
   private readonly _rules: Map<string, CounterStyleRule>;
@@ -146,7 +170,7 @@ export class CounterStyles {
     const own = this._rules.get(name);
     if (own) return { rule: own, at: this };
     if (this._outer) return this._outer._find(name);
-    const rule = PREDEFINED.get(name);
+    const rule = PREDEFINED.get(name) ?? readyMade(name);
     return rule && { rule, at: this };
   }
 
@@ -524,8 +548,10 @@ const TRAD_GROUPS = ['萬', '億', '兆'];
 const ETHIOPIC_TENS = ' ፲፳፴፵፶፷፸፹፺';
 const ETHIOPIC_UNITS = ' ፩፪፫፬፭፮፯፰፱';
 
-/** `ethiopic-numeric` (7.2): pairs of digits, each marked by its place. */
-function ethiopic(n: number): string {
+/** `ethiopic-numeric` (7.2): pairs of digits, each marked by its place. It
+ *  has no 0, which a style that extends it may have in its range. */
+function ethiopic(n: number): string | null {
+  if (n === 0) return null;
   if (n === 1) return '፩';
   const text = String(n);
   const groups: number[] = [];
@@ -550,6 +576,32 @@ function ethiopic(n: number): string {
   return out;
 }
 
+/** `nko-ordinal` (7.3): N'Ko digits, the last with a dot over it where it is
+ *  1 and under it where it is not. */
+function nkoOrdinal(n: number): string {
+  let out = '';
+  for (const d of String(n)) out += String.fromCodePoint(0x7c0 + Number(d));
+  return out + (n % 10 === 1 ? '\u0307' : '\u0323');
+}
+
+/**
+ * `hebrew`, past the 10999 its `@counter-style` rule ends at (6.1): a count of
+ * thousands, marked with a geresh, and what is left, as every browser writes
+ * it. Up to 10999 that is what the rule's symbols come to.
+ */
+function hebrew(n: number): string | null {
+  if (n === 0) return null;
+  const below = (value: number): string => {
+    let out = '';
+    for (const [weight, symbol] of HEBREW) {
+      for (; value >= weight; value -= weight) out += symbol;
+    }
+    return out;
+  };
+  const thousands = Math.floor(n / 1000);
+  return (thousands ? `${below(thousands)}׳` : '') + below(n % 1000);
+}
+
 const LATIN = 'abcdefghijklmnopqrstuvwxyz';
 const HIRAGANA =
   'あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわゐゑをん';
@@ -570,11 +622,11 @@ const GEORGIAN =
   '2000 ც, 1000 ჩ, 900 შ, 800 ყ, 700 ღ, 600 ქ, 500 ფ, 400 ჳ, 300 ტ, ' +
   '200 ს, 100 რ, 90 ჟ, 80 პ, 70 ო, 60 ჲ, 50 ნ, 40 მ, 30 ლ, 20 კ, 10 ი, ' +
   '9 თ, 8 ჱ, 7 ზ, 6 ვ, 5 ე, 4 დ, 3 გ, 2 ბ, 1 ა';
-const HEBREW =
-  '10000 י׳, 9000 ט׳, 8000 ח׳, 7000 ז׳, 6000 ו׳, 5000 ה׳, 4000 ד׳, 3000 ג׳, ' +
-  '2000 ב׳, 1000 א׳, 400 ת, 300 ש, 200 ר, 100 ק, 90 צ, 80 פ, 70 ע, 60 ס, ' +
-  '50 נ, 40 מ, 30 ל, 20 כ, 19 יט, 18 יח, 17 יז, 16 טז, 15 טו, 10 י, 9 ט, ' +
-  '8 ח, 7 ז, 6 ו, 5 ה, 4 ד, 3 ג, 2 ב, 1 א';
+const HEBREW = additive(
+  '400 ת, 300 ש, 200 ר, 100 ק, 90 צ, 80 פ, 70 ע, 60 ס, 50 נ, 40 מ, 30 ל, ' +
+    '20 כ, 19 יט, 18 יח, 17 יז, 16 טז, 15 טו, 10 י, 9 ט, 8 ח, 7 ז, 6 ו, ' +
+    '5 ה, 4 ד, 3 ג, 2 ב, 1 א',
+);
 const ROMAN =
   '1000 M, 900 CM, 500 D, 400 CD, 100 C, 90 XC, 50 L, 40 XL, 10 X, 9 IX, ' +
   '5 V, 4 IV, 1 I';
@@ -624,10 +676,7 @@ const PREDEFINED = new Map<string, CounterStyleRule>([
   ],
   ['gujarati', numeric(0xae6)],
   ['gurmukhi', numeric(0xa66)],
-  [
-    'hebrew',
-    { system: 'additive', range: range(1, 10999), additive: additive(HEBREW) },
-  ],
+  ['hebrew', { algorithm: hebrew, range: range(1, 999999) }],
   ['kannada', numeric(0xce6)],
   ['lao', numeric(0xed0)],
   ['malayalam', numeric(0xd66)],
@@ -699,7 +748,7 @@ const PREDEFINED = new Map<string, CounterStyleRule>([
     },
   ],
   [
-    'japanese-informal',
+    'japanese',
     longhand(
       '〇一二三四五六七八九',
       '十百千',
@@ -721,7 +770,7 @@ const PREDEFINED = new Map<string, CounterStyleRule>([
     ),
   ],
   [
-    'korean-hangul-formal',
+    'korean-hangul',
     longhand(
       '영일이삼사오육칠팔구',
       '십백천',
@@ -732,7 +781,7 @@ const PREDEFINED = new Map<string, CounterStyleRule>([
     ),
   ],
   [
-    'korean-hanja-informal',
+    'korean-hanja',
     longhand(
       '零一二三四五六七八九',
       '十百千',
@@ -754,7 +803,7 @@ const PREDEFINED = new Map<string, CounterStyleRule>([
     ),
   ],
   [
-    'simp-chinese-informal',
+    'simp-chinese',
     chinese('零一二三四五六七八九', '十百千', SIMP_GROUPS, true, '负'),
   ],
   [
@@ -762,7 +811,7 @@ const PREDEFINED = new Map<string, CounterStyleRule>([
     chinese('零壹贰叁肆伍陆柒捌玖', '拾佰仟', SIMP_GROUPS, false, '负'),
   ],
   [
-    'trad-chinese-informal',
+    'trad-chinese',
     chinese('零一二三四五六七八九', '十百千', TRAD_GROUPS, true, '負'),
   ],
   [
@@ -770,14 +819,62 @@ const PREDEFINED = new Map<string, CounterStyleRule>([
     chinese('零壹貳參肆伍陸柒捌玖', '拾佰仟', TRAD_GROUPS, false, '負'),
   ],
   [
-    'cjk-ideographic',
-    chinese('零一二三四五六七八九', '十百千', TRAD_GROUPS, true, '負'),
-  ],
-  [
     'ethiopic-numeric',
     { algorithm: ethiopic, range: range(1, Infinity), suffix: '/ ' },
   ],
+  ['nko-ordinal', { algorithm: nkoOrdinal, suffix: ' - ' }],
 ]);
+
+/** The ready-made styles by name (8): each a line of `READY_MADE` until it is
+ *  asked for, and none of them before a name that is no other style's is. */
+let ready: Map<string, string | CounterStyleRule> | null = null;
+
+function readyMade(name: string): CounterStyleRule | undefined {
+  ready ??= new Map(
+    READY_MADE.map((line) => [line.slice(0, line.indexOf('\t')), line]),
+  );
+  const known = ready.get(name);
+  if (typeof known !== 'string') return known;
+  const rule = readyMadeRule(known);
+  ready.set(name, rule);
+  return rule;
+}
+
+/** A line of `READY_MADE` read (scripts/counter-styles.mjs writes them). */
+function readyMadeRule(line: string): CounterStyleRule {
+  const [, system, symbols, suffix, prefix, bounds, fallback, negative] =
+    line.split('\t');
+  const rule: CounterStyleRule = {};
+  readDescriptor(rule, 'system', system);
+  if (rule.system === 'additive') {
+    const parts = symbols.split(' ');
+    rule.additive = [];
+    for (let i = 0; i < parts.length; i += 2) {
+      rule.additive.push([Number(parts[i]), parts[i + 1]]);
+    }
+  } else if (symbols) rule.symbols = symbolsOf(symbols);
+  if (suffix) rule.suffix = suffix;
+  if (prefix) rule.prefix = prefix;
+  if (bounds) readDescriptor(rule, 'range', bounds);
+  if (fallback) rule.fallback = fallback;
+  if (negative) {
+    const [before, after = ''] = negative.split(' ');
+    rule.negative = [before, after];
+  }
+  return rule;
+}
+
+/** The symbols of a line: apart by spaces, from one to another, or each a
+ *  character. */
+function symbolsOf(text: string): string[] {
+  if (text.includes(' ')) return text.trim().split(' ');
+  const chars = [...text];
+  if (chars.length !== 3 || chars[1] !== '…') return chars;
+  const from = chars[0].codePointAt(0)!;
+  return Array.from({ length: chars[2].codePointAt(0)! - from + 1 }, (_, i) =>
+    String.fromCodePoint(from + i),
+  );
+}
 
 // --- `@counter-style` and `symbols()` ------------------------------------------------
 
@@ -793,7 +890,7 @@ export function counterStyleRule(
 ): { name: string; rule: CounterStyleRule } | null {
   const words = prelude.trim().split(/\s+/);
   if (words.length !== 1 || !words[0]) return null;
-  const name = counterStyleName(words[0]);
+  const name = ruleName(words[0]);
   if (
     FIXED_NAMES.has(name) ||
     /^none$/i.test(name) ||
@@ -1196,7 +1293,7 @@ function symbolText(token: Token | undefined): string | null {
 function counterNameText(token: Token | undefined): string | null {
   if (token?.kind !== 'ident') return null;
   if (/^none$/i.test(token.name) || CSS_WIDE.test(token.name)) return null;
-  return identText(token.name);
+  return identText(counterStyleName(token.name));
 }
 
 /** A non-negative `<integer>` and a symbol, in either order, as `N sym`. */
@@ -1340,7 +1437,7 @@ export function counterStyleRuleParts(
     const text = counterStyleDescriptorText(name, value);
     if (text !== null) descriptors[name] = text;
   }
-  return { name: prelude.trim(), descriptors };
+  return { name: ruleName(prelude.trim()), descriptors };
 }
 
 /** Whether descriptors, as `counterStyleRuleParts` serializes them, make a
