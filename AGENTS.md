@@ -16493,6 +16493,19 @@ and the test is `scripts.test.ts`'s frames that are collected, whose page has
 a form control in it. react-x11#1153 has core keep no object. **Measure memory without `NODE_ENV` as well**: what
 development keeps is what an application run from a checkout keeps.
 
+**A fixed box goes no further than the clip paths around it, and one behind
+an opaque body shows nowhere** (`fixedPathClip`, `hiddenUnderBody`). A clip
+path cuts a box fixed to the viewport and stays with the document while the
+box stays with the viewport, so what the pane's blit pins, what a restyle or
+a compared build claims and what a paint makes surfaces for are all cut to
+it (`underPathClip` narrows the damage under one). river.ai keeps a masked
+pattern over its footer so, and one behind the page as `html::after`, and
+each scroll step painted both on surfaces the window's size: 7 to 10 frames
+a second. Two things are load-bearing. **Anything new that says where a fixed
+box is drawn asks `fixedPathClip`.** And **the body covers only where the
+root has a background of its own**: with none, the body's goes to the canvas,
+which is under the layers with a negative `z-index` and no cover for them.
+
 **A sticky box the viewport holds cuts a mount as a fixed box does, and
 refuses none** (`heldSet`, `heldOver`, `cutByFixed`'s `held`). The pane's
 scroll moves it over the document without a layout, so `placementOf` passes

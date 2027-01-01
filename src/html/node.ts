@@ -825,6 +825,8 @@ import {
   drawnAtViewport,
   scaleAround,
   drawnInkOf,
+  fixedPathClip,
+  hiddenUnderBody,
   drawsNothing,
   FIXED_BOXES,
   fixedHeld,
@@ -8053,17 +8055,37 @@ export class HtmlViewNode extends Node {
     // nothing of, and which stays where the viewport is (`fixedLiftOf`):
     // the copy moves what is under it as it moves the rest.
     const lifted = this._liftedBoxes(tree);
+    // the canvas as the paint is given it, for what hides under the body
+    const wide = Math.max(
+      this.abs.width,
+      this._documentWidth + this._viewportGutter().right,
+    );
+    const at = this._scrolledOrigin();
     for (const box of FIXED_BOXES.get(tree) ?? NO_BOXES) {
       if (!(box.boundsWidth > 0 && box.boundsHeight > 0)) continue;
       if (lifted && liftedIn(box, lifted)) continue;
+      if (hiddenUnderBody(tree, box, wide, this.abs.height)) continue;
       const ink = drawnInkOf(box);
       if (!ink) continue;
-      pin({
+      let rect: Rect | null = {
         x: viewport.x + ink.x,
         y: viewport.y + ink.y,
         width: ink.width,
         height: ink.height,
-      });
+      };
+      // cut to the clip paths around it, which scroll with the document:
+      // what the copy drags of it is where they are now
+      const clip = fixedPathClip(box.parent, this._scale);
+      if (clip) {
+        rect = rectWithin(rect, {
+          x: at.x + clip.x,
+          y: at.y + clip.y,
+          width: clip.width,
+          height: clip.height,
+        });
+        if (!rect) continue;
+      }
+      pin(rect);
     }
     // A sticky box held to the viewport stays where it is on screen as the
     // pane scrolls, as a fixed one does, until its containing block takes
@@ -22796,7 +22818,12 @@ export class HtmlViewNode extends Node {
     const ink = own && columned.any ? withRepeats(box, own) : own;
     const shift = ink && this._fixedShift();
     if (!ink || !shift || !drawnAtViewport(box)) return ink;
-    return { ...ink, x: ink.x + shift.x, y: ink.y + shift.y };
+    const moved = { ...ink, x: ink.x + shift.x, y: ink.y + shift.y };
+    // no further than the clip paths around it leave it, which stay with the
+    // document while it stays with the viewport: a claim of a pattern fixed
+    // behind a clipped footer was the whole window at every frame
+    const clip = fixedPathClip(box.parent, this._scale);
+    return clip ? rectWithin(moved, clip) : moved;
   }
 
   /**
@@ -28294,7 +28321,13 @@ export class HtmlViewNode extends Node {
         height: ink.height + 2 * pad,
       };
       if (!shift || !atViewport) return padded;
-      return { ...padded, x: padded.x + shift.x, y: padded.y + shift.y };
+      const moved = {
+        ...padded,
+        x: padded.x + shift.x,
+        y: padded.y + shift.y,
+      };
+      const clip = fixedPathClip(parent, this._scale);
+      return clip ? rectWithin(moved, clip) : moved;
     };
     /** The box as it was, by its `row`, where it was drawn. */
     const drew = (box: Box, row: number): Rect | null => {
