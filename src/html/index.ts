@@ -1036,6 +1036,7 @@ export type HighlightPseudo =
   | 'target-text'
   | 'spelling-error'
   | 'grammar-error'
+  | 'search-text'
   | `highlight(${string})`;
 
 /** What an application holds to read or change the document it rendered. */

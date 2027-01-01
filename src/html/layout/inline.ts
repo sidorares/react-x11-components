@@ -33,6 +33,7 @@
 import { codePointAtOffset, codeUnitOffsets } from '../../internal/text.js';
 import type { TextRun } from '../../richtext/index.js';
 import { autospaceFlags } from '../css/autospace.js';
+import { OWN_COLOR, ownColors } from '../css/style.js';
 import { fadeColor } from '../css/color.js';
 import type {
   AlignmentBaseline,
@@ -11583,6 +11584,16 @@ function restyledRun(
   return out as unknown as TextRun;
 }
 
+/** Whether an inline box around a text has a colour of its own rules',
+ *  which is its on a `::first-line` whatever it is. */
+function coloursItself(text: Box | null): boolean {
+  for (let box = text?.parent ?? null; box?.kind === 'inline';) {
+    if (OWN_COLOR.has(box.style)) return true;
+    box = box.parent;
+  }
+  return false;
+}
+
 /**
  * The first line's text in its `::first-line` colour: the runs before the
  * line's end whose colour is the block's own, the one that ends past it cut
@@ -11603,6 +11614,7 @@ function firstLineColour(
     if (item.start >= firstLine.end) break;
     const fade = textFade(item.box);
     if (item.run.color !== fadeColor(firstLine.from, fade)) continue;
+    if (ownColors.any && coloursItself(item.box)) continue;
     const color = fadeColor(firstLine.color, fade);
     const cut = firstLine.end - item.start;
     if (cut < item.length) {

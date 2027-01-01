@@ -3762,7 +3762,8 @@ the element's own, a pseudo-element's where `pseudoElement` names one —
 CSS 2's single-colon four taken as theirs, and a SyntaxError for what names
 none — and with `subtree` its pseudo-elements' and its descendants';
 the pseudo-elements a script's animation is drawn on are `::before`,
-`::after`, `::backdrop`, `::marker` and a view transition's;
+`::after`, `::backdrop`, `::marker`, `::first-line`, `::first-letter` and a
+view transition's;
 one of infinite duration holds its first iteration for good;
 `document.getAnimations()` and a shadow root's list those whose targets are
 in them and no other tree; and `document.timeline` answers from the realm's
@@ -8564,6 +8565,10 @@ properties, and the text properties Chromium adds to them, `letter-spacing`,
 `text-shadow`, `text-emphasis` and their kin.
 It takes `counter-reset`, `counter-increment` and `counter-set` too, as in
 Firefox: a marker counts as a `::before` does, the first thing its item holds.
+Its letters and words are spaced as `letter-spacing` and `word-spacing` say,
+but for a bullet, which is a symbol and no text.
+An image marker, a `::before`'s as much as an element's, is its item's to the
+pointer over the whole height of its line.
 A `position`, a `float`, an `opacity` or a `list-style` in one, or in a
 frame of its animation, is dropped, and reads its initial value on the
 marker, as in Chromium; `-webkit-text-fill-color` is taken, as Gecko takes
@@ -12753,6 +12758,10 @@ The box sits inside whatever the letter is in, so `<p><b>T</b>his` has a bold
 first letter.
 An opening quote in a text of its own before the letter — `<q>`'s — takes the
 letter's style too.
+There is none past a line break the white space keeps, as it starts the
+second line.
+It takes what a first line does and its box's margins, padding and borders,
+and nothing else, a `transform` or a `transition` among what it drops.
 A list item's marker is no part of it: the letter is the first after the
 marker, an inside marker written as a string included.
 In Dutch, by the language the text is in, `ij` and `IJ` are one letter.
@@ -12777,7 +12786,10 @@ Not yet: an inline box on the first line whose own background reads
 `currentColor` reads its own colour and not the first line's.
 A block whose first line is a child's, as a `<div>`'s is its first
 paragraph's, hands the style down to it.
-An element on the line with a colour of its own, a link, keeps it.
+An element on the line with a colour of its own, a link, keeps it, also where
+that is the colour the block has.
+It takes what applies to a first line alone (CSS Pseudo 4, 2.1.1), its
+animations among them, and reads the initial value of anything else.
 Its font properties, its line height and its letter and word spacing set the
 line, and move where it ends.
 Not yet: its `vertical-align`.
@@ -12794,7 +12806,10 @@ Selected text keeps its own shadows, under the band, and its own lines, in the
 selection's colour where it has one; a `text-shadow` of the `::selection`'s own
 is cast over the band.
 `currentColor` in it is the colour the text has under it, a custom highlight's
-where one lights the text there (3.6.3).
+where one lights the text there (3.6.3), and a `color-mix()` of it is worked
+out again for each element that inherits it.
+A custom property a highlight's rule reads draws it again as it changes.
+Not yet: a text field's own `::selection`, whose widget draws the palette's.
 A visited link's is styled with `:visited` matching, as its text is.
 A selection over glyphs taller than their line covers them, and one over a
 tall line fills it.
@@ -12827,9 +12842,11 @@ converts them.
 A frame's window has a `CSS.highlights` of its own, whose highlights are drawn
 in the frame, and of each only its ranges in the frame's document.
 `getComputedStyle(el, '::highlight(name)')` — and `'::selection'`,
-`'::target-text'`, `'::spelling-error'`, `'::grammar-error'` — answers the
+`'::target-text'`, `'::spelling-error'`, `'::grammar-error'`,
+`'::search-text'` — answers the
 highlight's own style (CSS Pseudo 4, 7.3): its colour, background, decoration,
-shadow, fill and stroke are its rules', and each they leave alone is its
+shadow, `text-underline-position`, fill and stroke are its rules', and each
+they leave alone is its
 parent element's highlight's, a background as much as a colour, up the flat
 tree to the root, where a colour no rule sets is the element's own; every
 other property, an `em`'s font size among them, is the element's.

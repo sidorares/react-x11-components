@@ -1231,26 +1231,36 @@ function composed(
       return name === '-webkit-border-radius' ? webkitRadiusText(text) : text;
     }
     case 'border-image': {
-      // as short as it goes: what is at its initial value left out, but a
-      // slice before a width or an outset, which only one comes after
       const [source, slice, width, outset, repeat] = IMAGE_RESET.map(([n]) =>
         longhand(n),
       );
       if ([source, slice, width, outset, repeat].some((v) => v === null))
         return '';
-      const out: string[] = [];
-      if (source !== 'none') out.push(source!);
-      const widened = width !== '1';
-      const outward = outset !== '0';
-      if (slice !== '100%' || widened || outward) out.push(slice!);
-      if (outward)
-        out.push(widened ? `/ ${width} / ${outset}` : `/ / ${outset}`);
-      else if (widened) out.push(`/ ${width}`);
-      if (repeat !== 'stretch') out.push(repeat!);
-      return out.length ? out.join(' ') : 'none';
+      return borderImageText(source!, slice!, width!, outset!, repeat!);
     }
   }
   return '';
+}
+
+/** A `border-image` from its longhands, as short as it goes: what is at its
+ *  initial value left out, but a slice before a width or an outset, which
+ *  only one comes after. */
+export function borderImageText(
+  source: string,
+  slice: string,
+  width: string,
+  outset: string,
+  repeat: string,
+): string {
+  const out: string[] = [];
+  if (source !== 'none') out.push(source);
+  const widened = width !== '1';
+  const outward = outset !== '0';
+  if (slice !== '100%' || widened || outward) out.push(slice);
+  if (outward) out.push(widened ? `/ ${width} / ${outset}` : `/ / ${outset}`);
+  else if (widened) out.push(`/ ${width}`);
+  if (repeat !== 'stretch') out.push(repeat);
+  return out.length ? out.join(' ') : 'none';
 }
 
 /** Each border shorthand's longhands, in the order it sets them. */
