@@ -344,6 +344,9 @@ import type {
 import {
   importHead,
   mediaMatches,
+  readerKey,
+  readerPreferences,
+  type ReaderPreferences,
   parseDeclarations,
   parseMediaQuery,
   parseStylesheet,
@@ -3477,13 +3480,68 @@ export class HtmlViewNode extends Node {
    * and its dark images whatever the reader prefers. Firefox answers so.
    */
   private _preferredScheme(): 'light' | 'dark' {
-    const preferred = preferredSchemeOf(this._props().look);
+    const preferred = this._readerScheme();
     for (const content of this._source.facts().schemes) {
       if (usedColorScheme(content)) {
         return usedColorScheme(content, preferred) ?? preferred;
       }
     }
     return preferred;
+  }
+
+  /** What the page set for itself over what the reader prefers
+   *  (`navigator.preferences`), by name, or null where it set nothing. */
+  private _overrides: Partial<Record<string, string>> | null = null;
+  private _reader: ReaderPreferences | null = null;
+
+  private _readerScheme(): 'light' | 'dark' {
+    const said = this._overrides?.colorScheme;
+    return said
+      ? (said as 'light' | 'dark')
+      : preferredSchemeOf(this._props().look);
+  }
+
+  /** What the reader prefers past the scheme: whether they asked for less
+   *  motion, and the rest only where the page set any. */
+  readerPreferences(): boolean | ReaderPreferences {
+    const less = this._props().reducedMotion ?? false;
+    const said = this._overrides;
+    if (!said) return less;
+    return (this._reader ??= readerPreferences(
+      said.reducedMotion ? said.reducedMotion === 'reduce' : less,
+      {
+        contrast: said.contrast ?? 'no-preference',
+        reducedTransparency: said.reducedTransparency ?? 'no-preference',
+        reducedData: said.reducedData ?? 'no-preference',
+      },
+    ));
+  }
+
+  /** What a preference of `navigator.preferences` comes to, in the words
+   *  its media feature takes. */
+  preference(name: string): string {
+    if (name === 'colorScheme') return this._readerScheme();
+    const reader = this.readerPreferences();
+    if (name === 'reducedMotion') {
+      return (typeof reader === 'boolean' ? reader : reader.reducedMotion)
+        ? 'reduce'
+        : 'no-preference';
+    }
+    return typeof reader === 'boolean'
+      ? 'no-preference'
+      : reader[name as 'contrast'];
+  }
+
+  /** Set a preference for this document, over the reader's, or take back
+   *  what was set. The document is styled again, as it is where the desktop's
+   *  own setting moves. */
+  overridePreference(name: string, value: string | null): void {
+    const said = { ...this._overrides };
+    if (value === null) delete said[name];
+    else said[name] = value;
+    this._overrides = Object.keys(said).length ? said : null;
+    this._reader = null;
+    this._invalidate(Stale.Style);
   }
 
   private _deviceLookFor: RootLook | null = null;
@@ -7605,8 +7663,8 @@ export class HtmlViewNode extends Node {
     this._cascade.bindShadows(shadowKeys, shadowOwners);
     // Set on a kept cascade as on a new one: a change of it is a restyle
     // over the sheets as they were parsed, as a width across a breakpoint is
-    const reducedMotion = props.reducedMotion ?? false;
-    this._cascade.reducedMotion = reducedMotion;
+    const reader = this.readerPreferences();
+    this._cascade.reader = reader;
     // a folding screen, which only the page's own document is told of
     this._cascade.displaySource = props.foldingScreen ?? null;
     const scripting = props.scripting ?? false;
@@ -7627,10 +7685,10 @@ export class HtmlViewNode extends Node {
         mediaMatches(
           f.rule.media,
           cssWidth,
-          preferredSchemeOf(look),
+          this._preferredScheme(),
           cssHeight,
           this._scale,
-          reducedMotion,
+          reader,
           scripting,
         ),
       ),
@@ -11363,9 +11421,9 @@ export class HtmlViewNode extends Node {
     const s = this._scale;
     const props = this._props();
     const scheme = this._preferredScheme();
-    const reducedMotion = props.reducedMotion ?? false;
+    const reader = readerKey(this.readerPreferences());
     const scripting = props.scripting ?? false;
-    const key = `${target}|${viewport}|${s}|${scheme}|${reducedMotion}|${scripting}|${this._source.revision}`;
+    const key = `${target}|${viewport}|${s}|${scheme}|${reader}|${scripting}|${this._source.revision}`;
     if (key === this._choseIn) return null;
     this._choseIn = key;
     return this._images.choose(
@@ -11408,7 +11466,7 @@ export class HtmlViewNode extends Node {
       height: viewport / s,
       scale: s,
       scheme: this._preferredScheme(),
-      reducedMotion: props.reducedMotion ?? false,
+      reader: this.readerPreferences(),
       scripting: props.scripting ?? false,
       decodes: decodesImageType,
     };
@@ -14045,6 +14103,7 @@ export class HtmlViewNode extends Node {
     prevProps: Record<string, unknown>,
   ): void {
     super.applyProps(nextProps, prevProps);
+    this._reader = null;
     const next = nextProps as unknown as HtmlViewProps;
     const prev = prevProps as unknown as HtmlViewProps;
     // what the scan finds — a `<noscript>`'s images and sheets — before the
@@ -17026,7 +17085,7 @@ export class HtmlViewNode extends Node {
       this._viewportHeight(),
       this._scale,
       this._preferredScheme(),
-      props.reducedMotion ?? false,
+      readerKey(this.readerPreferences()),
       props.scripting ?? false,
       displayKey(this.displayShape()),
     ].join(' ');
@@ -17068,7 +17127,7 @@ export class HtmlViewNode extends Node {
       this._preferredScheme(),
       this._viewportHeight() / s,
       s,
-      props.reducedMotion ?? false,
+      this.readerPreferences(),
       props.scripting ?? false,
       null,
       this.displayShape(),

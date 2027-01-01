@@ -46739,6 +46739,7 @@ export function installDom(
       const line = lines[i] ?? '';
       if (line === v.media) return;
       v.media = line;
+      if (v === ownViewport) NAV_APIS.preferencesMoved();
       for (const list of v.lists.slice()) {
         const matches = holdsIn(v, list._media);
         if (matches === list._matched) continue;

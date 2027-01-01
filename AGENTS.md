@@ -8548,7 +8548,11 @@ closes a way out a DOM binding opens by accident:
   host wakes a realm with no frame coming only where what it answered last
   moved, looked at after each paint (`renderingMoved`) — so **anything new
   a media query is answered from joins `mediaEnvironment`**, or a list
-  hears no `change` when it moves. A list no listener hears, and a frame's
+  hears no `change` when it moves. What the reader prefers, less motion
+  and contrast among it, is one answer, `HtmlViewNode.readerPreferences`,
+  since a page sets it for itself (`navigator.preferences`): read off
+  `props.reducedMotion`, a page's own setting reaches some of its rules and
+  not others. A list no listener hears, and a frame's
   viewport nothing watches, is let go (`_heard`, `watched`): a page that
   listens to a list while a component is mounted makes one at each mount.
 - **What an animation draws follows the timing the page reads, never

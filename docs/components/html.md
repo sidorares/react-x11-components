@@ -6418,6 +6418,8 @@ has it (`navigator-apis.ts`), until a host's `scripts.devices` says more.
 - `navigator.userAgentData` (User-Agent Client Hints, WICG): its brands are the products the user agent string names, with GREASE, its platform the one it names, and `getHighEntropyValues()` says the machine's architecture and nothing it does not know.
 - `navigator.keyboard` (Keyboard Lock and Keyboard Map, WICG): a lock is registered in the top-level document and holds nothing outside full screen; the layout is `devices.keyboardLayout`'s, else an empty map.
 - `navigator.devicePosture` (Device Posture API): `devices.posture`, else `continuous`.
+- `navigator.preferences` (Media Queries 5, 13): the scheme, the contrast, and less motion, transparency and data, each of which a page may set for its own document with `requestOverride()`.
+  Its `@media` rules and `matchMedia` go by what it set from then on. It is kept nowhere, so a reload starts from what the reader prefers, and a request's client hints still say that.
 - `navigator.getBattery()` (Battery Status API): `devices.battery`, else the specification's default values, what a user agent answers that cannot tell.
 - `navigator.share()` and `canShare()` (Web Share API): `devices.share`, handed the data and each file's bytes after a press of the user's; with none, a share passes every check and is aborted.
 - `navigator.install()` (Web Install, tentative): every check, then aborted, since nothing here installs a web app.

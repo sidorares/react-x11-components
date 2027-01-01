@@ -400,6 +400,7 @@ import {
   modifiedUrlText,
   parseModifiedUrl,
   mediaMatches,
+  type ReaderPreferences,
   parseDeclarations,
   parseMediaQuery,
   parseStylesheet,
@@ -1754,6 +1755,13 @@ export interface HandleInternals {
   /** What the document's media queries are answered from, as a key that
    *  moves where an answer may (`HtmlViewNode.mediaEnvironment`). */
   mediaEnvironment(): string;
+  /** What the reader prefers, past the scheme, as the document's rules are
+   *  matched (`HtmlViewNode.readerPreferences`). */
+  readerPreferences?(): boolean | ReaderPreferences;
+  /** What one preference comes to, and the page's own setting of it
+   *  (`navigator.preferences`). */
+  preference?(name: string): string | null;
+  overridePreference?(name: string, value: string | null): void;
   /** A video's picture for a Picture-in-Picture window, its player moved
    *  there from the document (`Videos.pictureOf`). */
   pictureOf?(
@@ -9999,7 +10007,7 @@ export class DomHost {
       this._frameScheme(doc),
       size.height,
       this._dprOf(doc),
-      false,
+      this._handle.readerPreferences?.() ?? false,
       true,
       this._screen(),
     );
@@ -18184,6 +18192,18 @@ export class DomHost {
         } catch {
           return false;
         }
+      },
+    ],
+    // what a preference of the reader's comes to, its own setting of it
+    // taken first where the page hands one (`navigator.preferences`)
+    [
+      'preference',
+      function (op, a, b) {
+        const handle = this._handle;
+        if (b !== undefined) {
+          handle.overridePreference?.(text(a), text(b) || null);
+        }
+        return handle.preference?.(text(a)) ?? null;
       },
     ],
     // a head stylesheet still on its way holds the page's first paint
