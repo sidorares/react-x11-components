@@ -10,6 +10,7 @@
 // padding — are the used values a layout came to, where the element has a
 // box, and the computed ones where it has none; and a colour is `rgb()` or
 // `rgba()`, as a browser serializes every one.
+import { parseWhiteSpace, whiteSpaceText } from './css/white-space.js';
 import {
   PAGE_BREAKS,
   pageBreakText,
@@ -1104,6 +1105,18 @@ function counterStyleText(name: string): string {
   return `symbols(${type}${strings.map(stringText).join(' ')})`;
 }
 
+/** `white-space` of its three longhands, `white-space-trim` of them. */
+function whiteSpaceRead(style: ComputedStyle): string {
+  const trims = style.passive['white-space-trim'];
+  const text =
+    style.breakSpaces && style.whiteSpace === 'pre-wrap'
+      ? 'break-spaces'
+      : style.whiteSpace;
+  if (trims === undefined || trims === 'none') return text;
+  const parts = parseWhiteSpace(text)!;
+  return whiteSpaceText({ ...parts, trims: trims.split(' ') });
+}
+
 /** `display` as the author wrote it, where the box tree reads it as
  *  another: a grid and a `flow-root` are kept apart from what they lay
  *  out as. */
@@ -1900,10 +1913,7 @@ function cssomAt(
           )
           .join(', ')
       : 'none',
-    'white-space':
-      style.breakSpaces && style.whiteSpace === 'pre-wrap'
-        ? 'break-spaces'
-        : style.whiteSpace,
+    'white-space': whiteSpaceRead(style),
     direction: style.direction,
     'writing-mode': style.writingMode,
     'text-orientation': style.textOrientation,

@@ -28296,8 +28296,11 @@ function skippingSpaces(
   // a space, a tab or a line feed white space collapses is the line
   // breaker's: at a line's ends it hangs, and draws no rule there already
   const kept = keepsSpaces;
+  // and a break it keeps takes no room: after one, a caret is on the next
+  // line, and a hole up to there was the whole of this one
   const skips = (ch: string, at: number, length: number): boolean =>
     SKIPPED_SPACE.test(ch) &&
+    !(kept && /[\n\r\u2028\u2029]/.test(ch)) &&
     (kept || !COLLAPSIBLE.test(ch) || (at > 0 && at < length - 1));
   const from = line.start;
   const to = line.end;

@@ -1804,7 +1804,7 @@ function layoutLines(block: Box, options: InlineOptions): InlineResult {
   );
   if (options.fonts) rubyOverhang(items, options.fonts);
   if (options.fit) {
-    scaleForFit(items, options.fit, block.style.textSize);
+    scaleForFit(items, options.fit, block);
   }
   // the paragraphs of a block of `unicode-bidi: plaintext`, each in the
   // direction its own text gives it, where they are not all of one
@@ -1900,7 +1900,10 @@ function fitLines(
   const setting = block.style.passiveInherited['text-fit'];
   if (!setting || setting.startsWith('none') || !lines.length) return null;
   if (!options.fonts || !Number.isFinite(options.width)) return null;
-  if (block.style.writingMode !== 'horizontal-tb') return null;
+  // an upright cell is an em long by its spacing, which does not scale here
+  if (items.some((it) => it.kind === 'text' && uprightGlyphOf(it.run))) {
+    return null;
+  }
   if (floatCount > 0 || (options.floats && !options.floats.isEmpty)) {
     return null;
   }
@@ -1932,16 +1935,17 @@ function fitLines(
     for (const it of texts) {
       const from = Math.max(it.start, line.textStart);
       const to = Math.min(it.start + it.length, line.textEnd);
-      if (to > from)
-        fixed += (to - from) * Math.max(0, it.run.letterSpacing ?? 0);
+      if (to > from) {
+        const spacing = (it.run.letterSpacing ?? 0) - scalingSpacing(it);
+        fixed += (to - from) * Math.max(0, spacing);
+      }
     }
     const scalable = line.width - fixed;
     const room = options.width - (i === 0 ? indents.first : 0) - line.width;
-    if (!(scalable > 0) || Math.abs(room) < 0.01) return 1;
-    // a quarter of a pixel short of the line: each run's part of a line is
-    // rounded up to a 64th (`PARAGRAPH_FIT`), and a line cut into more runs
-    // than it was would otherwise break before its last word
-    return (scalable + room - 0.25) / scalable;
+    // one with no text to scale has no say in how far the others are
+    if (!(scalable > 0)) return Infinity;
+    if (Math.abs(room) < 0.01) return 1;
+    return (scalable + room) / scalable;
   });
   const clamp = (f: number): number => {
     let out = grow ? Math.max(1, f) : Math.min(1, f);
@@ -1952,8 +1956,10 @@ function fitLines(
   const forced = (line: LineBox): boolean =>
     charAt(line.textEnd) === '\n' || charAt(line.textEnd - 1) === '\n';
   const least = Math.min(...raw);
+  if (least === Infinity) return null;
   const factors = lines.map((line, i) => {
     if (mode === 'consistent') return clamp(least);
+    if (raw[i] === Infinity) return 1;
     if (mode === 'per-line' && (i === lines.length - 1 || forced(line))) {
       return 1;
     }
@@ -1965,8 +1971,9 @@ function fitLines(
   for (let i = 0; i + 1 < lines.length; i += 1) {
     if (forced(lines[i])) continue;
     const space = lines[i + 1].textStart - 1;
-    if (!/^[ \t]$/.test(charAt(space))) return null;
-    at.push(space);
+    // one no separator can ask for, after an inline block or in a word,
+    // is kept only where the scaled lines break there too (`sameStarts`)
+    if (/^[ \t]$/.test(charAt(space))) at.push(space);
   }
   return {
     fit: { starts: lines.map((l) => l.textStart), factors },
@@ -1974,24 +1981,70 @@ function fitLines(
   };
 }
 
+/** How much of a text's letter spacing is a percentage of its font size,
+ *  the word spacing of a separator's run with it, and so grows with its
+ *  text as a length does not. */
+function scalingSpacing(item: Extract<Item, { kind: 'text' }>): number {
+  const style = item.box.style;
+  if (!style.letterSpacingPct && !style.wordSpacingPct) return 0;
+  const spacing = item.run.letterSpacing ?? 0;
+  const words =
+    style.wordSpacing !== 0 &&
+    Math.abs(spacing - style.letterSpacing - style.wordSpacing) < 1e-6;
+  return (
+    style.letterSpacing -
+    style.letterSpacingFixed +
+    (words ? style.wordSpacing - style.wordSpacingFixed : 0)
+  );
+}
+
+/** The line a place is on, of lines that start at `starts`. */
+function lineAtStart(starts: readonly number[], at: number): number {
+  let lo = 0;
+  let hi = starts.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (starts[mid] <= at) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
+/** A style at a factor of its font size, which `text-fit` sets a line in:
+ *  a line height that is a number is of it, and a length is not. */
+export function fittedStyle(style: ComputedStyle, f: number): ComputedStyle {
+  if (f === 1) return style;
+  let by = FITTED_STYLES.get(style);
+  if (!by) FITTED_STYLES.set(style, (by = new Map()));
+  let fitted = by.get(f);
+  if (!fitted) {
+    fitted = {
+      ...style,
+      textSize: style.textSize * f,
+      fontSize: style.fontSize * f,
+    };
+    if (style.underlineOffset !== null && style.textUnderlineOffsetPct) {
+      fitted.underlineOffset =
+        style.underlineOffset +
+        (style.textUnderlineOffsetPct / 100) * style.fontSize * (f - 1);
+    }
+    by.set(f, fitted);
+  }
+  return fitted;
+}
+const FITTED_STYLES = new WeakMap<ComputedStyle, Map<number, ComputedStyle>>();
+
 /** Each text item at its line's size for `text-fit` (`fitLines`), cut
  *  where a line starts inside it. */
 function scaleForFit(
   items: Item[],
   fit: NonNullable<InlineOptions['fit']>,
-  base: number,
+  block: Box,
 ): void {
+  const base = block.style.textSize;
   const { starts, factors } = fit;
-  const lineOf = (at: number): number => {
-    let lo = 0;
-    let hi = starts.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (starts[mid] <= at) lo = mid;
-      else hi = mid - 1;
-    }
-    return lo;
-  };
+  const scaled = factors.every((f) => f === factors[0]) ? block : null;
+  const lineOf = (at: number): number => lineAtStart(starts, at);
   for (let k = 0; k < items.length; k += 1) {
     const item = items[k];
     if (item.kind !== 'text') continue;
@@ -2022,8 +2075,44 @@ function scaleForFit(
       item.run = { ...item.run, text: item.run.text.slice(0, n) };
     }
     const f = factors[lineOf(item.start)];
-    if (f !== 1) item.run = { ...item.run, size: (item.run.size ?? base) * f };
+    if (f !== 1) {
+      const scaling = scalingSpacing(item);
+      item.run = {
+        ...item.run,
+        size: (item.run.size ?? base) * f,
+        ...(scaling && {
+          letterSpacing: (item.run.letterSpacing ?? 0) + scaling * (f - 1),
+        }),
+      };
+      fitRules(item.run, item.box, scaled, f);
+    }
   }
+}
+
+/** A run's rules at the size `text-fit` gave its line: an `auto` thickness
+ *  and a percentage `text-underline-offset` are of it, and an overline is on
+ *  its ascent. One placed by its face's file or under its content area is
+ *  left where it was. `scaled` is the block whose own style is the scaled
+ *  one already, where every line is scaled alike (`fittedLayout`). */
+function fitRules(
+  run: TextRun,
+  text: Box,
+  scaled: Box | null,
+  f: number,
+): void {
+  if (!run.underline && !run.strike && !run.overline) return;
+  const { style } = text;
+  if (
+    style.writingMode === 'horizontal-tb' &&
+    passiveValue(style.passiveInherited, 'text-underline-position') === 'auto'
+  ) {
+    ruleRun(run, fittedStyle(style, f));
+  }
+  if (run.overlineAscent === undefined) return;
+  const setter = decoratingBoxes(text)
+    .reverse()
+    .find((at) => at.style.textDecorationLine.includes('overline'));
+  if (setter !== scaled) run.overlineAscent *= f;
 }
 
 /**
@@ -2073,11 +2162,7 @@ function fittedLayout(block: Box, options: InlineOptions): InlineResult {
     return layoutLines(block, options);
   }
   const style = block.style;
-  block.style = {
-    ...style,
-    textSize: style.textSize * f,
-    fontSize: style.fontSize * f,
-  };
+  block.style = fittedStyle(style, f);
   try {
     return layoutLines(block, options);
   } finally {
@@ -2359,7 +2444,7 @@ function layLinesOf(
   // and where one makes a line taller than its text's boxes are, a glyph
   // set in a font the box's own is not (`tallerThanBoxes`)
   const boxed: BoxRooms | null = fonts
-    ? { fonts, styleOf: ownStyle, deep }
+    ? { fonts, styleOf: ownStyle, deep, fit: options.fit }
     : null;
   // and the first line holds what it is handed besides: a marker's room
   const firstStrut = withRoom(strut, options.firstStrut);
@@ -2374,7 +2459,10 @@ function layLinesOf(
     !options.clamp &&
     (cutApart(style, over, options.width, items) ||
       (cutScroll !== 0 && linesCut(over, options.width)));
-  let strutted = emphasized || cutsApart;
+  // and lines `text-fit` scales each by its own factor, whose struts differ
+  const fitted = options.fit?.factors;
+  const fitsApart = !!fitted && fitted.some((f) => f !== fitted[0]);
+  let strutted = emphasized || cutsApart || fitsApart;
 
   // Inline boxes' edges as spacers in one layout, where the engine left
   // every edge on the line of the content it belongs to (`layoutSpaced`);
@@ -2897,7 +2985,19 @@ function layLinesOf(
   // beside.
   const guess = strut ? strut.ascent + strut.descent : style.fontSize * 1.4;
   const lifts =
-    raised && fonts ? new Lifts(fonts, block.style, ownStyle, central) : null;
+    raised && fonts
+      ? new Lifts(
+          fonts,
+          block.style,
+          // every line's alike, where they are (`fittedLayout`)
+          fitted && !fitsApart
+            ? (box) =>
+                // whose style is the scaled one while its lines are made
+                box === block ? box.style : fittedStyle(box.style, fitted[0])
+            : ownStyle,
+          central,
+        )
+      : null;
   const restShift = alignShift(style.textAlign, rtl);
   const lastShift = alignShift(lastAlign, rtl);
   // a justified line fills its room, whatever made it a piece at a time
@@ -2927,12 +3027,38 @@ function layLinesOf(
         fonts,
         strut,
         lineJustify,
+        options.fit,
       )
     : null;
   /** Close the open line; `last` where the text or a forced break ends it,
    *  which `text-align-last` aligns. */
   const close = (last = false): void => {
     const onFirst = lineOne !== null && !lines.length;
+    // what holds the line open, and raises what is on it, in the sizes
+    // `text-fit` gave the line, where its lines' differ
+    const f = fitsApart ? (fitted[lines.length] ?? 1) : 1;
+    const own = onFirst ? lineOne.style : style;
+    const held =
+      f === 1
+        ? onFirst
+          ? lineOne.strut
+          : strut
+        : quirkStrut(
+            strutOf(fonts!, fittedStyle(own, f)),
+            style.display !== 'list-item',
+          );
+    const raises =
+      f === 1 || !raised
+        ? onFirst
+          ? lineOne.lifts
+          : lifts
+        : new Lifts(
+            fonts!,
+            fittedStyle(own, f),
+            (box) =>
+              fittedStyle(onFirst ? lineOne.boxed.styleOf(box) : box.style, f),
+            central,
+          );
     const levels: LineLevels | null = paraBidi
       ? {
           bidi: paraBidi,
@@ -2949,10 +3075,8 @@ function layLinesOf(
       (height) => bandAt(options, y, Math.max(height, guess)),
       last || !wraps(style) ? lastShift : restShift,
       rtl,
-      lines.length
-        ? strut
-        : withRoom(onFirst ? lineOne.strut : strut, options.firstStrut),
-      onFirst ? lineOne.lifts : lifts,
+      lines.length ? held : withRoom(held, options.firstStrut),
+      raises,
       (last || !wraps(style) ? justify.last : justify.rest)
         ? onFirst
           ? lineOne.justify
@@ -10295,6 +10419,8 @@ export function edgeMetric(
 
 /** A first line in its `::first-line` fonts (`firstLineSetting`). */
 interface FirstLineSetting {
+  /** The `::first-line`'s own. */
+  style: ComputedStyle;
   /** The content, its text in the styles its boxes have on the line. */
   items: Item[];
   base: Record<string, unknown>;
@@ -10324,6 +10450,7 @@ function firstLineSetting(
   fonts: FontsLike,
   strut: InlineDecoration | null,
   justify: LineJustify | null,
+  fit?: InlineOptions['fit'],
 ): FirstLineSetting {
   const style = how.style;
   const of = (box: Box): ComputedStyle => onFirstLine(box, block, how);
@@ -10365,6 +10492,7 @@ function firstLineSetting(
   };
   const own = strutOf(fonts, style);
   return {
+    style,
     items: restyled,
     base,
     lineHeight,
@@ -10374,7 +10502,7 @@ function firstLineSetting(
     // css-pseudo/first-line-line-height-002)
     strut: strut && own,
     lifts: new Lifts(fonts, style, of),
-    boxed: { fonts, styleOf: of, deep: true },
+    boxed: { fonts, styleOf: of, deep: true, fit },
     justify: justify && {
       ...justify,
       base,
@@ -11419,6 +11547,8 @@ interface BoxRooms {
    *  whose first font is taller than the block's line (`inDeeperBox`), so
    *  that a line is asked for its boxes' own fonts (`boxFonts`). */
   deep: boolean;
+  /** What `text-fit` scales each line by, its boxes' room with its text. */
+  fit?: InlineOptions['fit'];
 }
 
 /** How far a text's room may differ from its boxes' before it counts. */
@@ -11446,6 +11576,8 @@ function boxRoom(
   let ascent = -Infinity;
   let descent = -Infinity;
   let seen: ComputedStyle | null = null;
+  const { fit } = boxed;
+  const f = fit ? fit.factors[lineAtStart(fit.starts, text.textStart)] : 1;
   for (const run of natural.runs) {
     const at = text.spans.boxAt?.(run.start);
     // what is no text of the document's says nothing of its boxes: a bidi
@@ -11461,7 +11593,7 @@ function boxRoom(
     if (style === seen) continue;
     seen = style;
     if (style.lineHeight === 'normal') return null;
-    const room = strutOf(boxed.fonts, style);
+    const room = strutOf(boxed.fonts, fittedStyle(style, f));
     ascent = Math.max(ascent, room.ascent);
     descent = Math.max(descent, room.descent);
   }

@@ -4484,6 +4484,10 @@ function withDeclaration(
   const names = new Set([
     name,
     ...(expandShorthand(name, 'none') ?? []).map(([n]) => n),
+    // a shorthand kept whole, whose longhands it sets all the same
+    ...(name === 'white-space'
+      ? ['white-space-collapse', 'text-wrap-mode', 'white-space-trim']
+      : []),
   ]);
   const decls = declarationsIn(block);
   // `all` set or removed sets or removes every property it covers, and
