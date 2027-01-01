@@ -143,6 +143,9 @@ import {
   placeholderSize,
   parseFragment,
   applyPatchesIn,
+  markerCopied,
+  markerTouched,
+  patchFragment,
   shadowRootOf,
   adoptedBy,
   isModuleLink,
@@ -11194,6 +11197,7 @@ export class DomHost {
   /** A copy of a node, its document's (DOM 4.5, "clone"). */
   private _clone(node: AnyNode, deep: boolean): ChildNode {
     const clone = node.cloneNode(deep) as ChildNode;
+    markerCopied();
     copyMadeAsHtml(node, clone);
     // what the parser made in a drawing is SVG's by where it stands, and a
     // copy of it stands nowhere: a cloned `<animate>` was an unknown HTML
@@ -12373,6 +12377,7 @@ export class DomHost {
             `?${data.slice(0, space)}`,
             data.slice(space + 1),
           );
+          markerTouched();
         } else if (a === 'comment') node = new Comment(text(b));
         else node = new Document([]);
         const doc = c ? this._node(c) : this.document;
@@ -14338,10 +14343,17 @@ export class DomHost {
         const parent = this._parent(a);
         // `setHTMLUnsafe` takes declarative shadow roots, as the document's
         // parser does (HTML 8.5.1)
-        let kids = this._parseIn(parent, text(b), c === true || c === 2);
+        let kids = this._parseIn(
+          parent,
+          text(b),
+          c === true || c === 2,
+          typeof d !== 'string',
+        );
         // sanitized before any of it is in the document, where a sanitizer
         // was named (HTML 8.6, "sanitize")
-        if (typeof d === 'string') kids = this._sanitized(kids, d);
+        if (typeof d === 'string') {
+          kids = patchFragment(this._sanitized(kids, d));
+        }
         this._judgeSet(parent, kids);
         // and with `runScripts`, its scripts unmarked, to run as they go
         // in: but one the parse left with no end tag, which stays started
@@ -14421,16 +14433,23 @@ export class DomHost {
         if (flags[0] === '1' && DomHost._scriptContext(place.context)) {
           return null;
         }
+        const sanitizer = typeof d === 'string' ? d : null;
         const kids = this._insertable(
-          parseFragment(text(b), true, place.context),
-          typeof d === 'string' ? d : null,
+          parseFragment(
+            text(b),
+            true,
+            place.context,
+            false,
+            sanitizer === null && this._patchDefined,
+          ),
+          sanitizer,
           flags[1] === '1',
+          true,
         );
         this._put(place.parent, kids, place.before);
         if (where === 'replace' && node.parent === place.parent) {
           this._take(node as ChildNode);
         }
-        this._patchWith(kids);
         if (!this._inDocument(place.parent)) this._imagesMade(kids);
         return null;
       },
@@ -14454,7 +14473,11 @@ export class DomHost {
         if (where === 'replace') this._take(node as ChildNode);
         const n = this._htmlStreamNext++;
         this._htmlStreams.set(n, {
-          parser: streamingFragment(place.context),
+          parser: streamingFragment(
+            place.context,
+            true,
+            typeof d !== 'string' && this._patchDefined,
+          ),
           parent: place.parent,
           before: place.before,
           sanitizer: typeof d === 'string' ? d : null,
@@ -22567,7 +22590,10 @@ export class DomHost {
     name: string | null,
     oldValue: string | null,
   ): void {
-    if (type === 'characterData') this._styleBlockChanged(target.parent);
+    if (type === 'characterData') {
+      this._styleBlockChanged(target.parent);
+      if (target instanceof ProcessingInstruction) markerTouched();
+    }
     if (type === 'attributes') {
       if (
         name &&
@@ -27772,11 +27798,36 @@ export class DomHost {
         return typeof id === 'number' && id ? this.elementById(id) : null;
       },
       inserted: told,
+      take: (nodes) => {
+        this._frameParsed(doc, parser);
+        for (const node of nodes) if (node.parent) this._take(node);
+        if (this._custom) this.entries?.call('__parserInserted', [false, '']);
+      },
       fed: (script) => {
         told();
         this.scriptFed(script);
       },
     };
+  }
+
+  /**
+   * What a `<template for>` takes out as the parser reads it, each by the
+   * steps a script's removal runs, once what the parser made before it is
+   * told: one a step before took out is out. Its records wait for the rest
+   * of the stretch's, and what else the realm is to hear is answered.
+   */
+  takeParsed(
+    nodes: readonly ChildNode[],
+  ): { body: boolean; media: string } | null {
+    this._moHeld += 1;
+    try {
+      const made = this._parserPut();
+      for (const node of nodes) if (node.parent) this._take(node);
+      if (made?.body || made?.media) return made;
+      return this._custom ? { body: false, media: '' } : null;
+    } finally {
+      this._moHeld -= 1;
+    }
   }
 
   /** `document.close` of a frame's document `_frameWrite` parses: the end
@@ -30368,6 +30419,7 @@ export class DomHost {
     context: AnyNode | null,
     markup: string,
     declarative = false,
+    patching = true,
   ): ChildNode[] {
     if (
       !declarative &&
@@ -30401,6 +30453,7 @@ export class DomHost {
       // 13.4), which here is the template's children
       !context ||
         (this._ownerOf(context) === this.document && !inTemplate(context)),
+      patching,
     );
   }
 
@@ -30531,8 +30584,12 @@ export class DomHost {
     kids: ChildNode[],
     sanitizer: string | null,
     runScripts: boolean,
+    patches = false,
   ): ChildNode[] {
-    if (sanitizer !== null) kids = this._sanitized(kids, sanitizer);
+    if (sanitizer !== null) {
+      kids = this._sanitized(kids, sanitizer);
+      if (patches) kids = patchFragment(kids);
+    }
     if (!runScripts) {
       for (const el of DomUtils.findAll((e) => e.name === 'script', kids)) {
         this.inert.add(el);
@@ -30571,15 +30628,20 @@ export class DomHost {
     if (!kids.length) return;
     const made = this._insertable(kids, stream.sanitizer, stream.runScripts);
     this._put(stream.parent, made, stream.before);
-    this._patchWith(made);
+    this._patchWith(made, stream.parent);
     if (!this._inDocument(stream.parent)) this._imagesMade(made);
   }
 
-  /** Each `<template for>` an insertion method put in applied where its
-   *  markers are in the tree it went into (declarative partial updates),
-   *  through the changes the page's observers hear of. */
-  private _patchWith(kids: readonly ChildNode[]): void {
-    applyPatchesIn(kids, {
+  /** Whether a template's `is` names a customized built-in, which patches
+   *  nothing. */
+  private _patchDefined = (is: string): boolean =>
+    this.customDefined('template', is);
+
+  /** Each `<template for>` a stream put in applied where its markers are in
+   *  what it streams into, through the changes the page's observers hear
+   *  of. */
+  private _patchWith(kids: readonly ChildNode[], scope: ParentNode): void {
+    applyPatchesIn(kids, scope, {
       take: (node) => this._take(node),
       put: (parent, nodes, before) => this._put(parent, nodes, before),
     });
@@ -30657,8 +30719,15 @@ export class DomHost {
     declarative = false,
     context: Element | null = null,
     scripting = false,
+    patching = true,
   ): ChildNode[] {
-    const kids = parseFragment(html, declarative, context, scripting);
+    const kids = parseFragment(
+      html,
+      declarative,
+      context,
+      scripting,
+      patching && this._patchDefined,
+    );
     for (const el of DomUtils.findAll((e) => e.name === 'script', kids)) {
       this.inert.add(el);
     }

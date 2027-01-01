@@ -2347,6 +2347,12 @@ export class ScriptRunner {
       return typeof id === 'number' && id ? this.host.elementById(id) : null;
     },
     inserted: () => this._parserInserted(true),
+    take: (nodes) => {
+      const made = this.host.takeParsed(nodes);
+      if (made) {
+        this.engine.call('__parserInserted', [made.body, made.media, false]);
+      }
+    },
     fed: (script) => {
       this._parserInserted(true);
       // one the view met as it read the tree, to run once the parse ends, is

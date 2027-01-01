@@ -3979,17 +3979,21 @@ partial updates, out-of-order streaming).
 `<?start name="x">`, `<?end>` and `<?marker name="x">` are processing
 instructions in HTML, their targets and attributes case-sensitive; any other
 `<?…>` is still a bogus comment, as HTML's parser has it (`_markerAt`).
-As the parser closes a `<template for="x">`, the first marker named `x` in
-its tree is found, past no template's contents (`findPatchMarkers`): what
-stands between a start and its end goes, or to the parent's end where it has
-none, what the template holds goes where it stood, and the markers and the
-template go after it (`applyPatch`).
-A template whose markers are nowhere stays, inert.
-What a template brings that patches in turn is applied after it.
-The insertion and streaming methods patch the markers already in the tree
-they insert into, through the host's changes (`_patchWith`), so the page's
-observers hear of it; the document's own parse patches its tree directly.
-Content goes in when the template closes, not as it is parsed, and
+As the parser opens a `<template for="x">`, the first marker named `x` in what
+holds it is found, in the document too where that is the body, and past no
+template's contents (`Handler.openPatch`).
+What stands between a start and its end goes, or to the parent's end where it
+has none, and what the template holds is parsed straight into its place, so
+its scripts run there and it follows a target that a script moves.
+The template is in no tree, and its end tag takes the markers out.
+Content is read in the target's language: an SVG target takes SVG, and a tag
+that would end a drawing is ignored in it.
+A MathML text element and an `<annotation-xml>` take no patch.
+A template whose markers are nowhere stays, inert, as does one whose `is` is a
+defined customized built-in.
+An insertion method patches what it parses and nothing already in the document.
+A streaming method patches what it streams into as well, each template as it
+closes, and a sanitizer has its say before any patch.
 `MutationObserver`'s `activeTemplateAttributeFilter` and the `<template for
 src>` fetch are not here.
 
