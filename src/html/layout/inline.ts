@@ -33,6 +33,7 @@
 import { codePointAtOffset, codeUnitOffsets } from '../../internal/text.js';
 import type { TextRun } from '../../richtext/index.js';
 import { autospaceFlags } from '../css/autospace.js';
+import { OWN_COLOR, ownColors } from '../css/style.js';
 import { fadeColor } from '../css/color.js';
 import type {
   AlignmentBaseline,
@@ -1801,7 +1802,7 @@ function cutScrollOf(block: Box): number {
 }
 
 function layoutLines(block: Box, options: InlineOptions): InlineResult {
-  const collected: Item[] = [];
+  let collected: Item[] = [];
   const statics: StaticMark[] = [];
   const floatCount = collect(
     block,
@@ -1812,6 +1813,7 @@ function layoutLines(block: Box, options: InlineOptions): InlineResult {
     !!options.floatBoxes,
     statics,
   );
+  collected = withoutIsolates(collected, statics, block.style);
   // the opening punctuation trimmed for what is before it, by where each
   // is in the document's text, which a line that starts at one sets whole
   const trimmedAfter: number[] = [];
@@ -8806,7 +8808,12 @@ export function emptyBoxPoint(
     seek,
   );
   const items = joinedAtEdges(
-    autospaced(collected, [seek], block.style, fonts),
+    autospaced(
+      withoutIsolates(collected, [seek], block.style),
+      [seek],
+      block.style,
+      fonts,
+    ),
     [seek],
   );
   if (seek.index < 0) return null;
@@ -9043,8 +9050,18 @@ function collect(
         // Text 3, 7.3), and the engine shapes a word that runs across spans
         // shaped alike as one. At the side that has one alone: the other
         // joins what is beside it (WPT's boundary-shaping-003)
-        if (start !== 0 || end !== 0) {
-          shapeBoxApart(out, from, start !== 0, end !== 0, child.style);
+        // and across an isolate's, whose controls a plain paragraph drops
+        // (`withoutIsolates`, WPT's boundary-shaping-008)
+        const isolates =
+          !!controls && child.style.unicodeBidi.startsWith('isolate');
+        if (start !== 0 || end !== 0 || isolates) {
+          shapeBoxApart(
+            out,
+            from,
+            start !== 0 || isolates,
+            end !== 0 || isolates,
+            child.style,
+          );
         }
         if (controls) {
           pushControls(out, controls[1], child, child.subtreeTextEnd, inner);
@@ -9102,6 +9119,39 @@ function shapeBoxApart(
     last.shapeApart = side && side !== 'after' ? true : 'after';
   }
 }
+
+/**
+ * A paragraph's items without the controls its isolates stand for, where
+ * nothing in it reads right to left: every letter is set in the order it is
+ * in either way, and the controls keep the line out of the paths that lay
+ * out a plain one — its white space at an isolate's end hung, and kept
+ * spaces went (WPT's ws-break-spaces-applies-to-001, inline-box-002). Each
+ * block-level element a page sets inline is an isolate (HTML 15.3.3).
+ */
+function withoutIsolates(
+  items: Item[],
+  marks: { index: number }[],
+  style: ComputedStyle,
+): Item[] {
+  const isolates = (item: Item): boolean =>
+    item.kind === 'text' && !!item.control && ISOLATES.test(item.run.text);
+  if (!items.some(isolates) || mayTurn(style, items)) return items;
+  const moved = new Array<number>(items.length + 1);
+  const out: Item[] = [];
+  items.forEach((item, i) => {
+    moved[i] = out.length;
+    if (!isolates(item)) out.push(item);
+  });
+  moved[items.length] = out.length;
+  for (const mark of marks) {
+    if (mark.index >= 0) mark.index = moved[mark.index];
+  }
+  return out;
+}
+
+/** A control that opens an isolate reading left to right, or by its first
+ *  strong letter, or that closes one. */
+const ISOLATES = /^[\u2066\u2068\u2069]$/;
 
 /**
  * A joiner either side of an inline box's edge that parts no letters which
@@ -11535,6 +11585,16 @@ function restyledRun(
   return out as unknown as TextRun;
 }
 
+/** Whether an inline box around a text has a colour of its own rules',
+ *  which is its on a `::first-line` whatever it is. */
+function coloursItself(text: Box | null): boolean {
+  for (let box = text?.parent ?? null; box?.kind === 'inline';) {
+    if (OWN_COLOR.has(box.style)) return true;
+    box = box.parent;
+  }
+  return false;
+}
+
 /**
  * The first line's text in its `::first-line` colour: the runs before the
  * line's end whose colour is the block's own, the one that ends past it cut
@@ -11555,6 +11615,7 @@ function firstLineColour(
     if (item.start >= firstLine.end) break;
     const fade = textFade(item.box);
     if (item.run.color !== fadeColor(firstLine.from, fade)) continue;
+    if (ownColors.any && coloursItself(item.box)) continue;
     const color = fadeColor(firstLine.color, fade);
     const cut = firstLine.end - item.start;
     if (cut < item.length) {

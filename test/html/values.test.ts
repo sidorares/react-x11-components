@@ -5013,6 +5013,12 @@ const SHORTHAND_ROWS: readonly (readonly [string, string, string])[] = [
   ],
   ['grid-area', 'grid-area: span 2', 'span 2'],
   ['grid-area', 'display: none', 'auto'],
+  ['border-image', 'color: red', 'none'],
+  [
+    'border-image',
+    'border-image: url(https://example.test/a.png) 10% / 20 / 30px repeat',
+    'url("https://example.test/a.png") 10% / 20 / 30px repeat',
+  ],
   // what is not initial, as CSSOM has a shorthand and WPT's
   // list-style-computed, where Chrome writes all three
   ['list-style', 'list-style: square inside', 'inside square'],

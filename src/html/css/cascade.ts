@@ -243,6 +243,8 @@ import {
 import { sampleScripts } from './scripted.js';
 import type { ScriptAnimations } from './scripted.js';
 import {
+  OWN_COLOR,
+  ownColors,
   drawnShadows,
   motionAgain,
   ANCHOR_SIZE_UNSET,
@@ -1126,6 +1128,9 @@ const POINTER_PSEUDO_ELEMENTS = [
   'details-content-first-line',
   'picker-before',
   'picker-after',
+  'picker-first-letter',
+  'picker-first-line',
+  'picker-backdrop',
 ] as const;
 
 /** What a length in a container's units asks of the containers above
@@ -1512,7 +1517,10 @@ export type NestedPseudo =
   | 'details-content-first-letter'
   | 'details-content-first-line'
   | 'picker-before'
-  | 'picker-after';
+  | 'picker-after'
+  | 'picker-first-letter'
+  | 'picker-first-line'
+  | 'picker-backdrop';
 const NESTED_PSEUDOS: ReadonlySet<string> = new Set<NestedPseudo>([
   'details-content-before',
   'details-content-after',
@@ -1520,6 +1528,9 @@ const NESTED_PSEUDOS: ReadonlySet<string> = new Set<NestedPseudo>([
   'details-content-first-line',
   'picker-before',
   'picker-after',
+  'picker-first-letter',
+  'picker-first-line',
+  'picker-backdrop',
 ]);
 
 /** The pseudo-elements a widget is told of, and not a box of the document's
@@ -1674,11 +1685,22 @@ const VENDOR_PSEUDO_ELEMENTS: Readonly<Record<string, PseudoElement>> = {
  */
 export const TARGET_TEXT = ' target-text';
 
+/** Whether a highlight's rule has read a custom property in this process:
+ *  until one does, a change of nothing but those draws nothing. One does
+ *  draw where such a highlight is lit, in a style worked out as it is
+ *  painted (WPT's highlight-custom-properties-dynamic-001). */
+export const highlightVars = { seen: false };
+
 /** The names `::spelling-error`'s and `::grammar-error`'s rules are kept
  *  under, as `TARGET_TEXT` is: nothing here checks a spelling, so they
  *  paint nothing, and `getComputedStyle` reads them all the same. */
 const SPELLING_ERROR = ' spelling-error';
 const GRAMMAR_ERROR = ' grammar-error';
+/** And `::search-text`'s, a find-in-page's matches, of which there are none:
+ *  a rule for the match it is at (`:current`) is a name nothing asks for. */
+const SEARCH_TEXT = ' search-text';
+const SEARCH_TEXT_RULE =
+  /::search-text(?::(current)|:not\(\s*:current\s*\))?$/i;
 /** And the one `highlightPseudoStyle` asks for `::selection`'s, whose
  *  rules are indexed with the other pseudo-elements'. */
 const SELECTION = ' selection';
@@ -1708,6 +1730,8 @@ export function highlightKey(pseudo: string): string | null {
       return SPELLING_ERROR;
     case 'grammar-error':
       return GRAMMAR_ERROR;
+    case 'search-text':
+      return SEARCH_TEXT;
   }
   const m = /^highlight\(([\s\S]+)\)$/.exec(pseudo);
   return m ? m[1] : null;
@@ -1720,6 +1744,8 @@ export function highlightKey(pseudo: string): string | null {
 export interface HighlightPseudoStyle {
   style: ComputedStyle;
   currentColor: boolean;
+  /** The `color` declared of a function of `currentColor`, if it was. */
+  waits: Declaration | null;
 }
 
 /** What each property a highlight pseudo-element takes sets of its
@@ -1758,6 +1784,7 @@ type HighlightField =
   | 'fill'
   | 'stroke'
   | 'strokeWidth';
+const UNDERLINE_POSITION = 'text-underline-position';
 const HIGHLIGHT_FIELD_LIST: readonly HighlightField[] = [
   ...new Set(Object.values(HIGHLIGHT_FIELDS).flat()),
 ];
@@ -2023,22 +2050,111 @@ function markerTakes(prop: string): boolean {
   );
 }
 
-/** A marker's candidates with what does not apply to it dropped
+/**
+ * What applies to a `::first-line` (CSS Pseudo 4, 2.1.1): fonts, colour and
+ * opacity, the background, what is set of inline text, its decorations, and
+ * the animation properties. The rest a rule says is dropped from its
+ * cascade, as from a marker's, so a page reads its initial value, as in
+ * every browser (WPT's first-line-allowed-properties).
+ */
+const FIRST_LINE_TAKES = new Set([
+  'all',
+  'color',
+  'opacity',
+  'mix-blend-mode',
+  'direction',
+  'unicode-bidi',
+  'dominant-baseline',
+  'alignment-baseline',
+  'baseline-shift',
+  'baseline-source',
+  'vertical-align',
+  'letter-spacing',
+  'word-spacing',
+  'line-height',
+  'line-fit-edge',
+  'text-box-edge',
+  'text-justify',
+  'text-shadow',
+  'text-transform',
+  'text-rendering',
+  'text-orientation',
+  'text-combine-upright',
+  'text-autospace',
+  'text-spacing',
+  'text-spacing-trim',
+  'hanging-punctuation',
+  'ruby-align',
+  'ruby-overhang',
+  'ruby-position',
+  'fill',
+  'stroke',
+  'paint-order',
+]);
+/** And the families of them, by how each name starts. */
+const FIRST_LINE_FAMILIES =
+  /^(?:--|font|background|animation|text-decoration|text-underline|text-emphasis|-webkit-text-)/;
+
+/** And what a `::first-letter` takes besides (2.2.1): its box's margins,
+ *  padding, borders and shadows, and where it floats or is sunk. */
+const FIRST_LETTER_FAMILIES =
+  /^(?:margin|padding|border|corner|outline|initial-letter|box-)|^(?:float|shape-outside|shape-margin|shape-image-threshold)$/;
+
+/** Whether a declaration of `prop` applies to a `::first-line`. */
+function firstLineTakes(prop: string): boolean {
+  const name = standardName(prop.toLowerCase());
+  return FIRST_LINE_TAKES.has(name) || FIRST_LINE_FAMILIES.test(name);
+}
+
+/** Whether a declaration of `prop` applies to a `::first-letter`. */
+function firstLetterTakes(prop: string): boolean {
+  return (
+    firstLineTakes(prop) ||
+    FIRST_LETTER_FAMILIES.test(standardName(prop.toLowerCase()))
+  );
+}
+
+/** Whether an element's own rules give it a colour, and not its parent's. */
+function setsColor(candidates: readonly Candidate[]): boolean {
+  for (let i = candidates.length - 1; i >= 0; i -= 1) {
+    const { declarations, only } = candidates[i];
+    for (let j = declarations.length - 1; j >= 0; j -= 1) {
+      const d = declarations[j];
+      if (d.prop !== 'color' || (only >= 0 && only !== j)) continue;
+      return !/^(?:inherit|unset|currentcolor)$/i.test(d.value.trim());
+    }
+  }
+  return false;
+}
+
+/** What applies to each of an element's pseudo-elements that takes some
+ *  properties alone, by what its animations are kept under. */
+const TARGET_TAKES: Readonly<
+  Record<string, ((prop: string) => boolean) | undefined>
+> = {
+  marker: markerTakes,
+  'first-line': firstLineTakes,
+  'first-letter': firstLetterTakes,
+};
+
+/** A pseudo-element's candidates with what does not apply to it dropped
  *  (`markerTakes`): a candidate that takes one declaration (`only`) takes it
  *  where it applies, and is dropped where it does not. */
-function forMarker(candidates: Candidate[]): Candidate[] {
+function applying(
+  candidates: Candidate[],
+  takes: (prop: string) => boolean,
+): Candidate[] {
   const out: Candidate[] = [];
   for (const c of candidates) {
     if (c.only >= 0) {
       const d = c.declarations[c.only];
-      if (d && markerTakes(d.prop))
-        out.push({ ...c, declarations: [d], only: 0 });
-    } else if (c.declarations.every((d) => markerTakes(d.prop))) {
+      if (d && takes(d.prop)) out.push({ ...c, declarations: [d], only: 0 });
+    } else if (c.declarations.every((d) => takes(d.prop))) {
       out.push(c);
     } else {
       out.push({
         ...c,
-        declarations: c.declarations.filter((d) => markerTakes(d.prop)),
+        declarations: c.declarations.filter((d) => takes(d.prop)),
       });
     }
   }
@@ -2123,6 +2239,14 @@ function cueOnly(c: Candidate, node = false): Candidate {
     : { ...c, declarations: kept, only };
 }
 
+/** The selector of the element a pseudo-element is of, from what of the
+ *  rule's is before it. */
+function elementOf(head: string): string {
+  const trimmed = head.trimEnd();
+  if (!trimmed) return '*';
+  return head !== trimmed || /[>+~]$/.test(trimmed) ? `${trimmed} *` : trimmed;
+}
+
 function splitPseudoElement(rule: StyleRule): {
   which: PseudoElement | 'highlight' | 'scroll-button';
   rule: StyleRule;
@@ -2173,15 +2297,20 @@ function splitPseudoElement(rule: StyleRule): {
       ? { ...of, which: 'column-marker' }
       : null;
   }
+  const found = SEARCH_TEXT_RULE.exec(rule.selector);
+  if (found) {
+    return {
+      which: 'highlight',
+      rule: {
+        ...rule,
+        selector: elementOf(rule.selector.slice(0, found.index)),
+      },
+      name: found[1] ? `${SEARCH_TEXT} current` : SEARCH_TEXT,
+    };
+  }
   const m = PSEUDO_ELEMENT.exec(rule.selector);
   if (!m) return null;
-  const head = rule.selector.slice(0, m.index);
-  const trimmed = head.trimEnd();
-  const selector = !trimmed
-    ? '*'
-    : head !== trimmed || /[>+~]$/.test(trimmed)
-      ? `${trimmed} *`
-      : trimmed;
+  const selector = elementOf(rule.selector.slice(0, m.index));
   // `:target-current` and its kin after a `::scroll-marker` are its state,
   // asked of its element (`scrollMarkerPseudoState`) as
   // `:-rx-scroll-marker(current)`, counted in the rule's specificity
@@ -6585,6 +6714,9 @@ export class Cascade {
     'details-content-first-line': new RuleIndex(true),
     'picker-before': new RuleIndex(true),
     'picker-after': new RuleIndex(true),
+    'picker-first-letter': new RuleIndex(true),
+    'picker-first-line': new RuleIndex(true),
+    'picker-backdrop': new RuleIndex(true),
   };
   /** The rules for each custom highlight's `::highlight()`, by its name
    *  (CSS Highlight API 1, 3): a document with none asks nothing. */
@@ -7471,6 +7603,9 @@ export class Cascade {
     this._documentElement = documentElement;
     this._codeFamily = familyList(look.monoFamily);
     this.systemColors = systemColorTable(documentElement ? null : look);
+    for (const [name, color] of look.bodyLinks ?? []) {
+      this.systemColors.set(name, color);
+    }
     this._uaSheet = sheets[0];
     this.initial = initialStyle(look, scale);
     this.viewportWidth = viewportWidth;
@@ -8050,6 +8185,12 @@ export class Cascade {
         continue;
       }
       const pseudo = splitPseudoElement(rule);
+      if (
+        (pseudo?.which === 'highlight' || pseudo?.which === 'selection') &&
+        readsVars(rule.declarations)
+      ) {
+        highlightVars.seen = true;
+      }
       if (pseudo?.which === 'scroll-button') {
         for (const [which, derived] of scrollButtonRules(pseudo)) {
           this._latest.push(this._pseudo[which].add(derived, undefined, scope));
@@ -12696,6 +12837,26 @@ export class Cascade {
     return !!match && match(el);
   }
 
+  /**
+   * The style of a customizable select's picker's `::backdrop`, which is its
+   * alone, under the sheet's rule for every backdrop: null where no rule
+   * names one, since what a popover's is otherwise draws nothing. At rest.
+   */
+  pickerBackdropStyleFor(
+    el: Element,
+    pickerStyle: ComputedStyle,
+  ): ComputedStyle | null {
+    const index = this._pseudo['picker-backdrop'];
+    if (index.size === 0 || !index.reaches(el)) return null;
+    const candidates: Candidate[] = [];
+    this._matchInto(index, el, candidates);
+    if (!candidates.length) return null;
+    const every: Candidate[] = [];
+    this._matchInto(this._pseudo.backdrop, el, every);
+    candidates.push(...every.filter((c) => fromUserAgent(c.origin)));
+    return this._backdropOf(el, pickerStyle, candidates);
+  }
+
   backdropStyleFor(el: Element, elementStyle: ComputedStyle): ComputedStyle {
     const index = this._pseudo.backdrop;
     const candidates: Candidate[] = [];
@@ -12705,15 +12866,24 @@ export class Cascade {
     if (this._scoped && this._scopedPseudos.has('backdrop')) {
       this._scopedInto(el, 'backdrop', candidates);
     }
-    candidates.sort(byCascade);
     // its animations and transitions run, as a `::before`'s do
+    return this._backdropOf(el, elementStyle, candidates, 'backdrop');
+  }
+
+  private _backdropOf(
+    el: Element,
+    elementStyle: ComputedStyle,
+    candidates: Candidate[],
+    target?: 'backdrop',
+  ): ComputedStyle {
+    candidates.sort(byCascade);
     const style = this._computeStyle(
       el,
       elementStyle,
       false,
       candidates,
       false,
-      'backdrop',
+      target,
     );
     // in the top layer with its element, and out of the flow as it is
     if (style.position !== 'absolute' && style.position !== 'fixed') {
@@ -12734,11 +12904,15 @@ export class Cascade {
    */
   firstLetterRules(
     el: Element,
-    /** Its `::details-content`'s, for the box that is. */
-    which: 'first-letter' | 'details-content-first-letter' = 'first-letter',
+    /** Its `::details-content`'s or its picker's, for the box that is. */
+    which:
+      | 'first-letter'
+      | 'details-content-first-letter'
+      | 'picker-first-letter' = 'first-letter',
   ): FirstLetterRules | null {
-    const candidates = this._pseudoCandidates(el, which);
-    if (!candidates?.length) return null;
+    const matched = this._pseudoCandidates(el, which);
+    if (!matched?.length) return null;
+    const candidates = applying(matched, firstLetterTakes);
     candidates.sort(byCascade);
     return { el, candidates };
   }
@@ -12749,6 +12923,7 @@ export class Cascade {
     return (
       this._pseudo['first-line'].size > 0 ||
       this._pseudo['details-content-first-line'].size > 0 ||
+      this._pseudo['picker-first-line'].size > 0 ||
       (this._scoped && this._scopedPseudos.has('first-line'))
     );
   }
@@ -12766,7 +12941,9 @@ export class Cascade {
       | 'first-letter'
       | 'selection'
       | 'details-content-first-line'
-      | 'details-content-first-letter',
+      | 'details-content-first-letter'
+      | 'picker-first-line'
+      | 'picker-first-letter',
   ): Candidate[] | null {
     const index = this._pseudo[which];
     const indexed = index.size > 0 && index.reaches(el);
@@ -12784,6 +12961,7 @@ export class Cascade {
     return (
       this._pseudo['first-letter'].size > 0 ||
       this._pseudo['details-content-first-letter'].size > 0 ||
+      this._pseudo['picker-first-letter'].size > 0 ||
       (this._scoped && this._scopedPseudos.has('first-letter'))
     );
   }
@@ -12836,7 +13014,7 @@ export class Cascade {
     matched: Candidate[],
     target: string | null,
   ): ComputedStyle {
-    const candidates = forMarker(matched);
+    const candidates = applying(matched, markerTakes);
     candidates.push(MARKER_SHEET);
     candidates.sort(byCascade);
     return this._computeStyle(el, style, false, candidates, false, target);
@@ -13113,6 +13291,8 @@ export class Cascade {
   ): HighlightPseudoStyle {
     // the value each field is last given, in cascade order
     const given = new Map<HighlightField, string>();
+    let colour: Declaration | null = null;
+    let position = false;
     let own: ComputedStyle | null = null;
     const matched: Candidate[] = [];
     if (this._matchHighlight(key, el, matched)) {
@@ -13129,7 +13309,10 @@ export class Cascade {
           continue;
         }
         const declarations = pick(c).filter(
-          (d) => d.custom || Object.hasOwn(HIGHLIGHT_FIELDS, d.prop),
+          (d) =>
+            d.custom ||
+            d.prop === UNDERLINE_POSITION ||
+            Object.hasOwn(HIGHLIGHT_FIELDS, d.prop),
         );
         if (declarations.length) {
           candidates.push({ ...c, declarations, only: -1 });
@@ -13142,6 +13325,8 @@ export class Cascade {
             for (const field of HIGHLIGHT_FIELDS[d.prop] ?? []) {
               given.set(field, d.value.trim().toLowerCase());
             }
+            if (d.prop === 'color') colour = d;
+            if (d.prop === UNDERLINE_POSITION) position = true;
           }
         }
         own = this._computeStyle(el, style, false, candidates);
@@ -13160,12 +13345,30 @@ export class Cascade {
       const from = set(field) ? own! : (parent?.style ?? this.initial);
       (out as unknown as Record<string, unknown>)[field] = from[field];
     }
+    // an inherited property of the text's, which a highlight's own says over
+    // what the highlight around it has, and never over its element's
+    const around = position ? own! : parent?.style;
+    const { [UNDERLINE_POSITION]: _own, ...inherited } = style.passiveInherited;
+    const under = around?.passiveInherited[UNDERLINE_POSITION];
+    out.passiveInherited = under
+      ? { ...inherited, [UNDERLINE_POSITION]: under }
+      : inherited;
     // the colour with the colour it was read from (`colorSource`)
+    let waits: Declaration | null = null;
     let currentColor: boolean;
     let from: ComputedStyle;
     if (set('color')) {
       currentColor = given.get('color') === 'currentcolor';
       from = currentColor ? style : own!;
+      if (!currentColor && /currentcolor/i.test(colour!.value)) waits = colour;
+    } else if (parent?.waits) {
+      // a colour made from `currentColor` is made again from each element's
+      // own (WPT's highlight-cascade-currentcolor-color-mix)
+      currentColor = false;
+      waits = parent.waits;
+      from = this._computeStyle(el, style, false, [
+        { ...MARKER_SHEET, declarations: [waits] },
+      ]);
     } else if (parent && !parent.currentColor) {
       currentColor = false;
       from = parent.style;
@@ -13175,7 +13378,7 @@ export class Cascade {
     }
     out.color = from.color;
     out.colorSource = from.colorSource;
-    return { style: out, currentColor };
+    return { style: out, currentColor, waits };
   }
 
   /**
@@ -13323,13 +13526,25 @@ export class Cascade {
   firstLineStyle(
     el: Element,
     style: ComputedStyle,
-    /** Its `::details-content`'s, whose own style `style` is then. */
-    which: 'first-line' | 'details-content-first-line' = 'first-line',
+    /** Its `::details-content`'s or its picker's, whose own style `style` is
+     *  then. */
+    which:
+      | 'first-line'
+      | 'details-content-first-line'
+      | 'picker-first-line' = 'first-line',
   ): ComputedStyle | null {
-    const candidates = this._pseudoCandidates(el, which);
-    if (!candidates?.length) return null;
+    const matched = this._pseudoCandidates(el, which);
+    if (!matched?.length) return null;
+    const candidates = applying(matched, firstLineTakes);
     candidates.sort(byCascade);
-    const line = this._computeStyle(el, style, false, candidates);
+    const line = this._computeStyle(
+      el,
+      style,
+      false,
+      candidates,
+      false,
+      which === 'first-line' ? which : null,
+    );
     // an inline box, whatever the rules say of its `display`, its `float`
     // or its `position`, none of which applies to it (CSS Pseudo 4,
     // 2.1.1): `getComputedStyle` reads it so, as Chrome does
@@ -13357,6 +13572,8 @@ export class Cascade {
       parentStyle,
       false,
       rules.candidates as Candidate[],
+      false,
+      'first-letter',
     );
     if (!asRead) this._sizeInitialLetter(style, parentStyle);
     style.display = style.float === 'none' ? 'inline' : 'block';
@@ -14033,9 +14250,11 @@ export class Cascade {
       // a script's last animation of it is over
       timeline.noteScripts(el, target!, null);
     }
-    // and of a marker's frames, what applies to a marker (`markerTakes`)
-    if (layers && target === 'marker') {
-      layers = layers.map((l) => l.filter((d) => markerTakes(d.prop)));
+    // and of a marker's frames, or a first line's or letter's, what applies
+    // to it
+    const takes = target ? TARGET_TAKES[target] : undefined;
+    if (layers && takes) {
+      layers = layers.map((l) => l.filter((d) => takes(d.prop)));
     }
     if (layers) {
       style = this._cascadeStyle(
@@ -15390,6 +15609,10 @@ export class Cascade {
       style.positionTryRules = rules;
     }
     decorate(style, parentStyle);
+    if (own && this._pseudo['first-line'].size > 0) {
+      ownColors.any = true;
+      if (setsColor(candidates)) OWN_COLOR.add(style);
+    }
     return style;
   }
 
@@ -20302,7 +20525,9 @@ function cellBorders(
     push('border-block-style', 'none');
     push('border-inline-style', 'solid');
   } else push('border-style', 'none');
-  push('border-color', 'black');
+  // in the cell's own colour where the table says none (WPT's
+  // table-border-color-not-inherited)
+  if (ink) push('border-color', ink);
 }
 
 /** A presentational length: bare numbers are pixels, `50%` stays a percent. */

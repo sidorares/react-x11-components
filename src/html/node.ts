@@ -59,7 +59,7 @@ import {
   watchFrameSizes,
 } from './frame-sizing.js';
 import { INTRINSIC_AUTO, REMEMBERING, forget } from './layout/remembered.js';
-import { rememberSize } from './layout/block.js';
+import { firstLineIn, rememberSize } from './layout/block.js';
 import type { ImageOutcome } from './parsed.js';
 import {
   connected as elementConnected,
@@ -298,7 +298,7 @@ import {
 import type { SvgUnits } from './css/svg-properties.js';
 import { hasVar } from './css/vars.js';
 import type { UsedBox } from './computed.js';
-import { compositionsOf } from './css/cascade.js';
+import { compositionsOf, highlightVars } from './css/cascade.js';
 import type { SelectionStyle } from './css/cascade.js';
 import {
   Cascade,
@@ -400,7 +400,7 @@ import type {
   TimelineTrigger,
   ViewPlace,
 } from './css/triggers.js';
-import { AUTO, resolve as resolveLen } from './css/values.js';
+import { AUTO, legacyColor, resolve as resolveLen } from './css/values.js';
 import { ScriptAnimations, readEffect } from './css/scripted.js';
 import { usedColorScheme } from './css/color.js';
 import {
@@ -412,6 +412,7 @@ import {
 } from './cursor-picture.js';
 import { domButtons } from './dom-events.js';
 import { paintImages, paintOf } from './css/paint-image.js';
+import { OWN_COLOR, ownColors } from './css/style.js';
 import { PaintedImage } from './painted.js';
 import type { PaintAnswer, PaintAsk } from './painted.js';
 import type {
@@ -3558,6 +3559,7 @@ export class HtmlViewNode extends Node {
   private _deviceLookFor: RootLook | null = null;
   private _deviceLookAt = 0;
   private _deviceLookScheme: 'light' | 'dark' | null = null;
+  private _deviceLookLinks = '';
   private _deviceLookValue: RootLook | null = null;
 
   /** The look with its lengths on the device grid: the theme's font size and
@@ -3568,18 +3570,28 @@ export class HtmlViewNode extends Node {
     const look = this._props().look;
     const s = this._scale;
     const scheme = this._preferredScheme();
+    const links = bodyLinks(this._source.document);
     if (
       this._deviceLookValue &&
+      this._deviceLookLinks === links &&
       this._deviceLookFor === look &&
       this._deviceLookAt === s &&
       this._deviceLookScheme === scheme
     ) {
       return this._deviceLookValue;
     }
-    const told =
+    let told =
       scheme === preferredSchemeOf(look)
         ? look
         : { ...look, preferredScheme: scheme };
+    if (links) {
+      told = {
+        ...told,
+        bodyLinks: links
+          .split(' ')
+          .map((each) => each.split('=') as [string, string]),
+      };
+    }
     const scaled =
       s === 1
         ? told
@@ -3600,6 +3612,7 @@ export class HtmlViewNode extends Node {
     this._deviceLookFor = look;
     this._deviceLookAt = s;
     this._deviceLookScheme = scheme;
+    this._deviceLookLinks = links;
     this._deviceLookValue = scaled;
     return scaled;
   }
@@ -6187,6 +6200,12 @@ export class HtmlViewNode extends Node {
       const named = isSvgImage(el)
         ? (el.attribs.href ?? el.attribs['xlink:href']) !== undefined
         : attr(el, 'src') !== undefined;
+      // a lazy one in no document has selected nothing yet, and is told as
+      // it goes in (WPT's empty-src-no-current-request)
+      if (named && loadsLazily(el) && !elementConnected(el)) {
+        this._imageKeys.delete(el);
+        return;
+      }
       this._tellImage(el, named ? 'error' : 'none');
       return;
     }
@@ -39141,16 +39160,18 @@ function cellHolder(box: Box): Element | undefined {
 
 /** Whether a point is on an outside marker: its image, or its text's
  *  layout, where it was set. */
-function onMarker(marker: Marker, x: number, y: number): boolean {
+function onMarker(box: Box, marker: Marker, x: number, y: number): boolean {
   const width = marker.image?.width ?? marker.layout?.width ?? 0;
   const height = marker.image?.height ?? marker.layout?.height ?? 0;
+  if (!(width > 0 && height > 0 && x >= marker.x && x < marker.x + width)) {
+    return false;
+  }
+  // and it is as tall as the line it stands on, an image's less than that
+  const line = firstLineIn(box);
+  const top = line ? line.y : box.contentY;
+  const tall = line ? line.height : box.children.length ? 0 : box.contentHeight;
   return (
-    width > 0 &&
-    height > 0 &&
-    x >= marker.x &&
-    x < marker.x + width &&
-    y >= marker.y &&
-    y < marker.y + height
+    y >= Math.min(marker.y, top) && y < Math.max(marker.y + height, top + tall)
   );
 }
 
@@ -39697,7 +39718,7 @@ function deepestAt(
       clipped.length === 0 &&
       !contentCut &&
       child.marker &&
-      onMarker(child.marker, x, y)
+      onMarker(child, child.marker, x, y)
     ) {
       // an outside marker is drawn past its item's box, and is its item's
       // to the pointer as what it holds is (CSS Pseudo 4, 3.2; WPT's
@@ -40292,6 +40313,8 @@ function changesCascade(
       );
     case 'base':
       return name === 'href' && !isForeign(el);
+    case 'body':
+      return LINK_COLORS.some(([attribute]) => attribute === name);
     default:
       return false;
   }
@@ -40888,6 +40911,38 @@ function inShadowTree(node: AnyNode): boolean {
   return false;
 }
 
+/** The system colour each of a `<body>`'s link attributes sets (HTML
+ *  15.3.2, `:root { link-color … }`'s mapping; WPT's
+ *  body-link-attributes-system-colors). */
+const LINK_COLORS = [
+  ['link', 'linktext'],
+  ['vlink', 'visitedtext'],
+  ['alink', 'activetext'],
+] as const;
+
+/** Those a `<body>` sets, as `name=#rrggbb`, a space between. */
+function linkColors(body: Element): string {
+  let out = '';
+  for (const [attribute, name] of LINK_COLORS) {
+    const value = attr(body, attribute);
+    const color = value === undefined ? null : legacyColor(value);
+    if (color) out += `${out && ' '}${name}=${color}`;
+  }
+  return out;
+}
+
+/** Those a document's body does. */
+function bodyLinks(document: Document): string {
+  for (const root of document.children) {
+    if (!isElement(root)) continue;
+    if (tagOf(root) === 'body') return linkColors(root);
+    for (const child of root.children) {
+      if (isElement(child) && tagOf(child) === 'body') return linkColors(child);
+    }
+  }
+  return '';
+}
+
 /**
  * Whether a `<meta>` is one the cascade reads (`metaColorScheme`,
  * `pragmaLanguage`): a `name="color-scheme"`, or an `http-equiv=
@@ -40924,7 +40979,8 @@ function cascadeHeld(node: AnyNode): number {
     const tag = tagOf(el);
     if (
       (tag === 'base' && !isForeign(el)) ||
-      (tag === 'meta' && pragmaMeta(el))
+      (tag === 'meta' && pragmaMeta(el)) ||
+      (tag === 'body' && !!linkColors(el))
     ) {
       return HELD_PRAGMA;
     }
@@ -42245,6 +42301,8 @@ function hoverChange(
   if (INLINE_BEFORE_ABSOLUTE.has(was) !== INLINE_BEFORE_ABSOLUTE.has(now)) {
     return false;
   }
+  // nor whose colour it has on a `::first-line`
+  if (ownColors.any && OWN_COLOR.has(was) !== OWN_COLOR.has(now)) return false;
   // nor what a root's or a body's `overflow` gave the viewport, which their
   // fields hold as `visible` either way (`sameComputedOverflow`): the build
   // decides what the viewport has (`BoxTree.viewportOverflow`)
@@ -42263,6 +42321,8 @@ function hoverChange(
         change ??= { ...NO_HOVER_CHANGE };
         // which a painter may read
         if (paintImages.seen && drawsPaint(now)) change.ink = true;
+        // and a highlight's rule, over what is lit of it
+        if (highlightVars.seen) change.ink = true;
       }
       continue;
     }
@@ -44654,11 +44714,14 @@ function svgInterpolates(
 }
 
 /** Whether a pseudo-element's animations are drawn by building its element
- *  again: a `::marker`, which is no box, and a customizable select's parts,
+ *  again: a `::marker`, which is no box, a `::first-line` and a
+ *  `::first-letter`, set as their block is, and a customizable select's parts,
  *  whose styles no restyle in place works out. */
 function builtWithItsElement(pseudo: string): boolean {
   return (
     pseudo === 'marker' ||
+    pseudo === 'first-line' ||
+    pseudo === 'first-letter' ||
     pseudo === 'checkmark' ||
     pseudo === 'picker-icon' ||
     pseudo === 'picker'

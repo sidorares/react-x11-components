@@ -30,6 +30,7 @@ export const MIXED_PASSIVE_INHERITED: ReadonlySet<string> = new Set([
   'hyphenate-limit-lines',
   // a colour, `auto` and the element's own going over whole
   'accent-color',
+  'text-emphasis-color',
   // each keyword's share, run as a sum of the two ends' shares (CSS Color
   // HDR 1, 5.1)
   'dynamic-range-limit',
@@ -267,6 +268,7 @@ function mixEntry(
     case 'hyphenate-limit-lines':
       return linesWith(a, b, (x, y) => Math.floor(x + (y - x) * q + 0.5));
     case 'accent-color':
+    case 'text-emphasis-color':
       return blend(a, b, q) ?? undefined;
     case 'dynamic-range-limit': {
       const x = rangeShares(a);
@@ -553,6 +555,7 @@ const INITIAL: Record_ = {
   'hyphenate-limit-chars': 'auto',
   'hyphenate-limit-lines': 'no-limit',
   'accent-color': 'auto',
+  'text-emphasis-color': 'currentcolor',
   'font-palette': 'normal',
   'text-size-adjust': 'auto',
 };

@@ -138,6 +138,49 @@ test('a frame a page sends to the address about:srcdoc does not show its srcdoc 
   assert.deepEqual(logs, ['after null']);
 });
 
+test("a frame's controls hold what they did once its history steps back to them, as a page's do", async () => {
+  // HTML 7.4.1, persisted user state (WPT's selectedcontent-restore)
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><html><body><iframe src="/a.html"></iframe><script>' +
+        'var i = document.querySelector("iframe"), n = 0;' +
+        'var q = function (s) { return i.contentDocument.querySelector(s); };' +
+        'i.onload = function () { n += 1; setTimeout(function () {' +
+        '  if (n === 1) {' +
+        '    q("select").value = "two"; q("[name=t]").value = "typed"; q("[name=c]").checked = true;' +
+        '    i.contentWindow.location.href = "/b.html";' +
+        '  } else if (n === 2) i.contentWindow.history.back();' +
+        '  else if (n === 3) console.log(q("select").value + " " + q("[name=t]").value + " " + q("[name=c]").checked);' +
+        '}, 0); };' +
+        '</script></body></html>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+        fetch: async (request: FetchRequest): Promise<FetchResponse> => ({
+          url: request.url,
+          status: 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [['content-type', 'text/html']],
+          body: request.url.endsWith('a.html')
+            ? '<select><option>one<option>two</select><input name=t><input name=c type=checkbox>'
+            : '<p>b',
+        }),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (logs.length < 1 && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.deepEqual(logs, ['two typed true']);
+});
+
 test('a frame given a srcdoc after it loaded shows it, and a step back to it shows it again, where about:srcdoc was fetched', async () => {
   // WPT's content-security-policy/inheritance/iframe-srcdoc-history-
   // inheritance: the navigation the attribute starts reached the host as

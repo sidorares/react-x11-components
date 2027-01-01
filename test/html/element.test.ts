@@ -309,11 +309,12 @@ test('a disabled link asks for nothing, and an alternate sheet with a title is a
   );
   assert.ok(alternate.endsWith(' b.css'), alternate);
   assert.ok(!alternate.startsWith(red), alternate);
-  // no title, no alternate: it is a sheet like any
-  assert.strictEqual(
-    await colourOf('<link rel="alternate stylesheet" href="c.css">'),
-    `${red} c.css`,
+  // one with no title is in no set and is no sheet (HTML 4.6.7.4, where an
+  // alternate one has to have a title; WPT's LinkStyle)
+  const untitled = await colourOf(
+    '<link rel="alternate stylesheet" href="c.css">',
   );
+  assert.ok(!untitled.includes('c.css') && !untitled.startsWith(red), untitled);
   // a styling language that is not CSS is not fetched (HTML 4.6.7.13), and
   // CSS with parameters, or an empty type, is CSS
   const plain = await colourOf(

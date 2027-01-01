@@ -7857,6 +7857,8 @@ export function installDom(
                 ? 'after'
                 : p === '::backdrop' ||
                     p === '::marker' ||
+                    p === '::first-line' ||
+                    p === '::first-letter' ||
                     p === '::checkmark' ||
                     p === '::picker-icon'
                   ? p.slice(2)
@@ -17594,7 +17596,11 @@ export function installDom(
       const visible =
         options === undefined || options === null
           ? undefined
-          : options.focusVisible;
+          : had && options.focusVisible !== undefined
+            ? // what has the focus shows it as it did (WPT's
+              // focusVisible-already-focused)
+              this.matches(':focus-visible')
+            : options.focusVisible;
       call(
         'focus',
         this._id,
@@ -18989,6 +18995,7 @@ export function installDom(
    * and rejects where the document stops being fully active or "update the
    * image data" takes another request first (`imageRequestChanged`): a
    * `src` set straight after it rejects the decode of the image before it.
+   * What is not refused in that microtask settles in a task of its own.
    */
   const decodeImage = (img: Any): Promise<void> => {
     const complete = (): boolean => call('image', img._id, 'complete') === true;
@@ -19007,6 +19014,8 @@ export function installDom(
             'EncodingError',
           ),
         );
+      const later = (settled: () => void): void =>
+        void setTimer(settled, 0, [], false);
       queueMicrotask(() => {
         const doc = img.ownerDocument;
         if (!documentFullyActive(doc)) {
@@ -19018,7 +19027,7 @@ export function installDom(
         // cached image in an empty picture), but a `<picture>` with a
         // source of its own, which is another request's image
         if (came && (imagesSourced.get(img) ?? 0) === sourced) {
-          resolve();
+          later(resolve);
           return;
         }
         if ((imageRequests.get(img) ?? 0) !== asked) {
@@ -19040,16 +19049,18 @@ export function installDom(
             documentFullyActive(doc) &&
             available()
           ) {
-            resolve();
-          } else fail();
+            later(resolve);
+          } else later(fail);
         };
         const abort = (): void => finish(false);
         const settle = (): void => finish(true);
-        pending.add(abort);
         if (complete()) {
-          settle();
+          // broken as it is asked, it is refused here
+          if (!available()) fail();
+          else settle();
           return;
         }
+        pending.add(abort);
         img.addEventListener('load', settle);
         img.addEventListener('error', settle);
       });
@@ -22838,6 +22849,7 @@ export function installDom(
           if (!call('validate', this._id, id, true) || wrong) return;
           const ev = new SubmitEvent('submit', {
             bubbles: true,
+            composed: true,
             cancelable: true,
             submitter: submitter ?? null,
           });
@@ -23777,6 +23789,15 @@ export function installDom(
               : pending === 'reload'
                 ? fromIndex
                 : -1;
+          // what its controls held goes with the entries of the document
+          // left, as the page's does (`keepFormState`), for a step back
+          if (from && from.doc !== undefined) {
+            const held = persistedFormState(previous);
+            for (const e of made.session.entries) {
+              if (e.doc === from.doc) e.form = held;
+            }
+            from.form = held;
+          }
           if (stepIndex >= 0) {
             // the entry the step or the reload chose (`traverseAway` /
             // `reload`): its document again, under the same number, at the
@@ -23792,6 +23813,7 @@ export function installDom(
             // the document it stands for is the one shown now, one of this
             // session's where it was kept from before another origin's
             entry.other = false;
+            if (entry.form) restoreControls(doc, entry.form);
             made.session.index = stepIndex;
             made.session.arrived = {
               type: pending,
@@ -26874,6 +26896,18 @@ export function installDom(
           ? str(getComputedStyle(canvas).color || 'rgb(0, 0, 0)')
           : 'rgb(0, 0, 0)';
       value = value.replace(/currentcolor/gi, current);
+    }
+    // and `AccentColor` its `accent-color`, where it has one (WPT's
+    // accent-color-keyword-resolution)
+    if (
+      /\baccentcolor\b/i.test(value) &&
+      canvas instanceof HTMLCanvasElement &&
+      canvas.isConnected
+    ) {
+      const accent = str(getComputedStyle(canvas).accentColor);
+      if (accent && accent !== 'auto') {
+        value = value.replace(/\baccentcolor\b/gi, accent);
+      }
     }
     // a `light-dark()` is picked by the canvas's own scheme, as it is set
     const scheme =
@@ -39629,9 +39663,12 @@ export function installDom(
 
   class HTMLStyleElement extends HTMLElement {
     get sheet(): Any {
-      // one its document's policies refuse makes no sheet
+      // one its document's policies refuse makes no sheet, nor one of a type
+      // that is no CSS (HTML 4.2.6, "update a style block")
+      const type = attrValue(this, 'type');
       if (
         !this.isConnected ||
+        (type && type.toLowerCase() !== 'text/css') ||
         (cspOf?.policed && call('csp', 'style', this._id) !== true)
       ) {
         return null;
@@ -40008,6 +40045,7 @@ export function installDom(
             if (form.isConnected && !firingSubmission.has(form)) {
               const ev = new SubmitEvent('submit', {
                 bubbles: true,
+                composed: true,
                 cancelable: true,
                 submitter: owner,
               });
@@ -69486,14 +69524,16 @@ export function installDom(
     const how = s.arrived?.type;
     if (!s.host || (how !== 'traverse' && how !== 'reload')) return;
     const json = currentOf(s).form;
-    if (!json) return;
+    if (json) restoreControls(document, json);
+  };
+  const restoreControls = (doc: Any, json: string): void => {
     let state: Record<string, Any>;
     try {
       state = JSON.parse(json);
     } catch {
       return;
     }
-    for (const [key, el] of persistedControls(document)) {
+    for (const [key, el] of persistedControls(doc)) {
       const kept = state[key];
       if (!kept || autocompleteOff(el)) continue;
       if (el.localName === 'select') {
@@ -82633,6 +82673,7 @@ export function installDom(
           trusted(
             new SubmitEvent('submit', {
               bubbles: true,
+              composed: true,
               cancelable: true,
               submitter,
             }),

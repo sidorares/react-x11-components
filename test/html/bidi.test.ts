@@ -132,7 +132,7 @@ metric(
     );
     assert.deepStrictEqual(kinds, [
       'bidi-override',
-      'element normal',
+      'element isolate',
       'bidi-override',
     ]);
   },
@@ -728,5 +728,36 @@ metric(
       Math.abs(wide('rtl') - wide('ltr')) < 0.1,
       `${wide('rtl')} ${wide('ltr')}`,
     );
+  },
+);
+
+metric(
+  'a block element isolates what it holds where a page sets it inline, and sets plain text as a span does',
+  async () => {
+    // HTML 15.3.3 to 15.3.8 (WPT's unicode-bidi-ua-rules)
+    // a number after Hebrew goes to its left, and one after an isolate that
+    // holds the Hebrew stays after it
+    const last = async (tag: string) => {
+      const { node, result } = await render(
+        `<style>#r{width:300px}#i{display:inline;margin:0}</style>` +
+          `<div id="r">1 <${tag} id="i">\u05d0\u05d1</${tag.split(' ')[0]}> 2</div>`,
+      );
+      const el = view(node);
+      const x = el.elementRect(findById(el.document, 'i') as never)!.x;
+      result.unmount();
+      return Math.round(x);
+    };
+    assert.notDeepStrictEqual(await last('p'), await last('span'));
+    assert.deepStrictEqual(await last('p'), await last('bdi dir=ltr'));
+    const plain = async (tag: string) => {
+      const { node, result } = await render(
+        `<style>#r{width:60px;white-space:break-spaces}#i{display:inline;margin:0}</style>` +
+          `<div id="r"><${tag} id="i">one   </${tag}>two</div>`,
+      );
+      const lines = linesOf(view(node), 'r').map((l) => l.texts.length);
+      result.unmount();
+      return lines;
+    };
+    assert.deepStrictEqual(await plain('p'), await plain('span'));
   },
 );
