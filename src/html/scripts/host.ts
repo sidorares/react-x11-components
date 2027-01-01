@@ -378,7 +378,7 @@ import {
 import type { ComputedStyle, FontQuery, RootLook } from '../css/style.js';
 import type { CanvasText } from '../canvas-text.js';
 import type { DocumentFontFace, FontMatch, WebFonts } from '../fonts.js';
-import type { FontFaceInit, Stylesheet } from '../css/parse.js';
+import type { FontFaceInit, KeyframesRule, Stylesheet } from '../css/parse.js';
 import { mediaListItems } from '../css/media-text.js';
 import { parseContainerPrelude } from '../css/containers.js';
 import {
@@ -1689,6 +1689,7 @@ export interface HandleInternals {
     pseudo: string,
     name: string,
     lastEasing?: string,
+    rule?: KeyframesRule | null,
   ):
     | {
         /** A number, or a timeline offset (`cover 0%`). */
@@ -1700,6 +1701,8 @@ export interface HandleInternals {
         values: Record<string, string>;
       }[]
     | null;
+  /** The document's `@keyframes` of a name (`HtmlViewNode.keyframesRule`). */
+  keyframesRule(name: string): KeyframesRule | null;
   /** Move the sequential focus navigation starting point (HTML 6.6.4) to
    *  an element, as the focusing steps for it do whether or not it takes
    *  the focus (`HtmlViewNode.startAt`). */
@@ -1863,6 +1866,7 @@ export interface HandleInternals {
       opacity: boolean;
       visibility: boolean;
       contentVisibilityAuto?: boolean;
+      contents?: boolean;
     },
   ): boolean;
   /** Whether `:active` matches an element: a press or a held Space is
@@ -4494,16 +4498,10 @@ function pageDescriptor(name: string, value: string): string | null {
   return turns[0] === 'landscape' ? `${sizes[0]} landscape` : sizes[0];
 }
 
-/** The properties an `@page` rule declares beside its descriptors: those
- *  of the page context (CSS Paged Media 3, 8), its margins, its box's
- *  padding, border and background, and the text it is drawn in. */
-const PAGE_CONTEXT =
-  /^(?:margin(?:-.+)?|padding(?:-.+)?|border(?!-(?:collapse|spacing)$)(?:-.+)?|background(?:-.+)?|outline(?:-.+)?|box-shadow|color|font(?:-.+)?|line-height|direction|counter-(?:increment|reset|set)|quotes|visibility)$/;
-
 /** An `@page` block's declarations, in order: its descriptors by their
- *  grammars (`pageDescriptor`), and the properties of the page context as
- *  any block takes them, a shorthand as its longhands; what is none of
- *  either dropped, and the last of each name standing. */
+ *  grammars (`pageDescriptor`), and every property as any block takes it,
+ *  one that does not apply to a page among them, a shorthand as its
+ *  longhands; the last of each name standing. */
 function pageDeclarations(
   block: string | null | undefined,
 ): { prop: string; value: string; important: boolean }[] {
@@ -4520,7 +4518,6 @@ function pageDeclarations(
       if (value !== null) put({ prop, value, important: d.important });
       continue;
     }
-    if (!PAGE_CONTEXT.test(prop)) continue;
     // a page has no siblings to count (CSS Values 5, 9)
     if (hasTreeCounting(d.value)) continue;
     const one = `${prop}: ${d.value}${d.important ? ' !important' : ''}`;
@@ -4567,7 +4564,6 @@ function withPageDeclaration(
     if (said === null) return null;
     set = said ? [{ prop, value: said, important }] : [];
   } else {
-    if (!PAGE_CONTEXT.test(prop)) return null;
     // as a block of it alone takes it
     const alone = withDeclaration('', prop, value, priority);
     if (alone === null) return null;
@@ -9996,6 +9992,10 @@ export class DomHost {
       : null;
     let ox = 0;
     let oy = 0;
+    // what a pixel of the target's document is drawn as there, each frame
+    // on the way zooming its own (CSS Viewport 1, 5.3; WPT's css-viewport/
+    // zoom/iframe-zoom-intersection-observer)
+    let scale = 1;
     const start = doc;
     for (let depth = 0; depth < 16; depth++) {
       const frame = this._s.frameOf.get(doc);
@@ -10003,7 +10003,8 @@ export class DomHost {
       // implicit root, as Chromium measures it (WPT's
       // target-in-different-window)
       if (!frame && depth === 0) {
-        return shown ? `F${rect(box)},0,0,${rect(shown)}` : `F${rect(box)},0,0`;
+        const head = `F${rect(box)},0,0,1`;
+        return shown ? `${head},${rect(shown)}` : head;
       }
       if (!frame) return '';
       // the document it is in, which from a frame's realm may be no
@@ -10035,7 +10036,9 @@ export class DomHost {
         ?.targets[0];
       const style = parentView?.computedStyle(frame, null);
       if (!parentView || !at || !style) return '';
-      const px = (name: string): number => parseFloat(style[name] ?? '') || 0;
+      const zoom = parentView.effectiveZoom?.(frame) || 1;
+      const px = (name: string): number =>
+        (parseFloat(style[name] ?? '') || 0) * zoom;
       // its content box is the viewport the document below is drawn in
       const left = px('border-left-width') + px('padding-left');
       const topEdge = px('border-top-width') + px('padding-top');
@@ -10069,9 +10072,10 @@ export class DomHost {
         : content;
       if (shown) {
         shown = {
-          ...shown,
-          x: shown.x + corner.x,
-          y: shown.y + corner.y,
+          x: shown.x * zoom + corner.x,
+          y: shown.y * zoom + corner.y,
+          width: shown.width * zoom,
+          height: shown.height * zoom,
         };
         if (at.inside !== undefined) {
           shown = at.inside && meet(shown, at.inside);
@@ -10080,10 +10084,11 @@ export class DomHost {
             at.shown && !flat ? meet(meet(shown, content), at.shown) : null;
         }
       }
-      ox += corner.x;
-      oy += corner.y;
+      ox = ox * zoom + corner.x;
+      oy = oy * zoom + corner.y;
+      scale *= zoom;
       if (top) {
-        const head = `F${rect(box)},${ox},${oy}`;
+        const head = `F${rect(box)},${ox},${oy},${scale}`;
         return shown ? `${head},${rect(shown)}` : head;
       }
       const s = parentView.viewportScroll?.() ?? { x: 0, y: 0 };
@@ -11104,7 +11109,10 @@ export class DomHost {
       const select = tagOf(el) === 'option' ? selectOf(el) : null;
       return !select || !isDropDown(select) || isPickerOpen(select);
     }
-    const asks = { opacity: false, visibility: false };
+    // `display: contents` takes its box and none of its semantics (CSS
+    // Display 3, 2.5): it is a focusable area wherever what it is in is
+    // drawn (WPT's css-display/focus/display-contents-focus)
+    const asks = { opacity: false, visibility: false, contents: true };
     if (visible(el, asks) || tagOf(el) === 'area') return true;
     const between: Element[] = [el];
     const scriptless = !!((this._s.sandboxes.get(doc) ?? 0) & SB_SCRIPTS);
@@ -15992,11 +16000,8 @@ export class DomHost {
         if (!validSyntax(syntax)) {
           return 'The syntax provided is not a valid custom property syntax.';
         }
-        if (c !== true) {
-          return syntax.trim() === '*'
-            ? ''
-            : "An initial value must be provided if the syntax is not '*'";
-        }
+        // one left out is the guaranteed-invalid value, whatever the syntax
+        if (c !== true) return '';
         // an initial value is a `<declaration-value>`, and no CSS-wide
         // keyword, whatever the syntax
         if (
@@ -19053,10 +19058,20 @@ export class DomHost {
       function (op, a, b, c, d) {
         this.flush();
         const el = this._element(a);
+        // the animation's key and its easing as last read
+        const [, key, easing] = /^(\d*) (.*)$/s.exec(text(d))!;
         const handle = this._drawing(el) as Partial<HandleInternals> | null;
+        // the rule is of the animation's document, which its target, one a
+        // page set, need not be in
+        const own = key ? this._cssView(key) : handle;
         const frames =
-          handle?.cssKeyframes?.(el, text(b), text(c), text(d) || undefined) ??
-          null;
+          handle?.cssKeyframes?.(
+            el,
+            text(b),
+            text(c),
+            easing || undefined,
+            own === handle ? null : own?.keyframesRule?.(text(c)),
+          ) ?? null;
         // an unresolved offset, NaN, which JSON has none of, as `'nan'`
         return frames
           ? JSON.stringify(frames, (k, v) =>

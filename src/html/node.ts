@@ -433,6 +433,7 @@ import {
   COLOR_SOURCE_FIELDS,
   CONTAIN_INLINE_SIZE,
   CONTAIN_LAYOUT,
+  CONTAIN_PAINT,
   CONTAIN_SIZE,
   NO_SNAP_ALIGN,
   SVG_INHERITED,
@@ -10646,7 +10647,9 @@ export class HtmlViewNode extends Node {
     // anchored along the block axis alone, and not at the start of it
     if (!port || (across ? port.offsetX : port.offsetY) === 0) return null;
     if (!box && this._excludedAnchor(root, null)) return null;
-    const anchor = this._anchorIn(tree, root, box, port, 0);
+    const anchor =
+      this._focusAnchor(tree, root, box, port) ??
+      this._anchorIn(tree, root, box, port, 0);
     if (!anchor) return null;
     const rect = this._anchorCorner(tree, anchor, rl);
     if (!rect) return null;
@@ -10736,6 +10739,44 @@ export class HtmlViewNode extends Node {
       offsetX,
       offsetY,
     };
+  }
+
+  /**
+   * The priority candidate (2.2): where the user is typing, the anchor
+   * wherever it shows in the scrollport and nothing around it is excluded.
+   * An editing host may be longer than what shows, so it is the block the
+   * caret or the selection starts in, and the host where neither is in it.
+   */
+  private _focusAnchor(
+    tree: BoxTree,
+    root: Box,
+    scroller: Box | null,
+    port: { left: number; top: number; right: number; bottom: number },
+  ): Box | null {
+    const host = this.focusedElement;
+    if (!host || !isEditable(host)) return null;
+    const range = this._selectedPoints();
+    const point =
+      this._caretPoint ?? (range && { node: range.sc, offset: range.so });
+    let el = point && caretElement(point);
+    if (!el || !holdsElement(host, el)) el = host;
+    const boxes = this._firstBoxesOf(tree);
+    let box = boxes.get(el) ?? null;
+    while (box && box.kind === 'inline') box = box.parent;
+    const rect = box && this._anchorRect(tree, box);
+    if (!rect || !(rect.width > 0 && rect.height > 0)) return null;
+    if (
+      rect.y + rect.height <= port.top ||
+      rect.y >= port.bottom ||
+      rect.x + rect.width <= port.left ||
+      rect.x >= port.right
+    ) {
+      return null;
+    }
+    for (let at = box; at !== root; at = at.parent) {
+      if (!at || this._excludedAnchor(at, scroller)) return null;
+    }
+    return box === root ? null : box;
   }
 
   private _anchorIn(
@@ -15849,7 +15890,13 @@ export class HtmlViewNode extends Node {
       if (!found) return null;
       out.push({ x: found.x, y: found.y, width: 0, height: found.height });
     } else {
-      collectBands(tree.root, from, to, 0, 0, out, true, shift);
+      // each text's own, one after another on a line among them (CSSOM View
+      // 6.2), where one band for both is what a selection is drawn as
+      for (const text of tree.textNodes) {
+        const a = Math.max(from, text.start);
+        const b = Math.min(to, text.end);
+        if (a < b) collectBands(tree.root, a, b, 0, 0, out, true, shift);
+      }
     }
     return out.map((r) => ({
       x: r.x / s,
@@ -22290,12 +22337,27 @@ export class HtmlViewNode extends Node {
     const cascade = this._cascade;
     if (!cascade?.readsContainers) return null;
     const boxes = this._containerBoxesOf(tree);
-    return cascade.containersMoved(
+    const { foreign } = tree;
+    const drawings = new Set<Element>();
+    const moved = cascade.containersMoved(
       containerSizer(tree, boxes),
       (el) => this._scrollStatesOf(boxes.get(el)),
-      (el) => tree.styles.has(el),
+      (el) => {
+        if (tree.styles.has(el)) return true;
+        // what a drawing's `<foreignObject>` holds is styled in a tree of
+        // its own, built with the drawing
+        if (!foreign) return false;
+        for (const object of foreign.values()) {
+          if (!object.tree.styles.has(el) || !object.svg.el) continue;
+          drawings.add(object.svg.el);
+          return true;
+        }
+        return false;
+      },
       () => (this._unboxed = null),
     );
+    for (const el of drawings) moved?.add(el);
+    return moved;
   }
 
   /** The tree whose boxes hold what the last layout gave them, while the
@@ -22366,7 +22428,11 @@ export class HtmlViewNode extends Node {
   /** A tree's containers (`BoxTree.containers`): one built before any style
    *  read one has none taken, and takes them as a read first asks. */
   private _containerBoxesOf(tree: BoxTree): Map<Element, Box> {
-    return (tree.containers ??= containerBoxes(tree.root, asideOf(tree)));
+    return (tree.containers ??= containerBoxes(
+      tree.root,
+      asideOf(tree),
+      tree.foreign,
+    ));
   }
 
   /**
@@ -29398,6 +29464,9 @@ export class HtmlViewNode extends Node {
       opacity: boolean;
       visibility: boolean;
       contentVisibilityAuto?: boolean;
+      /** Whether one of `display: contents` is as visible as what it is in,
+       *  which a focusable area is. */
+      contents?: boolean;
     },
   ): boolean {
     // what a build that is owed cannot change is answered from the boxes
@@ -29420,6 +29489,10 @@ export class HtmlViewNode extends Node {
         return false;
       }
     } else if (!this._ownBoxOf(tree, element)) {
+      if (asks.contents && style.display === 'contents') {
+        const around = flatParentOf(element);
+        return !!around && this.checkVisibility(around, asks);
+      }
       if (asks.contentVisibilityAuto) return false;
       const holder = this._skipperOf(tree, element);
       if (!holder || this._styleOf(holder)?.contentVisibility !== 'auto') {
@@ -30156,6 +30229,13 @@ export class HtmlViewNode extends Node {
    * subject's view, or none — and range, and where its time is on the
    * clock's. Keyed by its run, which a page's `CSSAnimation` is kept by.
    */
+  /** The `@keyframes` of a name, for an animation of this document's whose
+   *  effect a page gave an element of another's (`cssKeyframesOf`). */
+  keyframesRule(name: string): KeyframesRule | null {
+    this._prepare(this._width);
+    return this._cascade?.keyframes(name) ?? null;
+  }
+
   /**
    * A CSS animation's keyframes as `getKeyframes()` lists them (CSS
    * Animations 2, 4.3): its `@keyframes`' frames in order of offset, each
@@ -30177,6 +30257,9 @@ export class HtmlViewNode extends Node {
     /** Its `animation-timing-function` as last read, for one no style of
      *  the tree's says it of: taken away, or skipped. */
     lastEasing = 'ease',
+    /** The rule, where the animation is of another document's than its
+     *  target, a page having set it: that document's (`keyframesRule`). */
+    given: KeyframesRule | null = null,
   ):
     | {
         offset: number | { rangeName: string; pct: number };
@@ -30184,11 +30267,13 @@ export class HtmlViewNode extends Node {
         easing: string;
         composite: 'auto' | 'replace' | 'add' | 'accumulate';
         values: Record<string, string>;
+        /** One made for what the rule sets nowhere at its offset. */
+        made?: true;
       }[]
     | null {
     this._prepare(this._width);
     const cascade = this._cascade;
-    const rule = cascade?.keyframes(name) ?? null;
+    const rule = given ?? cascade?.keyframes(name) ?? null;
     if (!rule) return null;
     // one that sets nothing an animation runs has no frames
     if (!rule.frames.some((f) => f.declarations.length)) return [];
@@ -30198,6 +30283,7 @@ export class HtmlViewNode extends Node {
       easing: string;
       composite: 'auto' | 'replace' | 'add' | 'accumulate';
       values: Record<string, string>;
+      made?: true;
     };
     const {
       place,
@@ -30318,7 +30404,15 @@ export class HtmlViewNode extends Node {
     // style under its animations, of those properties alone, and no frame
     // where every one is set there (CSS Animations 1, 3)
     let record: Record<string, string> | undefined;
+    // an element that is not displayed has no style to run from or to, and
+    // one in what `content-visibility` skips has
+    const tree = this._tree;
+    const rendered =
+      !!tree &&
+      (tree.styles.has(element) || inSkipped(tree, element)) &&
+      this._styleOf(element)?.display !== 'none';
     const implicit = (at: number): Frame | null => {
+      if (!rendered) return null;
       const set = new Set<string>();
       for (const f of [...frames, ...placed]) {
         const c = counts(f);
@@ -30354,6 +30448,7 @@ export class HtmlViewNode extends Node {
             easing: animationEasing,
             composite: 'replace',
             values,
+            made: true,
           }
         : null;
     };
@@ -30443,6 +30538,8 @@ export class HtmlViewNode extends Node {
     const cascade = this._cascade;
     if (pseudo || !tree || !cascade) return null;
     const parent = flatParentOf(element);
+    // one no slot of its host's takes has no style to read a frame by
+    if (!parent && isElement(element.parent)) return null;
     const parentStyle =
       (parent && isElement(parent) ? this._styleOf(parent) : null) ??
       tree.root.style;
@@ -34194,11 +34291,11 @@ export class HtmlViewNode extends Node {
             pseudo: null,
             box,
             classes: captureClasses(style, names),
-            // a scope that clips holds the groups of what is in it, as
-            // Chromium has it, so that they are cut as what they show is
+            // a scope holds the groups of what is in it, so that they are
+            // cut as what they show is (w3c/csswg-drafts#14995)
             group:
               captureGroup(style, names) ||
-              (el === scope && cutsGroups(style) ? 'contain' : 'normal'),
+              (el === scope ? 'contain' : 'normal'),
           });
         }
       }
@@ -34306,6 +34403,7 @@ export class HtmlViewNode extends Node {
       colorScheme: box.style.colorSchemeKeywords,
       borders: [0, 0, 0, 0],
       corners: '',
+      cuts: [false, false],
     };
   }
 
@@ -34376,6 +34474,7 @@ export class HtmlViewNode extends Node {
         box.borderLeft,
       ],
       corners: cornersOf(box.style, this._scale),
+      cuts: cutsOf(box.style),
     };
   }
 
@@ -34828,6 +34927,12 @@ export class HtmlViewNode extends Node {
       let kids: ComputedStyle | null = null;
       if (held.has(name)) {
         const [t, r, b, l] = at.borders;
+        // a scope's is cut on each axis the scope cut, or cuts, its own
+        const own = entry.el === run.scope && run.scope !== null;
+        const cut = (axis: 0 | 1): string =>
+          own && (entry.old?.cuts[axis] || entry.now?.cuts[axis])
+            ? 'clip'
+            : 'visible';
         kids = styled(
           'group-children',
           name,
@@ -34838,9 +34943,7 @@ export class HtmlViewNode extends Node {
             `border-width: ${cssPx(t, s)} ${cssPx(r, s)} ` +
               `${cssPx(b, s)} ${cssPx(l, s)}` +
               (at.corners ? `; ${at.corners}` : '') +
-              (entry.el === run.scope && cutsGroups(rootStyle)
-                ? '; overflow: clip'
-                : '') +
+              (own ? `; overflow: ${cut(0)} ${cut(1)}` : '') +
               (both && entry.childrenAnim
                 ? `; animation-name: ${entry.childrenAnim}`
                 : ''),
@@ -35843,13 +35946,14 @@ function cornersOf(style: ComputedStyle, scale: number): string {
     .join('; ');
 }
 
-/** Whether a transition's scope holds and cuts the groups of what is in it:
- *  one that clips, whose `view-transition-group` no rule says. */
-function cutsGroups(style: ComputedStyle): boolean {
-  return (
-    style.viewTransitionGroup === '' &&
-    (style.overflowX !== 'visible' || style.overflowY !== 'visible')
-  );
+/** The axes an element cuts what is in it on, by its overflow or paint
+ *  containment: those a scope's group-children is cut on. */
+function cutsOf(style: ComputedStyle): readonly [boolean, boolean] {
+  const paint = (style.contain & CONTAIN_PAINT) !== 0;
+  return [
+    paint || style.overflowX !== 'visible',
+    paint || style.overflowY !== 'visible',
+  ];
 }
 
 /** What a capture answers for a scope that has no box to hang its tree in. */

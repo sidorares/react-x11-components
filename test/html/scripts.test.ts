@@ -21692,7 +21692,7 @@ test('CSS.registerProperty registers as @property does, checking what it is give
   );
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
-    'ok|InvalidModificationError|SyntaxError|SyntaxError|SyntaxError|SyntaxError|SyntaxError|TypeError|' +
+    'ok|InvalidModificationError|SyntaxError|SyntaxError|ok|SyntaxError|SyntaxError|ok|' +
       '3px|12px|30px|attr(data-w px)|7px|20px',
   );
 });

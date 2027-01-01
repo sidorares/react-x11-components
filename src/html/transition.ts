@@ -50,6 +50,8 @@ export interface Placement {
   /** Its `border-radius` and `corner-shape`, computed, as declarations:
    *  what its `::view-transition-group-children()` is shaped by. */
   corners: string;
+  /** Whether it cuts what it holds across, and down (`cutsOf`). */
+  cuts: readonly [boolean, boolean];
 }
 
 /** An element as the old state had it: where it was, and a picture of it

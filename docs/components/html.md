@@ -4232,8 +4232,11 @@ pseudo-elements are there.
   containment.
   Its tree is over it as the top layer is over a document: neither the
   element's scroll moves it nor its `overflow` cuts it.
-  An element that clips holds the groups of what is in it, cut as it cuts
-  them, unless a rule gives it a `view-transition-group`, as in Chromium.
+  The element holds the groups of what is in it while it has a transition
+  (`view-transition-group: contain`), unless a rule gives it a
+  `view-transition-group`, as in Chromium.
+  They are cut on each axis it cuts what it holds on, by its `overflow` or
+  paint containment, before the update or after it.
   A transition started inside another's element is drawn in the pictures of
   the outer one.
   An element another transition is drawing is not captured a second time:
@@ -13038,6 +13041,7 @@ it moves — a frame's script zooming the `<iframe>` it holds.
 Its window's `innerWidth`, its root's `clientWidth` and its media queries
 answer that CSS size too, the frame's content box as layout used it, whatever
 a zoom or a transform draws the frame at.
+Its `IntersectionObserver`s measure in those pixels as well.
 `getComputedStyle` answers as an unzoomed element's, as Chrome does, while
 `getBoundingClientRect` answers what is drawn; and a container query reads its
 container in the container's CSS pixels.
@@ -13317,9 +13321,11 @@ that type by an animation and added as it, a list item by item
 A transition of one is not run yet.
 A page's `CSS.registerProperty` registers one as a rule does, ahead of any
 rule's, and at once: it throws a `SyntaxError` for a name that is no custom
-property's, a syntax that is none, or an initial value that is missing, not of
-the syntax, or not computationally independent (an `em`, a `cqw`, a `var()`),
-and an `InvalidModificationError` for a name it registered already.
+property's, a syntax that is none, or an initial value that is not of the
+syntax, or not computationally independent (an `em`, a `cqw`, a `var()`), and
+an `InvalidModificationError` for a name it registered already.
+One that does not say whether it `inherits` does, and one with no initial value
+has the guaranteed-invalid one, whatever its syntax.
 A viewport unit is computationally independent, being every element's alike,
 in `registerProperty` and `@property` both, and a `<number>` takes a math
 function of a length, `sign(100vh - 10px)`.
@@ -13688,6 +13694,9 @@ to read here, so their `transform` reads the list it computes to where Chrome
 reads a matrix.
 `transform-origin` and `perspective-origin` read nothing, and are left out of
 the frame `getKeyframes()` makes up.
+An effect a page takes from a CSS animation, for another animation or for none,
+has its rule's frames alone from then on, and so has one of an element that is
+not displayed.
 `commitStyles()` writes margins and padding as they compute, where Chrome
 writes what `getKeyframes()` reads.
 And a `::before`'s frame reads the style an animation has moved, so a length
@@ -14293,9 +14302,8 @@ rule in `cssRules`, `insertRule` refuses it, and `selectorText` keeps what it
 was where it is set to one.
 Its `style`, a `CSSPageDescriptors`, holds `size` and `page-orientation` by
 their own grammars, `size` written with its page size first and a `portrait`
-left out, and the properties of the page context — its margins, padding,
-border, background and outline, the colour and font it is drawn in — as any
-block holds them, a shorthand as its longhands.
+left out, and every property as any block holds it, a shorthand as its
+longhands, one that does not apply to a page among them.
 `page-orientation` is a descriptor and no property: an element's style and a
 style rule take no value of it but a keyword every property takes.
 A page-margin rule, `@top-left` and its kin, is a `CSSMarginRule` in its `@page`'s
@@ -14468,6 +14476,7 @@ has it there at once: `scrollX` reads 0 until then.
 the document out** (CSS Scroll Anchoring 1).
 The viewport and each scroll container scrolled away from its start choose an anchor node before the change is laid out, and are scrolled by as far as the layout moved it, so a page that grows content above what is read reads `scrollTop` moved by as much straight after its change.
 The anchor is the first box in tree order wholly in the scrollport less its `scroll-padding`, looked into where it is partly there: an element, an inline box, a line's text or an atomic inline, but never what `overflow-anchor: none` takes out, a fixed or sticky box, or an absolute box placed against something outside the scroller.
+Where an editable element has the focus, the anchor is the block its caret or its selection starts in, wherever that shows in the scrollport.
 A change to the position, offsets, margins, padding, size or transform of the anchor or of a box around it up to its scroller, or a box beside one going in or out of the flow, moves it on purpose, and the scroll stays.
 Only the block axis is anchored, and a scroller at its start is not.
 In a vertical writing mode the block axis runs across the page: a scroll container of one is anchored across, and the viewport by the principal writing mode's, each at the anchor's block-start edge, its right one where the blocks run from the right.

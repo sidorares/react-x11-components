@@ -174,3 +174,24 @@ test("a frame's prefers-color-scheme is its element's colour scheme, read at onc
     'rgb(255, 0, 0) false / rgb(0, 128, 0) true / rgb(255, 0, 0) false / rgb(0, 128, 0) true',
   );
 });
+
+test('an IntersectionObserver of a zoomed frame measures in the frame’s own pixels', async () => {
+  // WPT's css-viewport/zoom/iframe-zoom-intersection-observer
+  const page = await scriptedPage(
+    '<iframe id="f" style="border:0;width:60px;height:50px;zoom:2"></iframe>' +
+      '<script>f.srcdoc = "<!doctype html><style>body{margin:0;' +
+      'height:900px}div{position:absolute;width:10px;height:10px}</style>' +
+      '<div id=a style=top:30px></div><div id=b style=top:70px></div>";' +
+      'f.onload = function () { var d = f.contentDocument;' +
+      ' new f.contentWindow.IntersectionObserver(function (es, o) {' +
+      '  o.disconnect(); console.log("seen " + es.map(function (e) {' +
+      '   return [e.target.id, e.isIntersecting, e.intersectionRatio,' +
+      '    e.boundingClientRect.top, e.boundingClientRect.height].join(" ");' +
+      '  }).join(", ")); }).observe(d.getElementById("a"));' +
+      ' new f.contentWindow.IntersectionObserver(function (es, o) {' +
+      '  o.disconnect(); console.log("hid " + es[0].isIntersecting);' +
+      ' }).observe(d.getElementById("b")); };</script>',
+  );
+  assert.equal(await page.until('seen'), 'a true 1 30 10');
+  assert.equal(await page.until('hid'), 'false');
+});
