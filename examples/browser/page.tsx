@@ -354,6 +354,9 @@ const network = new HtmlNetwork({
 /** What a page's synchronous XMLHttpRequests are made through. */
 const SYNC_NETWORK = network.syncNetwork();
 
+/** How long a page's own code may run in a task before it is stopped. */
+const SCRIPT_TIMEOUT_MS = 10_000;
+
 /** Where a followed link goes: this tab, a new one, or one behind this. */
 export type LinkTarget = 'here' | 'tab' | 'background';
 
@@ -1828,6 +1831,10 @@ export default function Page(props: PageProps): ReactElement {
   // and what its workers ask of the network waits for it to be shown again.
   const scriptsOf = (view: View): HtmlScripts | false =>
     view.scripted && {
+      // as long as a browser lets a script run before it says anything:
+      // the default of 2 s stopped JetStream's `jsdom-d3-startup`. Under
+      // the 15 s after which a `<Frame>` ends a pane that stops answering
+      timeout: SCRIPT_TIMEOUT_MS,
       headers: view.headers,
       redirects: view.redirects,
       prefetched: view.prefetched,
