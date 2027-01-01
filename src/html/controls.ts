@@ -2141,6 +2141,10 @@ function charWidth(style: ComputedStyle, fonts: FontsLike | null): number {
       weight: style.fontWeight,
       style: style.fontStyle,
     });
+    // a face of one width is as wide a character as it is, where the
+    // stand-in below is not near it (WPT's field-sizing-placeholder-stretch)
+    const even = evenAdvance(style, fonts);
+    if (even) return even;
     const metrics = font.metrics(style.fontSize);
     // No advance in the metrics slice, so the em box's height is the proxy
     // every UI toolkit uses for it.
@@ -2149,6 +2153,26 @@ function charWidth(style: ComputedStyle, fonts: FontsLike | null): number {
     return style.fontSize * 0.55;
   }
 }
+
+/** The advance of every character of a style's face, where they all have one,
+ *  and 0 where they do not: kept by the fonts that set it, since a page asks
+ *  it of each of its fields. */
+function evenAdvance(style: ComputedStyle, fonts: FontsLike): number {
+  let kept = EVEN_ADVANCES.get(fonts);
+  if (!kept) EVEN_ADVANCES.set(fonts, (kept = new Map()));
+  const key = `${style.fontFamily}|${style.fontSize}|${style.fontWeight}|${style.fontStyle}`;
+  let even = kept.get(key);
+  if (even === undefined) {
+    const plain = { ...style, letterSpacing: 0, wordSpacing: 0 };
+    const narrow = textWidth('iiii', plain, fonts, 0) / 4;
+    const wide = textWidth('WWWW', plain, fonts, 0) / 4;
+    even = Math.abs(wide - narrow) < 0.05 ? wide : 0;
+    kept.set(key, even);
+  }
+  return even;
+}
+
+const EVEN_ADVANCES = new WeakMap<FontsLike, Map<string, number>>();
 
 /** A field's `text-align` as its widget takes it: `start` is the widget's
  *  own, and so is a text field's `justify`, whose one line fills nothing. */

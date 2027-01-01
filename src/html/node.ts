@@ -400,7 +400,7 @@ import type {
   TimelineTrigger,
   ViewPlace,
 } from './css/triggers.js';
-import { AUTO, resolve as resolveLen } from './css/values.js';
+import { AUTO, legacyColor, resolve as resolveLen } from './css/values.js';
 import { ScriptAnimations, readEffect } from './css/scripted.js';
 import { usedColorScheme } from './css/color.js';
 import {
@@ -3559,6 +3559,7 @@ export class HtmlViewNode extends Node {
   private _deviceLookFor: RootLook | null = null;
   private _deviceLookAt = 0;
   private _deviceLookScheme: 'light' | 'dark' | null = null;
+  private _deviceLookLinks = '';
   private _deviceLookValue: RootLook | null = null;
 
   /** The look with its lengths on the device grid: the theme's font size and
@@ -3569,18 +3570,28 @@ export class HtmlViewNode extends Node {
     const look = this._props().look;
     const s = this._scale;
     const scheme = this._preferredScheme();
+    const links = bodyLinks(this._source.document);
     if (
       this._deviceLookValue &&
+      this._deviceLookLinks === links &&
       this._deviceLookFor === look &&
       this._deviceLookAt === s &&
       this._deviceLookScheme === scheme
     ) {
       return this._deviceLookValue;
     }
-    const told =
+    let told =
       scheme === preferredSchemeOf(look)
         ? look
         : { ...look, preferredScheme: scheme };
+    if (links) {
+      told = {
+        ...told,
+        bodyLinks: links
+          .split(' ')
+          .map((each) => each.split('=') as [string, string]),
+      };
+    }
     const scaled =
       s === 1
         ? told
@@ -3601,6 +3612,7 @@ export class HtmlViewNode extends Node {
     this._deviceLookFor = look;
     this._deviceLookAt = s;
     this._deviceLookScheme = scheme;
+    this._deviceLookLinks = links;
     this._deviceLookValue = scaled;
     return scaled;
   }
@@ -6188,6 +6200,12 @@ export class HtmlViewNode extends Node {
       const named = isSvgImage(el)
         ? (el.attribs.href ?? el.attribs['xlink:href']) !== undefined
         : attr(el, 'src') !== undefined;
+      // a lazy one in no document has selected nothing yet, and is told as
+      // it goes in (WPT's empty-src-no-current-request)
+      if (named && loadsLazily(el) && !elementConnected(el)) {
+        this._imageKeys.delete(el);
+        return;
+      }
       this._tellImage(el, named ? 'error' : 'none');
       return;
     }
@@ -40295,6 +40313,8 @@ function changesCascade(
       );
     case 'base':
       return name === 'href' && !isForeign(el);
+    case 'body':
+      return LINK_COLORS.some(([attribute]) => attribute === name);
     default:
       return false;
   }
@@ -40891,6 +40911,38 @@ function inShadowTree(node: AnyNode): boolean {
   return false;
 }
 
+/** The system colour each of a `<body>`'s link attributes sets (HTML
+ *  15.3.2, `:root { link-color … }`'s mapping; WPT's
+ *  body-link-attributes-system-colors). */
+const LINK_COLORS = [
+  ['link', 'linktext'],
+  ['vlink', 'visitedtext'],
+  ['alink', 'activetext'],
+] as const;
+
+/** Those a `<body>` sets, as `name=#rrggbb`, a space between. */
+function linkColors(body: Element): string {
+  let out = '';
+  for (const [attribute, name] of LINK_COLORS) {
+    const value = attr(body, attribute);
+    const color = value === undefined ? null : legacyColor(value);
+    if (color) out += `${out && ' '}${name}=${color}`;
+  }
+  return out;
+}
+
+/** Those a document's body does. */
+function bodyLinks(document: Document): string {
+  for (const root of document.children) {
+    if (!isElement(root)) continue;
+    if (tagOf(root) === 'body') return linkColors(root);
+    for (const child of root.children) {
+      if (isElement(child) && tagOf(child) === 'body') return linkColors(child);
+    }
+  }
+  return '';
+}
+
 /**
  * Whether a `<meta>` is one the cascade reads (`metaColorScheme`,
  * `pragmaLanguage`): a `name="color-scheme"`, or an `http-equiv=
@@ -40927,7 +40979,8 @@ function cascadeHeld(node: AnyNode): number {
     const tag = tagOf(el);
     if (
       (tag === 'base' && !isForeign(el)) ||
-      (tag === 'meta' && pragmaMeta(el))
+      (tag === 'meta' && pragmaMeta(el)) ||
+      (tag === 'body' && !!linkColors(el))
     ) {
       return HELD_PRAGMA;
     }

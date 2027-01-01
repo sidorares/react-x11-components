@@ -431,13 +431,20 @@ export function installUIEvents(deps: UIEventDeps): UIEventInternals {
     _unpointed(): boolean {
       return this.isTrusted && (this as Any)._pointerId === -1;
     }
+    /** A mouse's events, and a click, are at whole pixels of their target,
+     *  as their own coordinates are in Blink; a pointer's are not. */
+    _inTarget(at: number): number {
+      return this.isTrusted && !this._type.startsWith('pointer')
+        ? Math.floor(at)
+        : at;
+    }
     get offsetX(): number {
       if (this._unpointed()) return 0;
-      return this._relative()?.[0] ?? this._clientX;
+      return this._inTarget(this._relative()?.[0] ?? this._clientX);
     }
     get offsetY(): number {
       if (this._unpointed()) return 0;
-      return this._relative()?.[1] ?? this._clientY;
+      return this._inTarget(this._relative()?.[1] ?? this._clientY);
     }
     _inLayer(): [number, number] | null {
       if (this._layer) return this._layer;

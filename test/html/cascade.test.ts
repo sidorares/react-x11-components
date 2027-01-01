@@ -4332,3 +4332,31 @@ metric(
     assert.ok(g > 200 && r < 50, `visited link drawn ${r},${g}`);
   },
 );
+
+test("a body's link, vlink and alink are the system colours of their names, and a change of one styles the page again", async () => {
+  // WPT's body-link-attributes-system-colors
+  const { node } = await render(
+    '<!doctype html><html><head></head><body link="#010203" vlink="#040506">' +
+      '<i id="l" style="color:LinkText"></i><i id="v" style="color:VisitedText"></i>' +
+      '<i id="a" style="color:ActiveText"></i></body></html>',
+  );
+  const el = view(node);
+  const colors = () =>
+    ['l', 'v', 'a'].map(
+      (id) => el.computedStyle(findById(el.document, id) as never)!.color,
+    );
+  const before = colors();
+  assert.deepStrictEqual(before.slice(0, 2), ['rgb(1, 2, 3)', 'rgb(4, 5, 6)']);
+  const body = (
+    el.document.children.at(-1) as never as { children: never[] }
+  ).children.at(-1) as unknown as { attribs: Record<string, string> };
+  body.attribs.alink = 'chucknorris';
+  el.touchDocument([
+    { type: 'attributes', target: body, attributeName: 'alink' },
+  ] as never);
+  assert.deepStrictEqual(colors(), [
+    'rgb(1, 2, 3)',
+    'rgb(4, 5, 6)',
+    'rgb(192, 0, 0)',
+  ]);
+});

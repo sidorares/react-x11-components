@@ -12490,6 +12490,7 @@ ends them all at a line feed, so an override holds for every paragraph of a
 `pre-wrap` block.
 HTML's `dir` isolates its element, `dir="auto"` and `<bdi>` take their first
 strong letter's direction, and `<bdo>` overrides.
+A block element is isolated too where a page sets it inline.
 A block of `unicode-bidi: plaintext` takes its paragraph's direction from its
 first strong letter, a right-to-left or left-to-right mark among them, to
 order and align its lines by, and so does each paragraph a forced break
@@ -13794,8 +13795,7 @@ style holds no more of than layout needs, such as `overflow-wrap: anywhere`,
 `break-inside: avoid-column` and `aspect-ratio: 16 / 9`, and what takes a list
 or a function to write out, such as the background's layers, `box-shadow`,
 `filter` and the grid's templates.
-`object-position: left top` reads as `0px 0px`, and `unicode-bidi` on a block
-as `normal`.
+`object-position: left top` reads as `0px 0px`.
 
 A system colour (CSS Color 4) is the palette's where the element's colour
 scheme is the palette's — `Canvas` its ground, `CanvasText` its text,
@@ -15524,6 +15524,7 @@ does a click in one that takes many, leaving the rest as they are.
 button and its picker each by its own `appearance`, as Chrome has it.
 One whose `::picker(select)` is not at `base-select` has its button drawn all
 the same, and its picker is framed as a menu is.
+A picker has a `::backdrop`, a `::first-letter` and a `::first-line` of its own.
 It is an inline flex box of its button and its `::picker-icon`, a disclosure
 triangle at the end of its row, with Chromium's base look: a border of its
 colour with `0.5em` corners, padded `0.25em` and `0.5em`, a hover tinting it.

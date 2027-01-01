@@ -882,6 +882,20 @@ test('decode() waits for the image and says what it came to', async () => {
   ]);
 });
 
+test('decode() resolves in a task of its own, and refuses a broken image at once', async () => {
+  // WPT's image-decode-settlement-timing
+  const page = await show(
+    '<img id="a" src="a.png"><img id="b" src="no.png"><script>' +
+      'onload = function () { var r = [];' +
+      ' a.decode().then(function () { r.push("decoded"); });' +
+      ' b.decode().then(null, function () { r.push("refused"); });' +
+      ' var n = 50; (function f() { if (n--) queueMicrotask(f); else r.push("microtasks"); })();' +
+      ' setTimeout(function () { log(r.join(" ")); }, 20); };</script>',
+    { 'a.png': RED_PNG },
+  );
+  assert.deepEqual(await logged(page, 1), ['refused microtasks decoded']);
+});
+
 test('decode() rejects where a src takes over its request, or its document is not fully active', async () => {
   const page = await show(
     '<script>var e = function (x) { return x.name; };' +
@@ -1124,6 +1138,16 @@ test('a lazy image in view is asked for whatever its own clip-path cuts, though 
     { 'a.png': RED_PNG },
   );
   assert.deepEqual(await logged(page, 1), ['load true']);
+});
+
+test('a lazy image of an empty source hears nothing until it is in the document', async () => {
+  // WPT's empty-src-no-current-request
+  const page = await show(
+    '<script>var i = new Image(); i.src = ""; i.loading = "lazy";' +
+      'i.onerror = function () { log("error " + i.isConnected); };' +
+      'setTimeout(function () { log("waits"); document.body.append(i); }, 0);</script>',
+  );
+  assert.deepEqual(await logged(page, 2), ['waits', 'error true']);
 });
 
 test('loading reads as the keyword it comes to, whatever is written', async () => {
