@@ -1018,7 +1018,10 @@ export interface HtmlProps {
  *  `::scroll-button()` by its direction, a `::scroll-marker` and the
  *  `::scroll-marker-group`. */
 export type ScrollPseudo =
-  'scroll-marker' | 'scroll-marker-group' | `scroll-button(${string})`;
+  | 'column'
+  | 'scroll-marker'
+  | 'scroll-marker-group'
+  | `scroll-button(${string})`;
 
 /** A highlight pseudo-element as `HtmlHandle.computedStyle` names it,
  *  without its colons: a custom highlight's by its name, unescaped. */

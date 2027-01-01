@@ -14194,8 +14194,8 @@ takes none that lines up on one axis alone.
 A multicol scroll container's
 columns are snap areas where its `::column` has a `scroll-snap-align` (CSS
 Overflow 5, 5.1): each column box its layout set, in any writing mode; the
-only properties `::column` takes here are scroll snapping's, and a snap to a
-column names no element to a snap event. An area in a vertical writing
+only properties `::column` itself takes here are scroll snapping's, and a snap
+to a column names no element to a snap event. An area in a vertical writing
 mode is where the page draws it, through its frame's turn. A
 container's `scrollend` is told a frame after its last `scroll`, at the
 element, and the viewport's at the document, bubbling to the window, and not
@@ -14484,8 +14484,21 @@ scroll-button-disabled-no-focus has it.
 Enter and Space on a focused button scroll a page its way, and the button is
 `:focus`, and `:focus-visible` where the focus shows; the page hears the
 focus at the scroller, as for a marker.
-Not yet: `::column` and its markers, a group that scrolls to keep its active
-marker in view, `interactivity`, and what is in a slide that is not active
+
+**A multicol scroll container has a marker for each of its columns** (CSS
+Overflow 5, 5.1): `::column::scroll-marker`, in the group of the container or
+of the scroll container around it, which pages through text nobody cut into
+slides.
+Its rules inherit from `::column`, and take `:target-current` and its kin, a
+`:hover` and a `:focus` as any marker's do.
+A press scrolls to the column, lined up by `::column`'s `scroll-snap-align`
+where it has one, and Tab goes on from the first thing that starts in it.
+How many there are is the layout's to say, so a layout that comes to another
+number builds the group again and lays the document out once more, once; a
+document with no such rule does none of it.
+`getComputedStyle(el, '::column')` answers the column's style.
+Not yet: a `::column` of a `::before` or an `::after`, a group that scrolls to
+keep its active marker in view, `interactivity`, and what is in a slide that is not active
 hidden from an assistive technology.
 
 **A scroll marker group of links lights the one scrolled to** (CSS Overflow
