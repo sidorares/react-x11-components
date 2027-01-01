@@ -1328,7 +1328,11 @@ charset }` — the `<script>` is the request's `element`, and the root
   `text/json`, or a type ending `+json`), a CSS module's `text/css`, where a
   text module's may say anything, and its default export is its value, made
   in the page's realm. A module two `<script>`s name is one module, run once,
-  and what it threw is reported for each. A worker has no CSS modules: there
+  and what it threw is reported for each.
+  A `<link rel=stylesheet import>` applies a CSS module, its specifier
+  resolved by the import map: the sheet `import()` of it gets, in the link's
+  place among the document's or the shadow tree's sheets, under its `media`.
+  A worker has no CSS modules: there
   `type: 'css'` is a `TypeError`, and nothing is asked for. A module worker
   hears what was posted to it, and a module shared worker its `connect`, once
   its graph has run, as a classic one hears them after its script: what sets
@@ -14198,8 +14202,8 @@ takes none that lines up on one axis alone.
 A multicol scroll container's
 columns are snap areas where its `::column` has a `scroll-snap-align` (CSS
 Overflow 5, 5.1): each column box its layout set, in any writing mode; the
-only properties `::column` takes here are scroll snapping's, and a snap to a
-column names no element to a snap event. An area in a vertical writing
+only properties `::column` itself takes here are scroll snapping's, and a snap
+to a column names no element to a snap event. An area in a vertical writing
 mode is where the page draws it, through its frame's turn. A
 container's `scrollend` is told a frame after its last `scroll`, at the
 element, and the viewport's at the document, bubbling to the window, and not
@@ -14488,8 +14492,21 @@ scroll-button-disabled-no-focus has it.
 Enter and Space on a focused button scroll a page its way, and the button is
 `:focus`, and `:focus-visible` where the focus shows; the page hears the
 focus at the scroller, as for a marker.
-Not yet: `::column` and its markers, a group that scrolls to keep its active
-marker in view, `interactivity`, and what is in a slide that is not active
+
+**A multicol scroll container has a marker for each of its columns** (CSS
+Overflow 5, 5.1): `::column::scroll-marker`, in the group of the container or
+of the scroll container around it, which pages through text nobody cut into
+slides.
+Its rules inherit from `::column`, and take `:target-current` and its kin, a
+`:hover` and a `:focus` as any marker's do.
+A press scrolls to the column, lined up by `::column`'s `scroll-snap-align`
+where it has one, and Tab goes on from the first thing that starts in it.
+How many there are is the layout's to say, so a layout that comes to another
+number builds the group again and lays the document out once more, once; a
+document with no such rule does none of it.
+`getComputedStyle(el, '::column')` answers the column's style.
+Not yet: a `::column` of a `::before` or an `::after`, a group that scrolls to
+keep its active marker in view, `interactivity`, and what is in a slide that is not active
 hidden from an assistive technology.
 
 **A scroll marker group of links lights the one scrolled to** (CSS Overflow
@@ -15075,7 +15092,15 @@ so does the press that opened it, dragged to an option and released there;
 a press outside it, a second press on the select, Enter, Space and Escape
 shut it, and its `:open` follows.
 A press on anything else in the picker, text or a button, leaves it open.
-The arrow keys, Home and End move among its options.
+The arrow keys, Home and End move among its options, and Page Up and Page Down
+by as many as it shows.
+What is typed goes to the next option that starts with it.
+In a vertical writing mode the left and right arrows go along the options too.
+Tab shuts it and goes on from the select.
+A picker that holds more than options, a link or a button, is a dialog: its
+first focusable area has the focus as it opens, and Tab goes from one to the
+next and shuts nothing.
+A click of the user's on its label opens it, as one on a menu's label does.
 A picker longer than its room scrolls, by the wheel, its bar and the keys, and
 opens at its selected option.
 It shuts as its select is taken out, or is made a list box.
@@ -15083,7 +15108,7 @@ A closed picker is `display: none`, so its options have no boxes, unless the
 page gives it another `display`.
 It takes a starting style as it opens, and a transition of its `display` keeps
 it while it shuts, as a popover's does.
-Not yet: typing to find an option, and a `<select multiple>` drop-down, which
+Not yet: a `<select multiple>` drop-down, which
 Chrome draws as a popup of checkboxes.
 
 **A meter and a progress bar are the size HTML gives them.** 5em and 10em

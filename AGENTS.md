@@ -8498,7 +8498,9 @@ closes a way out a DOM binding opens by accident:
   reads or commits the style in its `onfinish` finds the last frame. So
   **anything new that moves an animation's time — a setter, a method, a
   timer of its own — ends in `_schedule` or `_report`**, or what the page
-  reads and what is drawn come apart. An element a script animates styles
+  reads and what is drawn come apart. And a hit test of the page's makes the frame a
+  script's change owes (`_prepareHit`), since the page's own frame may come before
+  the document's. An element a script animates styles
   alone (`sharedStyleFor`): two items alike in every attribute share a
   style, and the one faded in took its twin's at the next build. And it
   is never lifted onto a layer (`liftOf`): a layer's frames are sampled
@@ -15813,6 +15815,14 @@ property's range is held in it as it computes, a percentage alone as much as a
 length (`nonNegativeLen`, CSS Values 4, 10.12), so **anything new that parses a
 value with a range asks it, and never drops a calculation for its sign**.
 
+**A `<link import>`'s sheet is its module's, and belongs to no link**
+(`setModuleSheet` in `dom.ts`, `_moduleLink` in the host). The scan reads it
+as a sheet the tree adopted, where the link stands, so it is `constructed`:
+it has no title, tells no `load` of the element's own, and its edits reach it
+through `AdoptedSheet.links`. So **anything that reads a `<link>`'s `href` for
+a sheet asks `isModuleLink` first**, and a page's `link.sheet` goes through
+`sheetOf`, which answers a module's and, of an `href`'s yet to come, none.
+
 **A rule list is kept, and its rules with it** (`syncRules`, `detachRule`).
 Rules are their texts, made into objects as a page reads them, and a list
 of rules is `[SameObject]`: a sheet's `cssRules` and a group rule's are the
@@ -17259,7 +17269,18 @@ that scrolls for an element says so through `_aimAt`**, or a slide the scroller
 cannot bring to its start never lights its marker. And **a marker's text is
 its slide's element's in the box tree, ahead of the slide where the group is
 `before`**, so anything that finds an element's box by walking the tree passes
-over a `scroll-marker-group`, as `_firstBoxesOf` does.
+over a `scroll-marker-group`, as `_firstBoxesOf` does, and the index a build of
+subtrees carries over (`_subtreeBuild`).
+**A column has an element of its own where a marker goes by element**
+(`columnElement`, `scroll-marker-state.ts`), in no list of children and seen by
+nothing of a page's: a `::column::scroll-marker`'s state, its aim and its place
+are that stand-in's, while its box is generated from the container
+(`GENERATED_FROM`). So **marker code asks a box `markerOrigin`, never
+`GENERATED_FROM`, and tells a change of `markerSubject`**, or every column of a
+container is one marker. A build does not know how many columns there are:
+`_columnsMoved` counts them after a layout and has the group built again, once
+an `_update`, since an out-of-flow group an `anchor-size()` measures can move
+the columns its markers are of.
 
 **`float` and `clear` of `inline-start` and `inline-end` keep the keyword
 for a page and the side for layout** (CSS Logical Properties 1, 2.1):

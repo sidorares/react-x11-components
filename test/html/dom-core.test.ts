@@ -507,18 +507,43 @@ test('a processing instruction’s target is an XML Name, and its data has no ?>
 });
 
 test('a link’s rel is split on ASCII white space, which a vertical tab is not', async () => {
-  // HTML 2.3.8; WPT the-link-element/link-rel-attribute-tokenization
-  const out = await inPage(
-    `var before = document.styleSheets.length, seen = [];
+  // HTML 2.3.8; WPT the-link-element/link-rel-attribute-tokenization: a
+  // sheet is the document's once its `load` is told
+  const page = await scriptedPage(
+    `<script>
+     var before = document.styleSheets.length, seen = [];
+     var count = function () { seen.push(document.styleSheets.length - before); };
      var link = document.createElement('link');
      link.href = 'data:text/css,'; document.head.append(link);
-     ['test\\u000bstylesheet', 'test\\u000cstylesheet', '\\t\\nstylesheet\\r '].forEach(
-       function (rel) {
-         link.rel = rel; seen.push(document.styleSheets.length - before);
+     var loaded = function (rel) {
+       return new Promise(function (r) { link.onload = r; link.rel = rel; });
+     };
+     link.onload = function () { seen.push('loaded'); };
+     link.rel = 'test\\u000bstylesheet';
+     setTimeout(function () {
+       count();
+       loaded('test\\u000cstylesheet').then(function () {
+         count();
+         link.rel = ''; count();
+         getComputedStyle(document.body).color;
+         return loaded('\\t\\nstylesheet\\r ');
+       }).then(function () {
+         count(); console.log('out ' + JSON.stringify(seen));
        });
-     return seen;`,
+     }, 0);</script>`,
+    5000,
+    {},
+    1,
+    '<!doctype html>',
+    {},
+    {
+      onResource: () =>
+        Promise.resolve({ kind: 'stylesheet' as const, text: '' }),
+    },
   );
-  assert.deepEqual(out, [0, 1, 1]);
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [0, 1, 0, 1]);
 });
 
 test('only an HTML element hosts a shadow root, by its local name whatever its prefix', async () => {

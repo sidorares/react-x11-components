@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test as nodeTest } from 'node:test';
 import { act, cleanup } from 'react-x11/test';
 
+import { animationClock } from '../../src/html/animation-clock.js';
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import { timerClock } from '../../src/html/scripts/host.js';
@@ -816,7 +817,13 @@ test('an animation of infinite duration holds its first frame', async () => {
 
 drawn(
   'an animation makes a stacking context while its active phase is ahead of it the way it plays',
-  async () => {
+  async (t) => {
+    // the document's own frame is late, and the page's comes before it, as
+    // on a busy machine: a hit test answers for the animations all the same
+    const arm = animationClock.arm.bind(animationClock);
+    t.mock.method(animationClock, 'arm', (step: () => void, ms: number) =>
+      arm(step, ms + 1000),
+    );
     // Web Animations 1, 5.6: a current effect acts as `will-change` naming
     // what it sets, and one played away from its active phase is not current
     const page = await scriptedPage(
