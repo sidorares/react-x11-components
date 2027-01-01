@@ -305,3 +305,28 @@ test('an edit of an imported sheet is a change by itself, and one under a false 
   page.result.unmount();
   assert.deepEqual(out, ['rgb(255, 0, 0)', 'rgb(0, 128, 0)', null]);
 });
+
+test('a scoped rule’s selectorText may be relative, and :not(:scope) leaves with its root', async () => {
+  // css-cascade/scope-invalidation
+  const green = (id: string) =>
+    `getComputedStyle(${id}).color === 'rgb(0, 128, 0)'`;
+  assert.deepEqual(
+    await inPage(
+      '<style id="s">@scope (.a) { .none { color: green } }</style>' +
+        '<style>@scope (.root) { :not(:scope) { color: green } }</style>' +
+        '<div class="a"><p id="b" class="b"></p></div>' +
+        '<div id="r" class="root"><p id="c"></p></div>',
+      [
+        green('b'),
+        "(s.sheet.cssRules[0].cssRules[0].selectorText = '> .b', " +
+          green('b') +
+          ')',
+        green('c'),
+        `(r.className = '', ${green('c')})`,
+        `(r.className = 'root', ${green('c')})`,
+        green('r'),
+      ],
+    ),
+    ['false', 'true', 'true', 'false', 'true', 'false'],
+  );
+});

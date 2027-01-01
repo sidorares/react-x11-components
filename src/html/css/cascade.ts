@@ -4044,6 +4044,19 @@ function scopeProbes(rule: StyleRule): readonly string[] {
     }
   }
   kept = [rooted(rule.selector), ...limits];
+  // one that names its root only to say what it is not, `:not(:scope)`, is
+  // in the scope all the same, which its root's start decides
+  if (
+    around &&
+    around !== '*' &&
+    /:scope(?![\w-])/i.test(rule.selector) &&
+    !/^:where\(:scope\)/i.test(rule.selector) &&
+    !/:scope(?![\w-])/i.test(
+      rule.selector.replace(/\((?:[^()]|\([^()]*\))*\)/g, '()'),
+    )
+  ) {
+    kept = [...kept, `:is(${around}) ${kept[0]}`];
+  }
   SCOPE_PROBES.set(rule, kept);
   return kept;
 }

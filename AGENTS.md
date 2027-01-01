@@ -16011,6 +16011,11 @@ rules' with it. **Anything new that changes a sheet's rules goes through
 `syncRules`**, never `_list = null`, or a page holding the list reads the
 old rules, and a rule it holds of the old ones still says it is the
 sheet's. `replaceSync` makes every rule new, as CSSOM has it (`fresh`).
+An imported sheet's edits are kept by the element whose sheet imports it and
+its URL (`editedImport`), so **anything new that reads what an import brought
+reads `_importedSheet`**, never the store's own text, or the edit is not seen
+or a cascade is kept over it. And a `<style>` a page put rules in while it held
+nothing holds them as text here and has no child to the page (`SheetState.written`).
 
 **A block CSS Nesting reads is a rule's own declarations, then its rules and
 the runs of declarations after them** (`blockPartsOf`, over the parser's

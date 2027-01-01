@@ -35863,7 +35863,7 @@ export function installDom(
         return;
       }
       // one nested in a style rule is relative to it, `&` standing for it
-      if (nestedInStyle(this)) {
+      if (this.parentRule && inNesting(this.parentRule)) {
         if (!nestedSelectorValid(given)) return;
       } else {
         // a namespace prefix is the sheet's, which a query knows nothing of

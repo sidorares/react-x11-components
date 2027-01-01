@@ -13098,6 +13098,8 @@ their colours and spacing.
 A custom property is inherited, and a `var()` is replaced before the
 declaration it is in is read, so it works in shorthands and inside `calc()`
 and colour functions.
+Its name may come of another substitution, `var(var(--which))`, and a name that comes to none falls back.
+A name or a fallback in a `{}` block is what the block holds, so a fallback may have commas beside one that ends it.
 One that names nothing and has no fallback leaves its property `unset`, a
 logical property and `all` among them, and a cycle has no value.
 A `var()` or an `env()` that is no substitution at all, `env()` with no name,
@@ -14117,6 +14119,9 @@ style rule take no value of it but a keyword every property takes.
 A page-margin rule, `@top-left` and its kin, is a `CSSMarginRule` in its `@page`'s
 `cssRules`, with a `style` of its own, and `insertRule` refuses one anywhere
 else and anything else there. No page is laid out, so it is drawn nowhere.
+
+The rules a page puts in an imported sheet, an `@import`'s `styleSheet`, style the document as they do in the sheet that imports it.
+An `@import` whose `supports()` does not hold has no `styleSheet`.
 
 `@import` goes through the resource seam, its media queries kept as the
 conditions of what it imports, and a `<link>`'s or a `<style>`'s `media`
