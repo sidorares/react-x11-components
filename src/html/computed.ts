@@ -51,6 +51,7 @@ import {
   specifiedValue,
 } from './css/specified.js';
 import {
+  runsRtl,
   CONTAIN_INLINE_SIZE,
   CONTAIN_LAYOUT,
   CONTAIN_PAINT,
@@ -2353,7 +2354,7 @@ function fastRecord(
 function flowSides(style: ComputedStyle): readonly string[] {
   const mode = style.writingMode;
   const vertical = mode !== 'horizontal-tb';
-  const ltr = style.direction !== 'rtl';
+  const ltr = !runsRtl(style);
   const [blockStart, blockEnd] =
     mode === 'vertical-rl' || mode === 'sideways-rl'
       ? ['right', 'left']
@@ -2683,7 +2684,7 @@ function cornerAt(
   block: 'start' | 'end',
   inline: 'start' | 'end',
 ): number {
-  const rtl = style.direction === 'rtl';
+  const rtl = runsRtl(style);
   const b = physicalSide(`block-${block}`, rtl, style.writingMode);
   const i = physicalSide(`inline-${inline}`, rtl, style.writingMode);
   const across = b === 'top' || b === 'bottom';

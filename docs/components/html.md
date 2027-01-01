@@ -13099,6 +13099,8 @@ its middle on the line's central baseline, as all three engines set it, so a
 (`text-orientation: sideways` and the `sideways-*` modes) the baseline is the
 alphabetic one, and it sits on it by its edge.
 
+`text-orientation: upright` sets every character left to right and lays its box out so, whatever its `direction` (CSS Writing Modes 4, 5.1), as Firefox does.
+White space that collapses is trimmed at either end of a combined text.
 Under `text-orientation: mixed` a vertical line sets Latin and the other
 horizontal scripts on their sides, turned a quarter clockwise, and keeps Han,
 kana, Hangul, the CJK punctuation and symbols, fullwidth forms and the
