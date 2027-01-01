@@ -56,6 +56,7 @@ import {
 } from './values.js';
 import type { FontSizeBasis, Len, Pct, UnitContext } from './values.js';
 import { paintKeyOf } from './paint-image.js';
+import { mathAnglePercentage } from './math.js';
 import { fadeKeyOf, fadeOf } from './cross-fade.js';
 import type { FadePart } from './cross-fade.js';
 import { firstOf, mapList, ruleInset, ruleList, single } from './gap-rule.js';
@@ -10173,7 +10174,7 @@ function parseStops(
     if (
       MODERN_COLOR.test(parts[0]) ||
       /\(\s*from\s/i.test(parts[0]) ||
-      /(?:^|[\s(,/])none(?=[\s),/])/i.test(parts[0])
+      MISSING_IN.test(parts[0])
     ) {
       modern = true;
     }
@@ -10200,7 +10201,14 @@ function parseStops(
   }
   const space = method?.space ?? (modern ? 'oklab' : 'srgb');
   const hue = method?.hue ?? 'shorter';
-  if (space === 'srgb' && !hints.some((h) => h != null)) return { stops };
+  if (
+    space === 'srgb' &&
+    !hints.some((h) => h != null) &&
+    // a component left out is its neighbour's, either side of the stop
+    !written.some((c) => MISSING_IN.test(c))
+  ) {
+    return { stops };
+  }
   // one with `currentColor` in it is mixed where it is used, whose colour
   // that is
   if (written.some((c) => /currentcolor/i.test(c))) {
@@ -10208,6 +10216,9 @@ function parseStops(
   }
   return { stops: expandStops(stops, written, hints, space, hue) ?? stops };
 }
+
+/** A component a colour leaves out. */
+const MISSING_IN = /(?:^|[\s(,/])none(?=[\s),/])/i;
 
 /** Each gradient that waits for `currentColor` in the colour it was last
  *  used in: an element draws its own every paint. */
@@ -10462,7 +10473,11 @@ function expandStops(
       if (middle >= 1) return 0;
       return Math.pow(t, Math.log(0.5) / Math.log(middle));
     };
-    const plain = space === 'srgb' && (!hint || middle === 0.5);
+    // a component a stop leaves out is its neighbour's, another one either
+    // side of it, which is two colours at the one place
+    const missing =
+      MISSING_IN.test(written[i - 1]) || MISSING_IN.test(written[i]);
+    const plain = space === 'srgb' && (!hint || middle === 0.5) && !missing;
     const mixable = !plain && c0 !== c1 && !/currentcolor/i.test(c0 + c1);
     if (mixable || (hint && c0 !== c1 && !/currentcolor/i.test(c0 + c1))) {
       // the colours as written where both are read so, else as drawn
@@ -10524,6 +10539,10 @@ function expandStops(
           ? bent(levels[k - 1], y, levels[k + 1])
           : false,
       );
+      if (grid.length && grid[0] !== out[out.length - 1].color && missing) {
+        if (i === 1) out.length = 0;
+        push(0, grid[0]);
+      }
       for (let k = 1; k < grid.length; k += 1) {
         const t0 = (k - 1) / steps;
         const t = k / steps;
@@ -10628,6 +10647,20 @@ function parseConicGradient(
     (part) => {
       const deg = turnsOf(part, ctx);
       if (deg !== null) return deg === 0 ? 0 : { pct: deg / 3.6 };
+      // a calculation of percentages, and of angles with them, which are as
+      // much of a turn as they are
+      if (isMathFunction(part) && mathAnglePercentage(part)) {
+        const turned = parseLength(
+          part.replace(ANGLE_IN, (_, n: string, unit: string) => {
+            const degrees = parseAngle(`${n}${unit}`, false)!;
+            return `${degrees / 3.6}%`;
+          }),
+          ctx,
+        );
+        return turned === null || turned === AUTO
+          ? null
+          : { pct: resolve(turned, 100) };
+      }
       const len = parseLength(part, ctx);
       // a percentage is of a turn; a length is no position round one
       return len !== null && typeof len === 'object' && !len.px && !len.of
@@ -10639,6 +10672,10 @@ function parseConicGradient(
   Object.assign(out, stops);
   return out;
 }
+
+/** An angle in a calculation. */
+const ANGLE_IN =
+  /(?<![\w.])([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(deg|grad|rad|turn)\b/gi;
 
 /** The images CSS3 has beyond `url()`, which a layer may name: a linear
  *  and a radial gradient are drawn, repeating or not, and the rest draw as

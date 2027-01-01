@@ -25394,10 +25394,17 @@ export const paintCrossFade: FadePainter = (
   const height = along < Math.ceil(h) ? along : h;
   try {
     const sctx = sum.getContext('2d');
+    // in whole levels that come to the whole, or two halves of white rounded
+    // down each are a level short of it
+    let upTo = 0;
+    let taken = 0;
     for (const { part, image, share } of faded.parts) {
+      upTo += share;
+      const levels = Math.round(upTo * 255) - taken;
+      taken += levels;
       const gradient = gradientOf(part.image);
       const color = part.color === 'currentColor' ? ink : part.color;
-      if (!(share > 0) || (!image && !gradient && !color)) continue;
+      if (!(levels > 0) || (!image && !gradient && !color)) continue;
       const one = make();
       if (!one) return;
       try {
@@ -25414,7 +25421,7 @@ export const paintCrossFade: FadePainter = (
           octx.fillStyle = color;
           octx.fillRect(0, 0, width, height);
         }
-        sctx.globalAlpha = share;
+        sctx.globalAlpha = levels / 255;
         sctx.globalCompositeOperation = 'lighter';
         drawImageAt(sctx, one, 0, 0);
       } finally {

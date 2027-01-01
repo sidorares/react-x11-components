@@ -4716,3 +4716,96 @@ test('a rounded box draws no colour under an opaque image that hides it, whose e
     [0, 128, 0],
   );
 });
+
+metric(
+  'a cross-fade() is its images added at their shares, as large as they average',
+  async () => {
+    // CSS Images 4, 2.6; WPT css-images/cross-fade-*
+    const { result, el } = await renderWithBytes(
+      '<style>body{margin:0}div{width:20px;height:20px}#c{color:#008000}' +
+        '#a{background:cross-fade(50% #f00,#00f)}' +
+        '#b{background:cross-fade(100% #f00,100% #00f)}' +
+        '#c{background:cross-fade(image(currentcolor),green)}' +
+        '#d{background:cross-fade(25% url(red),25% #00f)}' +
+        '#e{width:60px;background:cross-fade(75% url(wide),25% url(red)) no-repeat}' +
+        '#f{width:auto;height:auto;float:left}' +
+        '#f::before{content:cross-fade(75% url(wide),25% url(red))}</style>' +
+        '<div id="a"></div><div id="b"></div><div id="c"></div><div id="d"></div>' +
+        '<div id="e"></div><div id="f"></div>',
+      { red: solidPng(8, 8, [255, 0, 0]), wide: solidPng(40, 8, [255, 0, 0]) },
+    );
+    const data = await snapshot(result, el);
+    const width = (el as unknown as DrawnNode).abs.width;
+    const at = (x: number, y: number) =>
+      [...data.slice((y * width + x) * 4, (y * width + x) * 4 + 3)].join();
+    const near = (got: string, want: number[], what: string) =>
+      got
+        .split(',')
+        .forEach((v, i) =>
+          assert.ok(Math.abs(Number(v) - want[i]) <= 1, `${what}: ${got}`),
+        );
+    near(at(5, 5), [128, 0, 127], 'the share left is the other’s');
+    near(at(5, 25), [128, 0, 127], 'past 100 together, brought down to it');
+    assert.strictEqual(at(5, 45), '0,128,0', 'two halves are the whole');
+    // a quarter of each over white, its 8 by 8 image repeated
+    near(at(12, 65), [191, 127, 191], 'less than 100 is that much through');
+    // 40 by 8 and 8 by 8, three to one
+    assert.strictEqual(at(31, 85), '255,0,0');
+    assert.strictEqual(at(32, 85), '255,255,255');
+    assert.strictEqual(boxOf(el, 'f').width, 32);
+    result.unmount();
+  },
+);
+
+test('a cross-fade() computes its colours and its percentages', () => {
+  const read = (text: string) =>
+    backgroundImageText(
+      absoluteImageText(text, { em: 16, rem: 16, vw: 1, vh: 1, scale: 1 }),
+      null,
+      '#ff0000',
+    );
+  assert.strictEqual(
+    read('cross-fade(30% color-mix(in srgb, currentcolor, blue), white)'),
+    'cross-fade(color(srgb 0.5 0 0.5) 30%, rgb(255, 255, 255))',
+  );
+  assert.strictEqual(
+    read('cross-fade(calc(101%) red, url("a.png") 20%)'),
+    'cross-fade(rgb(255, 0, 0) 100%, url("a.png") 20%)',
+  );
+  assert.strictEqual(
+    read('cross-fade(calc(50% + 1% * sign(1em - 10000px)) red, green)'),
+    'cross-fade(rgb(255, 0, 0) 49%, rgb(0, 128, 0))',
+  );
+});
+
+test('a conic stop is at what its calculation comes to, and a component a stop leaves out is its neighbour’s', async () => {
+  // WPT conic-gradient-math-function-percentage and -calc-angle-percentage,
+  // gradient/gradient-none-interpolation
+  const { node } = await render(
+    '<style>#a{background:conic-gradient(lime max(0%,25%),blue clamp(0%,50%,100%))}' +
+      '#b{background:conic-gradient(lime calc(45deg + 12.5%),blue)}' +
+      '#c{background:linear-gradient(in srgb,color(srgb .5 0 0),color(srgb none .5 .5) 50%,color(srgb 1 1 1))}' +
+      '</style><div id="a"></div><div id="b"></div><div id="c"></div>',
+  );
+  const stops = (id: string) => {
+    const el = view(node);
+    const style = boxOf(el, id) as unknown as { style: ComputedStyle };
+    return (
+      style.style.backgroundGradient as unknown as {
+        stops: { color: string; at: { pct: number } | null }[];
+      }
+    ).stops;
+  };
+  assert.deepEqual(
+    stops('a').map((s) => s.at?.pct),
+    [25, 50],
+  );
+  assert.strictEqual(stops('b')[0].at?.pct, 25);
+  // half red up to the stop, and white's red from it on
+  const reds = stops('c').map((s) => [
+    s.at?.pct ?? null,
+    parseInt(s.color.slice(1, 3), 16),
+  ]);
+  const middle = reds.filter(([pct]) => pct === 50).map(([, red]) => red);
+  assert.deepEqual(middle, [128, 255], JSON.stringify(reds));
+});

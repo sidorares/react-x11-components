@@ -23,6 +23,7 @@ const PASSIVE_NAMES = Object.keys(PASSIVE);
 const PASSIVE_COLORS = new Set(['accent-color', 'text-emphasis-color']);
 import { paintOf } from './css/paint-image.js';
 import { fadeOf } from './css/cross-fade.js';
+import { mathPercentage } from './css/math.js';
 import { insetEdges } from './css/basic-shape.js';
 import type { BasicShape, Radius } from './css/basic-shape.js';
 import type { ObjectViewBox } from './css/object-view-box.js';
@@ -825,6 +826,15 @@ function cursorText(cursor: string | null): string {
     .join(', ');
 }
 
+/** A percentage, or a calculation that comes to one; null for none. */
+function percentageOf(word: string): number | null {
+  const plain = word.includes('(')
+    ? mathPercentage(word)?.replace(/^calc\((.*)\)$/, '$1')
+    : word;
+  const read = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)%$/i.exec(plain ?? '');
+  return read ? Number(read[1]) : null;
+}
+
 function imageText(
   text: string,
   current: string | null = null,
@@ -881,7 +891,7 @@ function imageText(
   if (name === 'cross-fade') {
     const parts = args.map((arg) => {
       const words = splitValue(arg);
-      const share = words.find((w) => /^[+-]?[\d.]+%$/.test(w));
+      const share = words.find((w) => percentageOf(w) !== null);
       const image = words.filter((w) => w !== share).join(' ');
       const written =
         parseColor(image) === null
@@ -889,9 +899,9 @@ function imageText(
           : (colorText(
               ink ? image.replace(/\bcurrentcolor\b/gi, ink) : image,
             ) ?? image);
-      return share === undefined
-        ? written
-        : `${written} ${num(Math.min(100, Math.max(0, parseFloat(share))))}%`;
+      if (share === undefined) return written;
+      const n = Math.min(100, Math.max(0, percentageOf(share)!));
+      return `${written} ${num(n)}%`;
     });
     return `cross-fade(${parts.join(', ')})`;
   }
