@@ -16882,7 +16882,11 @@ after placement keeps that record true. And **a box columns broke draws its
 rules a piece at a time** (`pieceRules`): a grid's from its tracks, which
 are the whole box's, a flex box's from its items put back through the piece
 each stands in, at its first piece's size, since a broken item's rect is a
-union across columns; a row gap a break falls in is drawn in no piece. An end
+union across columns; a row gap a break falls in is drawn in no piece. Grid
+lanes down the page are worked out again in each piece (`LanePart`), since a
+lane breaks on its own account and its items are in no one strip's places;
+lanes across it are the whole box's, whose own rect takes in every column, so
+what they read of a width goes through `LanePart` too. An end
 at a break is a cap, a grid's column rule goes on to the break through a gap
 the break cuts, and a flex box's stops where its line does. **A flex box's
 lines are noted as it is laid out, and only where it draws rules**

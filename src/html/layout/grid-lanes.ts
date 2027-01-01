@@ -39,8 +39,9 @@
 // as a subgrid's do, one with no line at every start it could have
 // (`lanesSubgridItems`).
 //
-// Not here: baseline alignment down a lane, and fragmentation.
+// Not here: baseline alignment down a lane.
 import { gapOf, isPct, resolve } from '../css/values.js';
+import { scrolls } from '../css/style.js';
 import type { GridTrack } from '../css/style.js';
 import { AUTO } from '../css/values.js';
 import { Box, GRID_TRACKS, inOrder, isBlank } from './boxes.js';
@@ -62,8 +63,9 @@ import {
   wholeAgain,
 } from './block.js';
 import type { LayoutContext } from './block.js';
-import { FRAMES, framed } from './writing.js';
+import { FRAMES, framed, inFrame, putBackAcross } from './writing.js';
 import {
+  alignBaselines,
   alignColumnBaselines,
   autoMargins,
   clampTo,
@@ -211,13 +213,14 @@ export function layoutGridLanes(
       return rowItem({ ...item, row: start, rows: span }, tracks, 0, ctx);
     }
     const placed = { ...item, col: start, cols: span };
+    const shim = item.shimX ?? 0;
     return {
       start,
       span,
       edge: placed.edge !== undefined,
-      minContent: () => (measure(placed), placed.min),
-      maxContent: () => (measure(placed), placed.max),
-      minimum: () => leastWidth(placed, tracks, gridGap, measure, ctx),
+      minContent: () => (measure(placed), placed.min + shim),
+      maxContent: () => (measure(placed), placed.max + shim),
+      minimum: () => leastWidth(placed, tracks, gridGap, measure, ctx, shim),
     };
   };
   /** What sizes the tracks (3.4): an item where its line puts it, and one
@@ -467,6 +470,34 @@ export function layoutGridLanes(
       if (start !== null) given[i] = at[Math.min(start, at.length - 1)];
     });
   }
+  // The items aligned by their baselines across a lane of rows share those of
+  // the row they are in, as a grid's do (CSS Grid 3, 6.3): before placement,
+  // where a line puts each, which the rows are sized with, those with none as
+  // in one row, and after it where each is
+  const alignRows = (row?: (item: Item) => number): void => {
+    if (row) for (const item of items) item.row = row(item);
+    const upright = style.writingMode === 'horizontal-tb';
+    const turned = framed.any && inFrame(box);
+    alignBaselines(
+      items,
+      style,
+      (item) =>
+        // one whose height turns on a row its content sizes takes no part
+        // (CSS Grid 1, 11.5)
+        percentOwn(item.box) &&
+        kept.slice(item.row, item.row + item.rows).some((track) => {
+          const { min, max } = sizing(track, definite);
+          return typeof min !== 'number' || typeof max !== 'number';
+        }),
+      putBackAcross(box),
+      !(upright && turned),
+      upright ? null : ctx.engine,
+      sub?.baselines,
+      !(upright && turned),
+    );
+  };
+  const sizedIn = (item: Item): number => given[items.indexOf(item)] ?? 0;
+  if (rows) alignRows(sizedIn);
   const sizeLanes = (base: number, available: number, atLeast: number) => {
     const tracks = kept.map((track) => sizing(track, base));
     return sizeTracks(tracks, contributions(tracks, given), {
@@ -535,8 +566,17 @@ export function layoutGridLanes(
       ? definite
       : Math.max(own ? definite : least, used)
     : gridSize;
-  const startsOf = (sizes: number[]): number[] =>
-    starts(
+  const startsOf = (sizes: number[]): number[] => {
+    const text = rows ? style.alignContentText : style.justifyContentText;
+    // in a scroll container, lanes filled from the last overflow past the
+    // first, and it scrolls from the last (`endOrigins`)
+    const over =
+      trackReverse &&
+      scrolls(style) &&
+      sum(sizes, gridGap) > gridRoom + EPS &&
+      (/^safe /.test(text) || text === 'normal' || text === 'stretch');
+    if (over) return starts(sizes, gridGap, 'end', gridRoom);
+    return starts(
       sizes,
       gridGap,
       flowContent(
@@ -551,6 +591,7 @@ export function layoutGridLanes(
         'safe ',
       ),
     );
+  };
   let lefts = fromAbove ? fromAbove.at : startsOf(sizes);
 
   // the tie threshold: `normal` is 1em here, a percentage is of the grid
@@ -737,6 +778,16 @@ export function layoutGridLanes(
     placed.push({ item, start, span, pos, outer });
   };
   const place = () => items.forEach(placeOne);
+  /** Place them again, in lanes of other sizes. */
+  const replace = (resized: number[]): void => {
+    sizes = resized;
+    lefts = startsOf(sizes);
+    running.fill(0);
+    for (const list of held) list.length = 0;
+    placed.length = 0;
+    cursor = 0;
+    place();
+  };
   place();
   // What an item of a subgrid of column lanes is as wide as may turn on the
   // height its subgrid's own rows give it, which only the subgrid's layout
@@ -765,15 +816,41 @@ export function layoutGridLanes(
       again.some(({ child, serial }) => child.layoutSerial !== serial) ||
       resized.some((size, t) => Math.abs(size - sizes[t]) > 1e-6)
     ) {
-      sizes = resized;
-      lefts = startsOf(sizes);
-      running.fill(0);
-      for (const list of held) list.length = 0;
-      placed.length = 0;
-      cursor = 0;
-      place();
+      replace(resized);
     } else {
       for (const { child, base } of again) child.percentHeightBase = base;
+    }
+  }
+  // And the lanes of columns are sized again with the items aligned by their
+  // baselines across them, as a grid's columns are (CSS Grid 1, 11.5)
+  if (
+    !rows &&
+    !fromAbove &&
+    alignColumnBaselines(
+      placed.map((p) => p.item),
+      style,
+      rtl,
+      sizedIn,
+      ctx.engine,
+      (item) => {
+        const { width, minWidth, maxWidth } = item.box.style;
+        const turns =
+          isPct(width) ||
+          isPct(minWidth) ||
+          (maxWidth !== 'none' && isPct(maxWidth));
+        return (
+          turns &&
+          kept.slice(item.col, item.col + item.cols).some((track) => {
+            const { min, max } = sizing(track, gridSize);
+            return typeof min !== 'number' || typeof max !== 'number';
+          })
+        );
+      },
+    )
+  ) {
+    const resized = sizeLanes(gridSize, contentWidth, leastWidthInside(box));
+    if (resized.some((size, t) => Math.abs(size - sizes[t]) > 1e-6)) {
+      replace(resized);
     }
   }
 
@@ -829,6 +906,8 @@ export function layoutGridLanes(
       (item) => laneOf.get(item) ?? item.col,
       ctx.engine,
     );
+  } else {
+    alignRows();
   }
   const seen: [number, number][] = [];
   placed.forEach((p, k) => {
@@ -923,6 +1002,12 @@ export function layoutGridLanes(
       across = item.shimXEnd
         ? area - crossOuter - item.shimX
         : Math.max(0, item.shimX);
+    } else if (rows && item.shim !== undefined) {
+      across = item.shim;
+    } else if (rows && item.shimEnd !== undefined) {
+      // no further back than its area's start, unless it is the taller
+      const free = area - crossOuter;
+      across = Math.min(free, Math.max(0, free - item.shimEnd));
     } else {
       const flow = flowAlign(textAcross, trackReverse);
       const kind = flow ?? selfAcross;
@@ -1024,16 +1109,15 @@ export function layoutGridLanes(
     }
     if (top) firsts.add(top.item.box);
   }
-  // and the items of each lane that holds any, from its end back, which the
-  // container's last baseline is taken from: the first of them with a line,
-  // or where no lane has one, the last one's edge
-  const lasts: Box[][] = [];
+  // and the last in each, the later placed of two in one place
+  const lasts = new Set<Box>();
   for (let t = 0; t < n; t += 1) {
-    const lane = placed
-      .filter((p) => t >= p.start && t < p.start + p.span)
-      .sort((a, b) => b.pos - a.pos)
-      .map((p) => p.item.box);
-    if (lane.length) lasts.push(lane);
+    let end: Placed | null = null;
+    for (const p of placed) {
+      if (t < p.start || t >= p.start + p.span) continue;
+      if (end === null || p.pos >= end.pos) end = p;
+    }
+    if (end) lasts.add(end.item.box);
   }
   GRID_TRACKS.set(box, {
     cols: rows ? stacking : laneTracks,
@@ -1042,7 +1126,7 @@ export function layoutGridLanes(
     rowLines: rows ? lines : gridLines(1, [[], []], null, 'rows'),
     first,
     firsts: [...firsts],
-    lasts,
+    lasts: [...lasts],
     atNarrowest: 0,
     mirror: rtl ? mirror : undefined,
     lanes: {
@@ -1251,7 +1335,8 @@ function stackingShift(
       // `normal`, `stretch`, `flex-start`, `flow-start`, `space-between`
       at = fillReverse ? free : 0;
   }
-  if (safe && free < 0) at = 0;
+  // what overflows a `safe` one goes past the end the lanes fill to
+  if (safe && free < 0) at = fillReverse ? free : 0;
   return at;
 }
 
@@ -1377,15 +1462,20 @@ function holeFor(
         if (top - edge >= need - EPS) candidates.add(edge);
         edge = Math.max(edge, bottom);
       }
+      if (span > 1) candidates.add(edge);
     }
     const sorted = [...candidates].sort((a, b) => a - b);
     for (const y of sorted) {
       if (y >= how.below - EPS) break;
       let fits = true;
+      let hole = false;
       for (let t = p; t < p + span && fits; t += 1) {
-        fits = inHole(held[t], y, need);
+        const room = inHole(held[t], y, need);
+        fits = room !== null;
+        hole ||= room === true;
       }
-      if (fits) return y;
+      // a track open from there on has room for it beside another's hole
+      if (fits && hole) return y;
     }
     return null;
   };
@@ -1403,14 +1493,19 @@ function holeFor(
   return found.find((f) => f.pos <= best + tolerance + EPS) ?? null;
 }
 
-/** Whether a track has room from `y` for `need`, between two things it
- *  holds: a hole, and not the open end past the last. */
-function inHole(list: [number, number][], y: number, need: number): boolean {
+/** Whether a track has room from `y` for `need`: true between two things
+ *  it holds, false in the open end past the last, and null where it has
+ *  none. */
+function inHole(
+  list: [number, number][],
+  y: number,
+  need: number,
+): boolean | null {
   let edge = 0;
   for (const [top, bottom] of list) {
     if (edge <= y + EPS && y + need <= top + EPS) return true;
-    if (top < y + need - EPS && bottom > y + EPS) return false;
+    if (top < y + need - EPS && bottom > y + EPS) return null;
     edge = Math.max(edge, bottom);
   }
-  return false;
+  return edge <= y + EPS ? false : null;
 }
