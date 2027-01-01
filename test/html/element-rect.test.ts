@@ -861,3 +861,19 @@ test('a <col> of a table columns cut is a client rect a piece of the table', asy
   );
   assert.ok(rects.every((r) => r.width === rects[0].width && r.width > 0));
 });
+
+test('a box turned in a turned box is bounded once, by where its corners are drawn', async () => {
+  // the bounds of its bounds are larger, which a quad shows (WPT's
+  // css/cssom-view/cssom-geometryutils-shadow-dom)
+  const { node } = await render(
+    '<style>body{margin:0}div{transform-origin:0 0;width:100px;height:100px;' +
+      'position:absolute;left:0;top:0}#o{left:200px;transform:rotate(30deg)}' +
+      '#i{transform:rotate(-30deg)}</style><div id="o"><div id="i"></div></div>',
+  );
+  const el = view(node);
+  const r = el.elementRect(findById(el.document, 'i') as never)!;
+  assert.deepStrictEqual(
+    [r.x, r.y, r.width, r.height].map((v) => Math.round(v * 100) / 100),
+    [200, 0, 100, 100],
+  );
+});

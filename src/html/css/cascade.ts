@@ -48,6 +48,7 @@ import {
   isDisabled,
   isFirstLegend,
   isFormAssociated,
+  isMultiple,
   optionChecked,
 } from '../form.js';
 import {
@@ -175,6 +176,7 @@ import type {
 } from './parse.js';
 import { lengthZero, matchesSyntax } from './syntax.js';
 import { computeRegistered } from './registered-compute.js';
+import type { RegisteredContext } from './registered-compute.js';
 import { mixAnchored, readsAnchor } from './anchor.js';
 import type { AnchorInset, AnchorSize, InsetSide } from './anchor.js';
 import { computedText, shapeOutsideText } from '../computed.js';
@@ -437,12 +439,17 @@ function authorAppearance(candidates: readonly Candidate[]): string {
 function baseSelectDeclarations(el: Element): Declaration[] {
   const size = parseInt(attr(el, 'size') ?? '', 10);
   const rows = size > 0 ? size : 4;
-  let kept = BASE_SELECT_KEPT.get(rows);
+  // a disabled one's text is half there, as its options' is from it
+  const key = isDisabled(el) ? -rows : rows;
+  let kept = BASE_SELECT_KEPT.get(key);
   if (!kept) {
     kept = parseDeclarations(
       'font: inherit; text-shadow: inherit; text-transform: initial;' +
         'letter-spacing: inherit; word-spacing: inherit; text-align: initial;' +
-        'text-indent: initial; white-space: inherit; color: inherit;' +
+        'text-indent: initial; white-space: inherit;' +
+        (key < 0
+          ? 'color: color-mix(currentColor 50%, transparent);'
+          : 'color: inherit;') +
         'background-color: transparent; user-select: none;' +
         'border: 1px solid currentColor; border-radius: 0;' +
         'box-sizing: content-box; vertical-align: baseline;' +
@@ -451,7 +458,7 @@ function baseSelectDeclarations(el: Element): Declaration[] {
         'min-block-size: calc-size(auto, max(size, 24px, 1lh));' +
         `block-size: calc(max(24px, 1lh) * ${rows});`,
     );
-    BASE_SELECT_KEPT.set(rows, kept);
+    BASE_SELECT_KEPT.set(key, kept);
   }
   return kept;
 }
@@ -11619,6 +11626,9 @@ export class Cascade {
     if (isMathMLElement(el)) return false;
     // nor what classes an animation has it in, where its `class` says others
     if (classAnimated(el)) return false;
+    // nor whether a select is a customizable one, which is noted as its
+    // candidates are gathered (`_baseSelect`): one alike another was none
+    if (el.name === 'select') return false;
     if (index.ownStyleTags.size && index.ownStyleTags.has(bucketTag(el))) {
       return false;
     }
@@ -14396,6 +14406,16 @@ export class Cascade {
     };
   }
 
+  /** What a typed linked parameter (`link-params.ts`) is computed against:
+   *  the units of the element that shows the image, and its colours. */
+  linkUnits(style: ComputedStyle): RegisteredContext {
+    return {
+      ...this._anchorUnits(style),
+      colorScheme: style.colorScheme,
+      systemColors: this._colorsFor(style),
+    };
+  }
+
   /** How long from now the animations `_animatedDeclarations` last worked
    *  out change nothing anyone sees. */
   private _unchangedFor = 0;
@@ -14986,7 +15006,8 @@ export class Cascade {
       !style.styledControl &&
       style.appearance !== 'none' &&
       tagOf(el) === 'select' &&
-      isDropDown(el)
+      isDropDown(el) &&
+      !isMultiple(el)
     ) {
       style.lineHeight = 'normal';
       style.lineHeightIsLength = false;
@@ -16102,10 +16123,12 @@ export class Cascade {
           let raw = d.vars ? substituted(d) : d.value;
           // a bare number one comes to in an attribute is a length in quirks
           // mode, which reads it as a declaration's (WPT's
-          // css-var-on-length-attributes-quirk)
+          // css-var-on-length-attributes-quirk), and one an `env()` comes to
+          // is one in any, as a linked parameter's is (WPT's link-parameters-
+          // geometry)
           if (
             raw !== null &&
-            this.quirks &&
+            (this.quirks || /\benv\(/i.test(d.value)) &&
             c.origin === Origin.Presentation &&
             SIZING_ATTRIBUTES.has(d.prop)
           ) {
@@ -16817,7 +16840,12 @@ export class Cascade {
     tree: { depth: number; root: ShadowRoot | null },
   ): void {
     const dropDown = isDropDown(el);
-    if (tagOf(el) !== 'select' || !authorBaseSelect(out)) {
+    if (
+      tagOf(el) !== 'select' ||
+      // no widget here takes many from a menu, so the document draws one
+      // that does, whatever its `appearance`
+      !(authorBaseSelect(out) || (dropDown && isMultiple(el)))
+    ) {
       BASE_SELECTS.delete(el);
       BASE_PICKERS.delete(el);
       return;
@@ -17376,6 +17404,7 @@ const TREE_SCOPED = new Set([
   'animation-timeline',
   'view-transition-name',
   'view-transition-class',
+  'view-transition-group',
   'anchor-name',
   'position-anchor',
   'anchor-scope',
@@ -17453,6 +17482,9 @@ function noteTree(
       if (style.viewTransitionName !== 'none') {
         style.viewTransitionNameTree = tree;
       }
+      return;
+    case 'view-transition-group':
+      style.viewTransitionGroupTree = tree;
       return;
     case 'view-transition-class':
       style.viewTransitionClassTree = tree;

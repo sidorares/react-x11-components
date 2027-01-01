@@ -15207,6 +15207,47 @@ test('a page finds a slot by :has-slotted, and a change of what is assigned rest
   );
 });
 
+test('getBoxQuads answers the corners of each box a node asks for, and convertQuadFromNode takes them into another', async () => {
+  // CSSOM View's GeometryUtils (WPT's css/cssom-view/cssom-geometryutils-*)
+  const doc = await hosted(
+    '<!doctype html><style>html, body { margin: 0 } div { position: absolute }' +
+      '#a { left: 40px; top: 30px; width: 200px; height: 160px; margin: 5px; border: solid; border-width: 2px 4px 6px 8px; padding: 3px }' +
+      '#b { left: 100px; top: 50px; width: 40px; height: 20px; transform: rotate(90deg); transform-origin: 0 0 }' +
+      '#c { left: 300px; top: 20px; width: 60px; height: 30px; writing-mode: vertical-rl }' +
+      '#c p { margin: 0; width: 10px; height: 25px; border-left: 2px solid }</style>' +
+      '<div id="a"><div id="b"></div></div><div id="c"><p id="p"></p></div><p id="out"></p><script>' +
+      'const r = [], say = (q) => r.push([q.p1, q.p2, q.p3, q.p4].map((p) => Math.round(p.x) + "," + Math.round(p.y)).join(" "));' +
+      'for (const box of ["margin", "border", "padding", "content"]) say(a.getBoxQuads({ box })[0]);' +
+      'say(b.getBoxQuads()[0]); say(b.getBoxQuads({ relativeTo: a })[0]); say(a.getBoxQuads({ relativeTo: b })[0]);' +
+      'say(p.getBoxQuads({ box: "content" })[0]);' +
+      'say(a.convertRectFromNode({ x: 0, y: 0, width: 40, height: 20 }, b, { toBox: "padding" }));' +
+      'const at = document.convertPointFromNode({ x: 40, y: 0 }, b); r.push(at.x + "," + at.y);' +
+      'r.push(document.createElement("i").getBoxQuads().length);' +
+      'for (const bad of [() => a.getBoxQuads({ box: "x" }), () => a.convertPointFromNode({}, {}), () => a.convertPointFromNode({}, document.createElement("i"))])' +
+      '  try { bad(); r.push("none") } catch (e) { r.push(e.name) }' +
+      'out.textContent = r.join("|");</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.deepEqual(text.split('|'), [
+    '40,30 268,30 268,214 40,214',
+    '45,35 263,35 263,209 45,209',
+    '53,37 259,37 259,203 53,203',
+    '56,40 256,40 256,200 56,200',
+    // turned about its corner: its top edge runs down
+    '153,87 153,127 133,127 133,87',
+    '108,52 108,92 88,92 88,52',
+    '-52,108 -52,-110 122,-110 122,108',
+    // the page's corners, in a vertical flow as well
+    '350,20 360,20 360,45 350,45',
+    '100,50 100,90 80,90 80,50',
+    '153,127',
+    '0',
+    'TypeError',
+    'TypeError',
+    'NotFoundError',
+  ]);
+});
+
 test('a scroll method answers a promise of whether another scroll interrupted it, settled once its own is over', async () => {
   // CSSOM View 4 (WPT's css/cssom-view/element-scroll-promise*,
   // window-scroll-promises and scroll-arguments)
@@ -30903,6 +30944,26 @@ test("view-transition-group nests a group in its container's group-children, pla
   );
 });
 
+test('startViewTransition({ shadowRoots }) captures by the names the trees it lists give, paired across trees, and by no other tree', async () => {
+  // WPT's css-view-transitions/scoped/shadow-roots-*
+  const doc = await hosted(
+    '<style>:root { view-transition-name: none } .b, #h, #o { width: 20px; height: 20px } #h, #o { contain: layout } ::view-transition-group(*) { animation-duration: 300s } html::view-transition-group(.k) { outline: 3px solid }</style>' +
+      '<div class="b" id="light" style="view-transition-name: hero"></div><div id="h"></div><div id="o"></div><p id="out"></p><script>' +
+      'const tree = (host, css) => { const r = host.attachShadow({ mode: "closed" }); r.innerHTML = "<style>div { width: 30px; height: 30px }" + css + "</style><div id=x></div><div id=y></div>"; return r };' +
+      'const inner = tree(h, "#x { view-transition-name: seen; view-transition-class: k } #y { view-transition-name: auto }"), other = tree(o, "#x { view-transition-name: unseen }");' +
+      'const groups = () => [...new Set(document.getAnimations().map((a) => a.effect.pseudoElement.replace(/^.*\\(|\\)$/g, "")))].sort().join(",");' +
+      'const wrong = [null, 1, "x", {}, [h]].filter((v) => { try { document.startViewTransition({ shadowRoots: v }); return true } catch (e) { return !(e instanceof TypeError) } }).length;' +
+      '(async () => { const r = [wrong]; let vt = document.startViewTransition(); await vt.ready; r.push(groups()); vt.skipTransition(); await vt.finished;' +
+      'const list = new Set([inner]); vt = document.startViewTransition({ shadowRoots: list, update() { list.clear(); light.remove(); inner.getElementById("y").style.viewTransitionName = "hero" } });' +
+      'await vt.ready; r.push(groups(), getComputedStyle(document.documentElement, "::view-transition-group(seen)").outlineStyle, document.getAnimations().find((a) => a.effect.pseudoElement === "::view-transition-group(hero)").effect.getKeyframes()[0].width);' +
+      'vt.skipTransition(); out.textContent = r.join(" ") })()</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '0 hero hero,match-element,seen solid 20px',
+  );
+});
+
 test("a view transition's name is read unescaped, and a shadow tree's top element is no root of it", async () => {
   const doc = await hosted(
     '<!DOCTYPE html><html><head><style>' +
@@ -35711,6 +35772,40 @@ test('a ResizeObserver tells device pixels as the box is painted, each edge on a
     await settled(doc, 'out', (t) => t !== ''),
     '33x20 34x20 33x20 100x60',
   );
+});
+
+test('a content-visibility: auto section far off shows as the focus or a popover is moved into it, and is skipped again as they leave, at the next read', async () => {
+  // WPT's content-visibility-auto-focus-node-moves and
+  // content-visibility-auto-top-layer-dirty-slots-and-move
+  const doc = await hosted(
+    '<style>#lock { content-visibility: auto; position: fixed; top: 10000px; width: 50px } ::backdrop { display: none }</style>' +
+      '<div id="from"><button id="b">b</button><p id="pop" popover="manual">x</p></div><div id="lock"><p id="in">in</p></div><p id="out"></p><script>' +
+      'const shown = () => { document.body.offsetHeight; return +document.getElementById("in").checkVisibility({ contentVisibilityAuto: true }) };' +
+      'requestAnimationFrame(() => requestAnimationFrame(() => { const r = [shown()];' +
+      'b.focus({ preventScroll: true }); lock.moveBefore(b, null); r.push(shown()); from.moveBefore(b, null); r.push(shown());' +
+      'pop.showPopover(); lock.moveBefore(pop, null); r.push(shown()); from.moveBefore(pop, null); r.push(shown());' +
+      'out.textContent = r.join("") }))</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '01010');
+});
+
+test('what content-visibility: hidden holds is measured with no box for a popover in it, and with the strokes of a drawing in it', async () => {
+  const doc = await hosted(
+    '<style>#h { content-visibility: hidden } rect { stroke-width: 6px; stroke: green }</style>' +
+      '<div id="h"><p id="in" style="width: 30px">in</p><p id="pop" popover="manual" style="width: 40px">x</p><svg><rect id="r" x="5" y="5" width="20" height="20"/></svg></div><p id="out"></p><script>' +
+      'pop.showPopover(); out.textContent = [document.getElementById("in").offsetWidth, pop.offsetWidth, r.isPointInStroke({ x: 3, y: 10 }), r.isPointInStroke({ x: 1, y: 10 })].join()</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '30,0,true,false');
+});
+
+test('checkVisibility answers for a content-visibility transition a page finished', async () => {
+  const doc = await hosted(
+    '<style>#h { transition: content-visibility 1000s allow-discrete } .x { content-visibility: hidden }</style>' +
+      '<div id="h"><p id="in">in</p></div><p id="out"></p><script>' +
+      'const el = document.getElementById("in"), r = [el.checkVisibility()]; h.className = "x"; r.push(el.checkVisibility());' +
+      'h.getAnimations()[0].finish(); r.push(el.checkVisibility()); out.textContent = r.join()</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'true,true,false');
 });
 
 test('a ResizeObserver tells nothing of what content-visibility skips, and its size once it shows', async () => {

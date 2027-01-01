@@ -62,7 +62,7 @@ import {
 import { XML_DOCUMENTS } from '../dom.js';
 import type { CueNode, ShownCue } from '../dom.js';
 import { MATH_ROLES, holdsMathBoxes, mathRoleOfTag } from './math-boxes.js';
-import { optionShown, selectOf, selectedOptions } from '../form.js';
+import { isMultiple, optionShown, selectOf, selectedOptions } from '../form.js';
 import {
   SCROLL_BUTTONS,
   ShapeCopies,
@@ -7470,8 +7470,18 @@ class Builder {
     const button = first && tagOf(first) === 'button' ? first : null;
     if (button) this._element(button, into, style, true, key);
     else {
-      const selected = selectedOptions(el)[0];
-      this._textNode(selected ? optionShown(selected) : '', into, style, el);
+      const selected = selectedOptions(el);
+      this._textNode(
+        // one that takes many says how many it has, as Chrome's does
+        selected.length !== 1 && isMultiple(el)
+          ? `${selected.length} selected`
+          : selected.length
+            ? optionShown(selected[0])
+            : '',
+        into,
+        style,
+        el,
+      );
     }
     // shut, it is `display: none` unless the page or a transition says
     // otherwise, and in the flow unless a transition holds its `overlay`
