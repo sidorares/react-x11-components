@@ -16912,6 +16912,31 @@ export class Cascade {
     consider(index.universal);
   }
 
+  /** Whether what the rules set of `props` for an element in a link, or of
+   *  one, is otherwise where the link is visited: whether it is or not, so
+   *  that the answer says nothing of where the user has been. */
+  visitedSets(el: Element, props: readonly string[]): boolean {
+    const link = this._nearestLink(el);
+    if (!link) return false;
+    const won = (): string => {
+      const { normal, important } = this.declarationsOf(el);
+      const values: Record<string, string> = {};
+      for (const d of [...normal, ...important]) {
+        if (props.includes(d.prop)) values[d.prop] = d.value;
+      }
+      return props.map((name) => values[name] ?? '').join('\n');
+    };
+    const plain = won();
+    this._visitedMode = true;
+    this._visitedFor = link;
+    try {
+      return won() !== plain;
+    } finally {
+      this._visitedMode = false;
+      this._visitedFor = null;
+    }
+  }
+
   /** The declarations that reach an element, in cascade order, its
    *  `!important` ones apart and after: what SVG's properties are read from
    *  as a page asks for one (`svg-properties.ts`), which no computed style

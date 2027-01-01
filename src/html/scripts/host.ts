@@ -1566,6 +1566,9 @@ export interface HandleInternals {
   svgMeasure(): SvgMeasure | null;
   /** SVG's properties of an element as `getComputedStyle` reads them. */
   svgComputed(element: Element): Record<string, string> | null;
+  /** Whether a visited link would have one of `props` set otherwise for an
+   *  element in it: what was drawn with it is no page's to read. */
+  visitedSets?(element: Element, props: readonly string[]): boolean;
   /** What a canvas's context asks of the fonts. */
   canvasText(): CanvasText | null;
   /** The system colours the document's cascade has, for its canvases. */
@@ -34999,8 +35002,9 @@ export class DomHost {
       if (!el || tagOf(el) !== 'filter') return null;
       const color =
         String(this._handle.computedStyle(el, null)?.color ?? '') || 'black';
+      const drawing = this._drawing(el) as Partial<HandleInternals> | null;
       const made = compileFilter(
-        el,
+        primitivesStyled(el, drawing),
         {
           matrix: [1, 0, 0, 1, -at.x, -at.y],
           bbox: { x: 0, y: 0, width: at.width, height: at.height },
@@ -35013,9 +35017,23 @@ export class DomHost {
       if (made === null) return null;
       if (made === 'none') return 'none';
       out.push({ kind: 'graph', filter: made, key: step.url });
-      if (!tainted && insideLink(el) && drawsInCurrentColor(el)) {
-        tainted = true;
-      }
+      // what it draws that a page may not know: a link's colour, which is
+      // its visited one or not, a colour a rule gives a visited link, and
+      // another origin's image, by CORS or not, as in Chrome (Filter
+      // Effects 1, 14)
+      tainted ||=
+        (insideLink(el) && drawsInCurrentColor(el)) ||
+        made.primitives.some(
+          (p) =>
+            p.kind === 'feimage' &&
+            !String(p.params.href ?? '').startsWith('#') &&
+            !this._ownImage(this._resolve(String(p.params.href ?? ''))),
+        ) ||
+        el.children.some(
+          (c) =>
+            c.type === 'tag' &&
+            drawing?.visitedSets?.(c as Element, PRIMITIVE_COLORS),
+        );
     }
     return { steps: out, tainted };
   }
@@ -36746,6 +36764,44 @@ function insideLink(el: Element): boolean {
     }
   }
   return false;
+}
+
+/** The colours a filter primitive draws with. */
+const PRIMITIVE_COLORS = ['flood-color', 'lighting-color'];
+
+/** A `<filter>` with what its primitives take from the document's rules in
+ *  their `style`, where `compileFilter` reads it: a canvas's has no drawing
+ *  that wrote them there (`styledFilter` in svg.ts). */
+function primitivesStyled(
+  filter: Element,
+  drawing: Partial<HandleInternals> | null,
+): Element {
+  let any = false;
+  const children = filter.children.map((child) => {
+    const el = child as Element;
+    if (child.type !== 'tag' || !/flood|shadow|lighting/i.test(el.name)) {
+      return child;
+    }
+    const own = drawing?.svgComputed?.(el);
+    if (!own) return child;
+    any = true;
+    const said = [...PRIMITIVE_COLORS, 'flood-opacity']
+      .filter((name) => own[name] !== undefined)
+      .map((name) => `${name}:${own[name]}`);
+    if (el.attribs.style) said.unshift(el.attribs.style);
+    return new Element(
+      el.name,
+      { ...el.attribs, style: said.join(';') },
+      el.children,
+    );
+  });
+  if (!any) return filter;
+  const made = new Element(filter.name, filter.attribs, children);
+  for (const child of children) {
+    if (!filter.children.includes(child)) child.parent = made;
+  }
+  made.parent = filter.parent;
+  return made;
 }
 
 /** Whether a `<filter>`'s primitives name `currentColor` in a colour they

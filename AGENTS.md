@@ -8928,6 +8928,8 @@ closes a way out a DOM binding opens by accident:
   it drew would tell where the user has been; the run says so with its
   answer (`'!'`), and anything new a filter can read of a link's state
   taints the same way.
+  So does a colour a rule gives a visited link's (`Cascade.visitedSets`), asked
+  of whatever link the primitive is in, and another origin's `feImage`.
   **A context's `filter` may be a `CanvasFilter`**, an object whose text is
   kept beside it (`CANVAS_FILTERS`), so anything that runs it or asks what it
   is reads `_filterText()`, and only the getter reads `_state.filter`. One
