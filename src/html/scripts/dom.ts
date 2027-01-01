@@ -398,6 +398,19 @@ export function installDom(
       op !== 'colorText' &&
       op !== 'color' &&
       op !== 'canvasColor' &&
+      // and what a canvas asks of the page to draw by, or hands it of what
+      // it drew: a page that sets `font` before each glyph and reads a
+      // style to draw it had the style read whole again at every one
+      op !== 'canvasFont' &&
+      op !== 'canvasTextNow' &&
+      op !== 'canvasMeasure' &&
+      op !== 'canvasRaster' &&
+      op !== 'canvasPaints' &&
+      op !== 'canvasDensity' &&
+      op !== 'canvasTainted' &&
+      op !== 'canvasFilterOf' &&
+      op !== 'canvasPut' &&
+      op !== 'canvasSeen' &&
       op !== 'smil' &&
       op !== 'fontMedium' &&
       op !== 'customProperty' &&

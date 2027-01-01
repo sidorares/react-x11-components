@@ -10693,6 +10693,10 @@ lays it out where its timelines are at the read, its size included, as a
 browser brings style and layout up to date for a read.
 A document with a vertical writing mode's frame passes nothing over for
 that, since its boxes' ink is in the frame's axes.
+Any other animation or transition out of the viewport whose frames change
+nothing that can be seen has one some four times a second, so what it tells a
+page (`animationiteration`, `transitionend`) is late by up to a quarter of a
+second; one a scroll brings into view is sampled at the next frame.
 `animation-timeline`, `scroll-timeline-name` and `-axis`,
 `view-timeline-name`, `-axis` and `-inset`, the `scroll-timeline` and
 `view-timeline` shorthands, and `timeline-scope` answer `getComputedStyle` as
