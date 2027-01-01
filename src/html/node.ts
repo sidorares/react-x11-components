@@ -17431,7 +17431,10 @@ export class HtmlViewNode extends Node {
    * `inherit` or in `em` follows what it reads. Asked only as a page reads
    * one.
    */
-  svgComputed(element: Element): Record<string, string> | null {
+  svgComputed(
+    element: Element,
+    computed = false,
+  ): Record<string, string> | null {
     const cascade = this._cascade;
     if (!cascade) return null;
     const memo = new Map<Element, Record<string, string>>();
@@ -17598,7 +17601,17 @@ export class HtmlViewNode extends Node {
       if (own.size) waits.set(out, own);
       return out;
     };
-    return of(element);
+    const out = of(element);
+    // and the keyword itself, which is what Typed OM reads as computed
+    const said = computed && waits.get(out);
+    return said
+      ? {
+          ...out,
+          ...Object.fromEntries(
+            [...said].filter(([, v]) => v.toLowerCase() === 'currentcolor'),
+          ),
+        }
+      : out;
   }
 
   /** What each element's SVG properties came to as a page last read them,

@@ -1566,7 +1566,10 @@ export interface HandleInternals {
   /** What `svg-geometry.ts` asks of the document. */
   svgMeasure(): SvgMeasure | null;
   /** SVG's properties of an element as `getComputedStyle` reads them. */
-  svgComputed(element: Element): Record<string, string> | null;
+  svgComputed(
+    element: Element,
+    computed?: boolean,
+  ): Record<string, string> | null;
   /** What a canvas's context asks of the fonts. */
   canvasText(): CanvasText | null;
   /** The system colours the document's cascade has, for its canvases. */
@@ -17832,7 +17835,13 @@ export class DomHost {
           const values = (
             this._seams.handle as Partial<HandleInternals>
           ).computedValues?.(el, part);
-          return values ? JSON.stringify(values) : '';
+          const svg =
+            !part &&
+            this._inDocument(el) &&
+            (
+              this._drawing(el) as Partial<HandleInternals> | null
+            )?.svgComputed?.(el, true);
+          return values ? JSON.stringify({ ...svg, ...values }) : '';
         }
         // SVG's properties, asked for apart as a page reads one
         // (`svg-properties.ts`)

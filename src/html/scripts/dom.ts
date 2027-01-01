@@ -4567,6 +4567,7 @@ export function installDom(
     if (css) {
       const key = (x: Any): string => {
         const y = x instanceof Other ? x._of : x;
+        if (!isSum && y !== x) return '\u0002';
         if (!(y instanceof CSSUnitValue)) return isSum ? '￿' : '\u0001';
         const [kind, factor] = UNITS[y._unitName];
         const unit =
@@ -5846,7 +5847,7 @@ export function installDom(
         // a unit, or a function, Typed OM has no numeric value for
       }
     }
-    if (/^-?[a-z_][\w-]*$/i.test(v)) {
+    if (/^(?:--|-?[a-z_])[\w-]*$/i.test(v)) {
       // a colour's name is a colour, which Typed OM 1 has no class for,
       // where `currentcolor` is a keyword
       if (!/^currentcolor$/i.test(v) && str(call('color', v))) {
@@ -5874,11 +5875,12 @@ export function installDom(
     'grid-column-start': 'auto',
     'grid-column-end': 'auto',
     'will-change': 'auto',
+    'transition-property': 'none',
   };
   /** The properties whose computed value is a value a side, or an axis,
    *  however few it is written with, which Typed OM 1 has no class for. */
   const COMPUTED_SIDES =
-    /^(?:border-image|mask-border)-(?:outset|repeat|slice|width)$/;
+    /^(?:(?:border-image|mask-border)-(?:outset|repeat|slice|width)|border-.+-radius|column-rule-(?:style|width)|row-rule-(?:style|width))$/;
   /** A value's top-level comma-separated parts. */
   const commaParts = (text: string): string[] => {
     const out: string[] = [];
@@ -5900,6 +5902,9 @@ export function installDom(
    *  5.1, "list-valued property"). */
   const LIST_VALUED =
     /^(?:transition|animation)-(?!composition$)[a-z-]+$|^(?:background|mask)-(?:image|position(?:-[xy])?|size|repeat|origin|clip|attachment|blend-mode)$|^box-shadow$|^font-feature-settings$|^font-variation-settings$|^scroll-timeline-(?:name|axis)$|^view-timeline-(?:name|axis|inset)$/;
+  /** The ones whose list is written with spaces, which only `append()`
+   *  takes for a list. */
+  const SPACE_LISTED = /^(?:backdrop-)?filter$/;
   /** The property a base `CSSStyleValue` was read of, which is the only one
    *  it can be set on (CSS Typed OM 1, 3.1, [[associatedProperty]]). */
   const PROPERTY_OF = new WeakMap<object, string>();
@@ -5966,7 +5971,7 @@ export function installDom(
         // a unit Typed OM has no name for
       }
     }
-    if (/^-?[a-z_][\w-]*$/i.test(v)) return new CSSKeywordValue(v);
+    if (/^(?:--|-?[a-z_])[\w-]*$/i.test(v)) return new CSSKeywordValue(v);
     return styleValueOf(v);
   };
   /** A property's computed value reified: a shorthand's as written, a
@@ -6501,7 +6506,9 @@ export function installDom(
         )
       ) {
         const kept = str(this._decl.getPropertyValue(name));
-        if (kept !== texts.join(', ')) {
+        // and one a property's own value has no class for is the one it was
+        // set to
+        if (kept !== texts.join(', ') || UNREIFIED.test(name)) {
           this._held.set(name, { kept, texts, sums: values.map(sumOf) });
         }
       }
@@ -6513,7 +6520,8 @@ export function installDom(
           `Failed to execute 'append' on 'StylePropertyMap': ${why}`,
         );
       };
-      if (name.startsWith('--') || !LIST_VALUED.test(name)) {
+      const spaced = SPACE_LISTED.test(name);
+      if (name.startsWith('--') || !(spaced || LIST_VALUED.test(name))) {
         fail(`The property ${name} is not list-valued.`);
       }
       if (!values.length) return;
@@ -6529,8 +6537,26 @@ export function installDom(
         }
       }
       const current = str(this._decl.getPropertyValue(name)).trim();
-      if (wide.test(current) || /var\(/i.test(current)) {
+      // a shorthand of it that holds a var() leaves the longhand with
+      // nothing to read and a value all the same
+      const over = name.replace(/-[^-]+(?:-function)?$/, '');
+      if (
+        wide.test(current) ||
+        /var\(/i.test(current) ||
+        (spaced && /^none$/i.test(current)) ||
+        (!current &&
+          SHORTHAND.test(over) &&
+          /var\(/i.test(str(this._decl.getPropertyValue(over))))
+      ) {
         fail('There is no list to append to.');
+      }
+      if (spaced) {
+        const texts = values.flatMap((v) => this._texts('append', name, [v]));
+        if (texts.some((t) => /^none$/i.test(t))) {
+          fail('none is no item of a list.');
+        }
+        this._decl.setProperty(name, [current, ...texts].join(' ').trim());
+        return;
       }
       const texts = this._texts('append', name, values);
       this._decl.setProperty(

@@ -1711,6 +1711,37 @@ export function computedOver(
   out['border-right-width'] = px(style.borderRightWidth, at);
   out['border-bottom-width'] = px(style.borderBottomWidth, at);
   out['border-left-width'] = px(style.borderLeftWidth, at);
+  // `currentcolor` is the keyword, whatever the element's colour
+  // (CSS Color 4, 9.2), and a caret's `auto` is `auto`
+  const ink = 'currentColor';
+  const { passive, passiveInherited } = style;
+  const colours: [string, string | null | undefined][] = [
+    ['background-color', style.backgroundColor],
+    ['border-top-color', style.borderTopColor ?? ink],
+    ['border-right-color', style.borderRightColor ?? ink],
+    ['border-bottom-color', style.borderBottomColor ?? ink],
+    ['border-left-color', style.borderLeftColor ?? ink],
+    [
+      'column-rule-color',
+      style.columnRule.colors ? null : style.columnRule.color,
+    ],
+    [
+      'outline-color',
+      style.outlineRead ? style.outlineRead[2] : style.outlineColor,
+    ],
+    ['text-decoration-color', style.textDecorationColor ?? ink],
+    ['text-emphasis-color', passiveInherited['text-emphasis-color'] ?? ink],
+    ['accent-color', passiveInherited['accent-color']],
+    ['caret-color', style.caretTextColor === null ? style.caretColor : null],
+  ];
+  for (const [name, value] of colours) {
+    if (value?.toLowerCase() === 'currentcolor') out[name] = 'currentcolor';
+  }
+  if (style.caretColor === null && style.caretTextColor === null) {
+    out['caret-color'] = 'auto';
+  }
+  // as far as it was worked out, which a page's text rounds
+  if (passive['offset-rotate']) out['offset-rotate'] = passive['offset-rotate'];
   logicalProperties(out, style);
   out['animation-duration'] = style.animations.durations
     .map((d) => (d === 'auto' ? 'auto' : secondsText(d)))
@@ -3653,6 +3684,9 @@ const COMPOSED: object = Object.create(
             if (parsed !== null) {
               return cssomColor(parsed, value, style.color, style.colorSource);
             }
+          }
+          if (name === 'offset-rotate') {
+            return value.replace(/[\d.e+-]+(?=deg$)/, (d) => num(Number(d)));
           }
           return value;
         },

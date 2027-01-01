@@ -2720,7 +2720,8 @@ export function makeHtmlHandle(
     scriptFontSet: (id: number, family: string, init: FontFaceInit) =>
       nodeRef.current?.scriptFontSet(id, family, init),
     svgMeasure: () => nodeRef.current?.svgMeasure() ?? null,
-    svgComputed: (el: Element) => nodeRef.current?.svgComputed(el) ?? null,
+    svgComputed: (el: Element, computed?: boolean) =>
+      nodeRef.current?.svgComputed(el, computed) ?? null,
     canvasText: () => nodeRef.current?.canvasText() ?? null,
     systemColors: () => nodeRef.current?.systemColors(),
     foreignRect: (element) => nodeRef.current?.foreignRect(element) ?? null,
