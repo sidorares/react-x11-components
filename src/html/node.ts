@@ -28493,6 +28493,17 @@ export class HtmlViewNode extends Node {
         return false;
       }
       const row = was.rowOf(at);
+      // and a part of a table whose borders collapse draws none of its own:
+      // the table's grid has them, past the part and past the table
+      // (WPT's css-tables/collapsed-border-overflow-007)
+      if (at.kind !== 'table' && inCollapsingTable(at)) {
+        const old = row >= 0 ? row : was.rowOf(twins.get(at) ?? at);
+        if (old < 0 || bordersDiffer(was.styles[old], at.style)) {
+          let table = at.parent;
+          while (table && table.kind !== 'table') table = table.parent;
+          if (table && !claim(table)) return false;
+        }
+      }
       if (row >= 0) {
         const ink = drew(at, row);
         if (ink) inks.push(ink);

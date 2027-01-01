@@ -3806,3 +3806,30 @@ test('a collapsed border wider than its rows is drawn past the table', async () 
   await expectPixel(result.ctx, abs.x + 50, abs.y + 3, '#008000');
   await expectPixel(result.ctx, abs.x + 50, abs.y + 97, '#008000');
 });
+
+test('a collapsed border that changes colour is repainted past its table', async () => {
+  // the grid is the table's drawing, and no ink of the cell's whose border
+  // it is (WPT's css-tables/collapsed-border-overflow-007)
+  const { result, node } = await render(
+    '<style>html{background:#fff}body{margin:0}.t{display:table;' +
+      'table-layout:fixed;margin-left:40px;width:20px;' +
+      'border-collapse:collapse;will-change:transform}' +
+      '.r{display:table-row;height:50px}.c{display:table-cell}' +
+      '.w{border-right:100px solid #ff0000}' +
+      '.done .w{border-right-color:#008000}</style>' +
+      '<div id="t" class="t"><div class="r"><div class="c w"></div>' +
+      '<div class="c"></div></div></div>',
+  );
+  const el = view(node);
+  const { abs } = el;
+  await expectPixel(result.ctx, abs.x + 3, abs.y + 25, '#ff0000');
+  const t = findById(el.document, 't')!;
+  await act(() => {
+    t.attribs.class = 't done';
+    el.touchDocument([
+      { type: 'attributes', target: t, attributeName: 'class', oldValue: 't' },
+    ]);
+  });
+  await expectPixel(result.ctx, abs.x + 3, abs.y + 25, '#008000');
+  await expectPixel(result.ctx, abs.x + 97, abs.y + 25, '#008000');
+});
