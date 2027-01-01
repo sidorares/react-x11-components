@@ -268,7 +268,8 @@ when:
     against the base: under `<base href="other.html">`, `#x` names nothing
     here and blocks nothing.
   - **What takes it out:** an expect link leaves when the element its
-    `href` names is in the tree (by `id`, or an `<a name>`), or when the
+    `href` names is in the tree (by `id`, or an `<a name>`) and the parser
+    has met its end tag, or when the
     parse ends without it, and stays out if that element is renamed. A
     script, a sheet or a `<style>` leaves at its `load` or `error`. An inline
     module leaves once its imports have run. Any of them leaves when it is
