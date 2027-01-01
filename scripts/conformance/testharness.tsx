@@ -1183,6 +1183,9 @@ function Tab(props: {
       // profile's, IndexedDB in SQLite
       storage,
       // WPT's WebTransport server, `./wpt serve --webtransport-h3`, over quico
+      // as wptrunner starts Chrome (`--autoplay-policy=no-user-gesture-required`)
+      // and asks it of Safari
+      autoplay: 'allowed',
       webTransport: network.webTransport,
       // WPT's pywebsocket handlers, on the ports the server chose, over the
       // runtime's own WebSocket, as the example browser's

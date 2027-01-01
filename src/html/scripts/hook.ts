@@ -476,6 +476,9 @@ export function useScripts(
     get htmlInCanvas() {
       return latest.current.htmlInCanvas;
     },
+    get autoplay() {
+      return latest.current.autoplay;
+    },
     get crossOriginIsolation() {
       return latest.current.crossOriginIsolation;
     },

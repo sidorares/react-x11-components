@@ -6263,6 +6263,19 @@ class Builder {
       own = copyStyle(style);
       own.display = 'inline-block';
     }
+    // a drop-down that takes many keeps its native look, which the document
+    // draws (`_baseSelect`): under size containment it is as large as its
+    // label and its arrow, as the widget of any other is, and not empty
+    if (
+      style.contain & CONTAIN_SIZE &&
+      tag === 'select' &&
+      !/^base/.test(style.appearanceText) &&
+      BASE_SELECTS.has(el) &&
+      isDropDown(el)
+    ) {
+      own = copyStyle(own);
+      own.contain &= ~CONTAIN_SIZE;
+    }
     const box = new Box(kind, el, own);
     if (el.attribs.focusgroup !== undefined) {
       noteFocusGroupTable(el, kind === 'table');
@@ -7852,6 +7865,19 @@ class Builder {
       } else {
         this._contentImage(piece.url, box, style, el, undefined, piece.density);
       }
+    }
+    // a `::checkmark` that is one image is that image (CSS Content 3, 1),
+    // and not a line with it on
+    if (
+      which === 'checkmark' &&
+      box.kind === 'block' &&
+      pieces.length === 1 &&
+      typeof pieces[0] !== 'string'
+    ) {
+      const image = box.children[box.children.length - 1].style;
+      image.display = 'block';
+      if (style.width !== 'auto') image.width = { pct: 100 };
+      if (style.height !== 'auto') image.height = { pct: 100 };
     }
     this._letterAfter(flow, skipped, outerLetter, null);
     if (trim) this._trimInner(trim);

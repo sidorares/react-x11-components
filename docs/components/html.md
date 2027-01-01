@@ -7434,6 +7434,8 @@ them.
 A document whose Permissions Policy denies it `autoplay`, another origin's
 frame with no `allow="autoplay"` among them, plays nothing with sound until
 the user has pressed or typed in it: `play()` rejects with `NotAllowedError`.
+`scripts.autoplay: 'allowed'` lets every document play by itself whatever its
+policy, as browsers have a setting for.
 
 ## Embedded content
 
