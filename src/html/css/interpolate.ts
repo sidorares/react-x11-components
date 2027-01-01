@@ -1253,6 +1253,7 @@ const MIXED_AT_ENDS: ReadonlySet<string> = new Set([
   'textUnderlineOffsetPct',
   'letterSpacingPct',
   'wordSpacingPct',
+  'textIndent',
   // so is one of a shape's, and a `path()` run with a `shape()` is one
   'clipPath',
   'shapeOutside',
