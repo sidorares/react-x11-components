@@ -176,7 +176,13 @@ import {
   listStyleShorthand,
   listStyleSpecified,
 } from './list-specified.js';
-import { closingParen, hasVar, validVars } from './vars.js';
+import {
+  closingParen,
+  hasIdentFunction,
+  hasVar,
+  validIdents,
+  validVars,
+} from './vars.js';
 import {
   canonicalRandoms,
   hasRandom,
@@ -358,6 +364,10 @@ export function declarationTaken(
   // makes its declaration invalid as it is parsed, so the one before it
   // stands, as a sheet's does (CSS Custom Properties 1, 3)
   if (hasVar(value) && !validVars(value)) return false;
+  // an `ident()`'s arguments may be anything until they are substituted,
+  // but nothing, a list or a `{}` block (CSS Values 5, 6.2)
+  if (hasIdentFunction(value) && !prop.startsWith('--') && !validIdents(value))
+    return false;
   // `all` takes a CSS-wide keyword and no other value (CSS Cascade 5, 3.2),
   // or one a substitution makes, which is known once it is made
   if (prop.toLowerCase() === 'all') {
@@ -521,6 +531,16 @@ export function specifiedValue(
     return contentSpecified(value.trim(), specifiedValue, declarationTaken);
   }
   const name = prop.toLowerCase();
+  // a mask's border image is written as a border's
+  const masked = /^mask-border-(source|slice|width|outset|repeat)$/.exec(name);
+  if (masked) return specifiedValue(`border-image-${masked[1]}`, value);
+  if (name === 'mask-border-mode') {
+    const word = value.trim().toLowerCase();
+    if (word === 'alpha' || word === 'luminance') return word;
+    return CSS_WIDE.test(word) || /\b(?:var|env|attr|if)\(/.test(word)
+      ? undefined
+      : null;
+  }
   // `page-orientation` is an `@page` descriptor and no property (CSS Paged
   // Media 3, 8.2): an element's style and a style rule take none of its
   // values, only a keyword every property takes (WPT's css-page/parsing/
@@ -542,7 +562,7 @@ export function specifiedValue(
   if (
     hasRandom(value) &&
     !name.startsWith('--') &&
-    !/(?<![\w-])(?:var|env|attr|ident|if|random-item)\(/i.test(value)
+    !/(?<![\w-])(?:var|env|attr|ident|if|inherit|random-item)\(/i.test(value)
   ) {
     if (declarationTaken(name, value) === false) return null;
     return (
@@ -551,7 +571,11 @@ export function specifiedValue(
       ) ?? null
     );
   }
-  if (/(?<![\w-])(?:var|env|attr|ident|if|random|random-item)\(/i.test(value)) {
+  if (
+    /(?<![\w-])(?:var|env|attr|ident|if|inherit|random|random-item)\(/i.test(
+      value,
+    )
+  ) {
     return undefined;
   }
   // one that counts the element's siblings is judged where it is one math
@@ -562,6 +586,9 @@ export function specifiedValue(
     !ALIGN_SPECIFIED.has(name) &&
     !PLAIN_COLOR.test(name)
   ) {
+    if (name === 'background-image' && /^-webkit-image-set\(/i.test(value)) {
+      return backgroundImageSpecified(value);
+    }
     return specifiedMath(name, value);
   }
   // `cursor`, its images and its hot spots (`cursor.ts`)
@@ -729,10 +756,10 @@ export function specifiedValue(
   // is not given, and two that say the same are the one (CSS Sizing 4,
   // 3.1): never one of `@page`'s page sizes, `a4` or `landscape`, which no
   // width is (WPT's `css-sizing/parsing/size-*`)
-  if (name === 'size') {
+  if (SIZE_PAIRS.has(name)) {
     const word = value.trim();
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
-    const sides = sizeSides(word);
+    const sides = sizeSides(word, name);
     if (!sides) return null;
     return sides[0] === sides[1] ? sides[0] : sides.join(' ');
   }
@@ -1397,7 +1424,7 @@ function contrastColorsText(value: string): string {
 /** A `<custom-ident>` (CSS Values 4, 4.2): an identifier that is none of
  *  the CSS-wide keywords nor `default`. */
 const CUSTOM_IDENT =
-  /^(?:--|-?(?:[_a-zA-Z\u0080-\uffff]|\\.))(?:[\w\u0080-\uffff-]|\\.)*$/;
+  /^(?:--|-?(?:[_a-zA-Z\u0080-\uffff]|\\[0-9a-fA-F]{1,6}\s?|\\.))(?:[\w\u0080-\uffff-]|\\[0-9a-fA-F]{1,6}\s?|\\.)*$/;
 function customIdent(word: string): boolean {
   return (
     CUSTOM_IDENT.test(word) &&
@@ -2027,6 +2054,9 @@ const TEXT_DECORATION_LONGHANDS = [
   'text-decoration-color',
 ];
 
+/** The shorthands of a width and a height (CSS Sizing 4, 3.1). */
+const SIZE_PAIRS = new Set(['size', 'min-size', 'max-size']);
+
 /** What `el.style` keeps for a shorthand it expands (CSSOM 6.7, "set a
  *  CSS declaration" of a shorthand): each longhand and its value, from
  *  the shorthand's canonical value; null for one this does not expand. */
@@ -2047,14 +2077,15 @@ export function expandShorthand(
   if (align) return align;
   const clamp = clampLonghands(name, value);
   if (clamp !== undefined) return clamp;
-  if (name === 'size') {
+  if (SIZE_PAIRS.has(name)) {
     const v = value.trim();
+    const of = name.slice(0, -4);
     const sides = CSS_WIDE.test(v.toLowerCase())
       ? ([v.toLowerCase(), v.toLowerCase()] as const)
-      : (sizeSides(v) ?? [value, value]);
+      : (sizeSides(v, name) ?? [value, value]);
     return [
-      ['width', sides[0]],
-      ['height', sides[1]],
+      [`${of}width`, sides[0]],
+      [`${of}height`, sides[1]],
     ];
   }
   if (name === 'overflow' || name === 'overscroll-behavior') {
@@ -2256,9 +2287,9 @@ export function composeShorthand(
   if (clamp !== null) return clamp;
   const list = listStyleShorthand(name, longhand);
   if (list !== null) return list;
-  if (name === 'size') {
-    const w = longhand('width');
-    const h = longhand('height');
+  if (SIZE_PAIRS.has(name)) {
+    const w = longhand(`${name.slice(0, -4)}width`);
+    const h = longhand(`${name.slice(0, -4)}height`);
     if (w === null || h === null) return '';
     if (/var\(/i.test(w) || /var\(/i.test(h)) return '';
     if (CSS_WIDE.test(w) || CSS_WIDE.test(h)) return w === h ? w : '';
@@ -2844,11 +2875,11 @@ function rangeText(start: RangeWords, end: RangeWords | null): string {
 /** `size`'s width and height, each in the form its longhand keeps it, the
  *  height the width where it is not given; null where either is no value
  *  of its longhand's, or there are more than two. */
-function sizeSides(value: string): [string, string] | null {
+function sizeSides(value: string, name: string): [string, string] | null {
   const parts = splitValue(value);
   if (!parts.length || parts.length > 2) return null;
   const out = parts.map((part, i) => {
-    const longhand = i === 0 ? 'width' : 'height';
+    const longhand = `${name.slice(0, -4)}${i === 0 ? 'width' : 'height'}`;
     const said = specifiedValue(longhand, part);
     if (said === null || CSS_WIDE.test(part.toLowerCase())) return null;
     if (said !== undefined) return said;

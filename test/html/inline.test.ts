@@ -1600,7 +1600,9 @@ metric(
     // a line that breaks there leaves the end with the letter it closes
     const sides = (id: string) =>
       linesOf(el, id).map((_, at) => edges(id, at).map(({ side }) => side));
-    assert.deepStrictEqual(sides('b'), [[], ['start', 'end'], []]);
+    // and it breaks at the padding as between any two ideographs, where a
+    // no-break space had kept the two together
+    assert.deepStrictEqual(sides('b'), [[], [], ['start', 'end'], []]);
     assert.deepStrictEqual(sides('c'), [[], ['start', 'end'], []]);
   },
 );

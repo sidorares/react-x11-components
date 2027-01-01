@@ -157,21 +157,7 @@ function closeOf(text: string, open: number): number {
 export function styleQuery(
   inner: string,
   get: (name: string) => string | undefined,
-  value: (text: string) => string | null = (text) => text,
-  /** A length a range compares, in the pixels of whoever asks — relative
-   *  ones against its font — or null for none; absent, only `px`. */
-  length: (text: string) => number | null = pxOnly,
-  /** The syntax, the initial value and the inheritance a property was
-   *  registered with (`@property`), or null for one that was not. */
-  registered: (name: string) => Registered | null = () => null,
-  /** A colour as whoever asks computes it — its `light-dark()` in its
-   *  colour scheme — or null for none. */
-  color: (text: string) => string | null = () => null,
-  /** A custom property's value on what whoever asks inherits from — its
-   *  parent — which `inherit` compares with, and `unset` for a property
-   *  that inherits (CSS Conditional 5, 3.3: the value is computed for the
-   *  element asked). Absent, `inherit` is no value it has. */
-  inherited?: (name: string) => string | undefined,
+  asker: StyleAsker = {},
 ): Kleene {
   const text = inner.trim();
   // a feature of what is no custom property makes the whole query none,
@@ -183,15 +169,7 @@ export function styleQuery(
   // answers, which the query is (`<general-enclosed>`)
   let malformed = false;
   const feature = (f: string): Kleene => {
-    const answer = styleFeature(
-      f,
-      get,
-      value,
-      length,
-      registered,
-      color,
-      inherited,
-    );
+    const answer = styleFeature(f, get, asker);
     if (answer === MALFORMED) {
       malformed = true;
       return undefined;
@@ -227,6 +205,35 @@ function strayToken(text: string): boolean {
   return false;
 }
 
+/** What a style query reads of whoever asks it: a container, or the element
+ *  an `if()` is in. */
+export interface StyleAsker {
+  /** What a feature compares with, its `var()`s substituted; absent, as it
+   *  is written. */
+  value?(text: string): string | null;
+  /** A length a range compares, in the pixels of whoever asks — relative
+   *  ones against its font — or null for none; absent, only `px`. */
+  length?(text: string): number | null;
+  /** The syntax, the initial value and the inheritance a property was
+   *  registered with (`@property`), or null for one that was not. */
+  registered?(name: string): Registered | null;
+  /** A colour as whoever asks computes it — its `light-dark()` in its
+   *  colour scheme — or null for none. */
+  color?(text: string): string | null;
+  /** A custom property's value on what whoever asks inherits from — its
+   *  parent — which `inherit` compares with, and `unset` for a property
+   *  that inherits (CSS Conditional 5, 3.3: the value is computed for the
+   *  element asked). Absent, `inherit` is no value it has. */
+  inherited?(name: string): string | undefined;
+  /** A value of a registered syntax as whoever asks computes it, or null
+   *  for none of it: what two of them are compared as. Absent, a length
+   *  and a colour are, by `length` and `color`. */
+  compute?(text: string, syntax: string): string | null;
+  /** Whether a value with a `var()` in it that comes to nothing matches no
+   *  property, one nothing set included, as in an `if()`. */
+  strict?: boolean;
+}
+
 /** What a style query reads of a property's registration. */
 export interface Registered {
   syntax?: string;
@@ -238,12 +245,11 @@ export interface Registered {
 function styleFeature(
   text: string,
   get: (name: string) => string | undefined,
-  value: (text: string) => string | null,
-  length: (text: string) => number | null,
-  registered: (name: string) => Registered | null,
-  color: (text: string) => string | null,
-  inherited: ((name: string) => string | undefined) | undefined,
+  asker: StyleAsker,
 ): Kleene | typeof MALFORMED {
+  const value = asker.value ?? ((text: string) => text);
+  const length = asker.length ?? pxOnly;
+  const { inherited } = asker;
   const colon = /^(--[\w\u0080-￿-]+|[a-z-]+)\s*(?::([\s\S]*))?$/i.exec(text);
   if (colon) {
     const name = colon[1];
@@ -258,8 +264,8 @@ function styleFeature(
     let want = value(asked);
     // a `var()` that comes to nothing is the guaranteed-invalid value,
     // which a property nothing set has as well
-    if (want === null) return has === undefined;
-    const reg = registered(name);
+    if (want === null) return !asker.strict && has === undefined;
+    const reg = asker.registered?.(name) ?? null;
     const keyword = /^\s*(initial|inherit|unset)\s*$/i
       .exec(want)?.[1]
       .toLowerCase();
@@ -286,6 +292,11 @@ function styleFeature(
       // as well, a custom property's being its parent's
       if (has === undefined) return kind === 'initial' || keyword === 'unset';
     }
+    if (reg?.syntax && asker.compute) {
+      const a = asker.compute(has, reg.syntax);
+      const b = asker.compute(want, reg.syntax);
+      if (a !== null && b !== null) return a === b;
+    }
     // a registered length is compared as one, whatever unit either says
     if (reg?.syntax && /^\s*<length(?:-percentage)?>\s*$/.test(reg.syntax)) {
       const a = length(has);
@@ -293,9 +304,9 @@ function styleFeature(
       if (a !== null && b !== null) return Math.abs(a - b) < 1e-6;
     }
     // and a registered colour as one
-    if (reg?.syntax && /^\s*<color>\s*$/.test(reg.syntax)) {
-      const a = color(has);
-      const b = color(want);
+    if (asker.color && reg?.syntax && /^\s*<color>\s*$/.test(reg.syntax)) {
+      const a = asker.color(has);
+      const b = asker.color(want);
       if (a !== null && b !== null) return a === b;
     }
     return has.trim() === want.trim();

@@ -351,6 +351,7 @@ function FrameDocument({
       construct: (name, attribs, parent) =>
         asked()?.construct(name, attribs, parent) ?? null,
       inserted: (el) => asked()?.inserted(el),
+      take: (nodes) => asked()?.take(nodes),
       fed: (script) => asked()?.fed(script),
     };
   }, [context.parent, document]);

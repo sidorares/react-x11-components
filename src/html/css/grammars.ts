@@ -124,7 +124,7 @@ function inOrder(words: readonly string[], order: readonly string[]): string {
 
 /** `object-fit` (CSS Images 3, 5.5; 4, 5.5): one keyword, or `contain` or
  *  `cover` with `scale-down`, which with `contain` is `scale-down`. */
-function objectFit(word: string): string | null {
+export function objectFit(word: string): string | null {
   const words = keywordsOf(
     word,
     new Set(['fill', 'contain', 'cover', 'none', 'scale-down']),
@@ -733,7 +733,7 @@ export const GRAMMARS: Readonly<
 > = {
   'font-variation-settings': fontVariationSettings,
   // a `<position>` of CSS Values 4, which has no three-value form
-  'object-position': (word) => positionSpecified(splitValue(word)),
+  'object-position': (word) => positionSpecified(splitValue(word), false, true),
   'object-fit': objectFit,
   'aspect-ratio': aspectRatio,
   'font-synthesis': fontSynthesis,

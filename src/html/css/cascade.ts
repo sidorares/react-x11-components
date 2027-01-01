@@ -25,7 +25,13 @@ import { compile } from 'css-select';
 import * as DomUtils from 'domutils';
 import { Element as DomElement, isDocument, isTag } from 'domhandler';
 import { parseMathNumberWith } from './calc.js';
-import { hasRandom, itemBase, randomBase, resolveRandoms } from './random.js';
+import {
+  earlyRandoms,
+  hasRandom,
+  itemBase,
+  randomBase,
+  resolveRandoms,
+} from './random.js';
 import type { AnyNode, Element } from 'domhandler';
 
 import { CONTROL_PSEUDOS, TREE_PSEUDOS } from '../control-state.js';
@@ -159,7 +165,12 @@ import {
   startsIdent,
   supportsCondition,
 } from './parse.js';
-import type { MediaCondition, PropertyRule, SheetSource } from './parse.js';
+import type {
+  MediaCondition,
+  PropertyRule,
+  ReaderPreferences,
+  SheetSource,
+} from './parse.js';
 import {
   displayKey,
   displayShape,
@@ -302,6 +313,7 @@ import {
   mathmlUserAgent,
 } from './mathml.js';
 import { holdsMathBoxes, mathRoleOfTag } from '../layout/math-boxes.js';
+import { settleStretch, stretches } from './stretch.js';
 import type { UnitContext } from './values.js';
 import {
   FIXED_SIZE,
@@ -320,6 +332,7 @@ import {
   countTree,
   customProperties,
   type CustomReverts,
+  earlyIdents,
   hasIdentFunction,
   hasInherit,
   hasRandomItem,
@@ -329,6 +342,7 @@ import {
   resolveIdentFunctions,
   ANIMATION_TAINT,
   ATTR_TAINT,
+  STYLE_QUERY,
   substituteIn,
   substituteUnmoved,
   customReadsOf,
@@ -694,6 +708,10 @@ interface Candidate {
    *  from the root it matched from; absent for one in no `@scope`, which
    *  is as far as can be (CSS Cascade 6, 6.2). */
   proximity?: number;
+  /** The host a `::part()` rule's element is a part of, in the rule's tree:
+   *  its originating element, whose attributes an `attr()` in its
+   *  declarations reads (CSS Values 5, 7.7). Absent for any other rule. */
+  host?: Element;
 }
 
 /** A rule that matches an element, as `Cascade.matchedRules` lists it. */
@@ -777,6 +795,10 @@ function mediaText(media: readonly (readonly MediaCondition[])[]): string {
       parts.push(`(max-device-height: ${c.maxDeviceHeight}px)`);
     if (c.scheme) parts.push(`(prefers-color-scheme: ${c.scheme})`);
     if (c.motion) parts.push(`(prefers-reduced-motion: ${c.motion})`);
+    for (const [name, values] of Object.entries(c.reader ?? {})) {
+      const feature = name.replace(/[A-Z]/g, (l) => `-${l.toLowerCase()}`);
+      parts.push(values.map((v) => `(prefers-${feature}: ${v})`).join(' or '));
+    }
     if (c.scripting) parts.push(`(scripting: ${c.scripting})`);
     return parts.join(' and ') || '(…)';
   };
@@ -2819,7 +2841,7 @@ function readPart(
   };
 }
 const PART_AT = /^::part\(/i;
-const PART_NAME = /^-?[_a-zA-Z\u0080-\uffff][-\w\u0080-\uffff]*$/;
+const PART_NAME = /^(?:--|-?[_a-zA-Z\u0080-\uffff])[-\w\u0080-\uffff]*$/;
 
 /** The parent of an element in the shadow-including tree: the host for the
  *  top of a shadow tree. */
@@ -5905,6 +5927,7 @@ class MutationRules {
     const subject =
       parts.length > 1 ? stableCompound(parts[parts.length - 1].text) : null;
     scanChanges(selector, CHANGES_SELF, null, note, '', subject);
+    const part = /::part\(/i.test(selector);
     let counted = false;
     for (const declaration of declarations) {
       // a tree-counting function reads where the element sits among its
@@ -5925,7 +5948,9 @@ class MutationRules {
         // a name a `var()` gives, or one in a namespace, which the element
         // holds under a prefix of its own, could be any attribute's
         const name = /[|(]/.test(m[1]) ? '*' : asciiLower(m[1]);
-        note(`a:${name}`, CHANGES_SELF, null);
+        // and a `::part()` rule's is the host's, whose tree holds the part
+        const reach = part ? CHANGES_BELOW : CHANGES_SELF;
+        note(`a:${name}`, reach, null);
       }
     }
   }
@@ -6719,7 +6744,7 @@ export class Cascade {
    *  `prefers-reduced-motion` is answered from: set before a restyle, as
    *  the viewport is, so a change of it restyles over the sheets as they
    *  were parsed. */
-  reducedMotion = false;
+  reader: boolean | ReaderPreferences = false;
   /** Whether the host runs the document's scripts: what a `scripting`
    *  media query is answered from (`<Html scripting>`). */
   scripting = false;
@@ -7127,13 +7152,25 @@ export class Cascade {
         this.preferredScheme,
         this.viewportHeight / this.scale,
         this.scale,
-        this.reducedMotion,
+        this.reader,
         this.scripting,
         this.screen,
         this.display,
       );
     },
-    supports: (condition) => supportsCondition(condition) !== false,
+    supports: (condition) =>
+      supportsCondition(
+        // a length's unit may be left out in quirks mode
+        this.quirks && this._inQuirks()
+          ? condition.replace(
+              /([a-z-]+)\s*:\s*([+-]?[\d.]+)(?=\s*(?:\)|$))/gi,
+              (all, prop: string, n: string) =>
+                QUIRKY.has(prop.toLowerCase())
+                  ? `${prop}: ${quirkyLength(prop.toLowerCase(), n)}`
+                  : all,
+            )
+          : condition,
+      ) !== false,
     environment: (name, indices) =>
       this.displaySource
         ? segmentEnvironment(this.display, name, indices)
@@ -7213,6 +7250,9 @@ export class Cascade {
    *  reads, which is then in no sharing key: such a style is kept for no
    *  other element and for no later build (`_computedFor`). */
   private _attributeRead = false;
+  /** The host each `::part()` declaration of the style being worked out is
+   *  of (`Candidate.host`); null where none is. */
+  private _partHosts: Map<Declaration, Element> | null = null;
   private _lh = false;
   /** Whether a declaration anywhere may be a `revert` or a `revert-layer`,
    *  which only then have what they roll back to kept to hand
@@ -7656,7 +7696,7 @@ export class Cascade {
       this.preferredScheme,
       this.viewportHeight / this.scale,
       this.scale,
-      this.reducedMotion,
+      this.reader,
       this.scripting,
       this.screen,
       this.display,
@@ -8984,7 +9024,7 @@ export class Cascade {
             this.preferredScheme,
             height,
             this.scale,
-            this.reducedMotion,
+            this.reader,
             this.scripting,
             this.screen,
             this.display,
@@ -9077,7 +9117,7 @@ export class Cascade {
         this.preferredScheme,
         height / this.scale,
         this.scale,
-        this.reducedMotion,
+        this.reader,
         this.scripting,
         this.screen,
         this.display,
@@ -9240,7 +9280,7 @@ export class Cascade {
         this.preferredScheme,
         height / this.scale,
         this.scale,
-        this.reducedMotion,
+        this.reader,
         this.scripting,
         this.screen,
         display,
@@ -9313,7 +9353,7 @@ export class Cascade {
           this.preferredScheme,
           height,
           this.scale,
-          this.reducedMotion,
+          this.reader,
           this.scripting,
           this.screen,
           this.display,
@@ -9353,7 +9393,7 @@ export class Cascade {
             this.preferredScheme,
             this.viewportHeight / this.scale,
             this.scale,
-            this.reducedMotion,
+            this.reader,
             this.scripting,
             this.screen,
             this.display,
@@ -10123,7 +10163,9 @@ export class Cascade {
       matched?.push(r.id);
       // a scoped rule's proximity, which its host's match has just said
       const proximity = r.rule.scope ? SCOPE_PROXIMITY : Infinity;
+      const from = out.length;
       pushRule(out, r.rule, Origin.Author, tree.depth, tree.root, proximity);
+      for (let i = from; i < out.length; i += 1) out[i].host = host;
     }
   }
 
@@ -10161,7 +10203,7 @@ export class Cascade {
         this.preferredScheme,
         this.viewportHeight / this.scale,
         this.scale,
-        this.reducedMotion,
+        this.reader,
         this.scripting,
         this.screen,
         this.display,
@@ -10941,7 +10983,10 @@ export class Cascade {
     );
     // what a registered property's value computes to waits for the
     // element's font (`_computedCustom`), which may have read the set
-    if (this._registered && this._setsRegistered(own)) {
+    // and so does an `if()`'s `style()`, which compares in its units
+    let queries = false;
+    for (const value of own.values()) queries ||= STYLE_QUERY.test(value);
+    if (queries || (this._registered && this._setsRegistered(own))) {
       DECLARED.set(made, {
         own,
         parent,
@@ -10987,6 +11032,13 @@ export class Cascade {
     for (const [name, value] of raw.own) {
       if (value && this._registered?.get(name)?.syntax) read += `${value} `;
     }
+    // and an `if()`'s `style()` compares any value in the element's units
+    let queries = false;
+    for (const value of declared.own.values()) {
+      if (!STYLE_QUERY.test(value)) continue;
+      read += `${value} `;
+      queries = true;
+    }
     let key: string | null = '';
     // the ones in a cycle with the element's font come to their initial
     // values (`_unitCycle`), which no other element's set shares
@@ -10995,7 +11047,7 @@ export class Cascade {
       ? new Set([...noted.values()].flatMap((names) => [...names]))
       : null;
     if (ELEMENT_UNITS.test(read) || cycles) key = null;
-    else if (FONT_UNITS.test(read)) {
+    else if (queries || FONT_UNITS.test(read)) {
       key = [
         ctx.em,
         ctx.rem,
@@ -11010,7 +11062,8 @@ export class Cascade {
         style.writingMode,
       ].join('|');
     }
-    if (key !== null && LIGHT_DARK.test(read)) key += `|${style.colorScheme}`;
+    if (key !== null && (queries || LIGHT_DARK.test(read)))
+      key += `|${style.colorScheme}`;
     // and a system colour the palette's or a browser's
     if (key !== null && style.webColors) key += '|web';
     // and `AccentColor` the element's own
@@ -11032,7 +11085,10 @@ export class Cascade {
     const made = customProperties(
       own,
       declared.parent,
-      declared.env,
+      {
+        ...(declared.env ?? this._ifEnv),
+        asker: this._styleAsker(units, declared.parent),
+      },
       this._registered,
       declared.tainted,
       // a tree-counting function is a number of the element that holds
@@ -11055,6 +11111,37 @@ export class Cascade {
       kept.set(key, made);
     }
     return made;
+  }
+
+  /** What an `if()`'s `style()` reads of an element: its units, its
+   *  properties' registrations, and `parent`'s properties for what it
+   *  inherits (`IfEnvironment.asker`). */
+  private _styleAsker(
+    units: RegisteredContext,
+    parent: CustomProps | null,
+  ): NonNullable<IfEnvironment['asker']> {
+    return {
+      registered: (name) => this._registered?.get(name) ?? null,
+      inherited: (name) => parent?.get(name),
+      length: (text) => {
+        const len = parseLength(text, units);
+        return typeof len === 'number' ? len : null;
+      },
+      compute: (text, syntax) => computeRegistered(text, syntax, units),
+      settle: (text, env) => {
+        const counted = hasTreeCounting(text) ? this._counted(text) : text;
+        if (!hasRandom(counted)) return counted;
+        // keyed as what any substitution function works out is
+        const early = earlyRandoms(
+          counted,
+          env.property ?? '',
+          (env.randomsEarly ??= { n: 0 }),
+        );
+        return early === null
+          ? null
+          : resolveRandoms(early, env.property ?? '', this._randomBase);
+      },
+    };
   }
 
   /** The registered properties that do not inherit and that `parent`
@@ -12451,7 +12538,7 @@ export class Cascade {
             this.preferredScheme,
             height,
             this.scale,
-            this.reducedMotion,
+            this.reader,
             this.scripting,
             this.screen,
             this.display,
@@ -14494,8 +14581,17 @@ export class Cascade {
      *  `revert` or a `revert-layer` leaves. */
     rolling?: Rolling,
   ): ComputedStyle {
-    // whose attributes an `attr()` in any declaration reads
+    // whose attributes an `attr()` in any declaration reads, and for a
+    // `::part()` rule's, the host's
     this._styling = el;
+    let hosts: Map<Declaration, Element> | null = null;
+    for (const c of candidates) {
+      if (!c.host) continue;
+      for (const d of c.declarations) {
+        if (d.vars) (hosts ??= new Map()).set(d, c.host);
+      }
+    }
+    this._partHosts = hosts;
     // a script can read what a canvas's content is drawn in: none of it
     // is the palette's
     if (own && this.canvasContent && !parentStyle.webColors) {
@@ -14847,8 +14943,8 @@ export class Cascade {
       ctxFont.systemColors = ctx.systemColors;
     }
     // the registered custom properties it sets, at their computed values
-    // now that its units are known
-    if (style.custom && this._registered) {
+    // now that its units are known, and what an `if()`'s `style()` chose
+    if (style.custom) {
       style.custom = this._computedCustom(style.custom, ctx, style);
     }
     // the tree whose rule named the animations, where it is a shadow tree
@@ -14929,6 +15025,7 @@ export class Cascade {
     }
     settleClamp(style, parentStyle);
     settleAlign(style, parentStyle);
+    if (stretches.any) settleStretch(style, parentStyle);
     // `auto` is the parent's used value where that is `none` or `all`
     // (CSS UI 4, 6.1), which is what the parent's style holds: so text in
     // a `user-select: none` toolbar is none however deep
@@ -15243,6 +15340,7 @@ export class Cascade {
     let back = styles.get(key);
     if (!back) {
       const styling = this._styling;
+      const hosts = this._partHosts;
       const root = this._root;
       back = this._cascadeStyle(
         roll.el,
@@ -15253,6 +15351,7 @@ export class Cascade {
         roll,
       );
       this._styling = styling;
+      this._partHosts = hosts;
       // it is no root's font for the rest of the document
       this._root = root;
       styles.set(key, back);
@@ -15359,7 +15458,7 @@ export class Cascade {
       // an `attr()` reads what its attribute holds, and a fallback is read
       // only where it is taken
       if ((cyclic || ATTR_IN.test(d.value)) && style.custom) {
-        const env = this._declarationEnv(d, parentStyle);
+        const env = this._declarationEnv(d, parentStyle, style, ctx);
         const read = customReadsOf(d.value, style.custom, env);
         cyclic = read.size
           ? this._unitCycle(
@@ -15397,17 +15496,34 @@ export class Cascade {
       return;
     }
     const moves = style.custom && /^(?:-webkit-)?animation(?:-|$)/.test(d.prop);
+    // a `::part()` rule's is of the host it is a part of, which a rule of
+    // the tree around it knows no siblings of (CSS Values 5, 9)
+    const host = this._partHosts?.get(d);
+    const styling = this._styling;
+    if (host) this._styling = host;
+    const env = this._declarationEnv(d, parentStyle, style, ctx);
     let value = (moves ? substituteUnmoved : substituteIn)(
       d.value,
       style.custom,
-      this._declarationEnv(d, parentStyle),
+      env,
     );
     // after the `var()`s, so one that brings a tree-counting function in
     // counts the element that reads it and not the one that set it
-    if (value !== null && hasTreeCounting(value)) value = this._counted(value);
+    if (value !== null && hasTreeCounting(value)) {
+      value = host ? countTree(value, 1, 1) : this._counted(value);
+    }
+    if (host) this._styling = styling;
     // and a `random()`, which the element and the property it is of are a
     // key of, and the call's place in the value is (`random.ts`): after
     // what was substituted, whose calls count among the declaration's
+    // one in an `ident()` is worked out ahead of them, and keyed apart
+    if (value !== null && hasRandom(value) && hasIdentFunction(value)) {
+      value = earlyIdents(
+        value,
+        standardName(d.prop),
+        env.randomsEarly ?? { n: 0 },
+      );
+    }
     if (value !== null && hasRandom(value)) {
       value = resolveRandoms(value, standardName(d.prop), this._randomBase);
     }
@@ -15457,16 +15573,29 @@ export class Cascade {
   private _declarationEnv(
     d: Declaration,
     parentStyle: ComputedStyle,
+    style: ComputedStyle,
+    ctx: UnitContext,
   ): IfEnvironment {
     let env = hasInherit(d.value)
       ? this._inheritEnv(parentStyle, d.prop)
       : this._ifEnv;
+    if (STYLE_QUERY.test(d.value)) {
+      env = {
+        ...env,
+        property: env.property ?? standardName(d.prop),
+        randomsEarly: { n: 0 },
+        asker: this._styleAsker(
+          { ...ctx, colorScheme: style.colorScheme },
+          parentStyle.custom ?? this._registeredBase,
+        ),
+      };
+    }
     if (ATTR_IN.test(d.value)) {
       env = {
         ...env,
         attribute: this._attributeOf,
         property: env.property ?? standardName(d.prop),
-        randomsEarly: { n: 0 },
+        randomsEarly: env.randomsEarly ?? { n: 0 },
       };
     }
     if (hasRandomItem(d.value)) {
@@ -15604,9 +15733,11 @@ export class Cascade {
     const parentStyle =
       parent && isTag(parent) ? this._styleAt(parent) : this.initial;
     const styling = this._styling;
+    const hosts = this._partHosts;
     const root = this._root;
     const style = this.styleFor(el, parentStyle, false, false);
     this._styling = styling;
+    this._partHosts = hosts;
     this._root = root;
     return style;
   }
@@ -16784,7 +16915,7 @@ export class Cascade {
             this.preferredScheme,
             height,
             this.scale,
-            this.reducedMotion,
+            this.reader,
             this.scripting,
             this.screen,
             this.display,

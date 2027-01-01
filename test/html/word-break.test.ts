@@ -454,3 +454,21 @@ test('break-all breaks between no two backslashes', () => {
     text.length,
   ]);
 });
+
+test('a line breaks beside a padded box where it would between the same two letters', async () => {
+  const { node } = await render(
+    '<style>p{margin:0;font:20px/1 monospace;width:min-content} b{font-weight:400;padding:0 5px} .n{white-space:nowrap}</style>' +
+      '<p id=kana>あ<b>い</b>う</p>' +
+      '<p id=held>あ<b class=n>いう</b>え</p>' +
+      '<p id=dash>a-<b>b</b></p>' +
+      '<p id=word>a<b>b</b>c</p>' +
+      '<p id=bracket>あ（<b>い</b>）</p>',
+  );
+  const el = view(node);
+  const lines = (id: string) => lineTextsOf(el, id);
+  assert.deepEqual(lines('kana'), ['あ', 'い', 'う']);
+  assert.deepEqual(lines('held'), ['あ', 'いう', 'え']);
+  assert.deepEqual(lines('dash'), ['a-', 'b']);
+  assert.deepEqual(lines('word'), ['abc']);
+  assert.deepEqual(lines('bracket'), ['あ', '（い）']);
+});
