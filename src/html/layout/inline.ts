@@ -1804,7 +1804,7 @@ function layoutLines(block: Box, options: InlineOptions): InlineResult {
   );
   if (options.fonts) rubyOverhang(items, options.fonts);
   if (options.fit) {
-    scaleForFit(items, options.fit, block);
+    scaleForFit(items, options.fit, block, options.fonts);
   }
   // the paragraphs of a block of `unicode-bidi: plaintext`, each in the
   // direction its own text gives it, where they are not all of one
@@ -1868,7 +1868,7 @@ function layoutLines(block: Box, options: InlineOptions): InlineResult {
     if (!fit) break;
     const fitted = fittedLayout(block, { ...options, ...fit });
     if (sameStarts(fitted.lines, result.lines)) {
-      fittedFaces(block, items, fit.fit!, fitted.lines);
+      fittedFaces(block, items, fit.fit!, fitted.lines, options.fonts!);
       return fitted;
     }
   }
@@ -2042,6 +2042,15 @@ export function fittedStyle(style: ComputedStyle, f: number): ComputedStyle {
   }
   return fitted;
 }
+
+/** A box's style on a line, at the size `text-fit` set the line in. */
+export function fittedOn(
+  style: ComputedStyle,
+  line: LineBox | undefined,
+): ComputedStyle {
+  return fittedStyle(style, (line && FIT_FACTORS.get(line)) ?? 1);
+}
+
 const FITTED_STYLES = new WeakMap<ComputedStyle, Map<number, ComputedStyle>>();
 
 /** Each text item at its line's size for `text-fit` (`fitLines`), cut
@@ -2050,6 +2059,7 @@ function scaleForFit(
   items: Item[],
   fit: NonNullable<InlineOptions['fit']>,
   block: Box,
+  fonts: FontsLike | null,
 ): void {
   const base = block.style.textSize;
   const { starts, factors } = fit;
@@ -2094,7 +2104,7 @@ function scaleForFit(
           letterSpacing: (item.run.letterSpacing ?? 0) + scaling * (f - 1),
         }),
       };
-      fitRules(item.run, item.box, scaled, f);
+      if (fonts) fitRules(item.run, item.box, scaled, f, fonts);
     }
   }
 }
@@ -2109,6 +2119,7 @@ function fitRules(
   text: Box,
   scaled: Box | null,
   f: number,
+  fonts: FontsLike,
 ): void {
   if (!run.underline && !run.strike && !run.overline) return;
   const { style } = text;
@@ -2137,8 +2148,9 @@ function fitRules(
       overlineThickness: thick('overline', style.overlineThickness),
     });
   }
-  if (run.overlineAscent !== undefined && setter('overline') !== scaled) {
-    run.overlineAscent *= f;
+  const over = run.overlineAscent !== undefined && setter('overline');
+  if (over && over !== scaled) {
+    run.overlineAscent = faceExtent(fonts, fittedStyle(over.style, f)).ascent;
   }
 }
 
@@ -2153,6 +2165,7 @@ function fittedFaces(
   items: readonly Item[],
   fit: NonNullable<InlineOptions['fit']>,
   lines: readonly LineBox[],
+  fonts: FontsLike,
 ): void {
   lines.forEach((line, i) => {
     if (fit.factors[i] !== 1) FIT_FACTORS.set(line, fit.factors[i]);
@@ -2170,7 +2183,9 @@ function fittedFaces(
       seen.add(box);
       const face = box.decoration ?? PADDED_FACES.get(box);
       if (f === 1 || !face || face === NO_EXTENT) continue;
-      const scaled = { ascent: face.ascent * f, descent: face.descent * f };
+      // asked at the size, whose ascent is whole pixels, and not scaled from
+      // the smaller font's, whose rounding grew with it
+      const scaled = contentAreaOf(fonts, fittedStyle(box.style, f));
       if (box.decoration) box.decoration = scaled;
       else PADDED_FACES.set(box, scaled);
     }

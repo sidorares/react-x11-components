@@ -910,17 +910,8 @@ export const PADDED_FACES = new WeakMap<Box, InlineDecoration>();
 
 /** What `text-fit` scaled a line's text by (`fitLines` in inline.ts),
  *  where it scaled it: what an inline box's fragment on the line measures
- *  its face by (`fittedFace`). */
+ *  its face by (`fittedOn`). */
 export const FIT_FACTORS = new WeakMap<LineBox, number>();
-
-/** A face's extent on a line `text-fit` scaled, or as it is. */
-export function fittedFace(
-  face: InlineDecoration,
-  line: LineBox | undefined,
-): InlineDecoration {
-  const f = line && FIT_FACTORS.get(line);
-  return f ? { ascent: face.ascent * f, descent: face.descent * f } : face;
-}
 
 /** The table cells wholly in columns `visibility: collapse` took out of
  *  their table (CSS 2.1 17.5.5), which the paint pass leaves out: a cell is

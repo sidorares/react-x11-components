@@ -2370,7 +2370,12 @@ test('text-fit scales each line’s text to fill it, by one factor or a line’s
   near(end(grow.spans[1]), 200, 'grow fills its line');
   const f = grow.spans[0].width / base.spans[0].width;
   assert.ok(f > 4, `scaled by ${f}`);
-  near(grow.spans[0].height, base.spans[0].height * f, 'a span’s height', 2);
+  const large = await measure(
+    `font-size:${16 * f}px;white-space:nowrap`,
+    short,
+  );
+  near(grow.spans[0].width, large.spans[0].width, 'the size it is set in');
+  near(grow.spans[0].height, large.spans[0].height, 'a span’s height');
   // and no more than its percentage
   const capped = await measure('text-fit:grow 150%', short);
   near(capped.spans[0].width, base.spans[0].width * 1.5, 'grow 150%');
@@ -2469,13 +2474,15 @@ test('text-fit sets each scaled line in its own size: its height, its spacing in
   near(rect(blank, 'a').width, 200, 'past a blank line');
 
   // `super` is raised by the scaled font
-  const raised = (css: string) =>
-    open(css, 'aa<sup id=a style="font-size:.5em">a</sup>');
-  const up = await raised('text-fit:grow');
   const size = (10 * 200) / (em / 10) / 2.5;
-  const like = await raised(`font-size:${size}px`);
-  near(rect(up, 'c').height, rect(like, 'c').height, 'the raised line', 1.5);
-  near(rect(up, 'a').y, rect(like, 'a').y, 'the raise', 1.5);
+  // at sizes whose ascent rounds both ways, which was scaled with the text
+  for (const small of [3, 5, 7, 9, 11]) {
+    const sup = 'aa<sup id=a style="font-size:.5em">a</sup>';
+    const up = await open(`text-fit:grow;font-size:${small}px`, sup);
+    const like = await open(`font-size:${size}px`, sup);
+    near(rect(up, 'c').height, rect(like, 'c').height, 'the raised line', 1.5);
+    near(rect(up, 'a').y, rect(like, 'a').y, `the raise of ${small}px`, 1.5);
+  }
 
   // a vertical line fills its height
   const down = await open(
