@@ -8453,3 +8453,86 @@ test('a document with a ruby in it leaves the columns of the next as they were',
   await cleanup();
   assert.deepStrictEqual(await set(), before);
 });
+
+test('a break drops none of the top margin of a flex item, and a forced one comes before it', async () => {
+  // every rectangle is Chrome's, in columns of 20 by 100
+  const columns = (style: string, items: string) =>
+    '<div class="c" style="columns:5;column-gap:0;column-fill:auto;width:100px;height:100px">' +
+    `<div style="display:flex;${style}">${items}</div></div>`;
+  const item = (style: string) =>
+    `<div class="t" style="flex:none;${style}"></div>`;
+  const three = (margin: number, before = '') =>
+    '<div style="width:100%;height:50px"></div>' +
+    item(`width:100%;${before}margin-top:${margin}px;height:50px`) +
+    item('width:100%;margin-top:50px;height:200px');
+  const force = 'break-before:column;';
+  const cases: [string, string, string][] = [
+    [
+      'flex-direction:column',
+      three(100),
+      '20,50,50 | 40,50,50 60,0,100 80,0,50',
+    ],
+    ['flex-direction:column', three(100, force), '40,0,50 | 60,0,100 80,0,100'],
+    [
+      'flex-direction:column',
+      three(150, force),
+      '40,50,50 | 60,50,50 80,0,100 100,0,50',
+    ],
+    [
+      'flex-wrap:wrap',
+      three(40, force),
+      '20,40,50 | 40,40,60 60,0,100 80,0,40',
+    ],
+    ['flex-wrap:wrap', three(100), '20,50,50 | 40,50,50 60,0,100 80,0,50'],
+    ['flex-wrap:wrap', three(100, force), '40,0,50 | 60,0,100 80,0,100'],
+    // an item a break is forced before, and the one beside it on its own
+    // account
+    [
+      '',
+      item(`width:30%;${force}contain:size;height:130px`) +
+        item('width:30%;margin-top:100px;height:200px') +
+        item('width:30%;height:80px'),
+      '0,0,130 | 26,0,100 46,0,100 | 12,0,80',
+    ],
+  ];
+  const { node } = await render(cases.map(([s, i]) => columns(s, i)).join(''));
+  const found: string[] = [];
+  let at: Box | null = null;
+  const walk = (box: Box): void => {
+    const name = box.el?.attribs.class;
+    if (name === 'c') {
+      at = box;
+      found.push('');
+    } else if (name === 't' && at) {
+      const said = (COLUMN_PIECES.get(box) ?? [box])
+        .map((p) => [p.x - at!.x, p.y - at!.y, p.height].map(Math.round).join())
+        .join(' ');
+      found[found.length - 1] += (found[found.length - 1] && ' | ') + said;
+    }
+    box.children.forEach(walk);
+  };
+  walk((view(node) as unknown as { _tree: { root: Box } })._tree.root);
+  assert.deepStrictEqual(
+    found,
+    cases.map(([, , said]) => said),
+  );
+});
+
+test('what overflows a box goes on in the next column past a margin the break dropped', async () => {
+  // css-break/margin-at-break-005
+  const { node } = await render(
+    '<div style="columns:2;column-gap:0;column-fill:auto;width:100px;height:100px"><div style="height:70px">' +
+      '<div id="a" style="height:150px"></div></div><div id="b" style="margin-top:160px;height:20px"></div></div>',
+  );
+  const el = view(node);
+  const a = COLUMN_PIECES.get(boxOf(el, 'a') as never)!;
+  const b = boxOf(el, 'b');
+  assert.deepStrictEqual(
+    a.map((p) => [p.x - a[0].x, p.y - a[0].y, p.height]),
+    [
+      [0, 0, 100],
+      [50, 0, 50],
+    ],
+  );
+  assert.deepStrictEqual([b.x - a[0].x, b.y - a[0].y], [50, 0]);
+});

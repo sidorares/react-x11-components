@@ -535,7 +535,8 @@ function overrunBySibling(box: Box): boolean {
   for (let i = siblings.indexOf(box) + 1; i < siblings.length; i += 1) {
     const next = siblings[i];
     if (next.outOfFlow || next.isFloat || next.kind === 'text') continue;
-    return next.y < reach - EPS;
+    // its margin with it, which a break drops where one falls in there
+    return next.y - Math.max(0, next.marginTop) < reach - EPS;
   }
   return false;
 }
@@ -1471,6 +1472,10 @@ function laneSets(
     for (const side of ['break-before', 'break-after'] as const) {
       const v = rules[side];
       if (lines) continue;
+      // and but for one forced before or after a flex box's item, which is
+      // its line's (CSS Flexbox 1, 10): its first unit has it, which the
+      // row takes, and the line after it
+      if (box.parent && flexRows(box.parent) && forces(v)) continue;
       if (v !== undefined && v !== 'auto' && !(lanesOwn && avoids(v))) return;
     }
     // and so does one whose content starts with a forced break, which is
@@ -5572,6 +5577,29 @@ function clippedWithin(box: Box, container: Box): boolean {
   return false;
 }
 
+/** The columns as what overflows a box that ends in column `c` goes on in
+ *  them: from the foot of each to the next one's head, where the flow after
+ *  the box may start that lower, past a margin the break dropped (WPT's
+ *  css-break/margin-at-break-005). */
+function runningOn(geometry: ColumnGeometry, c: number): ColumnGeometry {
+  const { tops, ends, height } = geometry;
+  const endOf = (k: number): number => ends?.[k] ?? tops[k] + height;
+  const on = tops.slice();
+  for (let k = c + 1; k < tops.length; k += 1) {
+    on[k] = on[k - 1] + endOf(k - 1) - tops[k - 1];
+  }
+  if (on.every((top, k) => Math.abs(top - tops[k]) <= EPS)) return geometry;
+  return {
+    ...geometry,
+    tops: on,
+    ends: ends && on.map((top, k) => top + endOf(k) - tops[k]),
+    dy: (k) => {
+      const last = Math.min(k, tops.length - 1);
+      return geometry.dy(k) + tops[last] - on[last];
+    },
+  };
+}
+
 /** Drops the pieces a box, and what it holds in its flow, were cut into. */
 function forgetPieces(box: Box): void {
   COLUMN_PIECES.delete(box);
@@ -6450,7 +6478,7 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       below > to.room(first) + EPS &&
       !to.holds?.size
     ) {
-      cutIntoColumns(box, to.geometry, (b, dx, dy) =>
+      cutIntoColumns(box, runningOn(to.geometry, first), (b, dx, dy) =>
         moveTo(b, b.x + dx, b.y + dy),
       );
       return;
@@ -6640,7 +6668,17 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       // no further than the box goes: what is gathered of one that holds
       // nothing of its own runs to the next unit of the flow, which may be
       // a column on
-      if (c > first && !toRowEnd && to.tops[c] >= end - EPS) break;
+      // — but what overflows a box that ends it sooner has what is left of
+      // it to go on with, past a margin the break dropped (WPT's css-break/
+      // margin-at-break-005)
+      if (
+        c > first &&
+        !toRowEnd &&
+        to.tops[c] >= end - EPS &&
+        !(overflowing && rest > EPS)
+      ) {
+        break;
+      }
       if (own && c > first && left <= EPS) break;
       // one that starts past the column's foot starts in the next as far
       // down as that: what it is gathered with starts higher (WPT's
@@ -6692,7 +6730,7 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       // browser's fragment carries it on: the flow after the box may start
       // that column lower, past a margin the break dropped, and owes the
       // overflow nothing (WPT's css-break/margin-at-break-001)
-      if (overflowing && c > first && c === last) {
+      if (overflowing && c > first) {
         until = Math.max(until, Math.min(foot, from + rest));
       }
       // a table whose grid starts only in a column after this one ends with
