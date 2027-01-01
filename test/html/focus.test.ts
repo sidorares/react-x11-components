@@ -2458,7 +2458,7 @@ test("an SVG document's root is focusable, and no svg in it or in HTML is", asyn
       h(Html, { source, contentType, partial: false, 'data-testname': 'doc' }),
       { backend: 'mock' },
     );
-    const { document } = screen.getByTestName('doc') as unknown as HtmlViewNode;
+    const { document } = view(screen.getByTestName('doc') as DrawnNode);
     const found = [...elementsIn(document as unknown as DocElement)].filter(
       (el) => el.name === 'svg',
     );
