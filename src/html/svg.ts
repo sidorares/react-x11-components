@@ -42,6 +42,7 @@ import { Cascade, drawingVars } from './css/cascade.js';
 import { parseMediaQuery, parseStylesheet } from './css/parse.js';
 import type { Stylesheet } from './css/parse.js';
 import {
+  SELECTION_SHADOW,
   CLIP_PATH,
   FONT_SIZES,
   GEOMETRY_OF,
@@ -1284,8 +1285,9 @@ function anyShapeFilter(shapes: ShapeStyles): boolean {
       const blend = style['mix-blend-mode'];
       if (blend && blend !== 'normal') return true;
       // a text's shadow is blurred as a filter blurs it
-      const shadow = style['text-shadow'];
-      if (shadow && shadow !== 'none') return true;
+      for (const prop of ['text-shadow', SELECTION_SHADOW]) {
+        if (style[prop] && style[prop] !== 'none') return true;
+      }
     }
     return false;
   };
@@ -5652,6 +5654,8 @@ function copyTree(
   let order: string[] | null = null;
   /** The shadows a text casts there, inherited as well. */
   let shadow: BoxShadow[] | null = null;
+  /** Those of them a `::selection` cast (`SELECTION_SHADOW`). */
+  const selected = new Set<BoxShadow>();
   if (shadows) {
     // what the root's box casts, its rules' among them (`textInherited`)
     const said = declared({ style: rootStyle }, 'text-shadow');
@@ -6670,6 +6674,16 @@ function copyTree(
       if (said && said !== 'inherit') {
         const list = parseBoxShadow(said, unitsOf(size, lengths), true);
         if (list !== undefined) shadow = drawnShadows(list);
+      }
+      // what a `::selection` casts is under the text's own; an element in a
+      // selected one is selected too, and says it again
+      const lit = own?.[SELECTION_SHADOW];
+      if (lit) {
+        const cast = parseBoxShadow(lit, unitsOf(size, lengths), true);
+        const mine = (shadow ?? []).filter((s) => !selected.has(s));
+        const added = (cast && drawnShadows(cast)) || [];
+        for (const s of added) selected.add(s);
+        shadow = mine.length || added.length ? [...mine, ...added] : null;
       }
     }
     const cast = shadow;

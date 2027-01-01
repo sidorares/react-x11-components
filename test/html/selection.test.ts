@@ -1075,6 +1075,46 @@ metric(
 );
 
 metric(
+  "a ::selection's shadow is cast under the one a drawing's text has of its own",
+  async () => {
+    // only the text's own was drawn (css-pseudo/svg-text-selection-shadow)
+    const page = await scriptedPage(
+      '<style>::selection{background-color:transparent}' +
+        'text{text-shadow:0 20px #0000ff}' +
+        'text::selection{text-shadow:0 20px #ff0000,0 40px #00ff00}</style>' +
+        '<svg width="100" height="80"><text id="t" x="0" y="20" font-size="20">W<tspan>W</tspan></text></svg>' +
+        '<script>getSelection().selectAllChildren(document.getElementById("t"));' +
+        'console.log("selected");</script>',
+    );
+    await page.until('selected');
+    const colours = async () => {
+      const data = await pixelsIn(page.result.ctx, {
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 80,
+      });
+      const seen = { red: 0, green: 0, blue: 0 };
+      for (let i = 0; i < data.length; i += 4) {
+        const [r, g, b] = data.subarray(i, i + 3);
+        if (r > 200 && g < 60 && b < 60) seen.red += 1;
+        if (g > 200 && r < 60 && b < 60) seen.green += 1;
+        if (b > 200 && r < 60 && g < 60) seen.blue += 1;
+      }
+      return seen;
+    };
+    let seen = await colours();
+    for (let tries = 0; tries < 50 && !seen.green; tries += 1) {
+      await new Promise((go) => setTimeout(go, 20));
+      seen = await colours();
+    }
+    assert.ok(seen.green > 0, `the selection's: ${JSON.stringify(seen)}`);
+    assert.ok(seen.blue > 0, `the text's own: ${JSON.stringify(seen)}`);
+    assert.strictEqual(seen.red, 0, "the selection's, under the text's own");
+  },
+);
+
+metric(
   "a drawing's text a page selects once it is painted is painted again, and again as the selection goes",
   async () => {
     // nothing repainted it: core claims what is selected of the document's
