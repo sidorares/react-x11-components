@@ -842,7 +842,7 @@ Not yet: an `@import` and a `@font-face` `src` read no modifiers.
 
 A JPEG is drawn turned as its EXIF Orientation says, and is as large as it
 is turned: `image-orientation: from-image`, the initial value. So is a PNG
-whose `eXIf` chunk comes before its image data; one that comes after is
+whose `eXIf` chunk, or the `zTXt` chunk older tools wrote one in, comes before its image data; one that comes after is
 ignored, as a browser ignores it. Under
 `image-orientation: none` (CSS Images 3, 5.3), which inherits, an image is
 drawn as its file stores it and is as large as that, on its side for the
@@ -6418,6 +6418,8 @@ has it (`navigator-apis.ts`), until a host's `scripts.devices` says more.
 - `navigator.userAgentData` (User-Agent Client Hints, WICG): its brands are the products the user agent string names, with GREASE, its platform the one it names, and `getHighEntropyValues()` says the machine's architecture and nothing it does not know.
 - `navigator.keyboard` (Keyboard Lock and Keyboard Map, WICG): a lock is registered in the top-level document and holds nothing outside full screen; the layout is `devices.keyboardLayout`'s, else an empty map.
 - `navigator.devicePosture` (Device Posture API): `devices.posture`, else `continuous`.
+- `navigator.preferences` (Media Queries 5, 13): the scheme, the contrast, and less motion, transparency and data, each of which a page may set for its own document with `requestOverride()`.
+  Its `@media` rules and `matchMedia` go by what it set from then on. It is kept nowhere, so a reload starts from what the reader prefers, and a request's client hints still say that.
 - `navigator.getBattery()` (Battery Status API): `devices.battery`, else the specification's default values, what a user agent answers that cannot tell.
 - `navigator.share()` and `canShare()` (Web Share API): `devices.share`, handed the data and each file's bytes after a press of the user's; with none, a share passes every check and is aborted.
 - `navigator.install()` (Web Install, tentative): every check, then aborted, since nothing here installs a web app.
@@ -7555,11 +7557,14 @@ address does nothing, and tells nothing.
 the image's natural size and `object-fit` reaches it, and it is drawn in its
 place in the paint order, as an `<img>` is. A drawing with a script in it, or
 one a page's script has written into, is mounted over its box as a frame is,
-at that same size, from then on: a picture cannot show what either did. The
-difference shows in a drawing with no script that animates or has links,
-which stays still and takes no press, and `object-fit` does not reach one
-that is mounted. And no view lays a picture's document out, so what a page
-reads of its layout, a `getBoundingClientRect` in it, comes to nothing.
+at that same size, from then on: a picture cannot show what either did.
+So is one whose document a page has asked for, by `contentDocument` or
+`getSVGDocument()`, since it may listen in it or measure it.
+`object-fit` and `object-position` place the document as they place the
+picture: the rectangle they come to is its viewport, `innerWidth` and all, and
+the element's content box cuts it, where `overflow: visible` does not.
+The difference shows in a drawing with no script that animates or has links,
+which stays still and takes no press.
 
 **A frame's document has a viewport of its own: its frame's content box.**
 Its window's `innerWidth` and `innerHeight`, `matchMedia`, `visualViewport`
@@ -10356,7 +10361,8 @@ squashed (10.4).
 `object-fit` fits the image to its box — stretched, the default, or at its own
 ratio, within it, over the whole of it (`object-cover`, an avatar's), at its
 own size, or the smaller of those, an SVG with only a `viewBox` sized from its
-ratio — and `object-position` places it on the pixel grid, in the middle
+ratio, `cover scale-down` as `cover` but no larger than the image — and
+`object-position` places it on the pixel grid, in the middle
 unless it says otherwise, and by its lengths even when it is stretched; what
 falls past the box is cut.
 `object-view-box` (CSS Images 5, 6.6) takes a rectangle out of an image, a
@@ -11925,11 +11931,16 @@ An image is asked for by CORS, as every browser asks for a mask's, so another
 origin's that does not let the page have it masks the element away.
 A layer whose image has not arrived is transparent, so an icon is not drawn at
 all until its image is, rather than as a solid square.
-A mask is an image's alpha: `mask-mode: luminance` is read and not honoured,
-and a compositing operator the context has no blend for adds its layer, as all
-of them used to.
-A `url(#id)` naming an SVG `<mask>` element in the document draws the element
-unmasked.
+`mask-border` and its longhands (CSS Masking 1, 8) cut the box by an image
+sliced as a `border-image` is, over the same area with its `mask-border-outset`,
+added to what its mask layers show; `mask-border-mode` says whether it is the
+image's alpha or its luminance.
+`-webkit-mask-box-image` is the same property, and with no slices it is the
+whole image over the whole box, as in WebKit and Chrome.
+`mask` sets it back to `none`.
+A mask is an image's alpha, or its luminance under `mask-mode: luminance`, and
+a compositing operator the context has no blend for adds its layer.
+A `url(#id)` is the SVG `<mask>` element it names in the document.
 Where the backend has no offscreen surface, the element is drawn unmasked.
 A `@supports` test of a mask property answers that it is supported, so the
 background image a page keeps under `not` for an engine without masks is not
@@ -13407,6 +13418,10 @@ An `ImageBitmap` of one, or of an `ImageData` of half floats, keeps them, and
 an `ImageData` keeps its colour space and its format as it is cloned.
 It takes four times the memory of a canvas of bytes and is had as a file of 8
 bits a channel, and it is shown as sRGB.
+A `CanvasGradient` has `colorInterpolationMethod` and `hueInterpolationMethod`,
+as Chrome's has, and mixes as a CSS gradient `in` that space does.
+Until a page sets one, legacy colours mix in sRGB and any others in Oklab.
+A `light-dark()` is picked by the canvas's own `color-scheme` as it is set.
 A colour inside another, a `color-mix()`'s or a relative colour's origin, is
 computed from as it was given, and `el.style` reads a legacy one there as an
 `rgb()` of whole bytes: `hsl(180 0% 50%)` in one reads `rgb(128, 128, 128)`
@@ -15622,6 +15637,24 @@ where Chrome would break it there; so do lines beside a float or around an
 image or an inline-block. An inline box in a font or a line height of its
 own, or a `text-indent`, has its lines made a piece at a time, and they are
 scored and made again with the breaks asked for.
+
+**`hanging-punctuation` hangs quotes, brackets, stops and commas past a
+line.**
+`first` puts an opening bracket or quote, or an ideographic space, ahead of a
+block's first line, and `last` a closing one past its last.
+`force-end` hangs a stop or a comma at any line's end, and `allow-end` one the
+line has no room for where it has room for the rest of its word.
+What hangs takes no room: lines break, are aligned and are justified, and a
+block shrinks to fit, as though it were not there.
+It is drawn and can be scrolled to, and its element's background and rect
+cover it.
+An inline box's border, padding or margin between it and the line's edge keeps
+it in.
+Which stops hang is found a line at a time, each by laying the paragraph out
+again, so a long paragraph under `allow-end` or `force-end` costs a layout for
+each line that ends on one; the other two cost nothing more.
+A box squeezed to its narrowest still counts an `allow-end` stop, where the
+specification leaves it out.
 
 **`text-fit` scales a line's text to fill it, as Chrome 158 does.**
 CSS Text 5's `grow` and `shrink` set each line's text at its size times the

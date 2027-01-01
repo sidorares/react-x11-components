@@ -1195,6 +1195,9 @@ export interface InlineOptions {
    *  that `text-spacing-trim` trims at a line's start (`trim-start`,
    *  `space-first` after the first line), and is set at half its width. */
   startTrimmedAt?: readonly number[];
+  /** Where in the document's text a stop or a comma hangs past its line's
+   *  end (`hangEnds`). */
+  hungAt?: readonly number[];
   /** A `::first-line` colour, for the text before `end` — the first line's
    *  end, in the document index — whose colour is `from`, the block's. */
   firstLine?: { color: string; from: string; end: number };
@@ -1453,6 +1456,8 @@ function strongDirection(text: string): 'ltr' | 'rtl' | null {
 
 function layoutInlineIn(block: Box, options: InlineOptions): InlineResult {
   const result = layoutLines(block, options);
+  const hung = HUNG_ENDS.get(block);
+  if (hung) noteHung(result.lines, hung);
   const clamp = options.clamp?.lines;
   // A clamped block shows its first lines and is as tall as they are. The
   // one-layout paths below had the engine cut them, with its ellipsis; a
@@ -1790,7 +1795,7 @@ function layoutLines(block: Box, options: InlineOptions): InlineResult {
   // the opening punctuation trimmed for what is before it, by where each
   // is in the document's text, which a line that starts at one sets whole
   const trimmedAfter: number[] = [];
-  const items = spacingTrimmed(
+  const spaced = spacingTrimmed(
     joinedAtEdges(
       autospaced(collected, statics, block.style, options.fonts),
       statics,
@@ -1802,6 +1807,18 @@ function layoutLines(block: Box, options: InlineOptions): InlineResult {
     trimmedAfter,
     options.startTrimmedAt,
   );
+  const hanging = hangingOf(spaced);
+  const items = hanging
+    ? hungPunctuation(block, spaced, statics, options)
+    : spaced;
+  // the stops and commas at its lines' ends that hang, found line by line
+  if (hanging?.end && options.fonts && !options.hungAt) {
+    return hangEnds(block, options, items);
+  }
+  if (!hanging) {
+    HUNG_FIRST.delete(block);
+    HUNG_ENDS.delete(block);
+  }
   if (options.fonts) rubyOverhang(items, options.fonts);
   if (options.fit) {
     scaleForFit(items, options.fit, block, options.fonts);
@@ -10148,6 +10165,292 @@ function spacingTrimmed(
   return out;
 }
 
+type TextItem = Extract<Item, { kind: 'text' }>;
+
+/** What `hanging-punctuation` asks of a paragraph's text, or null where none
+ *  of it says any: it is read of each text, since it inherits and an inline
+ *  box may set its own. */
+function hangingOf(items: readonly Item[]): { end: boolean } | null {
+  let found: { end: boolean } | null = null;
+  for (const item of items) {
+    if (item.kind !== 'text' || item.control) continue;
+    const said = item.box.style.passiveInherited['hanging-punctuation'];
+    if (!said || said === 'none') continue;
+    found ??= { end: false };
+    if (said.includes('-end')) found.end = true;
+  }
+  return found;
+}
+
+const hangs = (item: TextItem, word: string): boolean =>
+  !!item.box.style.passiveInherited['hanging-punctuation']?.includes(word);
+
+/** How far each block's first line starts ahead of its edge, for the
+ *  punctuation that hangs there: a part of its indent (`blockIndents`). */
+const HUNG_FIRST = new WeakMap<Box, number>();
+
+/** The characters a block's lines have hanging at their ends, where each is
+ *  in the document's text and how wide, which the lines take no room for. */
+const HUNG_ENDS = new WeakMap<Box, readonly HungEnd[]>();
+interface HungEnd {
+  at: number;
+  width: number;
+  /** Past the line's left, as one that reads from the right ends there. */
+  left: boolean;
+}
+
+/** How far each text on a line reaches past it with what hangs there, in the
+ *  text's own coordinates: what is drawn, and scrolled to. */
+const HUNG_REACH = new WeakMap<LineText, { from: number; to: number }>();
+let anyHung = false;
+
+/** How far along a text's punctuation hangs, in the document's coordinates,
+ *  or null where none does. */
+export function hungReach(text: LineText): { from: number; to: number } | null {
+  // asked of every text, which hardly any document has one of
+  if (!anyHung) return null;
+  const reach = HUNG_REACH.get(text);
+  return reach
+    ? { from: text.drawX + reach.from, to: text.drawX + reach.to }
+    : null;
+}
+
+/** Say on a block's lines what hangs past them (`LineText.hung`), whose
+ *  box's background and rect cover it. */
+function noteHung(lines: readonly LineBox[], hung: readonly HungEnd[]): void {
+  anyHung = true;
+  for (const { at, width, left } of hung) {
+    for (const { texts } of lines) {
+      const text = texts.find((t) => at >= t.textStart && at < t.textEnd);
+      if (!text) continue;
+      const natural = text.layout.lines[text.layoutLine];
+      if (left) {
+        if (natural) {
+          HUNG_REACH.set(text, { from: natural.x - width, to: natural.x });
+        }
+        break;
+      }
+      const unit = layoutOffsetOf(text, at);
+      const point = codePointAtOffset(layoutOffsets(text.layout), unit);
+      const { x } = text.layout.caretPosition(point);
+      text.hung = [{ at: unit, x, width }, ...(text.hung ?? [])];
+      HUNG_REACH.set(text, { from: x, to: x + width });
+      break;
+    }
+  }
+}
+
+/**
+ * `hanging-punctuation` (CSS Text 3, 8.2). An opening bracket or quote that
+ * starts a block's first formatted line stands ahead of it, by as much less
+ * of an indent. A closing one that ends its last, and a stop or a comma at
+ * the end of a line (`hungAt`), takes no room on it, its advance taken back
+ * by its spacing, so that what fits, what a line is aligned and justified by
+ * and how wide the block's content is all leave it out. One an inline box's margin, border
+ * or padding parts from the line's edge does not hang.
+ */
+function hungPunctuation(
+  block: Box,
+  items: Item[],
+  marks: { index: number }[],
+  options: InlineOptions,
+): Item[] {
+  const { fonts } = options;
+  HUNG_FIRST.delete(block);
+  HUNG_ENDS.delete(block);
+  if (!fonts) return items;
+  const advance = (item: TextItem, char: string): number =>
+    advanceOf(fonts, item.run as Face, char) + (item.run.letterSpacing ?? 0);
+  const edge = (from: number, step: 1 | -1): TextItem | null => {
+    for (let i = from; items[i]; i += step) {
+      const item = items[i];
+      if (item.kind === 'text') {
+        if (!item.control && item.run.text) return item;
+      } else if (
+        item.kind === 'atomic' ||
+        (item.kind === 'edge' && item.width)
+      ) {
+        return null;
+      }
+    }
+    return null;
+  };
+  const first = opensLines(block) ? edge(0, 1) : null;
+  if (first && hangs(first, 'first') && HANGS_FIRST.test(first.run.text)) {
+    HUNG_FIRST.set(block, advance(first, first.run.text[0]));
+  }
+  const at = new Set(options.hungAt);
+  const last = closesLines(block) ? edge(items.length - 1, -1) : null;
+  if (last && hangs(last, 'last') && HANGS_LAST.test(last.run.text)) {
+    at.add(last.start + last.run.text.length - 1);
+  }
+  if (!at.size) return items;
+  const rtl = block.style.direction === 'rtl';
+  const ends: HungEnd[] = [];
+  const out: Item[] = [];
+  const moved: number[] = [];
+  for (const item of items) {
+    moved.push(out.length);
+    if (item.kind !== 'text' || item.control) {
+      out.push(item);
+      continue;
+    }
+    const { text } = item.run;
+    let from = 0;
+    const push = (to: number, spacing?: number): void => {
+      if (to <= from) return;
+      out.push({
+        ...item,
+        run: {
+          ...item.run,
+          text: text.slice(from, to),
+          ...(spacing !== undefined && { letterSpacing: spacing }),
+        },
+        length: to - from,
+        start: item.start + from,
+      });
+      from = to;
+    };
+    for (let k = 0; k < text.length; k += 1) {
+      if (!at.has(item.start + k)) continue;
+      const width = advance(item, text[k]);
+      ends.push({ at: item.start + k, width, left: rtl });
+      if (rtl) {
+        // a line that ends at its left is laid out from there, and what
+        // took no room would be drawn over the text before it: a space that
+        // takes back the room of it stands past it
+        push(k + 1);
+        out.push({
+          ...item,
+          run: {
+            ...item.run,
+            text: '\u00a0',
+            letterSpacing:
+              -width - advanceOf(fonts, item.run as Face, '\u00a0'),
+          },
+          length: 1,
+          start: item.start + k,
+          control: true,
+          room: true,
+        });
+        continue;
+      }
+      push(k);
+      push(k + 1, (item.run.letterSpacing ?? 0) - width);
+    }
+    if (from) push(text.length);
+    else out.push(item);
+  }
+  if (ends.length) HUNG_ENDS.set(block, ends);
+  moved.push(out.length);
+  for (const mark of marks) {
+    if (mark.index >= 0) mark.index = moved[mark.index];
+  }
+  return out;
+}
+
+/** Whether a block's first line is a first formatted line, and its last a
+ *  last one: an anonymous block's is where it is the first, or the last, of
+ *  what it is among. */
+const opensLines = (block: Box): boolean =>
+  !!block.el ||
+  !block.parent ||
+  block.parent.children[0] === block ||
+  holdsItems(block.parent.style);
+const closesLines = (block: Box): boolean =>
+  !!block.el ||
+  !block.parent ||
+  block.parent.children[block.parent.children.length - 1] === block ||
+  holdsItems(block.parent.style);
+
+/** What hangs at the start of a first line, an ideographic space with the
+ *  brackets and quotes, and at the end of a last. */
+const HANGS_FIRST = /^[\p{Ps}\p{Pi}\p{Pf}"'\u3000]/u;
+const HANGS_LAST = /[\p{Pe}\p{Pi}\p{Pf}"']$/u;
+/** The stops and commas that hang at the end of any line (8.2.1). */
+const HANGS_END =
+  /[,.\u060c\u06d4\u3001\u3002\uff0c\uff0e\ufe50-\ufe52\uff61\uff64]/;
+
+/**
+ * The lines of a paragraph whose stops and commas hang at a line's end:
+ * `force-end`'s wherever one ends a line, and `allow-end`'s where the line
+ * has room for the word but for it. Whether one does turns on where the
+ * lines before it broke, so they are found a line at a time, the paragraph
+ * laid out with one more hung, and that kept only where it ends its line:
+ * once or twice for each line that has one, and not at all where none has.
+ */
+function hangEnds(
+  block: Box,
+  options: InlineOptions,
+  items: readonly Item[],
+): InlineResult {
+  const stop = (at: number): TextItem | null => {
+    for (const item of items) {
+      if (item.kind !== 'text' || item.control) continue;
+      const k = at - item.start;
+      if (k < 0 || k >= item.run.text.length) continue;
+      return HANGS_END.test(item.run.text[k]) &&
+        (hangs(item, 'allow-end') || hangs(item, 'force-end'))
+        ? item
+        : null;
+    }
+    return null;
+  };
+  const text = new Map<number, string>();
+  for (const item of items) {
+    if (item.kind !== 'text' || item.control) continue;
+    for (let k = 0; k < item.run.text.length; k += 1) {
+      text.set(item.start + k, item.run.text[k]);
+    }
+  }
+  // a line's last character that is no space
+  const endOf = (line: LineBox): number => {
+    let at = line.textEnd - 1;
+    while (at > line.textStart && /^\s?$/.test(text.get(at) ?? '')) at -= 1;
+    // but where the line goes on after it
+    const k = line.texts.findIndex((t) => at >= t.textStart && at < t.textEnd);
+    return line.atomics.some((atomic) => atomic.before > k) ? -1 : at;
+  };
+  let hung: number[] = [];
+  let result = layoutLines(block, { ...options, hungAt: hung });
+  const over = Number.isFinite(options.width);
+  for (let i = 0; i < result.lines.length; i += 1) {
+    const line = result.lines[i];
+    const end = endOf(line);
+    let at = -1;
+    if (stop(end) && hangs(stop(end)!, 'force-end')) at = end;
+    else if (over && result.lines[i + 1] && text.get(line.textEnd) !== '\n') {
+      // the word after it, as far as the last stop it ends in
+      const next = result.lines[i + 1];
+      let k = next.textStart;
+      while (k < next.textEnd && !HANGS_END.test(text.get(k) ?? ' ')) {
+        if (/\s/.test(text.get(k) ?? ' ')) k = next.textEnd;
+        k += 1;
+      }
+      while (k + 1 < next.textEnd && HANGS_END.test(text.get(k + 1) ?? ' ')) {
+        k += 1;
+      }
+      const word = Math.abs(caretX(next, k) - caretX(next, next.textStart));
+      // less the hyphen of a soft hyphen that breaks no more, an em at most
+      const hyphen =
+        text.get(line.textEnd - 1) === '\u00ad' ? block.style.textSize : 0;
+      const room = options.width - line.width + hyphen;
+      if (k < next.textEnd && stop(k) && word <= room) {
+        at = k;
+      }
+    }
+    if (at < 0 || hung.includes(at)) continue;
+    const tried = [...hung, at];
+    const again = layoutLines(block, { ...options, hungAt: tried });
+    const now = again.lines[i];
+    if (now?.textStart !== line.textStart || endOf(now) !== at) continue;
+    hung = tried;
+    result = again;
+  }
+  // the block's last pass is the one it keeps
+  return layoutLines(block, { ...options, hungAt: hung });
+}
+
 /** Whether a `text-spacing-trim` value trims an opening punctuation at
  *  the start of a line: of every line, or of every line but a block's
  *  first and one after a forced break (`space-first`). */
@@ -15672,6 +15975,13 @@ export function blockIndents(
   width: number,
 ): { first: number; forced: number; soft: number } {
   const style = block.style;
+  const hung = HUNG_FIRST.get(block);
+  if (hung) {
+    HUNG_FIRST.delete(block);
+    const rest = blockIndents(block, width);
+    HUNG_FIRST.set(block, hung);
+    return { ...rest, first: rest.first - hung };
+  }
   const raw = indentOf(style, width);
   if (!raw) return NO_INDENTS;
   if (LETTER_INDENTED.has(block)) {
@@ -15685,11 +15995,7 @@ export function blockIndents(
   // an anonymous flex or grid item is a block container of its own, whose
   // first line is a first formatted line wherever it stands among the items
   // (WPT's anonymous-flex-item-001 and anonymous-grid-item-001)
-  const opens =
-    !!block.el ||
-    !block.parent ||
-    block.parent.children[0] === block ||
-    holdsItems(block.parent.style);
+  const opens = opensLines(block);
   const pick = (would: boolean): number => (would !== hanging ? raw : 0);
   return { first: pick(opens || each), forced: pick(each), soft: pick(false) };
 }

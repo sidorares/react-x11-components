@@ -919,6 +919,11 @@ export const FIT_FACTORS = new WeakMap<LineBox, number>();
  *  no descendant of its column and inherits nothing from it, so its own
  *  style still says `visible`. */
 export const COLLAPSED_CELLS = new WeakSet<Box>();
+
+/** The boxes of `<object>`s and `<embed>`s that show a drawing as a document:
+ *  frames that `object-fit` fits at the drawing's own size (`framedDrawingRect`),
+ *  where an `<iframe>`'s document has none to be fitted at. */
+export const DRAWING_FRAMES = new WeakSet<Box>();
 /** And the cells spanning into a column or a row taken out: laid out as
  *  they would have been, placed over what is left of their span, and
  *  clipped to it. */
@@ -6742,6 +6747,7 @@ class Builder {
           : null;
       if (drawing) {
         setIntrinsics(box, drawing, scale);
+        DRAWING_FRAMES.add(box);
         return;
       }
       // HTML's default object size, in CSS pixels, or for an `<iframe>`
@@ -10336,6 +10342,7 @@ function namesImages(style: ComputedStyle): boolean {
     urlOf(style.borderImage.source) !== null ||
     urlOf(style.shapeImage) !== null ||
     style.mask !== NO_MASK ||
+    urlOf(style.maskBorder.source) !== null ||
     // what a browser fetches as the style is computed, used or not: a list
     // image on what is no list item, which a list item's marker asks for
     // itself (`_contentImages`)

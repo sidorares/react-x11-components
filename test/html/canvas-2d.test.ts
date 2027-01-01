@@ -1363,3 +1363,67 @@ test("what a context's filter casts shows through a shape its alpha half draws",
   const [red, , blue, alpha] = out[1];
   assert.ok(red > 75 && blue > 160 && alpha > 185, String(out[1]));
 });
+
+test('a gradient mixes in the colour space and round the hue a page asks for', async () => {
+  // WPT's 2d.gradient.colorInterpolationMethod and hueInterpolationMethod
+  const out = await inPage(
+    `var g = x.createLinearGradient(0, 0, 100, 0);
+     g.addColorStop(0, '#f00'); g.addColorStop(1, '#0f0');
+     var draw = function (space, hue) {
+       if (space) g.colorInterpolationMethod = space;
+       if (hue) g.hueInterpolationMethod = hue;
+       x.fillStyle = g; x.fillRect(0, 0, 100, 50); return at(50, 25).slice(0, 3);
+     };
+     var names = [g.colorInterpolationMethod, g.hueInterpolationMethod];
+     var drawn = [draw(), draw('hsl'), draw('hsl', 'longer'), draw('srgb-linear'), draw('none', 'none')];
+     return [names, drawn, g.colorInterpolationMethod, g.hueInterpolationMethod];`,
+  );
+  const [names, drawn, space, hue] = out as [
+    string[],
+    number[][],
+    string,
+    string,
+  ];
+  assert.deepEqual(names, ['srgb', 'shorter']);
+  const near = [
+    [127, 128, 0],
+    [252, 255, 0],
+    [0, 4, 255],
+    [187, 188, 0],
+    [187, 188, 0],
+  ];
+  drawn.forEach((rgb, i) =>
+    rgb.forEach((v, k) =>
+      assert.ok(Math.abs(v - near[i][k]) <= 5, `${i}: ${rgb}`),
+    ),
+  );
+  assert.deepEqual([space, hue], ['srgb-linear', 'longer']);
+});
+
+test("a canvas's light-dark() is its own scheme's, and one that is no colour is ignored", async () => {
+  // WPT's 2d.fillStyle.lightdark.* and 2d.gradient.lightdark.*
+  const out = await inPage(
+    `document.documentElement.appendChild(c);
+     var set = function (v) { x.fillStyle = v; return x.fillStyle; };
+     var said = [set('light-dark(#f00, #00f)')];
+     c.style.colorScheme = 'dark'; said.push(set('light-dark(#f00, #00f)'));
+     c.style.colorScheme = 'light'; said.push(set('light-dark(#f00, #00f)'));
+     x.fillStyle = '#0f0';
+     said.push(set('light-dark(red)'), set('light-dark(red, notacolor)'), set('light-dark(red, blue) extra'));
+     var g = x.createLinearGradient(0, 0, 100, 0);
+     g.addColorStop(0, '#f00'); g.addColorStop(1, 'light-dark(rgb(0, 255, 0), blue)');
+     x.fillStyle = g; x.fillRect(0, 0, 100, 50);
+     return [said, at(50, 25), thrown(function () { g.addColorStop(0, 'light-dark(red, notacolor)'); })];`,
+  );
+  const [said, mid, error] = out as [string[], number[], string];
+  assert.deepEqual(said, [
+    '#ff0000',
+    '#0000ff',
+    '#ff0000',
+    '#00ff00',
+    '#00ff00',
+    '#00ff00',
+  ]);
+  assert.ok(Math.abs(mid[0] - 127) <= 3 && Math.abs(mid[1] - 128) <= 3);
+  assert.match(String(error), /SyntaxError/);
+});

@@ -99,11 +99,12 @@ import {
   VIEWPORT_STICKY,
 } from './layout/block.js';
 import type { Box, BoxTree } from './layout/boxes.js';
-import { containmentApplies } from './layout/boxes.js';
+import { containmentApplies, DRAWING_FRAMES } from './layout/boxes.js';
 import { framed, frameOf, heldOffPage, onPage } from './layout/writing.js';
 import {
   clipFor,
   contentCorners,
+  framedDrawingRect,
   coverersOver,
   drawnAtViewport,
   evenScaleOf,
@@ -847,8 +848,9 @@ function unmountedOf(tree: BoxTree, box: Box): ReturnType<typeof placementOf> {
   const el = box.el;
   if (!el || box.replaced !== 'frame' || tagOf(el) === 'canvas') return null;
   if (box.style.visibility !== 'visible' || heldBack(tree, box)) return null;
-  const width = Math.round(box.contentWidth);
-  const height = Math.round(box.contentHeight);
+  const at = framedDrawingRect(box);
+  const width = Math.round(at.w);
+  const height = Math.round(at.h);
   if (!(width > 0 && height > 0)) return null;
   const zoom = box.style.effectiveZoom;
   return {
@@ -936,14 +938,19 @@ function placementOf(
   // near they are and not by where they stand
   const planes = planesAround(box);
   if (planes?.covered) return null;
-  const picture = pixelsOf(box, zoom);
+  // a drawing's document where `object-fit` has it, cut by the content box
+  const fit = framedDrawingRect(box);
+  const picture = pixelsOf(
+    { x: fit.x, y: fit.y, width: fit.w, height: fit.h },
+    zoom,
+  );
   if (!(picture.width > 0 && picture.height > 0)) return null;
   const corner = radiusOf(box);
   if (corner === null) return null;
-  const radius = corner * zoom.k;
+  let radius = corner * zoom.k;
   // the boxes around it that clip it: to a rectangle, or to one with
   // round corners where they are one circle's and nothing else cuts it
-  const cut = clipFor(
+  let cut = clipFor(
     box,
     picture,
     scale,
@@ -951,6 +958,21 @@ function placementOf(
     back ? 'page' : zoomed ? (at) => zoomBetween(at) ?? NO_ZOOM : null,
   );
   if (cut === null) return null;
+  if (fit.cut || (radius > 0 && DRAWING_FRAMES.has(box))) {
+    const port = pixelsOf(
+      {
+        x: box.contentX,
+        y: box.contentY,
+        width: box.contentWidth,
+        height: box.contentHeight,
+      },
+      zoom,
+    );
+    // one box takes one shape, as `clipFor` has it
+    if (cut && (radius > 0 || cut.radius > 0)) return null;
+    cut = { rect: cut ? shownBy(cut.rect, port) : port, radius };
+    radius = 0;
+  }
   const clip = cut?.rect;
   const round = cut ? cut.radius : 0;
   const shows = clip ? shownBy(clip, picture) : picture;
@@ -1703,13 +1725,8 @@ function ownReferenceFilters(box: Box): boolean {
 
 /** A box's content box on the pixels the document draws its image on,
  *  where `zoom` draws it. */
-function pixelsOf(box: Box, zoom: Zoom): Rect {
-  const r = zoomRect(zoom, {
-    x: box.contentX,
-    y: box.contentY,
-    width: box.contentWidth,
-    height: box.contentHeight,
-  });
+function pixelsOf(rect: Rect, zoom: Zoom): Rect {
+  const r = zoomRect(zoom, rect);
   const x = Math.round(r.x);
   const y = Math.round(r.y);
   return {

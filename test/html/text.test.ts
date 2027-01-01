@@ -812,7 +812,8 @@ metric(
     const red = of('#ff0000');
     assert.strictEqual(
       red.reduce((sum, f) => sum + f.w, 0),
-      Math.ceil(last - first),
+      // each end on the pixel nearest it
+      Math.round(last) - Math.round(first),
       'across all of it',
     );
     const thin = fills.findIndex((f) => f.style === '#00ff00');

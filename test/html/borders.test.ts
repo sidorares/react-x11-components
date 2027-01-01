@@ -1068,6 +1068,35 @@ metric(
   },
 );
 
+test('a shaped corner’s shadow and outline follow it however far they are moved', async () => {
+  const { node } = await render(
+    '<style>body{margin:0}div{position:absolute;left:40px;top:40px;' +
+      'box-sizing:border-box}</style>' +
+      // WPT corner-shape-box-shadow-spread-bevel: each corner's cut moved
+      // out along its normal, to (36.5, 25), its radius of 8 under the 15
+      '<div style="width:80px;height:80px;background:#ff0000;' +
+      'box-shadow:0 0 0 15px #008000;border-radius:8px/30px;' +
+      'corner-shape:bevel"></div>' +
+      // WPT corner-shape-outline-negative-offset-notch002: an outline moved
+      // in past where a notched box has anything to go round
+      '<div style="top:200px;width:200px;height:200px;border-radius:60px;' +
+      'corner-shape:notch;outline:10px solid #0000ff;outline-offset:-60px">' +
+      '</div>',
+  );
+  const ink = await inkAt(view(node), { x: 0, y: 0, width: 300, height: 420 });
+  const green = parseColor('#008000');
+  assert.strictEqual(ink(38, 26), green);
+  assert.strictEqual(ink(34, 27), null, 'outside the cut moved out');
+  const blue = parseColor('#0000ff');
+  for (const [x, y] of [
+    [140, 255],
+    [100, 300],
+    [140, 300],
+  ] as const) {
+    assert.notStrictEqual(ink(x, y), blue, `${x},${y}`);
+  }
+});
+
 test('a motion path along a box goes round its shaped corners', () => {
   const box = { x: 0, y: 0, w: 100, h: 100 };
   const r = [20, 20, 20, 20];
