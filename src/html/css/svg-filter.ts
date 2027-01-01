@@ -32,6 +32,7 @@ import {
 } from './link-params.js';
 import { parseDeclarations } from './parse.js';
 import { blurPass, blurReach } from './filter.js';
+import { parseLength, resolve } from './values.js';
 
 /** A rectangle, in whatever units the caller says. */
 export interface FRect {
@@ -239,7 +240,7 @@ function number(value: string | undefined, fallback: number): number {
 }
 
 /** A length of a filter's or a primitive's rectangle: a number, or a
- *  length in a unit, or a percentage, as a share of `of` where `byBox` and
+ *  length in a unit, a percentage or a math function, as a share of `of` where `byBox` and
  *  of the viewport's `along` otherwise. Undefined for none, or one that
  *  does not read. */
 function regionLength(
@@ -254,7 +255,15 @@ function regionLength(
     /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%|px|em|ex|pt|pc|in|cm|mm)?$/i.exec(
       v,
     );
-  if (!m) return undefined;
+  if (!m) {
+    if (!/^[a-z-]+\(/i.test(v)) return undefined;
+    // a math function's (CSS Values 4, 10), a percentage in it a share of
+    // the same, under no viewport a filter is handed
+    const len = parseLength(v, { em, rem: 16, vw: 0, vh: 0, scale: 1 });
+    return len === null || len === 'auto'
+      ? undefined
+      : resolve(len, byBox ? 1 : along);
+  }
   const n = Number(m[1]);
   const unit = (m[2] ?? '').toLowerCase();
   if (unit === '%') return byBox ? n / 100 : (n / 100) * along;

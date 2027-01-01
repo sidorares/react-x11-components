@@ -423,6 +423,7 @@ import type {
 import { passiveValue, storedAsWritten } from './css/passive-properties.js';
 import { linkedParameters } from './linked-image.js';
 import {
+  runsRtl,
   blockify,
   holdsItems,
   drawnShadows,
@@ -27439,6 +27440,18 @@ export class HtmlViewNode extends Node {
     if (!parent || (!root && !atTop && !isElement(parent))) return false;
     if (scope.tails && root) return false;
     let drawn = false;
+    // the root's box is laid out in its first `<body>`'s writing mode
+    // (`_principalStyleOf`), which another that comes or goes may change
+    if (
+      change.type === 'childList' &&
+      isElement(parent) &&
+      isRootElement(parent) &&
+      (change.removedNodes.some(isBody) ||
+        (change.addedNodes.some(isBody) &&
+          parent.children.filter(isBody).length > 1))
+    ) {
+      return false;
+    }
     if (change.type === 'childList') {
       let counted = false;
       for (const nodes of [change.addedNodes, change.removedNodes]) {
@@ -30165,7 +30178,7 @@ export class HtmlViewNode extends Node {
         physicalDeclarations(
           d.prop,
           d.value,
-          writing.direction === 'rtl',
+          runsRtl(writing),
           writing.writingMode,
         )) || [[d.prop, d.value]];
     // each frame's longhands and what they compute to for the element
@@ -44622,4 +44635,8 @@ function slotStyleAbove(
     }
   }
   return cascade.detailsContentStyleFor(parent, parentStyle);
+}
+
+function isBody(node: unknown): boolean {
+  return isElement(node as AnyNode) && tagOf(node as Element) === 'body';
 }

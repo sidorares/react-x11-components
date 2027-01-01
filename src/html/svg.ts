@@ -24,7 +24,7 @@ import {
 } from './scripts/svg-geometry.js';
 import type { PlacedChar } from './scripts/svg-geometry.js';
 import { SmilImage, holdsAnimations } from './svg-smil.js';
-import { resolveUrl } from './url.js';
+import { corsKeyed, resolveUrl } from './url.js';
 import type { AnyNode, ChildNode, ParentNode } from 'domhandler';
 import * as ntk from 'react-x11/ntk';
 import {
@@ -659,7 +659,7 @@ export function externalHref(use: Element): { url: string; id: string } | null {
 
 /** A URL written in another document, as the document that has that one at
  *  `base` would write it. */
-function urlFrom(base: string, url: string): string {
+export function urlFrom(base: string, url: string): string {
   if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return url;
   if (/^(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(base)) {
     const scheme = base.startsWith('//') ? 'https:' : '';
@@ -1038,6 +1038,9 @@ export interface DrawingImage {
    *  (SVG 2, 12.3.1): the stand's is a placeholder there. */
   autoWidth: boolean;
   autoHeight: boolean;
+  /** The URL of the document it is in, where a `<use>` draws it from
+   *  another: what its source is relative to. */
+  from?: string;
 }
 
 /** What draws a drawing's `<image>` (`DrawingImage`) on the context its
@@ -1181,6 +1184,8 @@ export function svgImagePlace(
 function imageStand(
   el: Element,
   attribs: Record<string, string>,
+  /** The URL of the document it is in, where that is another. */
+  from: string,
 ): Element | null {
   if (!drawsForeignObjects()) return null;
   if (!(attribs.href ?? attribs['xlink:href'] ?? '').trim()) return null;
@@ -1213,6 +1218,7 @@ function imageStand(
     fit: svgAttr(el, 'preserveAspectRatio') ?? '',
     autoWidth,
     autoHeight,
+    ...(from && { from }),
   });
   return stand;
 }
@@ -2017,6 +2023,7 @@ export class SvgDrawing {
   /** Whether something in it says an order it is painted in, and whether a
    *  colour in it waits for an element's own (`readsInk`). */
   private _orders = false;
+  private _nestedAuto = false;
   private _shadows = false;
   private _textStrokes = false;
   private _inks = false;
@@ -2153,6 +2160,46 @@ export class SvgDrawing {
       this._ids.set('', this._root);
     }
     return this._ids;
+  }
+
+  private _stylesAt = new Map<
+    string,
+    ReadonlyMap<Element, ShapeStyle> | null
+  >();
+
+  /** What its document's own sheets give its elements where a `<use>` of
+   *  another document names the one of this id, which is the document's
+   *  `:target` (SVG 2, 5.6.3: the sheets of the document the element is in
+   *  style the copy). Null with no sheets. */
+  stylesAt(id: string): ReadonlyMap<Element, ShapeStyle> | null {
+    let found = this._stylesAt.get(id);
+    if (found !== undefined) return found;
+    found = null;
+    const root = this._root;
+    const sheets = (this._sheets ??= ownSheets(root));
+    if (sheets.length) {
+      try {
+        const cascade = new Cascade(
+          sheets,
+          imageLook('light', 1),
+          300,
+          150,
+          1,
+          null,
+          null,
+          null,
+          this._families,
+          root,
+          this.ids().get(id) ?? null,
+        );
+        const style = cascade.styleFor(root, cascade.initial, false);
+        found = cascade.shapeStyles(root, style)?.of ?? null;
+      } catch {
+        // a sheet this cannot read leaves it as its attributes draw it
+      }
+    }
+    this._stylesAt.set(id, found);
+    return found;
   }
 
   private _external: string[] | null = null;
@@ -2759,7 +2806,7 @@ export class SvgDrawing {
       box && this._unscaled(shapes)
         ? this._hostScale(box, w / scale, h / scale)
         : null;
-    const key = `${vw}x${vh}|${em}|${host?.join(' ') ?? ''}|${shapes?.key ?? ''}`;
+    const key = `${vw}x${vh}|${em}|${host?.join(' ') ?? ''}|${shapes?.key ?? ''}|${foreignInks}`;
     let kept = this._reached;
     if (!kept || kept.key !== key || moved(kept.end)) {
       const lengths: Lengths = { em, rem: 16, vw: w / scale, vh: h / scale };
@@ -3251,6 +3298,7 @@ export class SvgDrawing {
       this._nonScaling = strokesUnscaled(root);
       this._texts = holdsText(root);
       this._orders = ordersPaint(root);
+      this._nestedAuto = scrollsNested(root);
       this._shadows = this._texts && castsShadows(root);
       this._textStrokes = this._texts && strokesText(root, false);
       this._inks = readsInk(root);
@@ -3323,6 +3371,7 @@ export class SvgDrawing {
         placed ||
         inked ||
         orders ||
+        this._nestedAuto ||
         shadows ||
         root.name.includes(':')
           ? copyTree(
@@ -4733,6 +4782,24 @@ function serversToRead(root: Element): boolean {
   return walk(root);
 }
 
+/** Whether an element is a nested `<svg>` whose `overflow` is `auto`, which
+ *  cuts it as `hidden` does (svgwg#1072) and `SvgView` takes for `visible`. */
+function scrollsOver(el: Element): boolean {
+  return (
+    localName(el.name) === 'svg' &&
+    (declared(el.attribs, 'overflow') ?? el.attribs.overflow?.trim()) === 'auto'
+  );
+}
+
+/** Whether a drawing holds one. */
+function scrollsNested(root: Element): boolean {
+  return root.children.some(
+    (c) =>
+      c.type === 'tag' &&
+      (scrollsOver(c as Element) || scrollsNested(c as Element)),
+  );
+}
+
 /** Whether something in a drawing says an order it is painted in. */
 function ordersPaint(root: Element): boolean {
   const said = (el: Element): boolean =>
@@ -5560,6 +5627,8 @@ function copyTree(
   let foreignTop: Element | null = null;
   /** And its URL, which a `<use>` in it is relative to. */
   let foreignUrl = '';
+  /** And what that document's own sheets give its elements. */
+  let foreignStyles: ReadonlyMap<Element, ShapeStyle> | null = null;
   /** Whether `el` is `foreignTop` or in it: copied with it already. */
   const inForeignTop = (el: Element): boolean => {
     for (let at: Element | null = el; at; at = at.parent as Element | null) {
@@ -5942,10 +6011,12 @@ function copyTree(
     let target: Element | null;
     /** The ids of the document the target is in, where it is another. */
     let from: Map<string, Element> | null = null;
+    const wasStyles = foreignStyles;
     if (ext) {
       // an icon sprite's, which draws nothing until it is in, nor ever where
       // the document may not read it
-      from = readableDocument(root, ext.url)?.ids() ?? null;
+      const drawing = readableDocument(root, ext.url);
+      from = drawing?.ids() ?? null;
       target = from?.get(ext.id) ?? null;
     } else if (foreign?.has(id!)) {
       // one in another document into its own
@@ -5963,7 +6034,11 @@ function copyTree(
     if (from) {
       foreign = from;
       foreignTop = target;
-      if (ext) foreignUrl = ext.url;
+      if (ext) {
+        foreignUrl = ext.url;
+        foreignStyles =
+          readableDocument(root, ext.url)?.stylesAt(ext.id) ?? null;
+      }
     }
     try {
       return expandTo(use, target, inside, resolve, depth, hidden, own, size);
@@ -5971,6 +6046,7 @@ function copyTree(
       foreign = wasForeign;
       foreignTop = wasTop;
       foreignUrl = wasUrl;
+      foreignStyles = wasStyles;
     }
   };
   const expandTo = (
@@ -6027,7 +6103,7 @@ function copyTree(
       return null;
     }
     // what the rules give the copy, element by element
-    const styles = shapes?.used?.get(use) ?? null;
+    const styles = foreign ? foreignStyles : (shapes?.used?.get(use) ?? null);
     const attribs: Record<string, string> = {};
     for (const name in use.attribs) {
       if (!USE_PLACEMENT.has(name)) attribs[name] = use.attribs[name];
@@ -6415,7 +6491,9 @@ function copyTree(
           named(
             /^data:/i.test(url)
               ? null
-              : readableDocument(root, url)?.ids().get(decodedId(id)),
+              : readableDocument(root, corsKeyed(url, 'anonymous'))
+                  ?.ids()
+                  .get(decodedId(id)),
             whole,
           ),
       );
@@ -6551,6 +6629,9 @@ function copyTree(
     // `SvgView` reads only as an attribute
     if (el !== root && attribs.style && GEOMETRY_IN_STYLE.test(attribs.style)) {
       styleGeometry(attribs, localName(el.name));
+    }
+    if (el !== root && scrollsOver(el)) {
+      attribs.style = `${attribs.style ? `${attribs.style};` : ''}overflow:hidden`;
     }
     if (resizing?.el === el) {
       if (resizing.width !== null) attribs.width = resizing.width;
@@ -6855,10 +6936,14 @@ function copyTree(
         : null) ?? plain(own);
     // an `<image>` is an object the document draws the image into
     const picture =
-      localName(el.name) === 'image' ? imageStand(el, attribs) : null;
+      localName(el.name) === 'image'
+        ? imageStand(el, attribs, foreign ? foreignUrl : '')
+        : null;
     if (list || blend || isolate) {
       const [own, after] = splitAfterFilter(attribs);
-      const made = (picture && imageStand(el, own)) ?? shape(own);
+      const made =
+        (picture && imageStand(el, own, foreign ? foreignUrl : '')) ??
+        shape(own);
       if (object) FOREIGN_COPIES.set(made, el);
       const imageIds: string[] = [];
       const dataImages = new Map<string, SvgDrawing | null>();
@@ -8061,6 +8146,18 @@ function reachOf(
         y2: y + len('height', vh),
       };
       if (name === 'rect') edges = shape(edges);
+      else {
+        // and as far past it as what it holds is drawn, where it shows it
+        const ink = FOREIGN_INK.get(el);
+        if (ink) {
+          edges = {
+            x1: Math.min(edges.x1, x + ink.x1),
+            y1: Math.min(edges.y1, y + ink.y1),
+            x2: Math.max(edges.x2, x + ink.x2),
+            y2: Math.max(edges.y2, y + ink.y2),
+          };
+        }
+      }
       break;
     }
     case 'circle':
@@ -8232,7 +8329,7 @@ function reachOf(
       const w = reachLength(svgAttr(el, 'width'), vw, size, ctx, vw);
       const h = reachLength(svgAttr(el, 'height'), vh, size, ctx, vh);
       const overflow = propertyOf(el, 'overflow', ctx.styles)?.trim();
-      if (overflow !== 'visible' && overflow !== 'auto') {
+      if (overflow !== 'visible') {
         edges = { x1: x, y1: y, x2: x + w, y2: y + h };
         break;
       }
@@ -8318,6 +8415,27 @@ function childrenReach(
     out = grow(out, reachOf(child as Element, ctx, up, depth));
   }
   return out;
+}
+
+/** How far what a `<foreignObject>` holds is drawn from its corner, in user
+ *  units, where nothing cuts it to its rectangle; and how many times any was
+ *  found to reach otherwise, which what a drawing reaches is kept by. */
+const FOREIGN_INK = new WeakMap<
+  Element,
+  { x1: number; y1: number; x2: number; y2: number }
+>();
+let foreignInks = 0;
+
+/** Told by the layout of each object (`layoutForeign`). */
+export function setForeignInk(
+  el: Element,
+  ink: { x1: number; y1: number; x2: number; y2: number } | null,
+): void {
+  const was = FOREIGN_INK.get(el);
+  if (!ink && !was) return;
+  if (ink) FOREIGN_INK.set(el, ink);
+  else FOREIGN_INK.delete(el);
+  foreignInks += 1;
 }
 
 /** The rectangle around what a drawing paints, in its root's user space

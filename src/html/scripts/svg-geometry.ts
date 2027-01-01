@@ -2244,10 +2244,15 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
         // as far as the run of it comes to with it, less without
         const text = texts.slice(run, i + 1).join('');
         const so = texts.slice(run, i).join('');
-        advance = Math.max(
-          0,
-          sized(owner, text).width - sized(owner, so).width,
-        );
+        advance = sized(owner, text).width - sized(owner, so).width;
+        // one that joins the letter before it may make that narrower than
+        // this is wide: a `beh` before an `alef` is half the one alone
+        if (advance < 0) {
+          let prior = i - 1;
+          while (prior > run && !texts[prior]) prior -= 1;
+          advances[prior] = Math.max(0, advances[prior] + advance);
+          advance = 0;
+        }
       } else advance = sized(owner, texts[i]).width;
     }
     advances.push(advance);
@@ -3401,8 +3406,14 @@ export function svgAnswer(
         }
       };
       number(el);
-      for (const c of placedChars(el, measure)) {
-        const [cos, sin] = turned(c.heading);
+      let base: PlacedChar | null = null;
+      for (const own of placedChars(el, measure)) {
+        // a mark is where what it combines with is, and as large: the two
+        // are one typographic character (SVG 2, 11.9)
+        if (own.text || !base) base = own;
+        const c = own.text ? own : base;
+        // it ends along its own way, which its `rotate` turns (SVG 2, 11.9)
+        const [cos, sin] = turned(c.turn);
         const box = charBox(c);
         const ends = [c.x, c.y, c.x + c.advance * cos, c.y + c.advance * sin];
         // one that reads from right to left starts at its right
@@ -3412,7 +3423,7 @@ export function svgAnswer(
         out.push(
           sx,
           sy,
-          c.advance,
+          own.advance,
           ex,
           ey,
           box.x,
@@ -3420,16 +3431,16 @@ export function svgAnswer(
           box.width,
           box.height,
           c.rotate,
-          c.advance + c.after,
+          own.advance + own.after,
           c.x,
           c.y,
           c.turn,
           // and no cell for one past its path's end, drawn nowhere
           c.hidden ? 0 : c.ascent,
           c.hidden ? 0 : c.descent,
-          nodes.get(c.node) ?? -1,
-          c.at,
-          c.units,
+          nodes.get(own.node) ?? -1,
+          own.at,
+          own.units,
         );
       }
       return out;

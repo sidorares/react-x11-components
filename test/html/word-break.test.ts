@@ -472,3 +472,42 @@ test('a line breaks beside a padded box where it would between the same two lett
   assert.deepEqual(lines('word'), ['abc']);
   assert.deepEqual(lines('bracket'), ['あ', '（い）']);
 });
+
+test('a bidi control stays with the text it opens before or closes after', () => {
+  const text = '\u2066ab\u2069c\u2067d\u2069';
+  for (const over of [
+    { wordBreak: 'break-all' },
+    { anywhere: true },
+    { cuts: 'anywhere' as const },
+  ]) {
+    assert.deepEqual(
+      places(text, [rule(text, over)]),
+      [2, 4, 5, text.length],
+      JSON.stringify(over),
+    );
+  }
+});
+
+metric(
+  'an inside marker and a bdi break as the text around them does',
+  async () => {
+    // WPT's css-pseudo/marker-word-break and marker-overflow-wrap: the marks
+    // around a marker kept its paragraph from the places its style gives
+    const { node } = await render(
+      '<style>li{list-style:"ab" inside;width:0} .a ::marker{overflow-wrap:anywhere} .b ::marker{word-break:break-all}</style>' +
+        '<ol class=a><li id=a></ol><ol class=b><li id=b></ol>' +
+        '<p id=p style="word-break:break-all;width:1px">a<bdi>bc</bdi>d</p>',
+    );
+    const el = view(node);
+    for (const [id, lines] of [
+      ['a', 2],
+      ['b', 2],
+      ['p', 4],
+    ] as const) {
+      const got = linesOf(el, id);
+      assert.equal(got.length, lines, id);
+      // a letter on each, and none with a mark alone
+      for (const { width } of got) assert.ok(width > 4, `${id}: ${width}`);
+    }
+  },
+);
