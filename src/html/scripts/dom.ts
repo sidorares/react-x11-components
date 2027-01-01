@@ -5838,7 +5838,7 @@ export function installDom(
       return new CSSUnitValue(0, 'px');
     if (
       /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:%|[a-z]+)?$/i.test(v) ||
-      /^(?:calc|min|max|clamp)\(/i.test(v)
+      /^(?:calc(?:-mix)?|min|max|clamp)\(/i.test(v)
     ) {
       try {
         return CSSNumericValue.parse(v);

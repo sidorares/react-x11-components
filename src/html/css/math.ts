@@ -22,7 +22,14 @@ type Node =
   | { t: 'product'; of: Node[] }
   | { t: 'negate'; of: Node }
   | { t: 'invert'; of: Node }
-  | { t: 'fn'; name: string; args: Node[]; strategy?: string }
+  | {
+      t: 'fn';
+      name: string;
+      args: Node[];
+      strategy?: string;
+      /** A `calc-mix()`'s weights, each item's or null where it has none. */
+      weights?: (Node | null)[];
+    }
   | { t: 'opaque'; text: string }
   /** A tree-counting function (CSS Values 5, 9), a number only the
    *  element it is applied to says. */
@@ -77,11 +84,11 @@ const CANONICAL: Record<string, [string, number]> = {
 };
 
 const MATH_NAMES =
-  /^(?:-webkit-)?(calc|min|max|clamp|round|mod|rem|sin|cos|tan|asin|acos|atan2|atan|pow|sqrt|hypot|log|exp|abs|sign|progress)\($/i;
+  /^(?:-webkit-)?(calc(?:-mix)?|min|max|clamp|round|mod|rem|sin|cos|tan|asin|acos|atan2|atan|pow|sqrt|hypot|log|exp|abs|sign|progress)\($/i;
 
 /** Whether a value starts with a math function. */
 export const STARTS_WITH_MATH =
-  /^\s*(?:-webkit-)?(?:calc|min|max|clamp|round|mod|rem|sin|cos|tan|asin|acos|atan2|atan|pow|sqrt|hypot|log|exp|abs|sign|progress|sibling-index|sibling-count)\(/i;
+  /^\s*(?:-webkit-)?(?:calc(?:-mix)?|min|max|clamp|round|mod|rem|sin|cos|tan|asin|acos|atan2|atan|pow|sqrt|hypot|log|exp|abs|sign|progress|sibling-index|sibling-count)\(/i;
 
 /** A tree-counting function's name and its bracket. */
 const TREE_NAMES = /^sibling-(index|count)\($/i;
@@ -210,6 +217,7 @@ class Parser {
       const name = math[1].toLowerCase();
       let strategy: string | undefined;
       const args: Node[] = [];
+      const weights: (Node | null)[] = [];
       this.space();
       if (name === 'round') {
         const word = /^(nearest|up|down|to-zero)(?![\w-])/i.exec(
@@ -253,6 +261,24 @@ class Parser {
           args.push(arg);
         }
         this.space();
+        // a `calc-mix()`'s item may have its weight after it, a percentage
+        // from 0 to 100 (CSS Values 5, 6.3)
+        if (name === 'calc-mix') {
+          let weight: Node | null = null;
+          if (!/^[,)]/.test(this.text.slice(this.at))) {
+            weight = this.value();
+            if (!weight) return null;
+            if (
+              weight.t === 'num' &&
+              (weight.unit !== '%' ||
+                !(weight.value >= 0 && weight.value <= 100))
+            ) {
+              return null;
+            }
+            this.space();
+          }
+          weights.push(weight);
+        }
         const c = this.text[this.at];
         this.at += 1;
         if (c === ')') break;
@@ -269,6 +295,7 @@ class Parser {
           ? { t: 'fn', name: 'min', args: [args[1], args[2]] }
           : { t: 'fn', name: 'max', args: [args[0], args[1]] };
       }
+      if (name === 'calc-mix') return { t: 'fn', name, args, weights };
       return strategy
         ? { t: 'fn', name, args, strategy }
         : { t: 'fn', name, args };
@@ -355,6 +382,7 @@ export function unboundedClamps(text: string): string {
 /** How many arguments each function takes, least and most. */
 const ARITY: Record<string, [number, number]> = {
   calc: [1, 1],
+  'calc-mix': [1, Infinity],
   min: [1, Infinity],
   max: [1, Infinity],
   clamp: [3, 3],
@@ -480,6 +508,14 @@ function typeOf(
         return t;
       };
       switch (node.name) {
+        case 'calc-mix':
+          // its weights are percentages of nothing, whatever its items are
+          for (const weight of node.weights ?? []) {
+            if (!weight) continue;
+            const t = typeOf(weight, null);
+            if (!t || !same(t, { percent: 1 })) return null;
+          }
+          return alike();
         case 'calc':
         case 'min':
         case 'max':
@@ -563,6 +599,21 @@ export function progressOf(
   return Math.max(0, Math.min(1, at));
 }
 
+/** `pow()`, `hypot()` and `log()` (CSS Values 4, 10.6) where JavaScript's
+ *  differ: NaN to the power of nought is NaN, and so are the length of an
+ *  infinity beside NaN and a logarithm to the base 1. */
+export function powOf(a: number, b: number): number {
+  return Number.isNaN(a) ? NaN : a ** b;
+}
+export function hypotOf(v: readonly number[]): number {
+  return v.some(Number.isNaN) ? NaN : Math.hypot(...v);
+}
+export function logOf(a: number, base?: number): number {
+  if (base === undefined) return Math.log(a);
+  // the logarithm of 1 is nought and not less, whatever the base
+  return base === 1 ? NaN : Math.log(a) / Math.log(base) + 0;
+}
+
 /** A function of numbers of one unit worked out, or null where it cannot be. */
 function evaluate(
   name: string,
@@ -578,7 +629,7 @@ function evaluate(
     case 'clamp':
       return { value: Math.max(v[0], Math.min(v[1], v[2])), unit };
     case 'hypot':
-      return { value: Math.hypot(...v), unit };
+      return { value: hypotOf(v), unit };
     case 'abs':
       return { value: Math.abs(v[0]), unit };
     case 'sign':
@@ -591,13 +642,18 @@ function evaluate(
           value: Math.sign(a) === Math.sign(b) || a === 0 ? a : NaN,
           unit,
         };
-      return { value: a - b * Math.floor(a / b), unit };
+      // a nought has the step's sign, or the value's (CSS Values 4, 10.3.1)
+      return { value: a - b * Math.floor(a / b) || (b < 0 ? -0 : 0), unit };
     }
     case 'rem': {
       const [a, b] = v;
       if (b === 0 || !Number.isFinite(a)) return { value: NaN, unit };
       if (!Number.isFinite(b)) return { value: a, unit };
-      return { value: a - b * Math.trunc(a / b), unit };
+      return {
+        value:
+          a - b * Math.trunc(a / b) || (a < 0 || Object.is(a, -0) ? -0 : 0),
+        unit,
+      };
     }
     case 'round': {
       const a = v[0];
@@ -648,20 +704,107 @@ function evaluate(
     case 'atan2':
       return { value: Math.atan2(v[0], v[1]) / DEG, unit: 'deg' };
     case 'pow':
-      return { value: Math.pow(v[0], v[1]), unit: '' };
+      return { value: powOf(v[0], v[1]), unit: '' };
     case 'sqrt':
       return { value: Math.sqrt(v[0]), unit: '' };
     case 'exp':
       return { value: Math.exp(v[0]), unit: '' };
     case 'log':
-      return {
-        value: v.length > 1 ? Math.log(v[0]) / Math.log(v[1]) : Math.log(v[0]),
-        unit: '',
-      };
+      return { value: logOf(v[0], v[1]), unit: '' };
     case 'progress':
       return { value: progressOf(v[0], v[1], v[2], strategy), unit: '' };
   }
   return null;
+}
+
+/**
+ * The weights of a mix made whole (CSS Values 5, 6.1, "normalize mix
+ * percentages"), as fractions: one left out is an even share of what the
+ * others leave of 100%, and those past 100% in all are brought down to it.
+ * Less than 100% in all stays less.
+ */
+export function mixWeights(written: readonly (number | null)[]): number[] {
+  let sum = 0;
+  let missing = 0;
+  for (const w of written) {
+    if (w === null) missing += 1;
+    else sum += w;
+  }
+  const rest = Math.max(0, 100 - sum) / (missing || 1);
+  const whole = Math.max(100, sum);
+  return written.map((w) => (w ?? rest) / whole);
+}
+
+/** What a value of a node's type that is nothing is in, by its first
+ *  dimension: `1% * sibling-index()` is in `%`. */
+function unitIn(node: Node): string {
+  switch (node.t) {
+    case 'num':
+      return LENGTH_UNITS.has(node.unit) ? 'px' : node.unit;
+    case 'negate':
+    case 'invert':
+      return unitIn(node.of);
+    case 'sum':
+    case 'product':
+      return node.of.map(unitIn).find(Boolean) ?? '';
+    case 'fn':
+      return node.name === 'sign' || node.name === 'progress'
+        ? ''
+        : (node.args.map(unitIn).find(Boolean) ?? '');
+    default:
+      return '';
+  }
+}
+
+/**
+ * A `calc-mix()` of simplified items: its weights made whole where each is
+ * written out, and its items of no weight left out, which is its value where
+ * the rest are of one unit. A weight that is a calculation is the element's
+ * to say, and leaves the mix as it was written.
+ */
+function simplifyMix(items: Node[], written: readonly (Node | null)[]): Node {
+  if (written.some((w) => w && w.t !== 'num')) {
+    return {
+      t: 'fn',
+      name: 'calc-mix',
+      args: items,
+      weights: written.map((w) =>
+        w && w.t === 'fn' && w.name === 'calc'
+          ? { ...w, args: w.args.map(simplify) }
+          : w,
+      ),
+    };
+  }
+  const weights = mixWeights(
+    written.map((w) => (w ? (w as NumNode).value : null)),
+  );
+  const kept = items
+    .map((item, i) => ({ item, weight: weights[i] }))
+    .filter(({ weight }) => weight > 0);
+  if (!kept.length) {
+    return canonical({ t: 'num', value: 0, unit: unitIn(items[0]) });
+  }
+  const unit = kept[0].item.t === 'num' ? kept[0].item.unit : null;
+  if (kept.every(({ item }) => item.t === 'num' && item.unit === unit)) {
+    return {
+      t: 'num',
+      value: kept.reduce(
+        (sum, { item, weight }) => sum + (item as NumNode).value * weight,
+        0,
+      ),
+      unit: unit!,
+    };
+  }
+  return {
+    t: 'fn',
+    name: 'calc-mix',
+    args: kept.map(({ item }) => item),
+    weights: kept.map(({ weight }) => ({
+      t: 'num',
+      value: weight * 100,
+      unit: '%',
+    })),
+  };
 }
 
 /** CSS Values 4, 10.10, as far as values that need no layout go. */
@@ -698,6 +841,7 @@ function simplify(node: Node): Node {
     case 'fn': {
       const args = node.args.map(simplify);
       if (node.name === 'calc') return args[0];
+      if (node.weights) return simplifyMix(args, node.weights);
       if (args.length === 1 && (node.name === 'min' || node.name === 'max'))
         return args[0];
       if (args.every((a) => a.t === 'num')) {
@@ -804,7 +948,6 @@ function simplify(node: Node): Node {
           };
         }
       }
-      if (factor === 1) numbers = 0;
       if (!numbers)
         return rest.length === 1 ? rest[0] : { t: 'product', of: rest };
       return {
@@ -878,7 +1021,12 @@ function serialize(node: Node, root = false): string {
     case 'tree':
       return `${node.name}()`;
     case 'fn': {
-      const args = node.args.map((a) => serialize(a, true));
+      const args = node.args.map((a, i) => {
+        const weight = node.weights?.[i];
+        return weight
+          ? `${serialize(a, true)} ${serialize(weight)}`
+          : serialize(a, true);
+      });
       // `no-clamp` before a progress's value, with no comma after it
       if (node.strategy === 'no-clamp') args[0] = `no-clamp ${args[0]}`;
       else if (node.strategy && node.strategy !== 'nearest')
@@ -1182,7 +1330,7 @@ function mathAs(
   const fits =
     same(pctType, expected.type) ||
     (expected.number && (same(type, NUMBER) || same(type, { percent: 1 }))) ||
-    (expected.orNumber && same(type, NUMBER));
+    (expected.orNumber && numberType(type, expected.pct));
   if (!fits) return null;
   // a function no comparison is, unresolved, keeps the `calc()` around it
   percentsCompare = !expected.pct;
@@ -1201,6 +1349,17 @@ function mathAs(
     return `calc(${serialize(simplified)})`;
   }
   return serializeRoot(simplified);
+}
+
+/** A `calc-mix()` as a specified value has it, of whatever type it is that
+ *  a property takes one of: null where it is of none. */
+export function mixSpecified(value: string): string | null {
+  return (
+    mathAs(LENGTH_PCT, value) ??
+    mathAs(NUMBER_PCT, value) ??
+    mathAs(ANGLE, value) ??
+    null
+  );
 }
 
 const ANGLE: Expected = { type: { angle: 1 }, pct: null };
@@ -1258,7 +1417,7 @@ function topLevelArgs(text: string): string[] {
  */
 function specifiedTransform(value: string): string | null | undefined {
   if (
-    !/(?:calc|min|max|clamp|round|mod|rem|sin|cos|tan|asin|acos|atan2?|pow|sqrt|hypot|log|exp|abs|sign|progress)\(/i.test(
+    !/(?:calc(?:-mix)?|min|max|clamp|round|mod|rem|sin|cos|tan|asin|acos|atan2?|pow|sqrt|hypot|log|exp|abs|sign|progress)\(/i.test(
       value,
     )
   ) {

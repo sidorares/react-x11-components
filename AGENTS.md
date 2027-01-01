@@ -5749,6 +5749,13 @@ run on the `'marker'` target, and a frame builds its item again**
 (`_animationReach`'s `markers`): a marker is no box, so no restyle in place
 reaches it.
 
+**A math function is in three readers, and its name in many tests of text.**
+`math.ts` types and serializes what a page wrote, `calc.ts` comes to the value,
+and `calc-tree.ts` serializes what has `anchor()` or `size` in it. So **a new
+one goes in the first two, with its arithmetic in one place both call**
+(`progressOf`, `mixWeights`, `powOf`), and its name joins every `(?:calc(?:-mix)?|min|…)`
+in `src/html`, or a property that looks for a math function drops it.
+
 **An alignment is two things, what layout reads and what a page reads.**
 `alignItems` and its five kin hold one keyword of each kind, which
 `settleAlign`, `settleClamp` and a position option write over; the words a
