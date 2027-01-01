@@ -34,6 +34,7 @@ import {
   INLINE_BEFORE_ABSOLUTE,
   turnClippedAxis,
 } from '../css/style.js';
+import { setsUpright } from '../css/style.js';
 import { AUTO } from '../css/values.js';
 import type { Len } from '../css/values.js';
 import type { Matrix, Primitive, TransformFunction } from '../css/transform.js';
@@ -489,18 +490,6 @@ export function marginsPutBack(
  *  `shape-outside` is laid down from, on the page, before it is turned into
  *  the frame (`float-shape.ts`). */
 export const UNFRAMED = new WeakMap<ComputedStyle, ComputedStyle>();
-
-/** Whether `text-orientation: upright` sets a style's text, which makes its
- *  used direction `ltr` and its characters all strongly left to right, as
- *  Gecko has it (CSS Writing Modes 4, 5.1): a table in it runs down the
- *  page whatever its `direction`. */
-export function setsUpright(style: ComputedStyle): boolean {
-  const mode = style.writingMode;
-  return (
-    style.textOrientation === 'upright' &&
-    (mode === 'vertical-rl' || mode === 'vertical-lr')
-  );
-}
 
 /**
  * A style as the frame of a writing mode lays it out: its physical sides

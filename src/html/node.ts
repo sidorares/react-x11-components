@@ -421,6 +421,7 @@ import type {
 import { passiveValue, storedAsWritten } from './css/passive-properties.js';
 import { linkedParameters } from './linked-image.js';
 import {
+  runsRtl,
   blockify,
   holdsItems,
   drawnShadows,
@@ -30031,7 +30032,7 @@ export class HtmlViewNode extends Node {
         physicalDeclarations(
           d.prop,
           d.value,
-          writing.direction === 'rtl',
+          runsRtl(writing),
           writing.writingMode,
         )) || [[d.prop, d.value]];
     // each frame's longhands and what they compute to for the element

@@ -6683,7 +6683,7 @@ export function applyDeclaration(
     }
     case 'text-combine-upright': {
       const v = value.trim().toLowerCase();
-      const digits = /^digits(?:\s*(?=[+(])|\s+|$)(.*)$/.exec(v);
+      const digits = /^digits(?:\s*(?=\+)|\s+|$)([^.]*)$/.exec(v);
       if (v === 'none' || v === 'all') style.textCombineUpright = v;
       else if (digits) {
         // an `<integer>` from 2 to 4, which a calculation may come to
@@ -13696,6 +13696,27 @@ const LOGICAL: Record<string, Logical> = (() => {
   return out;
 })();
 
+/** Whether `text-orientation: upright` sets a style's text, which makes its
+ *  used direction `ltr` and its characters all strongly left to right, as
+ *  Gecko has it (CSS Writing Modes 4, 5.1): a table in it runs down the
+ *  page whatever its `direction`. */
+export function setsUpright(
+  style: Pick<ComputedStyle, 'writingMode' | 'textOrientation'>,
+): boolean {
+  const mode = style.writingMode;
+  return (
+    style.textOrientation === 'upright' &&
+    (mode === 'vertical-rl' || mode === 'vertical-lr')
+  );
+}
+
+/** Whether a style's lines run right to left, as they are laid out. */
+export function runsRtl(
+  style: Pick<ComputedStyle, 'direction' | 'writingMode' | 'textOrientation'>,
+): boolean {
+  return style.direction === 'rtl' && !setsUpright(style);
+}
+
 /** The physical side a logical one is, by the element's direction and its
  *  writing mode (CSS Writing Modes 4, 6.4): in a vertical mode the inline
  *  axis runs down the page, up it in `sideways-lr`, and the block axis
@@ -13921,7 +13942,7 @@ function applyLogical(
   value: string,
   ctx: UnitContext,
 ): void {
-  const rtl = style.direction === 'rtl';
+  const rtl = runsRtl(style);
   const mode = style.writingMode;
   switch (logical.kind) {
     case 'side':

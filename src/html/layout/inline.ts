@@ -48,6 +48,7 @@ import {
   INLINE_BEFORE_ABSOLUTE,
   masked,
   scrolls,
+  setsUpright,
   THICKNESS_FROM_FONT,
   undecorated,
   lineEdgeOf,
@@ -133,7 +134,6 @@ import {
   liftOf,
   setHyphenGlyphs,
   setUpright,
-  setsUpright,
   uprightInMixed,
 } from './writing.js';
 import { tableGrid } from './grid.js';
