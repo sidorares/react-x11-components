@@ -367,6 +367,9 @@ test('navigator.preferences sets what the reader prefers for its document', asyn
       await colorScheme.requestOverride('dark');
       console.log('rest', ink(), holds('(prefers-reduced-motion)'), holds('(prefers-reduced-transparency)'),
         holds('(prefers-color-scheme: dark)'), colorScheme.value);
+      const frame = document.body.appendChild(document.createElement('iframe'));
+      const inFrame = (q) => frame.contentWindow.matchMedia(q).matches;
+      console.log('frame', inFrame('(prefers-reduced-motion)'), inFrame('(prefers-reduced-data)'), inFrame('(prefers-contrast)'));
     })();
   </script>`);
   assert.equal(
@@ -381,4 +384,5 @@ test('navigator.preferences sets what the reader prefers for its document', asyn
     '4 null no-preference rgb(1, 1, 1)',
   );
   assert.equal(await shown.until('rest'), 'rgb(4, 4, 4) true false true dark');
+  assert.equal(await shown.until('frame'), 'true true false');
 });
