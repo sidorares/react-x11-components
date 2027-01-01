@@ -17734,6 +17734,12 @@ things are load-bearing.
   (`Cascade._rawDown`, over `downAdvanceOf` in `node.ts`): **anything new
   that decides an upright cell's length decides those units' with it**, or
   five `ch` and five upright "0"s come apart (WPT's ch-unit-017).
+- **Text set upright runs left to right whatever its `direction`**
+  (`setsUpright`, CSS Writing Modes 4, 5.1): a frame's styles are `ltr` for
+  it, its lines override its letters (`overridesUpright`), and a logical
+  property maps so. The computed `direction` stays the page's, so **anything
+  new that maps a logical side asks `runsRtl`**, never `direction`, or its
+  start is at the other end of the line from where the text starts.
 - **What `text-combine-upright` combines is one upright cell, drawn as
   an upright character is** (`combinedItem`, `combinedGlyph`): its text
   stays one run, spaced to an em along the line and held together
