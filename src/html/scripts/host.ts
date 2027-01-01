@@ -20,6 +20,7 @@
 // have; a navigation is a link the browser follows.
 import type { LongFrames } from './long-frames.js';
 import { GAP_RULE_SHORTHANDS } from '../css/gap-rule-specified.js';
+import { CORNER_SIDE_NAMES, cornerSideNames } from '../css/corner-sides.js';
 import { clampLonghands, collapseClamps } from '../css/line-clamp.js';
 import { collapseMasks, maskLonghands } from '../css/mask-shorthand.js';
 import { orientationAngle } from '../display.js';
@@ -3513,6 +3514,8 @@ const LISTED_SHORTHANDS: Record<string, boolean> = Object.assign(
   },
   // a gap's rule's (`gap-rule-specified.ts`)
   Object.fromEntries(GAP_RULE_SHORTHANDS.map((name) => [name, false])),
+  // and a side's corners' (`corner-sides.ts`)
+  Object.fromEntries(CORNER_SIDE_NAMES.map((name) => [name, false])),
 );
 
 /** Every shorthand a block writes back from its longhands, and
@@ -3524,7 +3527,8 @@ const KEPT_SHORTHANDS: Record<string, readonly string[]> = {
   ...STORED_SHORTHANDS,
 };
 for (const name in LISTED_SHORTHANDS) {
-  const names = expandShorthand(name, 'none')!.map(([n]) => n);
+  const names =
+    cornerSideNames(name) ?? expandShorthand(name, 'none')!.map(([n]) => n);
   READ_SHORTHANDS[name] = names;
   if (LISTED_SHORTHANDS[name]) KEPT_SHORTHANDS[name] = names;
 }

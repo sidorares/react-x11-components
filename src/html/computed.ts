@@ -117,6 +117,7 @@ import {
   RULE_INSET_LONGHANDS,
   gapRuleComposed,
 } from './css/gap-rule-specified.js';
+import { CORNER_SIDE_NAMES, cornerSideComposed } from './css/corner-sides.js';
 import { listText, mapList } from './css/gap-rule.js';
 import { gradientText } from './css/image-text.js';
 import { listStyleText } from './css/list-specified.js';
@@ -3499,6 +3500,9 @@ for (const [name, axis, slot] of RULE_INSET_LONGHANDS) {
     const inset = (axis ? style.rowRule : style.columnRule).inset[slot];
     return inset === 'join' ? 'overlap-join' : len(inset, scale);
   };
+}
+for (const name of CORNER_SIDE_NAMES) {
+  SHORTHANDS[name] = (all) => cornerSideComposed(name, (n) => all[n] ?? null)!;
 }
 for (const name of GAP_RULE_SHORTHANDS) {
   SHORTHANDS[name] = (all) => gapRuleComposed(name, (n) => all[n] ?? null)!;
