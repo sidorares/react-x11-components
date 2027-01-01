@@ -1767,3 +1767,20 @@ metric(
     assert.strictEqual(await page.until('R'), '"(dialog)"');
   },
 );
+
+test("a range has a rectangle for each text it is in, one after another on a line among them, and a square corner's path starts where the sides meet", async () => {
+  // WPT's cssom-view/range-client-rects-surrogate-indexing and
+  // css/motion/offset-path-coord-box-corner-shape
+  const page = await scriptedPage(
+    '<p><b id="a">ab</b><b id="b">cd</b></p>' +
+      '<div style="position:absolute;top:40px;left:0;width:100px;height:100px;' +
+      'border-radius:50px;corner-shape:square"><div id="t" style="width:10px;' +
+      'height:10px;position:relative;offset:border-box 12.5% 0deg"></div></div>' +
+      '<script>onload = function () { var r = document.createRange();' +
+      ' r.setStart(a.firstChild, 1); r.setEnd(b.firstChild, 1);' +
+      ' var q = r.getClientRects(), t = document.getElementById("t");' +
+      ' console.log("is " + [q.length, Math.abs(q[1].left - b.getBoundingClientRect().left) < 1,' +
+      '  t.getBoundingClientRect().x, t.getBoundingClientRect().y]) }</script>',
+  );
+  assert.equal(await page.until('is'), '2,true,45,35');
+});

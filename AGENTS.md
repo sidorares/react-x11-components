@@ -13481,6 +13481,12 @@ load-bearing:
   read. `offsetWidth` and its kin read the same box (`_foreignBoxOf`), at
   the object's scale: **anything new a page reads from a box asks it where
   `_measuredBoxOf` has none**, and divides by the scale it answers.
+- **What it holds is in no list of the document's tree**, its containers and
+  their styles among them: `containerBoxes` and the cascade's `stylesOf` look
+  in each object's tree too, and an element there whose query answers
+  otherwise has its drawing built. **Anything new that finds an element's box
+  or style from `tree.styles` or `tree.root` looks there as well**, or says
+  why not.
 - **`tree.foreign` is absent where the document has none, and every path
   asks it first** — the layout, the paint, the restyle, the scope of a
   change. A document with none takes the paths it took: keep any new

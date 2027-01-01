@@ -24,6 +24,7 @@
 //
 // [domhandler]: https://github.com/fb55/domhandler
 // [htmlparser2]: https://github.com/fb55/htmlparser2
+import { findOne } from 'domutils';
 import { Parser } from 'htmlparser2';
 import { followScriptData } from './script-data.js';
 import {
@@ -1672,6 +1673,29 @@ export interface AdoptedSheet {
 /** The sheet each `<link rel=stylesheet import>` came to (the CSS module
  *  links proposal): the module map's, one object for every link of its. */
 const MODULE_SHEETS = new WeakMap<Element, AdoptedSheet | null>();
+
+/** The element an SVG `<use>` draws a copy of, where that is in its own tree,
+ *  through any `<use>` it names, whose link a click on the copy follows. Null
+ *  for any other element, and for one that names nothing. */
+export function instancedBy(el: Element): Element | null {
+  let at = el;
+  // one that names itself, by others or not, draws nothing
+  for (let steps = 0; steps < 32 && tagOf(at) === 'use'; steps += 1) {
+    const href = (attr(at, 'href') ?? attr(at, 'xlink:href') ?? '').trim();
+    if (!href.startsWith('#') || href.length < 2) return null;
+    const id = href.slice(1);
+    let top: AnyNode = at;
+    while (top.parent) top = top.parent;
+    const named = findOne(
+      (one) => one.attribs.id === id,
+      (top as ParentNode).children,
+      true,
+    );
+    if (!named) return null;
+    at = named;
+  }
+  return at === el || tagOf(at) === 'use' ? null : at;
+}
 
 /** Whether a `<link>` is a CSS module's: a sheet's, with an `import`, its
  *  specifier, over its `href`. Where no script runs there is no module map,
@@ -9627,9 +9651,9 @@ export function applyPatchesIn(
 /** A fragment parser fed a piece at a time, for the HTML streaming methods
  *  (HTML 8.5.4, "stream HTML"): `write` hands back what the markup so far
  *  has settled, and `end` the rest. What is settled is every top-level
- *  node but the last: open elements are a path from the root, so only the
- *  last can still be open or a text still growing, and a node handed back
- *  is never touched by the parser again. */
+ *  node but a last one still open or a text still growing: open elements
+ *  are a path from the root, so no other can be, and a node handed back is
+ *  never touched by the parser again. */
 export function streamingFragment(
   context: Element | null,
   declarative = true,
@@ -9652,8 +9676,13 @@ export function streamingFragment(
   }
   const take = (all: boolean): ChildNode[] => {
     const kids = handler.root.children;
-    const n = all ? kids.length : Math.max(0, kids.length - 1);
-    const out = kids.splice(0, n);
+    const last = kids.at(-1);
+    const grows =
+      !all &&
+      !!last &&
+      (last.type === 'text' ||
+        (last instanceof Element && handler.openNodes.includes(last)));
+    const out = kids.splice(0, kids.length - (grows ? 1 : 0));
     for (const kid of out) {
       kid.parent = null;
       kid.prev = null;

@@ -264,7 +264,7 @@ test("a style rule's selectorText takes a selector that parses, and keeps its ow
   ]);
 });
 
-test('an @page rule is a CSSPageRule, its style the descriptors it declares and no other property', async () => {
+test('an @page rule is a CSSPageRule, its style with an attribute for each descriptor and for no other property', async () => {
   const out = await inPage(
     '<style id="s">@page { size: a3; margin: 1em 24px 2in 101.5mm } @page { size: 216mm }</style>',
     `var rules = document.getElementById('s').sheet.cssRules;
@@ -293,7 +293,7 @@ test('an @page rule is a CSSPageRule, its style the descriptors it declares and 
     true,
     'named:first',
     'named:first',
-    '@page named:first { size: portrait; }',
+    '@page named:first { size: portrait; float: left; }',
   ]);
 });
 
@@ -341,10 +341,10 @@ test('an @page rule takes a list of page selectors, the page context and its des
     'SyntaxError,SyntaxError,SyntaxError,SyntaxError',
     'size: jis-b4 landscape; page-orientation: rotate-left;',
     'display: block;',
-    6,
+    7,
     'auto',
     'a4',
-    'margin: auto; size: a4; color: green;',
+    'margin: auto; size: a4; color: green; float: left;',
     '',
   ]);
 });
@@ -2439,6 +2439,19 @@ test("a var() in a size query's length is the container's, its fallback taken wh
     `return [getComputedStyle(document.getElementById('t')).color];`,
   );
   assert.deepStrictEqual(out, ['rgb(0, 128, 0)']);
+});
+
+test('an @page rule keeps a property that does not apply to a page, as any block does', async () => {
+  // WPT's css-page/cssom/margin-001
+  const page = await scriptedPage(
+    '<style>@page { color: red; column-count: 7; margin-left: 1px }</style>' +
+      '<script>var s = document.styleSheets[1].cssRules[0].style;' +
+      's.setProperty("z-index", "3"); console.log("is " + Array.from(s))</script>',
+  );
+  assert.equal(
+    await page.until('is'),
+    'color,column-count,margin-left,z-index',
+  );
 });
 
 test('a keyframe’s block takes no animation property', async () => {

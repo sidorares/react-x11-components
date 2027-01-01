@@ -583,6 +583,15 @@ export function useForms(options: FormsOptions): Forms {
     if (was && was !== el) tellPicker(was, false);
     tellPicker(el, open);
     setPicker(picker.current);
+    // one its own `:open` rule turns into the other kind shuts at once, and
+    // not a render later (WPT's switch-picker-appearance)
+    if (open && pickerBase.current) {
+      view.current?.computedStyle(el);
+      if (!BASE_PICKERS.has(el)) {
+        pickerChanged(el, false);
+        return;
+      }
+    }
     if (!isBaseDropDown(el)) return;
     if (open) {
       // the selected option takes the focus as the picker opens, else the

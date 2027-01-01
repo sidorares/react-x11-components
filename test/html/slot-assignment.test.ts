@@ -272,3 +272,20 @@ test('a slot a constructor makes hears slotchange for what it is assigned, befor
     assert.deepEqual(out, [true, 0]);
   },
 );
+
+test('a slot moved into a ruby makes the blocks of a display: contents in it inline-level', async () => {
+  // WPT's css-display/display-contents-slot-reassignment
+  const page = await scriptedPage(
+    '<div><template shadowrootmode="open"><slot name="b"></slot>' +
+      '<div style="display:ruby"><slot name="r"></slot></div></template>' +
+      '<div id="c" slot="b" style="display:contents"><div id="x"></div></div>' +
+      '<span id="s" slot="b"><div id="y"></div></span></div><script>' +
+      'var r=[],g=function(){r.push(getComputedStyle(x).display,' +
+      'getComputedStyle(y).display)};g();c.slot=s.slot="r";g();' +
+      'c.slot=s.slot="b";g();console.log("is "+r)</script>',
+  );
+  assert.equal(
+    await page.until('is'),
+    'block,block,inline-block,inline-block,block,block',
+  );
+});

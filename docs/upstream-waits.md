@@ -240,9 +240,13 @@ listed here so this page is the one index.
   headers and no dispatcher, so a handshake over it would have no `Origin`
   and no cookies. That leaves WPT's stream/tentative/backpressure-receive
   failing. When it takes both, a page's `WebSocketStream` goes over it.
-- **undici** nodejs/undici#6501: its `WebSocket` calls a close clean with
-  bytes still unsent as the server closed, which `runtimeSocket` notes for
-  itself (`cut`, in `network.ts`): take that out when undici says so itself.
+- **undici** nodejs/undici#6501: its `WebSocket` tells a close as clean where
+  the connection went with its close reply unwritten. nodejs/undici#6507
+  fixes that, and nothing here works around it. **`cut`, in `network.ts`, is
+  not for this and stays when that lands.** undici writes out all that waits
+  before its close reply, which is a clean close by the specification, where
+  Chrome drops what is unsent as the server closes and says the close was not
+  clean. `cut` is what matches Chrome.
 - **undici**, its `WebSocket`, no issue filed: it compresses nothing it sends.
   A connection that goes after the page's own close and before the server's
   close frame is an `error` as well as a close, in 41 of 60 tries against a

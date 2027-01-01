@@ -184,12 +184,16 @@ test("a fieldset's legend is outside what its overflow clips, and stays as it sc
 
 test('a scroll marker is inert as its group is, and not as the element it is of', async () => {
   // css-overflow/scroll-markers/scroll-marker-inert-001 and -002
-  const hit = async (css: string): Promise<string | undefined> => {
+  const hit = async (
+    css: string,
+    content = '',
+  ): Promise<string | undefined> => {
     const { el: node } = await renderScrolled(
       '<style>body{margin:0}#s{width:100px;height:100px;overflow-y:scroll;' +
         'scroll-marker-group:before}#s::scroll-marker-group{height:50px}' +
-        '#i{height:300px}#i::scroll-marker{content:"";display:block;' +
-        `width:20px;height:20px}${css}</style>` +
+        '#i{height:300px}#i::scroll-marker{display:block;' +
+        'font:20px/20px sans-serif;' +
+        `content:"${content}";width:20px;height:20px}${css}</style>` +
         '<div id="s"><div id="i"></div></div>',
       300,
     );
@@ -201,4 +205,29 @@ test('a scroll marker is inert as its group is, and not as the element it is of'
   const group = '#s::scroll-marker-group{interactivity:inert}';
   assert.notEqual(await hit(group), 'i');
   assert.equal(await hit(`${group}#i::scroll-marker{interactivity:auto}`), 'i');
+  // and on its text, in a box of its own or in none (-003)
+  assert.notEqual(await hit(group, 'XX'), 'i');
+  const bare = '#i{interactivity:inert}#i::scroll-marker{display:contents}';
+  assert.equal(await hit(bare, 'XX'), 'i');
+  assert.notEqual(await hit(group + bare, 'XX'), 'i');
+});
+
+test('a click on the text of a scroll marker that makes no box scrolls to its element', async () => {
+  // css-overflow/scroll-markers/scroll-marker-inert-003
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}#s{width:100px;height:100px;overflow-y:scroll;' +
+      'scroll-marker-group:before}#s::scroll-marker-group{height:50px;' +
+      'font:20px/20px sans-serif}.i{height:300px}' +
+      '.i::scroll-marker{content:"XX";display:contents}</style>' +
+      '<div id="s"><div class="i" id="a"></div><div class="i"></div></div>',
+    300,
+  );
+  await settle();
+  const at = (): number => node.elementRect(findById(node.document, 'a')!)!.y;
+  const was = at();
+  await act(async () => {
+    node.activateScrollControlAt(node.abs.x + 30, node.abs.y + 10);
+  });
+  await settle();
+  assert.equal(at(), was - 300);
 });

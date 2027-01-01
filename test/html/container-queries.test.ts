@@ -1890,3 +1890,16 @@ test('scroll-state(snapped) holds on the axes the container is its scroll contai
   assert.strictEqual(scrollStateHolds('snapped', state(y)), true);
   assert.strictEqual(scrollStateHolds('snapped: none', state(0)), true);
 });
+
+test('a query of a container in a drawing’s foreignObject is asked again for the size the object’s layout gave it', async () => {
+  // WPT's container-queries/svg-foreignobject-child-container
+  const page = await scriptedPage(
+    '<style>svg{display:block;width:200px;height:200px;container-type:size}' +
+      '#c{width:100px;height:100px;container-type:size}' +
+      '@container (width = 100px){#i{color:green}}</style>' +
+      '<svg><foreignObject><div id="c"><div id="i">x</div></div>' +
+      '</foreignObject></svg><script>' +
+      'console.log("is " + getComputedStyle(i).color)</script>',
+  );
+  assert.equal(await page.until('is'), 'rgb(0, 128, 0)');
+});
