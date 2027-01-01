@@ -197,6 +197,8 @@ export function runningScriptAt(): CspWhere | null {
     // evaluated from, the frame under it
     if (site.isEval?.()) {
       const named = site.getScriptNameOrSourceURL?.();
+      // an interface the realm makes as it is first touched (`xr.ts`)
+      if (typeof named === 'string' && FACADE_FILES.has(named)) continue;
       if (typeof named === 'string' && named !== '') {
         return {
           sourceFile: named,
