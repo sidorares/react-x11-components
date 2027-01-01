@@ -45,6 +45,21 @@ import {
  * down to them. A document with no `attr()` never moves it.
  */
 let taints = 0;
+/** And how many times one an animation set has been, or what was made of it
+ *  (CSS Custom Properties 1, 3: "animation-tainted"). */
+let moves = 0;
+
+/** What a custom property's value was made from: an `attr()`, and a
+ *  declaration of a `@keyframes` rule's. */
+export const ATTR_TAINT = 1;
+export const ANIMATION_TAINT = 2;
+
+/** Counts a value marked so as read. */
+function countRead(marks: number | undefined): void {
+  if (!marks) return;
+  if (marks & ATTR_TAINT) taints += 1;
+  if (marks & ANIMATION_TAINT) moves += 1;
+}
 
 /**
  * An element's custom properties: its own over those it inherits, with
@@ -57,9 +72,10 @@ export class CustomProps {
   readonly own: Map<string, string | null>;
   readonly parent: CustomProps | null;
   readonly depth: number;
-  /** Which of its own are attr()-tainted; null for none, which is every
-   *  set in a document with no `attr()`. */
-  taint: Set<string> | null = null;
+  /** Which of its own are tainted, and by what (`ATTR_TAINT`,
+   *  `ANIMATION_TAINT`); null for none, which is every set in a document
+   *  with no `attr()` and no animation of a custom property. */
+  taint: Map<string, number> | null = null;
 
   constructor(parent: CustomProps | null) {
     // a lookup walks the chain, so a long one is folded into one map
@@ -83,7 +99,7 @@ export class CustomProps {
     for (let at: CustomProps | null = this; at; at = at.parent) {
       const value = at.own.get(name);
       if (value !== undefined) {
-        if (value !== null && at.taint?.has(name)) taints += 1;
+        if (value !== null) countRead(at.taint?.get(name));
         return value ?? undefined;
       }
     }
@@ -92,11 +108,25 @@ export class CustomProps {
 
   /** Whether the value `get` finds is attr()-tainted. */
   tainted(name: string): boolean {
+    return (this.marks(name) & ATTR_TAINT) !== 0;
+  }
+
+  /** What the value `get` finds is tainted by, 0 for nothing. */
+  marks(name: string): number {
     for (let at: CustomProps | null = this; at; at = at.parent) {
       const value = at.own.get(name);
-      if (value !== undefined) return value !== null && !!at.taint?.has(name);
+      if (value !== undefined) {
+        return value === null ? 0 : (at.taint?.get(name) ?? 0);
+      }
     }
-    return false;
+    return 0;
+  }
+
+  /** Marks one of its own as made from `marks`. */
+  mark(name: string, marks: number): void {
+    if (!marks) return;
+    this.taint ??= new Map();
+    this.taint.set(name, (this.taint.get(name) ?? 0) | marks);
   }
 
   /** `under` with each of these set over it that `was` has otherwise. */
@@ -106,7 +136,7 @@ export class CustomProps {
       const value = this.get(name)!;
       if (was?.get(name) === value) continue;
       out.own.set(name, value);
-      if (this.tainted(name)) (out.taint ??= new Set()).add(name);
+      out.mark(name, this.marks(name));
     }
     return out;
   }
@@ -121,9 +151,8 @@ export class CustomProps {
       for (const [name, value] of links[i].own) {
         if (value === null) out.own.delete(name);
         else out.own.set(name, value);
-        if (value !== null && taint?.has(name)) {
-          (out.taint ??= new Set()).add(name);
-        } else out.taint?.delete(name);
+        out.taint?.delete(name);
+        if (value !== null) out.mark(name, taint?.get(name) ?? 0);
       }
     }
     return out;
@@ -163,9 +192,10 @@ export function customProperties(
   parent: CustomProps | null,
   env: IfEnvironment | null = null,
   registered: ReadonlyMap<string, Registration> | null = null,
-  /** Which of `own` are attr()-tainted as they stand, with nothing in them
-   *  to say so: what a transition run from a tainted value set. */
-  tainted: ReadonlySet<string> | null = null,
+  /** What each of `own` is tainted by as it stands, with nothing in it to
+   *  say so: what an animation or a transition set (`ATTR_TAINT`,
+   *  `ANIMATION_TAINT`). */
+  tainted: ReadonlyMap<string, number> | null = null,
   /** A registered property's value as it computes, by its syntax, against
    *  the element's units (`computeRegistered`); null where it is no value
    *  of the syntax. Absent, a value is kept as written, but for a `0` that
@@ -180,12 +210,9 @@ export function customProperties(
   reverts: ReadonlyMap<string, CustomReverts> | null = null,
 ): CustomProps {
   const out = new CustomProps(parent);
-  const taint = (name: string): void => {
-    (out.taint ??= new Set()).add(name);
-  };
   /** The parent's value, tainted as the parent's is. */
   const inherited = (name: string): string | null => {
-    if (parent?.tainted(name)) taint(name);
+    if (parent) out.mark(name, parent.marks(name));
     return parent?.get(name) ?? null;
   };
   const unset = (name: string): string | null => {
@@ -236,6 +263,9 @@ export function customProperties(
     return true;
   };
   for (const [name, value] of own) {
+    // a keyword's too: an animation's end of `inherit` beside an `attr()`
+    const marks = tainted?.get(name);
+    if (marks) out.mark(name, marks);
     if (wide(name, value)) continue;
     // one with a `var()` in it is computed once it is substituted
     out.own.set(
@@ -244,7 +274,6 @@ export function customProperties(
         ? value
         : (computed(name, value) ?? unset(name)),
     );
-    if (tainted?.has(name)) taint(name);
   }
   const state = new Map<string, boolean>();
   const stack: string[] = [];
@@ -252,7 +281,7 @@ export function customProperties(
   /** Its value, counted as read where it is tainted, as `read` counts. */
   const resolved = (name: string): string | undefined => {
     const value = out.own.get(name);
-    if (value != null && out.taint?.has(name)) taints += 1;
+    if (value != null) countRead(out.taint?.get(name));
     return value ?? undefined;
   };
   const visit = (name: string): string | undefined => {
@@ -274,6 +303,7 @@ export function customProperties(
     if (raw && (hasVar(raw) || hasIdentFunction(raw))) {
       // tainted as a whole where anything it was made from was
       const before = taints;
+      const movesBefore = moves;
       // an `inherit()` finds the parent's, its own name's where it names
       // none
       let using = hasInherit(raw) ? inheritingEnv(env, name, parent) : env;
@@ -308,7 +338,10 @@ export function customProperties(
               ? unset(name)
               : null,
         );
-        if (kept !== null && taints !== before) taint(name);
+        if (kept !== null) {
+          if (taints !== before) out.mark(name, ATTR_TAINT);
+          if (moves !== movesBefore) out.mark(name, ANIMATION_TAINT);
+        }
       }
     }
     stack.pop();
@@ -375,6 +408,27 @@ export function substituteIn(
   return out;
 }
 
+/**
+ * `substituteIn` for a property of an animation's (`animation-name` and its
+ * kin): a custom property an animation set, or one made from it, has no
+ * value there, and its `var()` is its fallback (CSS Custom Properties 1, 3),
+ * as an animation that named itself would have no end.
+ */
+export function substituteUnmoved(
+  value: string,
+  props: CustomProps | null,
+  env: IfEnvironment | null = null,
+): string | null {
+  return substitute(
+    value,
+    (name) =>
+      props && !(props.marks(name) & ANIMATION_TAINT)
+        ? props.read(name)
+        : undefined,
+    env,
+  );
+}
+
 /** `substitute`, or null where what it comes to has a tainted value as or
  *  in a URL. Where nothing tainted was read, which is every substitution in
  *  a document with no `attr()`, it is `substitute` once; where something
@@ -421,6 +475,8 @@ function substituteUntainted(
  * `src()`, or a string an `image()` or an `image-set()` takes for one. A
  * tainted value elsewhere is no URL, though it be beside one: an
  * `image("a.png", attr(c type(<color>)))` fades to the attribute's colour.
+ * Nor may one pick among an `image-set()`'s, by a resolution or a type,
+ * which says what the attribute holds by what is fetched.
  */
 export function taintsUrl(value: string, ranges: readonly number[]): boolean {
   const meets = (from: number, to: number): boolean => {
@@ -453,12 +509,45 @@ export function taintsUrl(value: string, ranges: readonly number[]): boolean {
         i = end - 1;
         continue;
       }
+      if (name.endsWith('image-set') && picksImage(value, i + 1, meets)) {
+        return true;
+      }
       open.push(name);
     } else if (c === ')' || c === ']' || c === '}') {
       open.pop();
     }
   }
   return false;
+}
+
+/** Whether a tainted range is in what picks an `image-set()`'s option: any
+ *  of it past the image it starts with. `start` is past its bracket. */
+function picksImage(
+  value: string,
+  start: number,
+  meets: (from: number, to: number) => boolean,
+): boolean {
+  const close = closingParen(value, start);
+  const end = close < 0 ? value.length : close;
+  /** Past the image of the option being read, or -1 while in it. */
+  let after = -1;
+  for (let i = start; i < end; i += 1) {
+    const c = value[i];
+    if (c === ',') {
+      if (after >= 0 && meets(after, i)) return true;
+      after = -1;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      const to = stringEnd(value, i);
+      i = to < 0 ? end : to;
+    } else if (c === '(') {
+      const to = closingParen(value, i + 1);
+      i = to < 0 ? end : to;
+    } else continue;
+    if (after < 0) after = i + 1;
+  }
+  return after >= 0 && meets(after, end);
 }
 
 /** The functions a string in which is a URL (CSS Images 4, 2.2 and 2.4). */

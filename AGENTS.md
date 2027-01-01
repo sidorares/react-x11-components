@@ -2142,6 +2142,12 @@ URL joins `URL_STRINGS`**, and a string alone is no image
 attr(data-token)` would have asked for the attribute's value. And
 **anything new that substitutes a value for a property goes through
 `substituteIn`**, not `substitute`, whose result is not checked.
+What a `@keyframes` rule set is marked the same way (`ANIMATION_TAINT`, in
+the one map of marks), and an `animation-*` property is substituted through
+`substituteUnmoved`, which finds no value there. So **anything new that puts
+a custom property's value in the cascade by itself says what it came of on
+its declaration** (`Declaration.tainted`, `animated`), as `taintedAt` works
+it out for an animation's ends.
 An `attr()` that names no namespace reads only an attribute in none
 (`attributeIn`): one `setAttributeNS` gave a namespace and no prefix is
 kept under its bare name, its namespace in `ATTRIBUTE_SPACES`, and was
@@ -5760,6 +5766,13 @@ by joins `MARKER_TAKES`, or its rule is dropped. And **a marker's animations
 run on the `'marker'` target, and a frame builds its item again**
 (`_animationReach`'s `markers`): a marker is no box, so no restyle in place
 reaches it.
+
+**A math function is in three readers, and its name in many tests of text.**
+`math.ts` types and serializes what a page wrote, `calc.ts` comes to the value,
+and `calc-tree.ts` serializes what has `anchor()` or `size` in it. So **a new
+one goes in the first two, with its arithmetic in one place both call**
+(`progressOf`, `mixWeights`, `powOf`), and its name joins every `(?:calc(?:-mix)?|min|…)`
+in `src/html`, or a property that looks for a math function drops it.
 
 **An alignment is two things, what layout reads and what a page reads.**
 `alignItems` and its five kin hold one keyword of each kind, which
@@ -14531,6 +14544,14 @@ that is yet to be read, or that gave up what it noted and changed again. An
 `<svg>` in a `<foreignObject>`'s HTML is in no `facts().drawings`, and is not
 reached this way.
 
+**A `cross-fade()` is a url no url can be too, and the store answers it**
+(`css/cross-fade.ts`, `faded.ts`): its key holds its images, and
+`ResourceStore`'s `request`, `state`, `image` and `imageSize` take it for what
+they come to, so whatever draws or sizes an image by its url has it with no
+word of its own. **Anything new the store is asked by a url asks `fadeOf`
+first**, and anything that rewrites an image's url, as `byCors` does, rewrites
+those inside it.
+
 **A `paint()` image is a drawing of no size whose picture the page's painter
 makes once the paint is over** (`painted.ts`, `scripts/paint-scope.ts`,
 `scripts/paint-images.ts`, CSS Painting API 1). The cascade keeps one as a url
@@ -14648,7 +14669,8 @@ through `movedEdge`**, or it is drawn as the same shape at smaller radii,
 which every corner but a round one is not.
 Where two of those regions meet, as inside a scoop's thick border, a fill rule
 counts what both take twice, so such an edge is no hole in another path:
-`fillRing` fills the rectangle less it, cut to the outside (`cornersMeet`).
+`fillRing` fills the rectangle less it, cut to the outside (`cornersMeet`), and
+`pushClip` cuts by one region after the other.
 An edge that is not moved is drawn by `shapedCorner`: one cubic where that
 stays within a quarter pixel of the superellipse at the corner's radius
 (`cubicStray`), which round and scoop do at any size and a squircle only

@@ -69,10 +69,13 @@ export interface Declaration {
    *  value: what an animation comes to between two frames, which no value
    *  written in CSS need be (`Cascade._animatedDeclarations`). */
   computed?: Readonly<Record<string, unknown>>;
-  /** A custom property's value a transition set, attr()-tainted as an end
-   *  it runs between was (CSS Values 5, 8.7.2): no `attr()` is left in it
-   *  to say so (`Transit.tainted`). */
+  /** A custom property's value a transition or an animation set,
+   *  attr()-tainted as an end it runs between was (CSS Values 5, 8.7.2): no
+   *  `attr()` is left in it to say so (`Transit.tainted`). */
   tainted?: true;
+  /** A custom property's value a `@keyframes` rule set, which no property of
+   *  an animation's reads (`ANIMATION_TAINT`). */
+  animated?: true;
 }
 
 /**

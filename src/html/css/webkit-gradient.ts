@@ -35,7 +35,7 @@ const DEGREES: Record<string, number> = {
   rad: 180 / Math.PI,
   turn: 360,
 };
-const MATH = /^(?:calc|min|max|clamp)\(/i;
+const MATH = /^(?:calc(?:-mix)?|min|max|clamp)\(/i;
 const LENGTH = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z%]*)$/i;
 
 /** The unprefixed gradient a prefixed one draws; null for one that is no

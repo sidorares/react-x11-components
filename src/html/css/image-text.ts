@@ -20,7 +20,7 @@ import type { UnitContext } from './values.js';
 
 const KIND = /^(?:repeating-)?(linear|radial|conic)-gradient$/;
 const MATH =
-  /^(?:calc|min|max|clamp|round|mod|rem|abs|sign|hypot|log|exp|pow|sqrt|sin|cos|tan|asin|acos|atan|atan2)\(/i;
+  /^(?:calc(?:-mix)?|min|max|clamp|round|mod|rem|abs|sign|hypot|log|exp|pow|sqrt|sin|cos|tan|asin|acos|atan|atan2)\(/i;
 const DIMENSION = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:%|[a-z]+)?$/i;
 const SIDES_X = new Set(['left', 'right']);
 const SIDES_Y = new Set(['top', 'bottom']);
