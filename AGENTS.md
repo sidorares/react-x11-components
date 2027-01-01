@@ -10708,7 +10708,9 @@ server closes is cut** (`cut`, read as the send watch asks
 clean. **And an `error` is the
 socket's end**, told as `failed` there, whatever `close` comes after it:
 Node 22's undici fires none after a refused handshake, and a socket that
-waited for one hung in CONNECTING. **A `wss:` socket goes over the
+waited for one hung in CONNECTING. But one after the page has closed an
+open socket is a close of 1006 and no error: nothing failed, the connection
+went before the server's close frame, which undici errors for too. **A `wss:` socket goes over the
 `undici` peer's `WebSocket` where it is 8.11.2 or later**
 (`loadHttp2WebSocket`, `socketsVersion`): the runtime's offers HTTP/1.1
 alone, so a socket to a server that speaks only HTTP/2 never opened, which

@@ -786,6 +786,44 @@ test('a server that closes with bytes still waiting to go to it has not closed c
 });
 
 runtimeTest(
+  'a connection that drops once the page has closed it is a close that is not clean, and no error',
+  async () => {
+    // WPT's constructor/third-param-ignored, whose server may be gone before
+    // the page's close reaches it
+    const server = await wsServer({
+      closed: (socket) => socket.drop(),
+      text: (socket) => socket.drop(),
+    });
+    try {
+      const origin = `http://127.0.0.1:${server.port}`;
+      const run = (close: boolean): Promise<string> =>
+        new Promise((go) => {
+          const socket = new HtmlNetwork().webSockets(`${origin}/`).connect(
+            {
+              url: `ws://127.0.0.1:${server.port}/`,
+              protocols: [],
+              origin,
+            },
+            {
+              open() {
+                if (close) socket.close(1000, '');
+                else socket.send('go');
+              },
+              message() {},
+              failed: () => go('failed'),
+              closed: (...args) => go(args.join('|')),
+            },
+          );
+        });
+      assert.equal(await run(true), '1006||false');
+      assert.equal(await run(false), 'failed');
+    } finally {
+      await server.stop();
+    }
+  },
+);
+
+runtimeTest(
   'a socket of no origin carries no cookie that keeps to its site',
   async () => {
     const server = await wsServer({ text() {} });

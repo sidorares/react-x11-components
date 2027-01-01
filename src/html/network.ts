@@ -4611,6 +4611,8 @@ function runtimeSocket(
 
   const turn = socketTurn(options.turns, request.url);
   let ws: RuntimeWebSocket | null = null;
+  /** The page has heard it open. */
+  let opened = false;
   /** The page has closed it. */
   let closed = false;
   /** What was waiting to go as the server closed, which reads no more of it:
@@ -4663,6 +4665,7 @@ function runtimeSocket(
         const waiting = held ?? [];
         held = null;
         if (done) return;
+        opened = true;
         events.open({
           protocol: String(socket.protocol ?? ''),
           extensions: String(socket.extensions ?? ''),
@@ -4692,6 +4695,13 @@ function runtimeSocket(
       inOrder(() => {
         done = true;
         turn.done();
+        // one that went before the server's close frame, once the page had
+        // closed it, is a close and not a clean one: no connection was
+        // failed (WebSockets 4, "the WebSocket connection is closed")
+        if (closed && opened) {
+          events.closed(1006, '', false);
+          return;
+        }
         const message = event?.message ?? (event?.error as Error)?.message;
         events.failed(message ? String(message) : 'the connection failed.');
       });
