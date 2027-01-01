@@ -16,8 +16,12 @@ import type { DrawnNode } from 'react-x11';
 import type { Element as DomElement } from 'domhandler';
 import {
   CounterStyles,
+  counterStyleDescriptorText,
+  counterStyleName,
   counterStyleRule,
+  counterStyleRuleParts,
 } from '../../src/html/css/counter-styles.js';
+import { specifiedValue } from '../../src/html/css/specified.js';
 import type { CounterStyleRule } from '../../src/html/css/counter-styles.js';
 import { shadowRootOf } from '../../src/html/dom.js';
 import {
@@ -165,25 +169,32 @@ test('the predefined counter styles write what CSS Counter Styles 3 has them wri
     [15, 'hebrew', 'טו'],
     [3, 'katakana-iroha', 'ハ'],
     [13, 'cjk-earthly-branch', '一三'],
-    [1111, 'japanese-informal', '千百十一'],
+    [1111, 'japanese', '千百十一'],
     [6001, 'japanese-formal', '六阡壱'],
-    [-5, 'korean-hangul-formal', '마이너스 오'],
+    [-5, 'korean-hangul', '마이너스 오'],
     // past 9999, where their `@counter-style` rules end, in groups of four
     // digits (WPT's `counter-*-extended-range`)
-    [10000, 'korean-hanja-informal', '萬'],
-    [100010000, 'korean-hanja-informal', '一億 萬'],
+    [10000, 'korean-hanja', '萬'],
+    [100010000, 'korean-hanja', '一億 萬'],
     [123456789, 'korean-hanja-formal', '壹億 貳仟參百四拾五萬 六仟七百八拾九'],
-    [-12345, 'korean-hangul-formal', '마이너스 일만 이천삼백사십오'],
-    [1000000000001, 'korean-hangul-formal', '일조 일'],
-    [11000, 'japanese-informal', '一万千'],
-    [110000000, 'japanese-informal', '一億千万'],
+    [-12345, 'korean-hangul', '마이너스 일만 이천삼백사십오'],
+    [1000000000001, 'korean-hangul', '일조 일'],
+    [11000, 'japanese', '一万千'],
+    [110000000, 'japanese', '一億千万'],
     [2147483647, 'japanese-formal', '弐拾壱億四阡七百四拾八萬参阡六百四拾七'],
-    [1e16, 'japanese-informal', '一〇〇〇〇〇〇〇〇〇〇〇〇〇〇〇〇'],
+    [1e16, 'japanese', '一〇〇〇〇〇〇〇〇〇〇〇〇〇〇〇〇'],
     [101, 'trad-chinese-formal', '壹佰零壹'],
-    [11, 'simp-chinese-informal', '十一'],
-    [10010, 'simp-chinese-informal', '一万零十'],
+    [11, 'simp-chinese', '十一'],
+    [10010, 'simp-chinese', '一万零十'],
     [1001001001001, 'simp-chinese-formal', '壹万亿零壹拾亿零壹佰万壹仟零壹'],
     [78010092, 'ethiopic-numeric', '፸፰፻፩፼፺፪'],
+    [0, 'ethiopic-numeric', '0'],
+    [21, 'nko-ordinal', '߂߁\u0307'],
+    [-10, 'nko-ordinal', '-߁߀\u0323'],
+    // past the rule's own range, as every browser goes on
+    [10999, 'hebrew', 'י׳תתקצט'],
+    [999999, 'hebrew', 'תתקצט׳תתקצט'],
+    [1000000, 'hebrew', '1000000'],
     [4000, 'upper-roman', '4000'],
   ];
   for (const [n, style, text] of cases) {
@@ -194,6 +205,85 @@ test('the predefined counter styles write what CSS Counter Styles 3 has them wri
     text: '三',
     suffix: '、',
   });
+});
+
+test('the ready-made counter styles are every document’s, under any it defines itself', () => {
+  // CSS Counter Styles 3 (8) has them in the user agent's sheet: each was an
+  // unknown name, and its numbers were decimal
+  const styles = new CounterStyles();
+  const cases: [number, string, string][] = [
+    [-12, 'binary', '-1100'],
+    [11, 'adlam', '𞥑𞥑'],
+    // a symbol of two characters
+    [16, 'greek-lower-modern', 'ιστ'],
+    [28, 'lower-alpha-symbolic', 'bb'],
+    // digits written as the first and the last of them
+    [120, 'meetei', '꯱꯲꯰'],
+    // a range
+    [4, 'simple-lower-roman', 'iiii'],
+    [5000, 'simple-lower-roman', '5000'],
+    [21, 'circled-decimal', '㉑'],
+    // a name is the style's own, in its own case
+    [5, 'BINARY', '5'],
+  ];
+  for (const [n, style, text] of cases) {
+    assert.strictEqual(styles.text(n, style), text, `${n} in ${style}`);
+  }
+  assert.deepStrictEqual(styles.marker(1, 'parenthesized-decimal'), {
+    prefix: '',
+    text: '⑴',
+    suffix: ' ',
+  });
+  const own = counterStyleRule(
+    'binary',
+    parseStylesheet('@counter-style binary { symbols: x }').counterStyles![0]
+      .declarations,
+  )!;
+  assert.strictEqual(
+    new CounterStyles(new Map([[own.name, own.rule]])).text(2, 'binary'),
+    'xx',
+  );
+});
+
+test('a longhand style’s old name is an alias of the one it has now, and a style’s own names are read in any case', () => {
+  assert.deepStrictEqual(
+    [
+      'Japanese-Informal',
+      'korean-hangul-formal',
+      'CJK-Ideographic',
+      'NKO-Ordinal',
+      'Foo',
+    ].map(counterStyleName),
+    ['japanese', 'korean-hangul', 'trad-chinese', 'nko-ordinal', 'Foo'],
+  );
+  assert.strictEqual(
+    counterText(11, counterStyleName('cjk-ideographic')),
+    '十一',
+  );
+  // so an element's `style` keeps it
+  assert.deepStrictEqual(
+    [
+      specifiedValue('list-style-type', 'cjk-ideographic'),
+      specifiedValue('list-style', 'japanese-informal inside'),
+      specifiedValue('content', 'counter(a, UPPER-Roman)'),
+    ],
+    ['trad-chinese', 'inside japanese', 'counter(a, upper-roman)'],
+  );
+  // and a rule's own name, and those it names, as a page reads them
+  assert.strictEqual(
+    counterStyleRuleParts(' UPPER-Roman ', [])?.name,
+    'upper-roman',
+  );
+  // an alias is of a value alone: a rule defines the name it says
+  assert.strictEqual(
+    counterStyleRuleParts('Japanese-Informal', [])?.name,
+    'japanese-informal',
+  );
+  assert.strictEqual(
+    counterStyleDescriptorText('system', 'extends Disc'),
+    'extends disc',
+  );
+  assert.strictEqual(counterStyleDescriptorText('fallback', 'Foo'), 'Foo');
 });
 
 test('@counter-style defines a style, extends one, and falls back', () => {
@@ -413,7 +503,7 @@ test('a <q> is in quotation marks, and a nested one in the next pair', async () 
   // HTML's rendering: `q::before { content: open-quote }` and its close,
   // which the user-agent sheet did not have, so a quotation was bare
   const text = await documentText('<p><q>say <q>hi</q></q></p>');
-  assert.strictEqual(text.trim(), '\u201csay \u2018hi\u2019\u201d');
+  assert.strictEqual(text.trim(), '\u201csay \u2018hi’\u201d');
 });
 
 test("a <q>'s marks are its language's", async () => {
