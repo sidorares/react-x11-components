@@ -1714,6 +1714,15 @@ export function computedOver(
   // `currentcolor` is the keyword, whatever the element's colour
   // (CSS Color 4, 9.2), and a caret's `auto` is `auto`
   const ink = 'currentColor';
+  // a passive property's name is a getter of the record's prototype
+  const own = (name: string, value: string): void => {
+    Object.defineProperty(out, name, {
+      value,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  };
   const { passive, passiveInherited } = style;
   const colours: [string, string | null | undefined][] = [
     ['background-color', style.backgroundColor],
@@ -1735,13 +1744,15 @@ export function computedOver(
     ['caret-color', style.caretTextColor === null ? style.caretColor : null],
   ];
   for (const [name, value] of colours) {
-    if (value?.toLowerCase() === 'currentcolor') out[name] = 'currentcolor';
+    if (value?.toLowerCase() === 'currentcolor') own(name, 'currentcolor');
   }
   if (style.caretColor === null && style.caretTextColor === null) {
-    out['caret-color'] = 'auto';
+    own('caret-color', 'auto');
   }
   // as far as it was worked out, which a page's text rounds
-  if (passive['offset-rotate']) out['offset-rotate'] = passive['offset-rotate'];
+  if (passive['offset-rotate']) {
+    own('offset-rotate', passive['offset-rotate']);
+  }
   logicalProperties(out, style);
   out['animation-duration'] = style.animations.durations
     .map((d) => (d === 'auto' ? 'auto' : secondsText(d)))
