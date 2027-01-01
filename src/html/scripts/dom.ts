@@ -2282,6 +2282,25 @@ export function installDom(
       return retargetTo(this._sourceElement, this.currentTarget);
     }
   }
+  /** An interest invoker's `interest` and `loseinterest`, at the element
+   *  its `interestfor` names (Interest Invokers). */
+  class InterestEvent extends Event {
+    declare _sourceElement: Any;
+    constructor(type: Any, init: Any = {}) {
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to construct 'InterestEvent': 1 argument required, but only 0 present.",
+        );
+      }
+      init ??= {};
+      super(type, init);
+      this._sourceElement = sourceInit(init, 'InterestEvent');
+    }
+    /** Retargeted as a `ToggleEvent`'s is. */
+    get source(): Any {
+      return retargetTo(this._sourceElement, this.currentTarget);
+    }
+  }
   /** A snap container's `scrollsnapchange` and `scrollsnapchanging` (CSS
    *  Scroll Snap 2, 6.1): the elements it is snapped to, or about to be, in
    *  its block axis and its inline axis. */
@@ -3413,7 +3432,9 @@ export function installDom(
     // the node the path would go on to, as a relatedTarget does, and is
     // otherwise no relatedTarget (`event-path.ts`)
     const source =
-      event instanceof CommandEvent || event instanceof ToggleEvent
+      event instanceof CommandEvent ||
+      event instanceof ToggleEvent ||
+      event instanceof InterestEvent
         ? event._sourceElement
         : null;
     const packed = String(
@@ -8905,8 +8926,73 @@ export function installDom(
    * Each moves a step a frame, eased, from where it was to where it goes,
    * and a scroll of the same thing that is not one of its steps ends it.
    */
-  const smoothRuns = new Map<Any, { token: number; to: [number, number] }>();
+  const smoothRuns = new Map<
+    Any,
+    {
+      token: number;
+      to: [number, number];
+      /** What waits for it: told whether another scroll ended it. */
+      done: ((interrupted: boolean) => void)[];
+    }
+  >();
   let smoothSeq = 0;
+  const endSmooth = (key: Any, interrupted: boolean): void => {
+    const run = smoothRuns.get(key);
+    if (!run) return;
+    smoothRuns.delete(key);
+    for (const tell of run.done) tell(interrupted);
+  };
+  /** The smooth scrolls the call under way waits for, or null outside one. */
+  let awaited: ((tell: (interrupted: boolean) => void) => void)[] | null = null;
+  /** What a scroll method answers (CSSOM View 4, "scroll completion"): a
+   *  promise of whether another scroll interrupted it, settled once every
+   *  scroll it started is over, and at once where each was. */
+  const scrollDone = (scroll: () => void): Promise<Any> => {
+    const around = awaited;
+    const own = (awaited = [] as NonNullable<typeof awaited>);
+    try {
+      scroll();
+    } catch (error) {
+      return Promise.reject(error);
+    } finally {
+      awaited = around;
+    }
+    return new Promise((settle) => {
+      let left = own.length;
+      let interrupted = false;
+      if (!left) settle({ interrupted });
+      for (const wait of own) {
+        wait((cut) => {
+          interrupted ||= cut;
+          if (!--left) settle({ interrupted });
+        });
+      }
+    });
+  };
+  /** A scroll method's arguments, as Web IDL's overloads take them: two
+   *  numbers, or none or one dictionary. */
+  const scrollArguments = (
+    args: readonly Any[],
+    where: string,
+  ): { left?: Any; top?: Any; behavior?: Any } => {
+    if (args.length > 1) return { left: args[0], top: args[1] };
+    const options = args[0] ?? {};
+    if (typeof options !== 'object' && typeof options !== 'function') {
+      throw new TypeError(
+        `${where}: The provided value is not of type 'ScrollToOptions'.`,
+      );
+    }
+    const { behavior, left, top } = options;
+    return { left, top, behavior: scrollBehaviorOf(behavior, where) };
+  };
+  const scrollBehaviorOf = (behavior: Any, where: string): Any => {
+    if (behavior === undefined) return undefined;
+    const word = str(behavior);
+    if (word === 'auto' || word === 'instant' || word === 'smooth') return word;
+    throw new TypeError(
+      `${where}: The provided value '${word}' is not a valid enum value of type ScrollBehavior.`,
+    );
+  };
   /** Whether a scroll asked with `behavior` is smooth: as it says, or, for
    *  `auto`, as the scroller's `scroll-behavior` says. One that snaps goes
    *  at once, since each step would snap. */
@@ -8927,6 +9013,29 @@ export function installDom(
       str(style.getPropertyValue?.('scroll-behavior') ?? 'auto') === 'smooth'
     );
   };
+  /** `scroll()`, `scrollTo()` and `scrollBy()` of an element. */
+  const elementScroll = (
+    el: Any,
+    args: Any[],
+    name: string,
+    by: boolean,
+  ): Promise<Any> =>
+    scrollDone(() => {
+      const to = scrollArguments(
+        args,
+        `Failed to execute '${name}' on 'Element'`,
+      );
+      if (el._quirksRoot()) return;
+      const at = (v: Any, from: number): number | undefined => {
+        if (!by) return v === undefined ? undefined : Number(v);
+        const moved = Number(v ?? 0);
+        return from + (Number.isFinite(moved) ? moved : 0);
+      };
+      const left = at(to.left, by ? el.scrollLeft : 0);
+      const top = at(to.top, by ? el.scrollTop : 0);
+      if (left === undefined && top === undefined) return;
+      el._scrollTo(left, top, by, to.behavior);
+    });
   /** The scrollers whose `scrollend` a smooth scroll held back, which they
    *  are owed once it is over. */
   const scrollendOwed = new Set<Any>();
@@ -8956,9 +9065,15 @@ export function installDom(
     // one going there already goes on: a page that asks again at every
     // turn of a timer would otherwise start it again for good
     const going = smoothRuns.get(key);
-    if (going && going.to[0] === to[0] && going.to[1] === to[1]) return;
+    if (going && going.to[0] === to[0] && going.to[1] === to[1]) {
+      awaited?.push((tell) => going.done.push(tell));
+      return;
+    }
+    endSmooth(key, true);
     const token = ++smoothSeq;
-    smoothRuns.set(key, { token, to });
+    const done: ((interrupted: boolean) => void)[] = [];
+    smoothRuns.set(key, { token, to, done });
+    awaited?.push((tell) => done.push(tell));
     const distance = Math.hypot(to[0] - from[0], to[1] - from[1]);
     // longer for a longer way, within what a browser takes
     const duration = Math.min(700, Math.max(250, distance / 4));
@@ -8969,6 +9084,7 @@ export function installDom(
       const t = Math.min(1, (now - start) / duration);
       const eased = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
       const last = t >= 1;
+      const ended = last ? smoothRuns.get(key) : null;
       if (last) {
         smoothRuns.delete(key);
         smoothEnded(key);
@@ -8981,6 +9097,7 @@ export function installDom(
         last,
       );
       if (!last) requestFrame(tick);
+      for (const tell of ended?.done ?? []) tell(false);
     };
     requestFrame(tick);
   };
@@ -8993,7 +9110,7 @@ export function installDom(
     const doc = target.nodeType === 9 ? target : target.ownerDocument;
     for (const key of [...smoothRuns.keys()]) {
       if (key !== doc?.documentElement && !key.contains?.(target)) continue;
-      smoothRuns.delete(key);
+      endSmooth(key, true);
       smoothEnded(key);
     }
   };
@@ -11948,6 +12065,7 @@ export function installDom(
   /** The mouse, the one pointer there is, and what a page hears of it
    *  (`pointers.ts`). */
   const POINTERS: Any = pointersApi({
+    overMoved: (now: Any) => interestMoved('hover', now),
     PointerEvent,
     MouseEvent,
     TouchEvent,
@@ -12066,7 +12184,8 @@ export function installDom(
    *  set it to goes, as an ARIA reference's does (HTML 2.6.1, the attribute
    *  change steps; WPT's popovertarget-reflection). */
   const elementReferenceChanged = (el: Any, n: string): void => {
-    if (n === 'popovertarget') explicitPopoverTargets.delete(el);
+    if (n === 'interestfor') interestReferenceChanged(el);
+    else if (n === 'popovertarget') explicitPopoverTargets.delete(el);
     else explicitCommandTargets.delete(el);
   };
 
@@ -13099,23 +13218,18 @@ export function installDom(
             child = next;
             continue;
           }
-          // DOM 4.4's order: the contiguous texts' data appended, then each
-          // one's live ranges moved into this one, then each taken out
-          const merged: Any[] = [];
-          let data = '';
+          // each contiguous text in turn (DOM 4.4): its data appended, its
+          // live ranges moved into this one, then it taken out, and an
+          // empty one only taken out
           while (next && next.nodeType === 3) {
-            merged.push(next);
-            data += next.data;
-            next = next.nextSibling;
-          }
-          if (merged.length) {
-            let length = child.length - 0;
-            child.appendData(data);
-            for (const current of merged) {
-              call('normalizeMerged', child._id, current._id, length);
-              length += current.length;
+            const after = next.nextSibling;
+            const length = child.length;
+            if (next.length) {
+              child.appendData(next.data);
+              call('normalizeMerged', child._id, next._id, length);
             }
-            for (const current of merged) current.remove();
+            next.remove();
+            next = after;
           }
           child = next;
         }
@@ -13563,6 +13677,71 @@ export function installDom(
   // never made here — HTML has no CDATA outside foreign content, and no
   // processing instruction — but a polyfill patches their prototypes
   class CDATASection extends Text {}
+  /** A string of XML's `Char`s alone. */
+  const XML_CHARS = /^[\t\n\r\x20-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]*$/u;
+  const PREDEFINED: Any = {
+    __proto__: null,
+    amp: '&',
+    lt: '<',
+    gt: '>',
+    quot: '"',
+    apos: "'",
+  };
+  const pseudoName = (name: Any): string => {
+    const wanted = str(name);
+    if (XML_NAME.test(wanted)) return wanted;
+    throw new DOMException(
+      `'${wanted}' is not a valid attribute name.`,
+      'InvalidCharacterError',
+    );
+  };
+  /** A pseudo-attribute's value with its references read, or null where one
+   *  of them is none. */
+  const pseudoValue = (raw: string): string | null => {
+    let bad = raw.includes('<') || !XML_CHARS.test(raw);
+    const value = raw.replace(/&([^;&]*)(;?)/g, (_, ref: string, end) => {
+      const code = /^#(?:x([\da-fA-F]+)|(\d+))$/.exec(ref);
+      const n = code ? parseInt(code[1] ?? code[2], code[1] ? 16 : 10) : NaN;
+      const c =
+        n <= 0x10ffff ? String.fromCodePoint(n) : (PREDEFINED[ref] ?? '');
+      if (!end || !c || !XML_CHARS.test(c)) bad = true;
+      return c;
+    });
+    return bad ? null : value;
+  };
+  /** A processing instruction's pseudo-attributes, in order (the
+   *  `xml-stylesheet` Recommendation's `PseudoAtts`): none where any of its
+   *  data is no part of one, or a name comes twice. */
+  const pseudoAttributesOf = (data: string): [string, string][] => {
+    const out: [string, string][] = [];
+    const one =
+      /(^|[ \t\r\n]+)([^ \t\r\n="'<>&]+)[ \t\r\n]*=[ \t\r\n]*(?:"([^"]*)"|'([^']*)')/y;
+    let at = 0;
+    for (let m = one.exec(data); m; m = one.exec(data)) {
+      const value = pseudoValue(m[3] ?? m[4]);
+      if (
+        value === null ||
+        !XML_NAME.test(m[2]) ||
+        out.some(([name]) => name === m![2])
+      ) {
+        return [];
+      }
+      out.push([m[2], value]);
+      at = one.lastIndex;
+    }
+    return /^[ \t\r\n]*$/.test(data.slice(at)) ? out : [];
+  };
+  const pseudoText = (list: [string, string][]): string =>
+    list
+      .map(([name, value]) => {
+        const safe = value
+          .replace(/&/g, '&amp;')
+          .replace(/"/g, '&quot;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;');
+        return `${name}="${safe}"`;
+      })
+      .join(' ');
   class ProcessingInstruction extends CharacterData {
     get target(): string {
       return this._name;
@@ -13572,6 +13751,51 @@ export function installDom(
     get sheet(): Any {
       const link = String(call('instructionSheet', this._id));
       return link ? sheetOf(wrap(Number(link))) : null;
+    }
+    // its pseudo-attributes, read from its data and written back into it, a
+    // string that is not all pseudo-attributes having none (DOM 4.13)
+    hasAttributes(): boolean {
+      return pseudoAttributesOf(this.data).length > 0;
+    }
+    getAttributeNames(): string[] {
+      return pseudoAttributesOf(this.data).map(([name]) => name);
+    }
+    getAttribute(name: Any): string | null {
+      const wanted = str(name);
+      const found = pseudoAttributesOf(this.data).find(([n]) => n === wanted);
+      return found ? found[1] : null;
+    }
+    hasAttribute(name: Any): boolean {
+      return this.getAttribute(name) !== null;
+    }
+    setAttribute(name: Any, value: Any): void {
+      const wanted = pseudoName(name);
+      const text = str(value);
+      if (!XML_CHARS.test(text)) {
+        throw new DOMException(
+          'The value holds a character no XML document may.',
+          'InvalidCharacterError',
+        );
+      }
+      const list = pseudoAttributesOf(this.data);
+      const found = list.find(([n]) => n === wanted);
+      if (found) found[1] = text;
+      else list.push([wanted, text]);
+      this.data = pseudoText(list);
+    }
+    removeAttribute(name: Any): void {
+      const wanted = str(name);
+      const list = pseudoAttributesOf(this.data);
+      const left = list.filter(([n]) => n !== wanted);
+      if (left.length < list.length) this.data = pseudoText(left);
+    }
+    toggleAttribute(name: Any, force?: Any): boolean {
+      const wanted = pseudoName(name);
+      const has = this.hasAttribute(wanted);
+      const wants = force === undefined ? !has : !!force;
+      if (wants && !has) this.setAttribute(wanted, '');
+      else if (has && !wants) this.removeAttribute(wanted);
+      return wants;
     }
   }
   Object.defineProperty(Comment.prototype, 'nodeType', nodeTypeOf(8));
@@ -15529,7 +15753,7 @@ export function installDom(
       // before it is set, so that a handler finds the attribute it replaces
       if (n.startsWith('on')) handlerAttributeChanged(this, n.slice(2), true);
       if (n.startsWith('aria-')) ariaReferenceChanged(this, n);
-      if (n === 'popovertarget' || n === 'commandfor') {
+      if (n === 'popovertarget' || n === 'commandfor' || n === 'interestfor') {
         elementReferenceChanged(this, n);
       }
       const popoverWas = n === 'popover' ? popoverType(this) : undefined;
@@ -15644,7 +15868,7 @@ export function installDom(
       }
       if (n === 'nonce') nonces.delete(this);
       if (n.startsWith('aria-')) ariaReferenceChanged(this, n);
-      if (n === 'popovertarget' || n === 'commandfor') {
+      if (n === 'popovertarget' || n === 'commandfor' || n === 'interestfor') {
         elementReferenceChanged(this, n);
       }
       const popoverWas = n === 'popover' ? popoverType(this) : undefined;
@@ -16061,7 +16285,7 @@ export function installDom(
       const ok = (v: number | undefined) =>
         v !== undefined && Number.isFinite(v);
       if (behavior !== 'step') {
-        if (!scrollsSmoothly(this, behavior)) smoothRuns.delete(this);
+        if (!scrollsSmoothly(this, behavior)) endSmooth(this, true);
         else {
           // a viewport's reach is the host's to clamp to, which a frame's
           // root does not read back, and where it is is the window's to
@@ -16087,7 +16311,7 @@ export function installDom(
             );
           } else {
             // where it is already: one under way elsewhere stops
-            smoothRuns.delete(this);
+            endSmooth(this, true);
           }
           return;
         }
@@ -16124,32 +16348,14 @@ export function installDom(
         relative,
       );
     }
-    scroll(a?: Any, b?: Any): void {
-      this.scrollTo(a, b);
+    scroll(...args: Any[]): Promise<Any> {
+      return elementScroll(this, args, 'scroll', false);
     }
-    scrollTo(a?: Any, b?: Any): void {
-      if (this._quirksRoot()) return;
-      if (a && typeof a === 'object') {
-        this._scrollTo(
-          a.left === undefined ? undefined : Number(a.left),
-          a.top === undefined ? undefined : Number(a.top),
-          false,
-          a.behavior,
-        );
-      } else if (a !== undefined) this._scrollTo(Number(a), Number(b));
+    scrollTo(...args: Any[]): Promise<Any> {
+      return elementScroll(this, args, 'scrollTo', false);
     }
-    scrollBy(a?: Any, b?: Any): void {
-      if (this._quirksRoot()) return;
-      const by =
-        a && typeof a === 'object'
-          ? { x: Number(a.left ?? 0), y: Number(a.top ?? 0) }
-          : { x: Number(a ?? 0), y: Number(b ?? 0) };
-      this._scrollTo(
-        this.scrollLeft + (Number.isFinite(by.x) ? by.x : 0),
-        this.scrollTop + (Number.isFinite(by.y) ? by.y : 0),
-        true,
-        a && typeof a === 'object' ? a.behavior : undefined,
-      );
+    scrollBy(...args: Any[]): Promise<Any> {
+      return elementScroll(this, args, 'scrollBy', true);
     }
     /** Brought into view through every scroll container around it whose
      *  scroll moves it, the innermost first, and then the viewport (CSSOM
@@ -16168,7 +16374,17 @@ export function installDom(
      *  up as its `scroll-snap-align` says where it is one of its areas
      *  (CSS Scroll Snap 1, "choosing snap positions"), and a container
      *  that does not snap too. */
-    scrollIntoView(arg?: Any): void {
+    scrollIntoView(arg?: Any): Promise<Any> {
+      return scrollDone(() => this._scrollIntoView(arg));
+    }
+    _scrollIntoView(arg?: Any): void {
+      const behavior =
+        arg && typeof arg === 'object'
+          ? scrollBehaviorOf(
+              arg.behavior,
+              "Failed to execute 'scrollIntoView' on 'Element'",
+            )
+          : undefined;
       const block =
         arg && typeof arg === 'object'
           ? str(arg.block ?? 'start')
@@ -16183,7 +16399,7 @@ export function installDom(
         block,
         inline,
         false,
-        arg && typeof arg === 'object' ? arg.behavior : undefined,
+        behavior,
         // an alignment the page names is the one it is brought in with,
         // its `scroll-snap-align` aside (CSS Scroll Snap 1, 6.2)
         !!(
@@ -16195,6 +16411,35 @@ export function installDom(
         !!(arg && typeof arg === 'object') &&
           str(arg.container ?? 'all') === 'nearest',
       );
+    }
+    /** The scroll container that scrolls this (CSSOM View 7.1): the nearest
+     *  on its containing blocks that it can see, past one in a shadow tree
+     *  it is not in; else what scrolls the viewport, but for what is fixed
+     *  to it. */
+    scrollParent(): Any {
+      const own = this.ownerDocument;
+      const page = own?.scrollingElement ?? null;
+      if (
+        this === own?.documentElement ||
+        (this === own?.body && this === page) ||
+        !docRect(this)
+      ) {
+        return null;
+      }
+      const seen = new Set<Any>();
+      for (
+        let root = this.getRootNode();
+        root;
+        root = root.host?.getRootNode()
+      ) {
+        seen.add(root);
+      }
+      for (let at = flatParentNode(this); at; at = flatParentNode(at)) {
+        if (!(at instanceof Element) || at === own.documentElement) continue;
+        if (!seen.has(at.getRootNode()) || !scrollStateOf(at)) continue;
+        if (call('scrollMoves', at._id, this._id) === true) return at;
+      }
+      return call('atViewport', this._id) === '' ? null : page;
     }
     /** WebKit's, which Chrome and Firefox have and pages call: nothing
      *  where the element shows in each container around it already, and
@@ -16436,7 +16681,7 @@ export function installDom(
           if (nearest) return;
           continue;
         }
-        smoothRuns.delete(at);
+        endSmooth(at, true);
         call(
           'scrollElement',
           at._id,
@@ -16461,6 +16706,10 @@ export function installDom(
       // of the element (CSSOM View 7.1, "scroll a target into view")
       const onward = (sx: number, sy: number): void => {
         if (nearest || fragmentKeepsIn) return;
+        // `vertical-scroll` taken from a frame keeps its scrolls in it
+        if (call('featureAllowed', 'vertical-scroll', own._id) === false) {
+          return;
+        }
         const frame =
           own === document
             ? frameElementNow()
@@ -16508,7 +16757,7 @@ export function installDom(
         // lined up where the glide is going
         return onward(v.scrollX + byX, v.scrollY + byY);
       }
-      if (page) smoothRuns.delete(page);
+      if (page) endSmooth(page, true);
       if (own !== document) {
         call(
           'viewScrollTo',
@@ -21404,6 +21653,10 @@ export function installDom(
         beforeToggle(el, 'open', 'closed', source);
         if (!popoverValid(el, true, raise)) return;
       }
+      if (interests.size) {
+        loseInterestIn(el, fireEvents);
+        if (!popoverValid(el, true, raise)) return;
+      }
       call('popoverOpen', el._id, false);
       if (state.watcher) destroyCloseWatcher(state.watcher);
       state.watcher = null;
@@ -21421,7 +21674,16 @@ export function installDom(
       if (previous) {
         state.previous = null;
         const active = focusedIn(document);
-        if (focusPrevious && active && el.contains(active)) previous.focus();
+        if (focusPrevious && active && el.contains(active)) {
+          // given back, the focus is no interest the user shows
+          const was = interestQuiet;
+          interestQuiet = true;
+          try {
+            previous.focus();
+          } finally {
+            interestQuiet = was;
+          }
+        }
       }
     } finally {
       if (!nested) state.hiding = false;
@@ -21537,6 +21799,270 @@ export function installDom(
       ? root.getElementById(id)
       : (root.querySelector?.(`#${cssEscape(id)}`) ?? null);
   };
+  // --- interest invokers -----------------------------------------------------
+  //
+  // `interestfor` on a button, a link or an area (Interest Invokers, as
+  // Chromium has it): the pointer or the focus that stays on one for its
+  // `interest-delay-start` shows interest in the element it names, which is
+  // told `interest` and, a popover, shown; and where it has been off both for
+  // its `interest-delay-end`, that is told `loseinterest` and hidden. What is
+  // in the element keeps the interest, its own invokers' targets among it.
+  // What shows interest is the host's to hold, which takes it from what
+  // leaves the document and answers `:interest-source` by it.
+
+  /** What each invoker shows interest in, and the timers on their way. */
+  const interests = new Map<Any, Any>();
+  const interestStarts = new Map<Any, number>();
+  const interestEnds = new Map<Any, number>();
+  /** The invokers what the pointer is over, and what has the focus, keep. */
+  const interestKept: { hover: Set<Any>; focus: Set<Any> } = {
+    hover: new Set(),
+    focus: new Set(),
+  };
+  /** While the focus is given back by a popover that hides. */
+  let interestQuiet = false;
+  const explicitInterestTargets = new WeakMap<Any, Any>();
+  const interestForAttribute = (el: Any): Any => {
+    const id = attrValue(el, 'interestfor');
+    if (id === null) return null;
+    const set = explicitInterestTargets.get(el);
+    if (set && id === '') return reflectedInScope(el, set) ? set : null;
+    if (!id) return null;
+    const root = el.getRootNode();
+    return root.getElementById
+      ? root.getElementById(id)
+      : (root.querySelector?.(`#${cssEscape(id)}`) ?? null);
+  };
+  /** What an element is an interest invoker of, or null: a button that is
+   *  not disabled, or a link that goes somewhere. */
+  const interestTargetOf = (el: Any): Any => {
+    if (attrValue(el, 'interestfor') === null) return null;
+    const invokes =
+      el instanceof HTMLButtonElement
+        ? !isDisabled(el)
+        : el instanceof SVGAElement
+          ? attrValue(el, 'href') !== null ||
+            attrValue(el, 'xlink:href') !== null
+          : (el instanceof HTMLAnchorElement ||
+              el instanceof HTMLAreaElement) &&
+            attrValue(el, 'href') !== null;
+    return invokes ? interestForAttribute(el) : null;
+  };
+  const interestTimer = (timers: Map<Any, number>, el: Any): void => {
+    const id = timers.get(el);
+    if (id === undefined) return;
+    timers.delete(el);
+    clearTimer(id);
+  };
+  const interestLater = (
+    timers: Map<Any, number>,
+    el: Any,
+    property: 'interestDelayStart' | 'interestDelayEnd',
+    run: () => void,
+  ): void => {
+    const delay = str(getComputedStyle(el)[property]);
+    const ms =
+      delay === 'normal'
+        ? property === 'interestDelayStart'
+          ? 500
+          : 250
+        : parseFloat(delay) * 1000;
+    if (ms === 0) return run();
+    timers.set(
+      el,
+      setTimer(
+        () => {
+          timers.delete(el);
+          run();
+        },
+        ms,
+        [],
+        false,
+      ),
+    );
+  };
+  /** What an invoker shows interest in, where it still does: the host took
+   *  it from one that left the document. */
+  const interestHeld = (el: Any): Any => {
+    const target = interests.get(el);
+    if (!target) return null;
+    if (call('interest', el._id) === true) return target;
+    interests.delete(el);
+    return null;
+  };
+  const interestDropped = (el: Any): void => {
+    interestTimer(interestStarts, el);
+    interestTimer(interestEnds, el);
+    if (interests.delete(el)) call('interest', el._id, 0);
+  };
+  /** An `interestfor` set or taken away: what it showed goes unsaid. */
+  const interestReferenceChanged = (el: Any): void => {
+    explicitInterestTargets.delete(el);
+    interestDropped(el);
+    call('interestSeen', true);
+  };
+  const interestEvent = (
+    type: string,
+    invoker: Any,
+    target: Any,
+    cancelable: boolean,
+  ): boolean =>
+    dispatch(
+      target,
+      trusted(
+        new InterestEvent(type, {
+          cancelable,
+          composed: true,
+          source: invoker,
+        }),
+      ),
+    );
+  /** Interest lost, unless the page cancels it where it may: whether it
+   *  was. The target is hidden where `hide` says. */
+  const loseInterest = (
+    invoker: Any,
+    cancelable: boolean,
+    hide: boolean,
+  ): boolean => {
+    interestTimer(interestStarts, invoker);
+    interestTimer(interestEnds, invoker);
+    const target = interestHeld(invoker);
+    if (!target) return false;
+    if (interestTargetOf(invoker) === target) {
+      const go = interestEvent('loseinterest', invoker, target, cancelable);
+      if (!go && cancelable) return false;
+      // a listener that took it away has it lost, and hides nothing
+      if (interestHeld(invoker) !== target) return true;
+    }
+    interestDropped(invoker);
+    if (hide && popoverShowing(target)) {
+      hidePopoverOf(target, true, true, false);
+    }
+    return true;
+  };
+  /** A popover hides, and with it the interest shown in it. */
+  const loseInterestIn = (target: Any, fireEvents: boolean): void => {
+    for (const [invoker, at] of [...interests]) {
+      if (at !== target) continue;
+      if (fireEvents) loseInterest(invoker, false, false);
+      else interestDropped(invoker);
+    }
+  };
+  /** Escape loses all interest at once: whether there was any to lose. */
+  const loseAllInterest = (): boolean => {
+    for (const el of [...interestStarts.keys()]) {
+      interestTimer(interestStarts, el);
+    }
+    let lost = false;
+    for (const invoker of [...interests.keys()].reverse()) {
+      if (loseInterest(invoker, false, true)) lost = true;
+    }
+    return lost;
+  };
+  const showInterest = (invoker: Any): void => {
+    const target = interestTargetOf(invoker);
+    if (!target || !invoker.isConnected || interestHeld(invoker)) return;
+    // one invoker at a time shows interest in an element, which the last
+    // one loses at once
+    for (const [other, at] of [...interests]) {
+      if (at === target && !loseInterest(other, true, true)) {
+        if (interestHeld(other)) return;
+      }
+    }
+    if (!interestEvent('interest', invoker, target, true)) return;
+    if (interestTargetOf(invoker) !== target || !invoker.isConnected) return;
+    interests.set(invoker, target);
+    call('interest', invoker._id, target._id);
+    if (popoverType(target) !== null && !popoverShowing(target)) {
+      showPopoverOf(target, false, invoker);
+    }
+  };
+  /** The invokers `from` keeps: each around it, and each that shows
+   *  interest in something around it, with what those keep in turn. */
+  const interestKeepers = (from: Any): { kept: Set<Any>; nearest: Any } => {
+    const kept = new Set<Any>();
+    let nearest: Any = null;
+    const up = (start: Any, direct: boolean): void => {
+      for (
+        let at = start;
+        at;
+        // out of a frame's document at the frame
+        at = flatParentNode(at) ?? at.defaultView?.frameElement
+      ) {
+        if (!(at instanceof Element)) continue;
+        if (interestTargetOf(at) && !kept.has(at)) {
+          kept.add(at);
+          if (direct) nearest ??= at;
+        }
+        for (const [invoker, target] of interests) {
+          if (target !== at || kept.has(invoker)) continue;
+          kept.add(invoker);
+          up(invoker, false);
+        }
+      }
+    };
+    up(from, true);
+    return { kept, nearest };
+  };
+  /** What the pointer is over, or what has the focus, is another element. */
+  const interestMoved = (by: 'hover' | 'focus', now: Any): void => {
+    if (call('interestSeen') !== true) return;
+    const was = interestKept[by];
+    const { kept, nearest } = interestKeepers(now);
+    interestKept[by] = kept;
+    for (const invoker of kept) interestTimer(interestEnds, invoker);
+    for (const invoker of was) {
+      if (kept.has(invoker)) continue;
+      interestTimer(interestStarts, invoker);
+      if (!interestHeld(invoker) || interestEnds.has(invoker)) continue;
+      interestLater(interestEnds, invoker, 'interestDelayEnd', () =>
+        loseInterest(invoker, true, true),
+      );
+    }
+    if (!nearest || interestStarts.has(nearest) || interestHeld(nearest))
+      return;
+    if (by === 'focus' && interestQuiet) return;
+    interestLater(interestStarts, nearest, 'interestDelayStart', () =>
+      showInterest(nearest),
+    );
+  };
+  /** The focus left an element for none of this document's: for a frame's,
+   *  which the host has once its op is over, or for nothing. */
+  const interestUnfocused = (): void => {
+    if (!interestKept.focus.size) return;
+    queueMicrotask(() => interestMoved('focus', focusedIn(document)));
+  };
+  for (const Kind of [
+    HTMLButtonElement,
+    HTMLAnchorElement,
+    HTMLAreaElement,
+    SVGAElement,
+  ]) {
+    const member: Any = {
+      get interestForElement(): Any {
+        return interestForAttribute(this);
+      },
+      set interestForElement(v: Any) {
+        if (v === null || v === undefined) {
+          this.removeAttribute('interestfor');
+          return;
+        }
+        if (!(v instanceof Element)) {
+          throw new TypeError(
+            `Failed to set the 'interestForElement' property on '${Kind.name}': Failed to convert value to 'Element'.`,
+          );
+        }
+        this.setAttribute('interestfor', '');
+        explicitInterestTargets.set(this, v);
+      },
+    };
+    Object.defineProperty(
+      Kind.prototype,
+      'interestForElement',
+      Object.getOwnPropertyDescriptor(member, 'interestForElement')!,
+    );
+  }
+
   /** HTML's commands, which a `command` attribute names in any case; a
    *  custom one starts with two dashes and is kept as written. */
   const BUTTON_COMMANDS = new Set([
@@ -24750,7 +25276,8 @@ export function installDom(
   });
   let makingPolicy = false;
   const policies = new WeakMap<object, Any>();
-  const policyOf = (of: Any): Any => {
+  const policyOf = (of: Any, Interface: Any): Any => {
+    if (!(of instanceof Interface)) throw new TypeError('Illegal invocation');
     // which a prototype has none of, and throws
     void of._id;
     let policy = policies.get(of);
@@ -24768,7 +25295,7 @@ export function installDom(
   };
   class HTMLIFrameElement extends HTMLElement {
     get permissionsPolicy(): Any {
-      return policyOf(this);
+      return policyOf(this, HTMLIFrameElement);
     }
     get contentDocument(): Any {
       return holdsNavigable(this) ? heldDocumentOf(this) : null;
@@ -38456,13 +38983,20 @@ export function installDom(
     // dispatch, steps 5.5 and 5.9): a listener that takes the target out of
     // the tree, a span in a button, leaves the button to be pressed
     // — and what is around the target only by a click that bubbles
-    const around = elementPath(target);
+    const around = elementPath(
+      target instanceof CharacterData && event.bubbles
+        ? target.parentNode
+        : target,
+    );
     const path = event.bubbles ? around : around.slice(0, 1);
     const owner: Any = path.find(
       (at) =>
         at instanceof HTMLButtonElement ||
         at instanceof HTMLInputElement ||
         at instanceof HTMLLabelElement ||
+        // a details' summary opens it, whatever control is around that
+        (at.localName === 'summary' &&
+          at.parentNode instanceof HTMLDetailsElement) ||
         isHyperlink(at),
     );
     const held = holdSubmissions(
@@ -38471,11 +39005,11 @@ export function installDom(
         : null,
     );
     try {
-      const input = target instanceof HTMLInputElement ? target : null;
+      // the control itself, or one around what was clicked; a disabled box is
+      // ticked too, by a click a page dispatches (DOM 2.9 asks nothing of it)
+      const input = owner instanceof HTMLInputElement ? owner : null;
       const checkable =
-        input &&
-        (input.type === 'checkbox' || input.type === 'radio') &&
-        !isDisabled(input);
+        input && (input.type === 'checkbox' || input.type === 'radio');
       const was = checkable ? input.checked : false;
       // a box's click settles it, and a cancelled one leaves it as it was
       // (HTML 4.10.5.1.15)
@@ -39537,7 +40071,7 @@ export function installDom(
     _ready = 'loading';
     _current: Any = null;
     get permissionsPolicy(): Any {
-      return policyOf(this);
+      return policyOf(this, Document);
     }
     /** An XML document's content type; null for an HTML one. */
     _type: string | null = null;
@@ -43971,10 +44505,16 @@ export function installDom(
           ),
         ),
       );
-      const qualified =
-        qualifiedName === null || qualifiedName === undefined
-          ? ''
-          : str(qualifiedName);
+      const qualified = qualifiedName === null ? '' : str(qualifiedName);
+      if (
+        doctype !== null &&
+        doctype !== undefined &&
+        doctype.nodeType !== 10
+      ) {
+        throw new TypeError(
+          "Failed to execute 'createDocument' on 'DOMImplementation': parameter 3 is not of type 'DocumentType'.",
+        );
+      }
       const root = qualified
         ? made.createElementNS(namespace, qualified)
         : null;
@@ -55071,7 +55611,7 @@ export function installDom(
     ...(
       'AbstractRange Attr AudioTrack AudioTrackList CDATASection CommandEvent ' +
       'CustomElementRegistry CustomStateSet DOMStringMap DOMTokenList Document ' +
-      'ElementInternals History MediaError MimeTypeArray MutationObserver ' +
+      'ElementInternals History InterestEvent MediaError MimeTypeArray MutationObserver ' +
       'MutationRecord NamedNodeMap NavigateEvent Navigation NavigationActivation ' +
       'NavigationCurrentEntryChangeEvent NavigationDestination ' +
       'NavigationHistoryEntry NavigationPrecommitController NavigationTransition ' +
@@ -55530,6 +56070,7 @@ export function installDom(
         'classic',
         'WorkerType',
       );
+      const allow = named.allow === undefined ? '' : str(named.allow);
       const { resolved, source } = workerScript(url, 'Worker');
       const id = call(
         'workerStart',
@@ -55538,6 +56079,7 @@ export function installDom(
           type,
           name,
           ...(credentials && { credentials }),
+          ...(allow && { allow }),
         }),
         source,
       );
@@ -55683,12 +56225,19 @@ export function installDom(
           'SecurityError',
         );
       }
+      const allow = named.allow === undefined ? '' : str(named.allow);
       const extendedLifetime = !!named.extendedLifetime;
       const optionsKey = JSON.stringify([
         type,
         credentials,
         extendedLifetime,
         sameSiteCookies,
+        // what it may use, whatever order it was said in
+        allow
+          .split(';')
+          .map((entry) => entry.trim().split(/\s+/).join(' '))
+          .filter(Boolean)
+          .sort(),
       ]);
       // one that runs already is found by its URL, which another window of
       // the page made the blob of, or has let go since (HTML 10.2.6.4, by
@@ -55721,6 +56270,7 @@ export function installDom(
               credentials,
               shared: true,
               sharedOptions: optionsKey,
+              ...(allow && { allow }),
               ...(extendedLifetime && { extended: true }),
               ...(sameSiteCookies === 'none' && { sameSiteCookies }),
             }),
@@ -74587,6 +75137,7 @@ export function installDom(
     NavigationPrecommitController,
     ToggleEvent,
     CommandEvent,
+    InterestEvent,
     SnapEvent,
     AnimationPlaybackEvent,
     AnimationEffect,
@@ -76554,26 +77105,28 @@ export function installDom(
   define('Audio', Audio);
   // the root's scroll, which is the viewport's, smooth where it is asked
   // to be or the root's `scroll-behavior` says (`_scrollTo`)
-  define('scrollTo', (x: Any, y?: Any) => {
-    const to = typeof x === 'object' && x ? x : { left: x, top: y };
-    const v = viewport();
-    const left = Number(to.left ?? pageScrollX(v)) || 0;
-    const top = Number(to.top ?? pageScrollY(v)) || 0;
-    const root = document.documentElement;
-    if (root) root._scrollTo(left, top, false, to.behavior);
-    else call('scrollTo', left, top);
-  });
-  define('scroll', G.scrollTo);
-  define('scrollBy', (x: Any, y?: Any) => {
-    const by = typeof x === 'object' && x ? x : { left: x, top: y };
-    const v = viewport();
-    const left = pageScrollX(v) + (Number(by.left) || 0);
-    const top = pageScrollY(v) + (Number(by.top) || 0);
-    const root = document.documentElement;
-    // a relative scroll, which a snapping root snaps the way it went
-    if (root) root._scrollTo(left, top, true, by.behavior);
-    else call('scrollTo', left, top, undefined, true);
-  });
+  const windowScroll = (args: Any[], name: string): Promise<Any> =>
+    scrollDone(() => {
+      const to = scrollArguments(
+        args,
+        `Failed to execute '${name}' on 'Window'`,
+      );
+      const v = viewport();
+      const by = name === 'scrollBy';
+      const left = by
+        ? pageScrollX(v) + (Number(to.left) || 0)
+        : Number(to.left ?? pageScrollX(v)) || 0;
+      const top = by
+        ? pageScrollY(v) + (Number(to.top) || 0)
+        : Number(to.top ?? pageScrollY(v)) || 0;
+      const root = document.documentElement;
+      // a relative scroll, which a snapping root snaps the way it went
+      if (root) root._scrollTo(left, top, by, to.behavior);
+      else call('scrollTo', left, top, undefined, by || undefined);
+    });
+  define('scrollTo', (...args: Any[]) => windowScroll(args, 'scrollTo'));
+  define('scroll', (...args: Any[]) => windowScroll(args, 'scroll'));
+  define('scrollBy', (...args: Any[]) => windowScroll(args, 'scrollBy'));
   // a string handed to one is compiled as script, which a policy without
   // `'unsafe-eval'` refuses: the timer is then never set, and its handle is
   // 0, with nothing reported but the violation (HTML 8.6, the timer
@@ -80655,7 +81208,8 @@ export function installDom(
         // invoker this one's, and a link's `navigate` the page's first
         if (go && e.type === 'click' && (e.button ?? 0) === 0) {
           popoverActivation(target, path);
-          const anchor = path.find((at) => at.matches('a[href], area[href]'));
+          const anchor =
+            !e.scrolls && path.find((at) => at.matches('a[href], area[href]'));
           // and one that is being edited goes nowhere, here or by the host
           // (WPT's anchor-contenteditable-navigate)
           if (anchor && (anchor.isContentEditable || !followLink(anchor, true)))
@@ -80782,7 +81336,8 @@ export function installDom(
         }
         // Escape the page let be is a close request, at the close watchers
         // of the window it was typed in (HTML 6.10.1)
-        if (go && key === 'Escape') {
+        // interest the user shows is what it loses first
+        if (go && key === 'Escape' && !loseAllInterest()) {
           closeRequest(target.nodeType === 9 ? target : target.ownerDocument);
         }
         // Escape lets a lock go, whatever the page did with it (Pointer
@@ -80989,14 +81544,15 @@ export function installDom(
             }),
           ),
         );
+        interestMoved('focus', target);
         return go;
       }
-      case 'focusout':
+      case 'focusout': {
         dispatchTask(
           target,
           trusted(focusEvent('blur', target, { relatedTarget: related })),
         );
-        return dispatchTask(
+        const go = dispatchTask(
           target,
           trusted(
             focusEvent('focusout', target, {
@@ -81005,6 +81561,9 @@ export function installDom(
             }),
           ),
         );
+        if (!related) interestUnfocused();
+        return go;
+      }
       case 'toggle':
         return dispatchTask(
           target,
@@ -82723,6 +83282,7 @@ export function installDom(
         ),
       );
     }
+    if (focused && !element) interestUnfocused();
     if (element && focused) {
       dispatch(element, trusted(focusEvent('focus', element)));
     }
@@ -84639,6 +85199,7 @@ export function installDom(
     ['UserActivation', 'hasBeenActive isActive', ''],
     ['ToggleEvent', 'oldState newState source', ''],
     ['CommandEvent', 'source command', ''],
+    ['InterestEvent', 'source', ''],
     ['BarProp', 'visible', ''],
     ['NavigationDestination', 'key id', 'getState:0'],
     ['PopStateEvent', 'state hasUAVisualTransition', ''],
@@ -84787,7 +85348,7 @@ export function installDom(
   // reads `item`, `length` and `namedItem`.
   for (const name of Object.getOwnPropertyNames(G)) {
     if (
-      !/^(?:HTML\w+|Document|XMLDocument|DocumentFragment|ShadowRoot|Node|NodeList|RadioNodeList|Element|Attr|CharacterData|Range|MathMLElement|DOMStringList|DOMStringMap|DOMTokenList|DOMParser|XMLSerializer|CanvasGradient|CanvasPattern|TextMetrics|Path2D|ImageBitmap|ImageBitmapRenderingContext|OffscreenCanvas|MessageEvent|MessageChannel|MessagePort|BroadcastChannel|EventSource|Worker|SharedWorker|TextTrack\w*|TimeRanges|TrackEvent|ValidityState|CustomElementRegistry|ElementInternals|DataTransfer\w*|History|Navigat(?:ion|eEvent|ionHistoryEntry|ionDestination|ionPrecommitController)|PluginArray|MimeTypeArray|Worklet|Storage|StorageEvent|MediaError|VideoTrackList|AudioTrackList|UserActivation|ToggleEvent|CommandEvent|BarProp|PopStateEvent|Page\w+Event|BeforeUnloadEvent)$/.test(
+      !/^(?:HTML\w+|Document|XMLDocument|DocumentFragment|ShadowRoot|Node|NodeList|RadioNodeList|Element|Attr|CharacterData|Range|MathMLElement|DOMStringList|DOMStringMap|DOMTokenList|DOMParser|XMLSerializer|CanvasGradient|CanvasPattern|TextMetrics|Path2D|ImageBitmap|ImageBitmapRenderingContext|OffscreenCanvas|MessageEvent|MessageChannel|MessagePort|BroadcastChannel|EventSource|Worker|SharedWorker|TextTrack\w*|TimeRanges|TrackEvent|ValidityState|CustomElementRegistry|ElementInternals|DataTransfer\w*|History|Navigat(?:ion|eEvent|ionHistoryEntry|ionDestination|ionPrecommitController)|PluginArray|MimeTypeArray|Worklet|Storage|StorageEvent|MediaError|VideoTrackList|AudioTrackList|UserActivation|ToggleEvent|CommandEvent|InterestEvent|BarProp|PopStateEvent|Page\w+Event|BeforeUnloadEvent)$/.test(
         name,
       )
     ) {

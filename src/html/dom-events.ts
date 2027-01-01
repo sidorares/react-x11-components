@@ -181,6 +181,9 @@ export interface HtmlDomEvent {
    *  `scroll-button(inline-end)` — which a page reads as its
    *  `pseudoTarget`. */
   pseudo?: string;
+  /** For a click, whether a carousel's marker or button takes it: it
+   *  scrolls, and follows no link the scroller is in. */
+  scrolls?: boolean;
   /** For a `paste`, what was on the clipboard, where the host handed a
    *  clipboard and it was read first. */
   clipboard?: HtmlClipboardData;

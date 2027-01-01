@@ -1199,6 +1199,47 @@ test('a snap on both axes rests at the nearest pair of places that shows both ar
   );
 });
 
+test('scroll-snap-type: pair snaps both axes to one area, the nearest to a place and the one most nearly ahead of a scroll with a direction', async () => {
+  // WPT's scroll-snap-type-pair-001 to -007
+  const { el: node } = await renderScrolled(
+    '<style>.s { position: relative; width: 200px; height: 200px; overflow: scroll; scrollbar-width: none; scroll-snap-type: pair mandatory }' +
+      '.s div { position: absolute; width: 100px; height: 100px; scroll-snap-align: start }' +
+      '.s .space { width: 2000px; height: 2000px; scroll-snap-align: none }</style>' +
+      '<div class="s" id="one"><div class="space"></div>' +
+      '<div style="left: 200px; top: 200px; scroll-snap-align: start none"></div>' +
+      '<div style="left: 300px; top: 300px; scroll-snap-align: none start"></div>' +
+      '<div style="left: 400px; top: 400px"></div></div>' +
+      '<div class="s" id="two"><div class="space"></div>' +
+      '<div style="left: 100px; top: 100px"></div><div style="left: 100px; top: 500px"></div>' +
+      '<div style="left: 800px; top: 100px"></div></div>' +
+      '<div class="s" id="way"><div class="space"></div>' +
+      '<div style="left: 100px; top: 100px"></div><div style="left: 350px; top: 100px"></div>' +
+      '<div style="left: 100px; top: 180px"></div></div>',
+    600,
+    800,
+  );
+  // an area on one axis alone is none of its
+  const one = el(node, 'one');
+  const at = node.scrollStateOf(one)!;
+  assert.deepEqual([at.x, at.y], [400, 400]);
+  assert.deepEqual(node.scrollElementTo(one, { x: 210, y: 210 }), {
+    x: 400,
+    y: 400,
+  });
+  const two = el(node, 'two');
+  assert.deepEqual(node.scrollElementTo(two, { x: 400, y: 400 }), {
+    x: 100,
+    y: 500,
+  });
+  const way = el(node, 'way');
+  node.scrollElementTo(way, { x: 100, y: 100 });
+  // the area under it is nearer, and is not the way it went
+  assert.deepEqual(node.scrollElementTo(way, { x: 150, y: 110 }, true), {
+    x: 350,
+    y: 100,
+  });
+});
+
 test('an absolute box at its static position in a vertical-lr scroll container starts at its left', async () => {
   // a vertical-lr flow is laid out as vertical-rl and put back across;
   // what is out of the flow goes back by its own size once it is laid out.
@@ -1283,6 +1324,33 @@ test('a scroll container that scrolls on one axis alone holds its areas on that 
   assert.equal(node.scrollStateOf(inner)?.x, 150, 'the inner one snaps across');
   assert.equal(node.scrollStateOf(outer)?.x, 0, 'the outer one not across');
   assert.equal(node.scrollStateOf(outer)?.y, 100, 'and the outer one down');
+});
+
+test("an area two single-axis scrollers share is lined up by the inner one's writing mode, in a vertical flow too, and so is a column", async () => {
+  // WPT's css-scroll-snap/single-axis-003, -004 and -008
+  const { el: node } = await renderScrolled(
+    '<style>.o { width: 200px; height: 200px; overflow: auto; scroll-snap-type: both mandatory; scrollbar-width: none }' +
+      '.i { width: 200px; height: 400px; overflow: auto clip; scroll-snap-type: x mandatory; scrollbar-width: none }' +
+      '.v { writing-mode: vertical-lr } .w { width: 400px; height: 400px }' +
+      '.t { position: relative; left: 150px; top: 150px; width: 100px; height: 100px; scroll-snap-align: start center }' +
+      '#c { width: 420px; height: 100px; columns: 3; column-fill: auto; gap: 0; position: relative; top: 150px }' +
+      '#c::column { scroll-snap-align: center start } #c div { height: 250px }</style>' +
+      '<div class="o" id="o1"><div class="i v" id="i1"><div class="w"><div class="t"></div></div></div></div>' +
+      '<div class="o v" id="o2"><div class="i" id="i2"><div class="w"><div class="t"></div></div></div></div>' +
+      '<div class="o" id="o3"><div class="i" id="c"><div></div></div><div style="width: 1000px; height: 1000px"></div></div>',
+    600,
+    800,
+  );
+  const at = (id: string) => {
+    const now = node.scrollStateOf(el(node, id))!;
+    return [now.x, now.y];
+  };
+  // the inner one's block axis runs across: its start there, centred down
+  assert.deepEqual(at('i1'), [150, 0]);
+  assert.deepEqual(at('o1'), [0, 100]);
+  assert.deepEqual(at('i2'), [150, 0], 'in a vertical flow');
+  assert.deepEqual(at('o2'), [0, 100]);
+  assert.deepEqual(at('o3'), [0, 100], 'the column');
 });
 
 test('in an area larger than the snapport a snap rests where it covers the snapport, but not where another area intrudes at its start', async () => {

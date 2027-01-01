@@ -54,7 +54,7 @@ import {
 } from './harness.js';
 import type { LaidBox } from './harness.js';
 import { placedStyleOf } from '../../src/html/layout/block.js';
-import type { Box } from '../../src/html/layout/boxes.js';
+import type { Box, BoxTree } from '../../src/html/layout/boxes.js';
 
 afterEach(cleanup);
 
@@ -4273,6 +4273,26 @@ metric(
     assert.strictEqual(visited.color, 'rgb(255, 0, 0)');
   },
 );
+
+test("a visited link's ::selection is styled with :visited matching, and an unvisited one's is not", async () => {
+  // as its text is painted (WPT's css-pseudo/selection-link-001)
+  const { node } = await render(
+    '<style>a:visited::selection{color:#00ff00}</style>' +
+      '<a id=v href="">x</a><a id=u href="elsewhere">x</a>',
+    400,
+    { baseUrl: PAGE, visitedLinks: (url: string) => url === PAGE },
+  );
+  const tree = (view(node) as unknown as { _tree: BoxTree })._tree;
+  const colours: Record<string, string | null | undefined> = {};
+  const walk = (box: Box): void => {
+    if (box.el?.attribs.id) {
+      colours[box.el.attribs.id] = tree.selectionStyler?.(box)?.color;
+    }
+    for (const child of box.children) walk(child);
+  };
+  walk(tree.root);
+  assert.deepStrictEqual(colours, { v: '#00ff00', u: undefined });
+});
 
 metric(
   "a page's script cannot tell a visited link from an unvisited one",

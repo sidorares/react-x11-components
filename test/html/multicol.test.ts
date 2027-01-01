@@ -5331,6 +5331,110 @@ test('a row rule is drawn in the row gaps between rows of columns, and a column 
   ]);
 });
 
+test("a flex box's rules go by its lines, in each column it is broken into", async () => {
+  const flex = (style: string, items: string, outer = '') =>
+    `<div style="columns:2;column-gap:10px;column-fill:auto;width:230px;${outer}">` +
+    '<div style="display:flex;flex-wrap:wrap;gap:10px;width:110px;' +
+    `column-rule:10px solid #0000ff;row-rule:10px solid #ffd700;${style}">` +
+    `${items}</div></div>`;
+  const box = (h: number, w = 50) =>
+    `<p style="margin:0;width:${w}px;height:${h}px"></p>`;
+  // a column's rule between its lines is as long as it is, in each column
+  // (WPT css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-005)
+  const column = flex(
+    'flex-direction:column;height:110px',
+    box(50).repeat(4),
+    'height:60px',
+  );
+  assert.deepStrictEqual(await rulesIn(column, '#0000ff'), [
+    [50, 0, 10, 60],
+    [170, 0, 10, 50],
+  ]);
+  // a line goes on down the column after with the rules its items there
+  // have before them (-034)
+  const row = flex(
+    'column-rule-color:#0000ff',
+    box(20, 30) + box(50, 30) + box(20, 30),
+    'height:40px',
+  );
+  assert.deepStrictEqual(await rulesIn(row, '#0000ff'), [
+    [30, 0, 10, 40],
+    [70, 0, 10, 40],
+    [150, 0, 10, 10],
+  ]);
+  // and an unbroken one's are as large as `align-content` made them, where
+  // what is on them is smaller (flex-gap-decorations-046)
+  const stretched =
+    '<div style="display:flex;flex-wrap:wrap;gap:0 10px;width:50px;' +
+    'height:160px;row-rule:10px solid #ffd700">' +
+    `${box(50)}${box(50)}</div>`;
+  assert.deepStrictEqual(await rulesIn(stretched, '#ffd700'), [
+    [0, 75, 50, 10],
+  ]);
+});
+
+test("a grid's rules stop at a break: none across a gap the break is after, and its column rules go on to the break through it", async () => {
+  // WPT css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-011
+  // and -024: rows of 50px, 20px apart, the third put in the next column
+  const doc = (third: string, height: number) =>
+    `<div style="columns:2;column-gap:10px;column-fill:auto;width:230px;height:${height}px">` +
+    '<div style="display:grid;grid-template:repeat(3,50px)/50px 50px;' +
+    'gap:20px 10px;column-rule:6px solid #0000ff;row-rule:10px solid #ffd700">' +
+    '<p></p>'.repeat(4) +
+    `<p style="${third}"></p><p></p></div></div>`;
+  const forced = doc('break-before:column', 200);
+  assert.deepStrictEqual(await rulesIn(forced, '#ffd700'), [[0, 55, 110, 10]]);
+  assert.deepStrictEqual(await rulesIn(forced, '#0000ff'), [
+    [52, 0, 6, 200],
+    [172, 0, 6, 50],
+  ]);
+  assert.deepStrictEqual(await rulesIn(doc('', 130), '#0000ff'), [
+    [52, 0, 6, 130],
+    [172, 0, 6, 50],
+  ]);
+});
+
+test('a grid with empty rows, and a subgrid, break between their rows, where the gap is dropped', async () => {
+  // rows of 20px, 10px apart, in columns 50px tall: the gap after the second
+  // row is at the break, and the third starts the next column
+  const columns = (content: string) =>
+    '<div style="columns:2;column-gap:10px;column-fill:auto;width:210px;' +
+    `height:50px">${content}</div>`;
+  const grid = (content: string, more = '') =>
+    '<div style="display:grid;grid-template:repeat(3,20px)/40px 40px;' +
+    `gap:10px;${more}">${content}</div>`;
+  // one with nothing in it, each piece the whole box's fill from where it
+  // starts, clipped to it (WPT css-gaps/grid/fragmentation/
+  // grid-gap-decorations-fragmentation-016)
+  assert.deepStrictEqual(
+    await rulesIn(columns(grid('', 'background:#ffa500')), '#ffa500'),
+    [
+      [0, 0, 100, 80],
+      [110, -60, 100, 80],
+    ],
+  );
+  // a subgrid of every row, with nothing in it (WPT css-gaps/grid/subgrid/
+  // fragmentation/subgrid-gap-decorations-fragmentation-009)
+  const sub = (content: string) =>
+    grid(
+      '<div style="display:grid;grid:subgrid/subgrid;grid-area:1/1/-1/3;' +
+        `background:#ffa500">${content}</div>`,
+    );
+  assert.deepStrictEqual(await rulesIn(columns(sub('')), '#ffa500'), [
+    [0, 0, 90, 80],
+    [110, -60, 90, 80],
+  ]);
+  // and beside an item that goes on through the gap the rows after it start
+  // the column too, as tall there as that item makes their row (-021)
+  const beside = sub(
+    '<p style="margin:0;grid-area:1/1/-1/2"></p>' +
+      '<p style="margin:0;grid-area:3/2;background:#0000ff"></p>',
+  );
+  assert.deepStrictEqual(await rulesIn(columns(beside), '#0000ff'), [
+    [160, 0, 40, 30],
+  ]);
+});
+
 test('a column rule in a row of columns a spanner ends stops at the spanner, unless it runs on through it', async () => {
   // WPT's multicol-gap-decorations-002 and -012: two boxes 60px tall
   // balanced into three columns 40px tall before a spanner, in rows of

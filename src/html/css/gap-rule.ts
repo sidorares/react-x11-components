@@ -2,6 +2,7 @@
 // comma-separated list of values for each gap in turn, `repeat(n, …)` that
 // many times over, and at most one `repeat(auto, …)` that fills the gaps
 // the values before and after it leave. And what each gap takes of one.
+import { mathNumberRaw } from './calc.js';
 import { AUTO, parseLength, splitCommas } from './values.js';
 import type { Len, UnitContext } from './values.js';
 
@@ -14,6 +15,10 @@ export interface RuleList<T> {
   lead: readonly T[];
   auto: readonly T[] | null;
   trail: readonly T[];
+  /** How a list with an integer repeat in it was written, which is how it
+   *  reads (4.1): each entry's count, null for a value by itself, and how
+   *  many values it repeats. */
+  written?: readonly (readonly [count: number | 'auto' | null, of: number])[];
 }
 
 /** An end of a rule moved along its gap (`*-rule-inset-*`): a length or a
@@ -21,6 +26,18 @@ export interface RuleList<T> {
 export type RuleInset = Len | 'join';
 
 const REPEAT = /^repeat\(\s*([^,]*?)\s*,([\s\S]*)\)$/i;
+
+/** How many times over an integer repeat is written out. */
+const MOST_REPEATS = 10000;
+
+/** An integer repeat's count: one or more, a calculation rounded and held
+ *  to that (CSS Values 4, 10.9); null for none. */
+export function repeatCount(text: string): number | null {
+  if (/^\+?\d+$/.test(text)) return Number(text) >= 1 ? Number(text) : null;
+  if (!/^[a-z-]+\(/i.test(text)) return null;
+  const n = mathNumberRaw(text);
+  return n === null || Number.isNaN(n) ? null : Math.max(1, Math.round(n));
+}
 
 /**
  * A list of a rule's values, each entry read by `item`; null where any
@@ -33,6 +50,7 @@ export function ruleList<T>(
   const lead: T[] = [];
   const trail: T[] = [];
   let auto: T[] | null = null;
+  const written: [number | 'auto' | null, number][] = [];
   for (const entry of splitCommas(value.trim())) {
     const text = entry.trim();
     if (!text) return null;
@@ -52,24 +70,33 @@ export function ruleList<T>(
       if (count === 'auto') {
         if (auto) return null;
         auto = inner;
+        written.push(['auto', inner.length]);
         continue;
       }
-      if (!/^\d+$/.test(count) || Number(count) < 1) return null;
-      for (let k = 0; k < Number(count); k += 1) at.push(...inner);
+      const times = repeatCount(count);
+      // no more than any box has gaps for, whatever is asked
+      if (times === null) return null;
+      written.push([times, inner.length]);
+      for (let k = 0; k < Math.min(times, MOST_REPEATS); k += 1) {
+        at.push(...inner);
+      }
       continue;
     }
     const v = item(text);
     if (v === null) return null;
     at.push(v);
+    written.push([null, 1]);
   }
   if (!lead.length && !auto) return null;
-  return { lead, auto, trail };
+  return written.some(([count]) => typeof count === 'number')
+    ? { lead, auto, trail, written }
+    : { lead, auto, trail };
 }
 
 /** Whether a list is one value and nothing else, which a style keeps as
  *  that value. */
 export function single<T>(list: RuleList<T>): boolean {
-  return !list.auto && list.lead.length === 1;
+  return !list.auto && !list.written && list.lead.length === 1;
 }
 
 /** The first value of a list, which is what a style reads it as. */
@@ -83,11 +110,29 @@ export function mapList<T, U>(list: RuleList<T>, f: (v: T) => U): RuleList<U> {
     lead: list.lead.map(f),
     auto: list.auto ? list.auto.map(f) : null,
     trail: list.trail.map(f),
+    ...(list.written && { written: list.written }),
   };
 }
 
-/** A list as it computes, its integer repeats written out. */
+/** A list as it computes: as it was written, or the values a run between
+ *  two came to, one by one. */
 export function listText(list: RuleList<string>): string {
+  if (list.written) {
+    let at = 0;
+    let from = list.lead;
+    return list.written
+      .map(([count, of]) => {
+        if (count === 'auto') {
+          from = list.trail;
+          at = 0;
+          return `repeat(auto, ${list.auto!.join(', ')})`;
+        }
+        const values = from.slice(at, at + of).join(', ');
+        at += of * Math.min(count ?? 1, MOST_REPEATS);
+        return count === null ? values : `repeat(${count}, ${values})`;
+      })
+      .join(', ');
+  }
   return [
     ...list.lead,
     ...(list.auto ? [`repeat(auto, ${list.auto.join(', ')})`] : []),

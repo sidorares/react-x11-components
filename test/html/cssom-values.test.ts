@@ -2130,6 +2130,9 @@ test('a single-axis scroll container scrolls nothing on the axis it clips, and a
     <div id=s><div id=c><div id=t style="position:relative;left:300px;top:250px;width:10px;height:10px"></div></div></div>
     <div id=o><div style="height:600px;width:600px"><div style="height:120px"></div>
     <div id=i><div id=st></div><div style="height:400px;width:400px"></div></div></div></div>
+    <div style="overflow:hidden;width:200px;height:150px">
+    <div style="overflow:hidden clip;width:120px;height:80px">
+    <div id=u style="position:sticky;inset:50% calc(20% + 5px) 20% 60%"></div></div></div>
     <script>
     var s = document.getElementById('s'), o = document.getElementById('o');
     var i = document.getElementById('i'), st = document.getElementById('st');
@@ -2141,12 +2144,19 @@ test('a single-axis scroll container scrolls nothing on the axis it clips, and a
     o.scrollTo(40, 0); i.scrollTo(0, 50);
     out.push(st.getBoundingClientRect().x - i.getBoundingClientRect().x,
       st.getBoundingClientRect().y - i.getBoundingClientRect().y);
+    // a percentage is of what scrolls on its own axis (WPT's css-position/
+    // sticky/position-sticky-single-axis-used-values)
+    var used = getComputedStyle(document.getElementById('u'));
+    out.push(used.top, used.right, used.bottom, used.left);
     console.log('out ' + JSON.stringify(out));
     </script>`,
   );
   const out = JSON.parse(await page.until('out'));
   page.result.unmount();
-  assert.deepEqual(out, ['auto clip', 400, 300, 50, 0, 0, 110, 0, 40, 0]);
+  assert.deepEqual(out, [
+    ...['auto clip', 400, 300, 50, 0, 0, 110, 0, 40, 0],
+    ...['75px', '29px', '30px', '72px'],
+  ]);
 });
 
 test("a rule's sizes, margins and insets of nought read back as lengths, in a group rule as at the top", async () => {

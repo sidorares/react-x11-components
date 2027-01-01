@@ -19,6 +19,7 @@
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
 import type { LongFrames } from './long-frames.js';
+import { GAP_RULE_SHORTHANDS } from '../css/gap-rule-specified.js';
 import { clampLonghands, collapseClamps } from '../css/line-clamp.js';
 import { collapseMasks, maskLonghands } from '../css/mask-shorthand.js';
 import { orientationAngle } from '../display.js';
@@ -112,6 +113,7 @@ import type { Rect } from 'react-x11';
 
 import type {
   HighlightPseudo,
+  ScrollPseudo,
   HtmlChange,
   HtmlDomEvent,
   HtmlHandle,
@@ -193,7 +195,13 @@ import {
   isPickerOpen,
   setPickerOpen,
   isNavigationSource,
+  anyInterest,
+  interestsIn,
+  isInterestSource,
+  isInterestTarget,
   isPopoverOpen,
+  noteInterest,
+  setInterest,
   setNavigationSource,
   isMuted,
   hasMediaFlag,
@@ -281,6 +289,7 @@ import {
   imageUrlOf,
   unendedScript,
 } from '../dom.js';
+import { markerPlace } from '../marker-stand-ins.js';
 import { scrollMarkerState } from '../scroll-marker-state.js';
 import { PAGE_BREAKS, pageBreakLonghand } from '../css/passive-properties.js';
 import {
@@ -701,6 +710,7 @@ import {
   delegates,
   containerPolicy,
   defaultAllowlist,
+  parseAllowAttribute,
   parsePermissionsPolicy,
   supportedFeatures,
 } from '../permissions-policy.js';
@@ -1039,6 +1049,8 @@ export interface WorkerInit {
    *  owner's document may not: a dedicated worker's policy is its owner's
    *  (Permissions Policy, 9.10). */
   refused?: string[];
+  /** What the page has the worker allowed (`WorkerOptions.allow`). */
+  allow?: string;
   /** A shared worker's (HTML 10.2.6.4), whose global takes connections
    *  rather than messages of its own. */
   shared?: boolean;
@@ -2438,6 +2450,7 @@ const BLANK_OR_SRCDOC = /^about:(?:blank|srcdoc)(?:[?#]|$)/i;
  *  (`highlightKey`). */
 type ComputedPseudo =
   | 'before'
+  | ScrollPseudo
   | 'after'
   | 'backdrop'
   | 'marker'
@@ -2463,9 +2476,14 @@ function computedPseudo(b: Primitive): ComputedPseudo {
     b === 'placeholder' ||
     b === 'picker(select)' ||
     b === 'checkmark' ||
-    b === 'picker-icon'
+    b === 'picker-icon' ||
+    b === 'scroll-marker' ||
+    b === 'scroll-marker-group'
   )
     return b;
+  if (typeof b === 'string' && b.startsWith('scroll-button(')) {
+    return b as `scroll-button(${string})`;
+  }
   return typeof b === 'string' && highlightKey(b) !== null
     ? (b as HighlightPseudo)
     : null;
@@ -3493,10 +3511,9 @@ const LISTED_SHORTHANDS: Record<string, boolean> = Object.assign(
     'view-timeline': false,
     offset: false,
     'position-try': false,
-    'column-rule': false,
-    'row-rule': false,
-    rule: false,
   },
+  // a gap's rule's (`gap-rule-specified.ts`)
+  Object.fromEntries(GAP_RULE_SHORTHANDS.map((name) => [name, false])),
 );
 
 /** Every shorthand a block writes back from its longhands, and
@@ -6547,6 +6564,7 @@ export class DomHost {
       submitter: event.submitter ? this.idOf(event.submitter) : 0,
       relatedTarget: event.relatedTarget ? this.idOf(event.relatedTarget) : 0,
       pseudo: event.pseudo,
+      scrolls: event.scrolls,
       oldState: event.oldState,
       newState: event.newState,
       clipboard: event.clipboard && clipboardWire(event.clipboard, base64Of),
@@ -7557,7 +7575,7 @@ export class DomHost {
     this._ruleSets.set(key, kept);
     if (kept.set.prefetch.some((r) => r.eagerness !== 'immediate')) {
       this._linksWatched = true;
-      this.movesHeard = true;
+      this._movesHeard = true;
     }
     this._speculateSoon();
   }
@@ -8994,7 +9012,11 @@ export class DomHost {
   private _viewports = new Map<number, string>([[1, '']]);
   /** Whether a page listens for what a pointer's moves make: until one
    *  does `<Html>` tells it nothing of them (`noteHeard`). */
-  movesHeard = false;
+  private _movesHeard = false;
+  get movesHeard(): boolean {
+    // an interest invoker goes by what the pointer is over, heard or not
+    return this._movesHeard || anyInterest();
+  }
   /** Whether a page listens for what an animation or a transition tells,
    *  or has asked for its animations: until it does, `<Html>` runs no frame
    *  of an animation that draws nothing (`HtmlViewNode._drawsNothing`). */
@@ -10762,6 +10784,7 @@ export class DomHost {
    * fixup asks of what has the focus already, and reveals nothing.
    */
   private _focusableArea(el: Element, reveal: boolean): number {
+    if (markerPlace(el)) return 1;
     if (isInert(el)) return 0;
     // a scrollable region, by script alone (HTML 6.6.2): focusable, and no
     // stop Tab reaches
@@ -12045,7 +12068,7 @@ export class DomHost {
     [
       'movesHeard',
       function (op, a, b, c, d) {
-        this.movesHeard = true;
+        this._movesHeard = true;
         const el = this._handle.pointerDrawn?.() ?? null;
         this._under = el;
         return el ? this.idOf(el) : 0;
@@ -12341,7 +12364,7 @@ export class DomHost {
       function (op, a, b, c, d) {
         const parent = this._parent(a);
         const node = b ? this._node(b) : null;
-        if (node) this._validInsert(parent, node, null, false);
+        if (node) this._validInsert(parent, node, null, false, true);
         this._replaceAll(
           parent,
           !node
@@ -14034,6 +14057,25 @@ export class DomHost {
       },
     ],
 
+    // whether anything has an `interestfor`, which a script's says it does;
+    // and an invoker's interest: shown in `b`, lost at 0, and asked
+    [
+      'interestSeen',
+      function (op, a, b, c, d) {
+        if (a === true) noteInterest();
+        return anyInterest();
+      },
+    ],
+    [
+      'interest',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        if (typeof b === 'number') {
+          this._interestSet(el, b ? this._element(b) : null);
+        }
+        return isInterestSource(el);
+      },
+    ],
     // what started the navigation going on, or 0 where none is
     // (`:navigation-source`), told as a change of an attribute nothing has
     [
@@ -14938,6 +14980,17 @@ export class DomHost {
             return id;
           }
         }
+        // and so is one handed a feature this document may not use, or not
+        // hand on (`WorkerOptions.allow`)
+        const handed = this._workerPolicy(init.allow ?? '', String(init.url));
+        if (handed.beyond) {
+          const id = this.workers.refuse?.() ?? -1;
+          setTimeout(() => {
+            if (this._disposed) return;
+            this.entries?.call('__workerError', [id, '', '', 0, 0, true]);
+          }, 0);
+          return id;
+        }
         return this.workers.start({
           ...init,
           source: typeof b === 'string' ? b : null,
@@ -14963,9 +15016,11 @@ export class DomHost {
           ...(this.csp.upgrades && { upgrades: true }),
           ...(this.prohibitsMixedContent() && { mixed: true }),
           embedder: this.embedderPolicy,
-          ...(!init.shared && {
-            refused: WORKER_FEATURES.filter((f) => !this._featureAllowed(f)),
-          }),
+          refused: init.shared
+            ? handed.withheld
+            : WORKER_FEATURES.filter(
+                (f) => !this._featureAllowed(f) || handed.withheld.includes(f),
+              ),
         });
       },
     ],
@@ -19126,6 +19181,7 @@ export class DomHost {
         // the focusing steps leave the focus where it was (HTML 6.6.3, 6.3)
         if (!this._isDocument(shadowIncludingRoot(el))) return null;
         if (isInert(el)) return null;
+        if (!this._mayFocus()) return null;
         this.focusedFrame = el.name === 'iframe' ? el : null;
         // a frame focused hands the focus to its document (HTML 6.6.3, the
         // focusing steps' "navigable container"), and anything else has it
@@ -20050,6 +20106,7 @@ export class DomHost {
     [
       'windowFocus',
       function (op, a, b, c, d) {
+        if (!this._mayFocus()) return null;
         this.windows?.focus(Number(a));
         if (!Number(a)) this.focusWindowOf(this.document);
         return null;
@@ -20061,7 +20118,7 @@ export class DomHost {
       'focusDocument',
       function (op, a, b, c, d) {
         const doc = this._s.frames.get(this._element(a));
-        if (doc) this.focusWindowOf(doc);
+        if (doc && this._mayFocus()) this.focusWindowOf(doc);
         return null;
       },
     ],
@@ -22110,6 +22167,9 @@ export class DomHost {
     node: AnyNode,
     child: AnyNode | null,
     replacing: boolean,
+    /** In the place of all it holds, which says nothing of what may go in
+     *  (`replaceChildren`). */
+    all = false,
   ): void {
     // only a document, a fragment or an element holds anything (step 1)
     if (
@@ -22165,7 +22225,7 @@ export class DomHost {
       throw hierarchy('Only a document holds a doctype.');
     }
     if (!intoDocument) return;
-    const kids = parent.children;
+    const kids = all ? [] : parent.children;
     const at = child ? kids.indexOf(child as ChildNode) : kids.length;
     const others = replacing ? kids.filter((k) => k !== child) : kids;
     const hasElement = others.some((k) => k instanceof Element);
@@ -22640,6 +22700,20 @@ export class DomHost {
     this._changed(el, 'attributes', 'open', old);
   }
 
+  /** An invoker shows interest in `target`, or in nothing, told as changes
+   *  of attributes nothing has, which `:interest-source` and
+   *  `:interest-target` read. */
+  private _interestSet(invoker: Element, target: Element | null): void {
+    const was = setInterest(invoker, target);
+    if (was === target) return;
+    const told = (el: Element, name: string): void => {
+      if (!this._inShownDocument(el)) return;
+      this._tell(el, { type: 'attributes', target: el, attributeName: name });
+    };
+    told(invoker, '-rx-interest-source');
+    for (const el of [was, target]) if (el) told(el, '-rx-interest-target');
+  }
+
   /** The selects with an update of their selectedcontent elements pending
    *  (HTML 4.10.7, "pending selectedcontent update"), which a microtask of
    *  the page's makes unless something does before it. */
@@ -23109,6 +23183,11 @@ export class DomHost {
         this._shutPicker(el, parent);
       }
     }
+    // an invoker or its target taken out shows interest no more, and hears
+    // nothing of it
+    if (removed.length && !this._moving) {
+      for (const el of interestsIn(removed)) this._interestSet(el, null);
+    }
     if (anyNoneSelected()) this._optionsListChanged(parent, added, removed);
     if (anySelectedContent()) this._selectedTouched(parent, added, removed);
     // a policy a `<meta>` brings is the document's once the element is in
@@ -23420,6 +23499,8 @@ export class DomHost {
       modal: (el) => isModal(el) || isFullscreen(el),
       'popover-open': (el) => isPopoverOpen(el),
       'has-slotted': (el) => el.name === 'slot' && hasSlotted(el),
+      'interest-source': (el) => isInterestSource(el),
+      'interest-target': (el) => isInterestTarget(el),
       // what started the navigation going on, as the cascade answers it
       'navigation-source': (el) => isNavigationSource(el),
       // a scroll marker's state, as the element view worked it out
@@ -28446,6 +28527,9 @@ export class DomHost {
    *  to this one, with no target element in it or in a document between. */
   private _autofocusIn(doc: Document): boolean {
     if (this._topOf(doc) !== this.document) return false;
+    if (!this._featureValue(doc, 'focus-without-user-activation', null)) {
+      return false;
+    }
     for (
       let at: Document | null = doc;
       at && at !== this.document;
@@ -29478,6 +29562,10 @@ export class DomHost {
     let top: AnyNode = el;
     while (top.parent) top = top.parent;
     if (top instanceof ShadowRoot) {
+      return this._drawing(el)?.computedStyle(el, pseudo) ?? null;
+    }
+    // and a carousel's controls, which are its scroller's as it is drawn
+    if (pseudo?.startsWith('scroll-')) {
       return this._drawing(el)?.computedStyle(el, pseudo) ?? null;
     }
     const style = this._frameComputed(el, pseudo);
@@ -32689,6 +32777,49 @@ export class DomHost {
     }
   }
 
+  /** What a worker's `allow` comes to: the features it says the worker has
+   *  not, and whether it hands one over this document may not use, or whose
+   *  declared allowlist has none for a `data:` URL's opaque origin. */
+  private _workerPolicy(
+    allow: string,
+    url: string,
+  ): { withheld: string[]; beyond: boolean } {
+    const withheld: string[] = [];
+    if (!allow) return { withheld, beyond: false };
+    const own = this._docOrigin(this.document);
+    const apart = /^data:/i.test(url);
+    const origin = apart ? 'null' : own;
+    let beyond = false;
+    for (const [feature, list] of parseAllowAttribute(allow, own, origin)) {
+      // `'src'`, and a feature with no allowlist, are the worker itself
+      if (list.src === null && !allowlistMatches(list, origin, !apart)) {
+        withheld.push(feature);
+      } else if (
+        !this._featureAllowed(feature) ||
+        (apart && !this._featureValue(this.document, feature, origin))
+      ) {
+        beyond = true;
+      }
+    }
+    return { withheld, beyond };
+  }
+
+  /**
+   * HTML 6.6.3, "allow focus steps", of a `focus()` the page calls, by the
+   * document whose code calls it and not the one focused: it has the
+   * `focus-without-user-activation` feature, or a user's activation, or the
+   * focus already, in it or in a frame under it.
+   */
+  private _mayFocus(): boolean {
+    const by = runningHost() ?? this;
+    return (
+      by._disposed ||
+      by._featureAllowed('focus-without-user-activation') ||
+      by._transientlyActive() ||
+      by._holdsFocus(by.document)
+    );
+  }
+
   /** One of those two reports. */
   private _policyReport(
     doc: Document,
@@ -33243,6 +33374,9 @@ export class DomHost {
       } else if (/^https?:/i.test(url)) {
         sandboxed = url;
       }
+    } else if (iframe && boxed && frame.attribs.srcdoc !== undefined) {
+      // its `srcdoc`'s, which no document but that one is at
+      sandboxed = 'about:srcdoc';
     }
     return {
       iframe,
