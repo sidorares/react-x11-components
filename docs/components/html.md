@@ -2291,15 +2291,20 @@ them, and to another peer the host can reach.
   resizes the element once a frame of that size is shown.
   A canvas transferred to a worker keeps the `lang` and `direction` its
   element had, for a context's `lang = 'inherit'` and `direction = 'inherit'`.
-- **A filter of objects**: `new CanvasFilter({ name: 'gaussianBlur',
-stdDeviation: 4 })`, or a list of them, is a value `ctx.filter` takes and
-  reads back, in a page and a worker. The names are the ones a layer's
-  `filter` takes: `gaussianBlur`, `dropShadow`, `colorMatrix`,
-  `componentTransfer`, `convolveMatrix` and `turbulence`.
-  One it does not know does nothing.
+- **A context's `font` sets its `fontStretch`**, as Chrome does
+  (whatwg/html#8103): a width named in it, or `normal`.
 - **A canvas filter's colours are CSS's** (`ctx.filter`): a `drop-shadow()` in
   a system colour or a `light-dark()` is the canvas's own, where the whole
   list was ignored.
+- **A filter of objects** (`CanvasFilter`): made from
+  `{ name: 'gaussianBlur', stdDeviation: 4 }`, or a list of such objects, it is
+  a value `ctx.filter` takes and reads back, in a page and a worker.
+  The names are the ones a layer's `filter` takes: `gaussianBlur`,
+  `dropShadow`, `colorMatrix`, `componentTransfer`, `convolveMatrix` and
+  `turbulence`.
+  One it does not know does nothing.
+- **A filter runs over what `globalAlpha` drew**, as in Chrome, where HTML has
+  the alpha after the filter.
 - **A context's colours are CSS's** (`css/color.ts`, through the host's
   `color` and `canvasColor` ops): what the cascade refuses a context
   ignores, `currentColor` is the canvas's `color` as it is set and black
@@ -5424,12 +5429,30 @@ frame handed a feature hands it on by default to the frames of its own origin
 it holds.
 What `allow` says is read as the frame's navigation begins, so a page that
 changes it after changes nothing of the document that navigation brought.
-An opaque origin is held by `*` alone: `'src'` of a sandboxed frame is no
-document's, where Chromium's holds the sandbox's first document.
+An opaque origin is held by `*` alone, but for `'src'`, which holds the
+document of the `data:` URL a frame's `src` names and, in a sandbox, one of the
+origin it names.
+A header may name a scheme (`https:`), or an origin with a `*` for its host, the
+start of its host or its port.
 `document.fullscreenEnabled` and `requestFullscreen()` ask it, beside every
 permission a policy-controlled feature decides (`navigator.permissions`,
 geolocation, the camera and microphone, wake locks, storage access) and a
 synchronous `XMLHttpRequest`.
+A document whose policy has no `unload` is told `pagehide` and no `unload` as it
+goes.
+
+A page reads its policy in `document.permissionsPolicy`, and what an `<iframe>`'s
+attributes would make of its document's in `iframe.permissionsPolicy`.
+`features()` leaves out the features nothing here uses, such as
+`browsing-topics`, since a page takes one in the list for the feature itself.
+A feature the page uses against its policy is a `permissions-policy-violation`
+report, to its `ReportingObserver`s and to the endpoint the header's `report-to`
+names, or the `default` one.
+`Permissions-Policy-Report-Only` refuses nothing and reports what it would.
+An `allow` that hands on what the page may not use is a
+`potential-permissions-policy-violation`.
+Asking whether a feature is allowed, as `document.fullscreenEnabled` does, is no
+use of it and reports nothing, and a worker reports nothing.
 
 **A frame whose document is a network error shows an error page of no
 origin** — a connection that failed, a response the runtime's HTTP parser

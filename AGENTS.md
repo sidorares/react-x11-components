@@ -11315,6 +11315,17 @@ connection meets that first.
   own through the `featureAllowed` op: read from the frame alone, a frame of
   the page's origin took no `'none'`, and one of another origin took any
   naming of a feature for leave to use it.
+- **A feature is asked for in two ways, and only one is a use of it**
+  (`featureUsed` and `featureAllowed`, `_featureUsed`): a use reports what a
+  policy refuses or would, to the observers and the endpoint, and a question
+  reports nothing. **Anything new a page does with a policy-controlled feature
+  asks `featureUsed`**, in the op the page called, so that the report says where
+  its code was; an attribute that says whether it may, and an event held back,
+  ask `featureAllowed`. A feature that comes to be used here leaves `UNUSED` in
+  `permissions-policy.ts`, or `features()` goes on saying it is not supported.
+  And what is asked of a document whose frame may be out already passes `gone`
+  (`unloadAllowed`), or a frame taken out has no feature and is told no
+  `unload`.
 - **`Notification` is there with no seam, and a seam's origin is the host's**
   (`notifications.ts` twice: the seam in `src/html/`, the page's in `scripts/`).
   Leaving it out would send a page down a path no browser takes, so a host with
