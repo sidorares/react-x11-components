@@ -43,6 +43,7 @@ import type {
 import { compositing, scriptProgress } from './scripted.js';
 import type { ScriptSampling, ScriptTiming } from './scripted.js';
 import {
+  runsRtl,
   INHERITED,
   animatedFields,
   longhandsOfChange,
@@ -3231,7 +3232,7 @@ function transitionFields(
   // a list that names a logical property runs on other fields in another
   // writing mode, so it is kept by that as well, and never by the list
   const logical = list.properties.some(isLogicalProperty);
-  const rtl = writing?.direction === 'rtl';
+  const rtl = !!writing && runsRtl(writing);
   const mode = writing?.writingMode ?? 'horizontal-tb';
   // and by what the lists say, for the longhands each element's cascade
   // puts together again
@@ -3297,7 +3298,7 @@ function namesField(
   field: string,
   writing: ComputedStyle,
 ): boolean {
-  const rtl = writing.direction === 'rtl';
+  const rtl = runsRtl(writing);
   return list.properties.some((name) => {
     for (const named of fieldsNamed(name, rtl, writing.writingMode)) {
       if (named === field) return true;
@@ -3545,7 +3546,7 @@ export function fieldsAnimatedBy(
   style: ComputedStyle,
 ): ReadonlySet<string> | null {
   if (!samples?.length) return null;
-  const rtl = style.direction === 'rtl';
+  const rtl = runsRtl(style);
   const mode = style.writingMode;
   if (samples.length === 1) return fieldsOf(samples[0].rule, rtl, mode);
   const out = new Set<string>();

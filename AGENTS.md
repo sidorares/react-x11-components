@@ -13455,6 +13455,12 @@ load-bearing:
   read. `offsetWidth` and its kin read the same box (`_foreignBoxOf`), at
   the object's scale: **anything new a page reads from a box asks it where
   `_measuredBoxOf` has none**, and divides by the scale it answers.
+- **What it holds is in no list of the document's tree**, its containers and
+  their styles among them: `containerBoxes` and the cascade's `stylesOf` look
+  in each object's tree too, and an element there whose query answers
+  otherwise has its drawing built. **Anything new that finds an element's box
+  or style from `tree.styles` or `tree.root` looks there as well**, or says
+  why not.
 - **`tree.foreign` is absent where the document has none, and every path
   asks it first** — the layout, the paint, the restyle, the scope of a
   change. A document with none takes the paths it took: keep any new
@@ -17763,6 +17769,12 @@ things are load-bearing.
   (`Cascade._rawDown`, over `downAdvanceOf` in `node.ts`): **anything new
   that decides an upright cell's length decides those units' with it**, or
   five `ch` and five upright "0"s come apart (WPT's ch-unit-017).
+- **Text set upright runs left to right whatever its `direction`**
+  (`setsUpright`, CSS Writing Modes 4, 5.1): a frame's styles are `ltr` for
+  it, its lines override its letters (`overridesUpright`), and a logical
+  property maps so. The computed `direction` stays the page's, so **anything
+  new that maps a logical side asks `runsRtl`**, never `direction`, or its
+  start is at the other end of the line from where the text starts.
 - **What `text-combine-upright` combines is one upright cell, drawn as
   an upright character is** (`combinedItem`, `combinedGlyph`): its text
   stays one run, spaced to an em along the line and held together
