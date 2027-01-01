@@ -221,6 +221,38 @@ test('with max-bundle only the first m-section lists candidates, and an audio se
   assert.equal(line('dtmf'), 'dtmf|connected|true');
 });
 
+test('a data channel tells the far side its priority as it opens', async () => {
+  const logs = await run(`
+    var pc1 = new RTCPeerConnection(), pc2 = new RTCPeerConnection();
+    pc1.onicecandidate = function (e) { pc2.addIceCandidate(e.candidate); };
+    pc2.onicecandidate = function (e) { pc1.addIceCandidate(e.candidate); };
+    var heard = [];
+    var all = new Promise(function (go) {
+      pc2.ondatachannel = function (e) {
+        heard.push(e.channel.label + '=' + e.channel.priority);
+        if (heard.length === 5) go();
+      };
+    });
+    ['very-low', 'low', 'medium', 'high'].forEach(function (p) {
+      pc1.createDataChannel(p, { priority: p });
+    });
+    pc1.createDataChannel('unsaid');
+    await pc1.setLocalDescription();
+    await pc2.setRemoteDescription(pc1.localDescription);
+    await pc2.setLocalDescription();
+    await pc1.setRemoteDescription(pc2.localDescription);
+    await all;
+    log(heard.sort().join());
+    pc1.close(); pc2.close();
+  `);
+  assert.ok(
+    logs.includes(
+      'high=high,low=low,medium=medium,unsaid=low,very-low=very-low',
+    ),
+    logs.join('\n'),
+  );
+});
+
 test('a message the far side sends from its datachannel handler, ahead of its ACK, opens the channel and arrives', async () => {
   const logs = await run(`
     var pc1 = new RTCPeerConnection(), pc2 = new RTCPeerConnection();
@@ -1690,7 +1722,7 @@ test('an RTCRtpScriptTransform on each side sees every VP8 frame in its worker, 
     'not a transform|TypeError',
     'heard|detached:receiver:0:0,detached:sender:0:0,first:receiver:true:key:video/VP8:160x120:true:number,first:sender:true:key:video/VP8:160x120:true:number,started:receiver:true:true,started:sender:true:true',
     'decoded|true',
-    'asked|key:InvalidStateError,key:number,pli:InvalidStateError,pli:ok',
+    'asked|key:InvalidStateError,key:undefined,pli:InvalidStateError,pli:ok',
     'done',
   ]) {
     assert.ok(logs.includes(line), `missing ${line}:\n${logs.join('\n')}`);

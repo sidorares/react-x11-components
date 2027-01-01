@@ -2143,7 +2143,7 @@ them, and to another peer the host can reach.
   dropped, and anything that is no frame errors the stream. A transform
   once put on a sender or a receiver is that one's for good, taken off it
   or not. `generateKeyFrame()` makes the sender's next frame a key frame and
-  settles with its RTP timestamp, and `sendKeyFrameRequest()` sends the
+  settles once it is made, and `sendKeyFrameRequest()` sends the
   peer a PLI; each is a video transform's, of its side. A frame's metadata
   is the stack's: its SSRC, payload type, RTP timestamp, MIME type,
   contributing sources, a video frame's size, spatial and temporal index,
@@ -2925,8 +2925,11 @@ the codec its sender sends while the negotiated codecs have it, and
 `getParameters` is one transaction for a task: called twice in it, with
 microtasks or a `setParameters` between, it answers the same
 `transactionId`, and a `setParameters` after the task is refused.
-A sender keeps its `degradationPreference` and gives nothing up by it yet, and
-a `scalabilityMode` of several layers reads `L1T1` once VP8 or H.264, which
+An encoding's `maxBitrate` is what its frames are coded at, at most.
+Where that is less than a bit a second for each pixel the frames are made
+smaller and keep coming, unless the sender's `degradationPreference` is to
+keep its resolution, and `qualityLimitationReason` says `bandwidth`.
+A `scalabilityMode` of several layers reads `L1T1` once VP8 or H.264, which
 have none, is negotiated.
 A preference for one H.264 format keeps that format and its rtx alone:
 werift takes the first configured codec of a preferred MIME type, so the
@@ -2936,6 +2939,11 @@ Two of WebRTC Extensions' members are held and change nothing: a
 connection's `targetLatency`, `lowest` unless the page made it `none` and
 fixed for the connection's life, and an encoding's `adaptivePtime`, false
 unless the page sets it, since Opus is sent at 20 ms whatever it says.
+A video encoding's `encodingComplexity` is held as well.
+No RTP header is encrypted (RFC 9335): a connection made with
+`rtpHeaderEncryptionPolicy: 'require'` refuses a description with media, and
+the default, `negotiate`, goes on without.
+A data channel's `priority` is told to the far side as it opens.
 A third does something: a connection made with `alwaysNegotiateDataChannels`
 offers an m-section for data whether or not it has a data channel, first of
 the m-sections an offer adds, so a channel either side makes later needs no
