@@ -47946,7 +47946,11 @@ export function installDom(
           // one and `text/plain` (WPT's fetch/content-type/response)
           (bytes: Uint8Array) => {
             const mime = extractMime(this.headers.get('content-type') ?? null);
-            return new Blob([bytes], { type: mime ? serializeMime(mime) : '' });
+            const blob = new Blob([bytes]);
+            // its parameters in the case they were sent in, which a type a
+            // page gives a blob is not kept in
+            if (mime) blob._type = serializeMime(mime);
+            return blob;
           },
         );
       },
@@ -51999,6 +52003,9 @@ export function installDom(
       const units: number[] = [];
       const bad = (): void => {
         if (this.fatal) {
+          // the next call starts anew, what is left of this one dropped
+          // (Encoding 7.3, `decode()`, step 5)
+          this._started = false;
           throw new TypeError(
             "Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid.",
           );
@@ -52084,6 +52091,7 @@ export function installDom(
         (stream ? 1 : 0) | (this.fatal ? 2 : 0),
       );
       if (text === null) {
+        this._started = false;
         throw new TypeError(
           "Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid.",
         );
@@ -52358,6 +52366,7 @@ export function installDom(
               lastModified: value.lastModified,
             })
           : new Blob([value], { type: value.type });
+      out._type = value.type;
       seen.set(value, out);
       return out;
     }
@@ -53321,6 +53330,10 @@ export function installDom(
           ...(v instanceof File && { fn: v.name, fm: v.lastModified }),
         };
       }
+      // a file list, its files with it (File API 5)
+      if (v instanceof FileList) {
+        return { i: index, t: 'FL', f: Array.from(v as Any, walk) };
+      }
       if (v instanceof ImageData) {
         return {
           i: index,
@@ -53783,6 +53796,12 @@ export function installDom(
                   type: v.y,
                   lastModified: v.fm,
                 });
+          // as it was, whose case a body's type keeps
+          out._type = str(v.y);
+          break;
+        case 'FL':
+          made[v.i] = null;
+          out = listMade(FileList, v.f.map(make), null, false, null);
           break;
         case 'Z': {
           const bytes = bytesOfBase64(v.b);
@@ -54390,8 +54409,6 @@ export function installDom(
     }
     return out;
   };
-  /** A `Blob`'s type as File API has it: nothing past printable ASCII,
-   *  lowercase. */
   const blobType = (type: string): string =>
     /^[\x20-\x7e]*$/.test(type) ? type.toLowerCase() : '';
   /** A `BlobPart` (File API 3.1), converted as Web IDL converts the union
@@ -59325,7 +59342,13 @@ export function installDom(
           return;
         }
         // a max age of no more than nothing deletes it, as `Max-Age` does
-        const expires = maxAge !== null ? Date.now() + maxAge * 1000 : given;
+        // whatever its size, where a date has a least and a greatest
+        const expires =
+          maxAge === null
+            ? given
+            : maxAge > 0
+              ? Math.min(Date.now() + maxAge * 1000, 8.64e15)
+              : 0;
         const sameSite = str(init.sameSite ?? 'strict');
         if (!['strict', 'lax', 'none'].includes(sameSite)) {
           fail(new TypeError(`'${sameSite}' is not a SameSite value.`));
@@ -62677,11 +62700,22 @@ export function installDom(
             `Failed to execute 'request' on 'WakeLock': The provided value '${kind}' is not a valid enum value of type WakeLockType.`,
           );
         }
-        const refused = (why: string): Any =>
+        const refused = (why: string, name = 'NotAllowedError'): Any =>
           new DOMException(
             `Failed to execute 'request' on 'WakeLock': ${why}`,
-            'NotAllowedError',
+            name,
           );
+        /** What a document no screen is kept on for is refused with: one not
+         *  fully active, or hidden (Screen Wake Lock, 7.2.1). */
+        const notShown = (): Any =>
+          !active()
+            ? refused('The document is not fully active.', 'InvalidStateError')
+            : hidden()
+              ? refused(
+                  'The requesting page is not visible.',
+                  'InvalidStateError',
+                )
+              : null;
         const active = (): boolean =>
           !!doc &&
           !doc._unloaded &&
@@ -62689,7 +62723,7 @@ export function installDom(
             ? call('fullyActive') !== false
             : activeToTheTop(doc));
         const hidden = (): boolean => doc?.visibilityState === 'hidden';
-        if (!active()) throw refused('The document is not fully active.');
+        if (!active()) throw notShown();
         if (call('featureUsed', 'screen-wake-lock') !== true) {
           throw refused(
             'Access to the feature "screen-wake-lock" is disallowed by permissions policy.',
@@ -62698,7 +62732,7 @@ export function installDom(
         if (call('wakeLock', 'supported') !== true) {
           throw refused('Wake Lock is not supported.');
         }
-        if (hidden()) throw refused('The requesting page is not visible.');
+        if (hidden()) throw notShown();
         const decided = (state: string): void => {
           if (state !== 'granted') {
             reject(refused('Wake Lock permission request denied.'));
@@ -62707,12 +62741,9 @@ export function installDom(
           // in a task, where the document may have gone or been hidden
           setTimer(
             () => {
-              if (!active()) {
-                reject(refused('The document is not fully active.'));
-                return;
-              }
-              if (hidden()) {
-                reject(refused('The requesting page is not visible.'));
+              const why = notShown();
+              if (why) {
+                reject(why);
                 return;
               }
               // the host asks everything again, and counts what it lets
@@ -66261,6 +66292,10 @@ export function installDom(
     if (!form.isConnected || !documentFullyActive(form.ownerDocument)) return;
     // nothing while its entry list is being made (HTML 4.10.21.3, step 4)
     if (constructingEntryList.has(form)) return;
+    // nor from a document sandboxed from forms, a dialog's as much (step 3)
+    const sandboxed = (): boolean =>
+      call('formsSandboxed', form.ownerDocument._id) === true;
+    if (sandboxed()) return;
     // with the entry list the page made, where it made one, which its
     // `formdata` listeners may have added to (HTML 4.10.21.4)
     const submit = (made?: Any) =>
@@ -66353,19 +66388,22 @@ export function installDom(
     // document's is, its script run in it as a link's (`navigateTo`)
     const javascript = JAVASCRIPT_URL.test(url);
     if (!self && !framed) {
-      // its entry list as it is now, where it is held: what a listener sets
-      // after its submit() is in no entry of it. An image button's point is
-      // the host's to add.
-      const held =
-        heldSubmissions.has(form._id) &&
-        !(submitter instanceof HTMLInputElement && submitter.type === 'image')
-          ? submittedEntries(
-              form,
-              submitter && isSubmitButton(submitter) && submitter.form === form
-                ? submitter
-                : null,
-            )
-          : undefined;
+      // its entry list as it is now, its `formdata` told before `submit()`
+      // returns: what a listener sets after is in no entry of it. An image
+      // button's point is the host's to add.
+      const held = !(
+        submitter instanceof HTMLInputElement && submitter.type === 'image'
+      )
+        ? submittedEntries(
+            form,
+            submitter && isSubmitButton(submitter) && submitter.form === form
+              ? submitter
+              : null,
+          )
+        : undefined;
+      // a `formdata` listener may have taken the form out, or to a document
+      // that sends none
+      if (!form.isConnected || sandboxed()) return;
       go(() => {
         // a new window is made for one to `_blank`, which spends the
         // activation of the window the form is in, as a popup does
@@ -66391,8 +66429,8 @@ export function installDom(
       formData.append(submitter.name, submitter.value ?? '');
     }
     // a `formdata` listener may have taken the form out (HTML 4.10.21.3,
-    // step 9), which then goes nowhere
-    if (!form.isConnected) return;
+    // step 9), or to a document that sends none, and it goes nowhere
+    if (!form.isConnected || sandboxed()) return;
     const post = method === 'post';
     // the action as it is for a `javascript:` URL, GET or POST (HTML
     // 4.10.21.3, its scheme's "plan to navigate to parsed action")
@@ -78762,6 +78800,12 @@ export function installDom(
       secure,
       MessageChannel,
       activated: () => hasTransientActivation(),
+      activation: {
+        spend: consumeActivation,
+        restore: () => {
+          lastActivation = now();
+        },
+      },
       active: () => activeToTheTop(document),
       later: (fn: () => void) => setTimer(fn, 0, [], false),
       frames: () => trackStreams!.codec,

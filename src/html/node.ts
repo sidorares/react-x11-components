@@ -2919,11 +2919,18 @@ export class HtmlViewNode extends Node {
   }
 
   /** A sheet read from `base`, fetched as `url`: the URLs its rules name
-   *  are noted as named by it. */
-  private _noteSheet(text: string, base: string | null, url: string): void {
+   *  are noted as named by it. One the document may not read (CSSOM 6.1),
+   *  where no CORS let it through, refers them as it was asked for: where
+   *  its redirects led is another origin's, and no page's to learn. */
+  private _noteSheet(
+    text: string,
+    base: string | null,
+    url: string,
+    cors: boolean,
+  ): void {
     if (!base) return;
     const named = {
-      sheet: base,
+      sheet: cors || this._resources.readable(url) ? base : url,
       policy: this._resources.sheetReferrerPolicy(url),
       opaque: !this._ownAddress(base),
     };
@@ -7142,7 +7149,12 @@ export class HtmlViewNode extends Node {
           ? documentBase
           : this._resources.sheetBase(ref.href);
       if (linked && ref.kind !== 'inline') {
-        this._noteSheet(text, base, ref.href);
+        this._noteSheet(
+          text,
+          base,
+          ref.href,
+          ref.kind === 'link' && attr(ref.element, 'crossorigin') !== undefined,
+        );
       }
       read.push({
         text,
@@ -7514,7 +7526,7 @@ export class HtmlViewNode extends Node {
       this._resources.request({ url, kind: 'stylesheet', element });
       const fetched = this._resources.stylesheet(url, [encoding]);
       const base = this._resources.sheetBase(url);
-      if (fetched?.text) this._noteSheet(fetched.text, base, url);
+      if (fetched?.text) this._noteSheet(fetched.text, base, url, false);
       seen.push({ url, text: fetched?.text ?? null, base });
       const key = base ?? url;
       if (!fetched || depth >= MAX_IMPORT_DEPTH || chain.has(key)) continue;

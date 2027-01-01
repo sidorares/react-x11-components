@@ -318,7 +318,10 @@ export class PageWorklets {
       };
     }
     try {
-      if (root.status === 'linked') await root.evaluate({ timeout: 2000 });
+      if (root.status === 'linked') {
+        this._give(scope, []);
+        await root.evaluate({ timeout: 2000 });
+      }
     } catch {
       // what it threw is its global scope's to report, and the module is
       // added all the same
@@ -335,24 +338,12 @@ export class PageWorklets {
     name: string,
     args: (string | number)[],
   ): string | number | null {
-    const compiled = (code: string): VmScript => {
-      let script = scope.calls.get(code);
-      if (!script) {
-        script = new vm.Script(code, {
-          importModuleDynamically: scope.refuse as never,
-        }) as VmScript;
-        scope.calls.set(code, script);
-      }
-      return script;
-    };
     try {
-      const give = compiled('__args').runInContext(scope.context) as (
-        ...a: (string | number)[]
-      ) => void;
-      give(...args);
-      const said = compiled(`${name}()`).runInContext(scope.context, {
-        timeout: 2000,
-      });
+      this._give(scope, args);
+      const said = this._compiled(scope, `${name}()`).runInContext(
+        scope.context,
+        { timeout: 2000 },
+      );
       // a string or a number, and nothing else: the callers `String()` what
       // they are handed, which on an object of the scope's would run its
       // `toString` in the host's call, so a hook that ever came to answer
@@ -361,6 +352,27 @@ export class PageWorklets {
     } catch {
       return null;
     }
+  }
+
+  /** A script of the host's for a scope, compiled once. */
+  private _compiled(scope: Scope, code: string): VmScript {
+    let script = scope.calls.get(code);
+    if (!script) {
+      script = new vm.Script(code, {
+        importModuleDynamically: scope.refuse as never,
+      }) as VmScript;
+      scope.calls.set(code, script);
+    }
+    return script;
+  }
+
+  /** What the scope's code reads next: the page's time, and the arguments
+   *  of the hook that is called. */
+  private _give(scope: Scope, args: (string | number)[]): void {
+    const give = this._compiled(scope, '__args').runInContext(
+      scope.context,
+    ) as (...a: (string | number)[]) => void;
+    give(performance.now(), ...args);
   }
 
   /**

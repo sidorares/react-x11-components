@@ -252,6 +252,10 @@ test("an InputEvent keeps a page's target ranges live, and its own are told in t
        };
        var ev = given(3);
        t.querySelector('span').remove(); t.normalize();
+       // the page's own ranges, until the tree moves one, in a new list
+       var kept = new StaticRange({ startContainer: t, startOffset: 0, endContainer: t, endOffset: 1 });
+       var own = new InputEvent('input', { targetRanges: [kept] });
+       out.push(own.getTargetRanges()[0] === kept, own.getTargetRanges() === own.getTargetRanges());
        out.push(ev.getTargetRanges().length, ev.getTargetRanges()[0].endOffset, ev.getTargetRanges()[0] instanceof StaticRange);
        try { given(9); out.push('taken'); } catch (e) { out.push(e.name); }
        var ed = host.shadowRoot.getElementById('ed');
@@ -264,5 +268,8 @@ test("an InputEvent keeps a page's target ranges live, and its own are told in t
   );
   await page.until('ready');
   await press(XK_SPACE);
-  assert.equal(await page.until('out'), '1,1,true,IndexSizeError,1,0,0');
+  assert.equal(
+    await page.until('out'),
+    'true,false,1,1,true,IndexSizeError,1,0,0',
+  );
 });

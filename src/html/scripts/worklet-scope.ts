@@ -41,6 +41,7 @@ export function workletScope(
   const isView = ArrayBuffer.isView;
   const isArray = Array.isArray;
   const fround = Math.fround;
+  const max = Math.max;
   const isFinite_ = Number.isFinite;
   const String_ = String;
   const Number_ = Number;
@@ -738,9 +739,53 @@ export function workletScope(
     enumerable: false,
   });
 
-  /** What the host hands the next hook it calls, strings and numbers. */
+  // its clock is the page's (High Resolution Time 3, `WorkletPerformance`):
+  // the time the host said as it last called in, and since then the whole
+  // milliseconds that have surely passed, so that it is never ahead of it
+  let told = 0;
+  let toldAt = 0;
+  let last = 0;
+  if (kind === 'audio') {
+    let made = false;
+    class WorkletPerformance {
+      constructor() {
+        if (made) throw new TypeError('Illegal constructor');
+        made = true;
+      }
+      now(): number {
+        if (this !== clock) throw new TypeError('Illegal invocation');
+        const at = told + max(0, dateNow() - toldAt - 1);
+        return (last = max(last, at));
+      }
+    }
+    const clock: Any = new WorkletPerformance();
+    defineProperty(WorkletPerformance.prototype, 'now', { enumerable: true });
+    defineProperty(WorkletPerformance.prototype, Symbol.toStringTag, {
+      value: 'WorkletPerformance',
+      configurable: true,
+    });
+    define('WorkletPerformance', WorkletPerformance);
+    defineProperty(G, 'performance', {
+      get: () => clock,
+      // `[Replaceable]`
+      set: (value: Any) =>
+        void defineProperty(G, 'performance', {
+          value,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        }),
+      configurable: true,
+      enumerable: true,
+    });
+  }
+
+  /** What the host hands the next hook it calls, strings and numbers, after
+   *  the time it is for the page. */
   let args: Any[] = [];
-  hook('__args', (...given: Any[]) => {
+  hook('__args', (at: number, ...given: Any[]) => {
+    told = at;
+    toldAt = dateNow();
     args = given;
   });
   /** A processor made for a node (`__args`: its port's number, its name,

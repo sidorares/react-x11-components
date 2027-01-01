@@ -706,3 +706,37 @@ test('a <video> of a stream the document draws through a filter is painted by th
     `the black bar, inverted: ${[...right]}`,
   );
 });
+
+test('getDisplayMedia spends the press, and a capture gives it back where a refusal does not', async () => {
+  // WPT's screen-capture/getdisplaymedia of December 2026
+  const logs = await run(
+    `
+    log('press');
+    await pressed();
+    var active = function () { return navigator.userActivation.isActive; };
+    try { await navigator.mediaDevices.getDisplayMedia({ video: false }); } catch (e) {}
+    var kept = active();
+    var first = navigator.mediaDevices.getDisplayMedia({ video: true });
+    var spent = active();
+    var second = await navigator.mediaDevices.getDisplayMedia({ video: true }).catch(function (e) { return e.name; });
+    await first;
+    log('made', kept, spent, second, active());
+    var no = await navigator.mediaDevices.getDisplayMedia({ video: true }).catch(function (e) { return e.name; });
+    log('refused', no, active());
+  `,
+    {
+      mediaDevices: (() => {
+        const fakes = fakeMediaDevices();
+        let asked = 0;
+        return {
+          ...fakes,
+          display: (...args: Parameters<NonNullable<typeof fakes.display>>) =>
+            asked++ ? Promise.resolve(null) : fakes.display!(...args),
+        };
+      })(),
+    },
+    { press: true },
+  );
+  has(logs, 'made|true|false|InvalidStateError|true');
+  has(logs, 'refused|NotAllowedError|false');
+});
