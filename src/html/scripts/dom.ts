@@ -48013,6 +48013,8 @@ export function installDom(
   /** The fetch group a request counts against, where it is not the page's.
    *  No page has the key. */
   const KEEPALIVE_GROUP = Symbol('keepaliveGroup');
+  /** That no service worker hears a request (`fetchLater()`'s). */
+  const NO_WORKER = Symbol('noWorker');
   /** What gives back a keepalive request's quota whose body is still
    *  arriving, by its fetch: its fetch is not done until the body is in
    *  (Fetch 4.1, "fetch", the keepalive step's in-flight records). */
@@ -48574,6 +48576,7 @@ export function installDom(
             stream: true,
             ...(init[UA_HEADERS] ? { uaHeaders: init[UA_HEADERS] } : null),
             ...(init[USE_PREFLIGHT] ? { preflight: true } : null),
+            ...(init[NO_WORKER] ? { noWorker: true } : null),
             ...(init[URL_CREDENTIALS]
               ? { userinfo: init[URL_CREDENTIALS] }
               : null),
@@ -48612,6 +48615,113 @@ export function installDom(
         });
       } else send(extracted?.bytes ?? null);
     });
+
+  // `fetchLater()` (Fetch 4.12 and 5.6): a request kept until its document
+  // goes, or for `activateAfter` milliseconds, and then sent as any
+  // `keepalive` request of the page's is. What a document may keep is the
+  // host's to say (`deferFetch`), since the documents of a page share it.
+  const deferredFetches = new Map<number, { doc: Any; send: () => void }>();
+  const activatedResults = new WeakSet<object>();
+  class FetchLaterResult {
+    constructor(key?: Any) {
+      if (key !== NO_WORKER) throw new TypeError('Illegal constructor');
+    }
+    get activated(): boolean {
+      return activatedResults.has(this);
+    }
+  }
+  idlAttributes(FetchLaterResult);
+  Object.defineProperty(FetchLaterResult.prototype, Symbol.toStringTag, {
+    value: 'FetchLaterResult',
+    configurable: true,
+  });
+  const fetchLaterOf = (doc: Any, input: Any, init: Any): Any => {
+    const refuse = (why: string): never => {
+      throw new TypeError(`Failed to execute 'fetchLater' on 'Window': ${why}`);
+    };
+    const request = new Request(input, init ?? {});
+    const signal = request._signal;
+    if (signal?.aborted) throw signal.reason;
+    let after: number | null = null;
+    const asked = init?.activateAfter;
+    if (asked !== undefined) {
+      after = +asked;
+      if (!(after - after === 0)) refuse('activateAfter is not finite.');
+      if (after < 0) {
+        throw new RangeError(
+          "Failed to execute 'fetchLater' on 'Window': activateAfter is negative.",
+        );
+      }
+    }
+    if (!documentRuns(doc)) refuse('the document is not active.');
+    const url = str(request._url);
+    if (!/^https?:/i.test(url)) refuse('only HTTP(S) URLs can be deferred.');
+    // a body with a source, whose length is known
+    if (request._stream !== null && request._raw === null) {
+      refuse('a request with a streaming body cannot be deferred.');
+    }
+    const bare = (address: string): number =>
+      address.replace(/#.*$/, '').length;
+    let size = bare(url);
+    if (request._referrer === 'client') size += bare(str(doc.URL));
+    else if (request._referrer !== 'no-referrer') {
+      size += str(request._referrer).length;
+    }
+    for (const [name, value] of request._headers._list) {
+      size += str(name).length + str(value).length;
+    }
+    if (hasBody(request)) size += bodyBytes(request).length;
+    const id = Number(call('deferFetch', doc._id, url, size));
+    if (id === 0) refuse('the URL is not potentially trustworthy.');
+    if (id < 0) {
+      throw new QuotaExceededError(
+        "Failed to execute 'fetchLater' on 'Window': the request is over the deferred-fetch quota.",
+        { quota: -1 - id, requested: size },
+      );
+    }
+    const result = new FetchLaterResult(NO_WORKER);
+    let timer: number | null = null;
+    const over = (): boolean => {
+      if (!deferredFetches.delete(id)) return false;
+      call('deferredDone', id);
+      if (timer !== null) clearTimer(timer);
+      return true;
+    };
+    const send = (): void => {
+      if (!over()) return;
+      request._keepalive = true;
+      // nothing aborts it from here
+      request._signal = new AbortController().signal;
+      fetch(request, {
+        // its body was held to the deferred quota, and not to the one of
+        // `keepalive` requests in flight
+        [KEEPALIVE_GROUP]: { inFlight: 0 },
+        [NO_WORKER]: true,
+      }).then(
+        () => {},
+        () => {},
+      );
+      setTimer(
+        () => {
+          activatedResults.add(result);
+        },
+        0,
+        [],
+        false,
+      );
+    };
+    deferredFetches.set(id, { doc, send });
+    signal?._algorithms.push(over);
+    if (after !== null) timer = setTimer(send, after, [], false);
+    return result;
+  };
+  /** A document is going: what it deferred is sent (Fetch 4.12, "process
+   *  deferred fetches"). */
+  const sendDeferred = (doc: Any): void => {
+    for (const held of [...deferredFetches.values()]) {
+      if (held.doc === doc) held.send();
+    }
+  };
 
   /** What a `RequestInit`'s enumerations take (Fetch 6.3). */
   const REQUEST_ENUMS: Record<string, string[]> = {
@@ -54555,6 +54665,9 @@ export function installDom(
     ).split(' '),
     // HTML's legacy `find()`, a window's alone
     'find',
+    // what a document sends as it goes (Fetch 5.6, `[Exposed=Window]`)
+    'fetchLater',
+    'FetchLaterResult',
     // what a worker's `buffered` answers is one, whose interface HTML exposes
     // to a window alone
     'TimeRanges',
@@ -67401,11 +67514,30 @@ export function installDom(
         // timers, and the old document's loop took the messages meant for
         // the new one's (cross-origin-opener-policy/javascript-url)
         dropDocumentTasks();
+        // what it deferred goes as it does, after the fetches it takes with it
+        sendDeferred(document);
         // and its transient activation, where a new document's window has the
         // sticky one alone (HTML 7.4.6.2)
         lastActivation = -Infinity;
         activationSpent = activations;
+        // the window of an initial `about:blank` is the next document's too
+        // (HTML 7.4.6.2), and what its opener listens for on it with it,
+        // where `open` erases a window's listeners
+        const kept = pageSession.session.ctx.initial?.()
+          ? {
+              listeners: Object.entries(windowTarget._listeners ?? {}).map(
+                ([type, list]) => [type, [...(list as Any[])]] as const,
+              ),
+              handlers: { ...windowTarget._handlers },
+            }
+          : null;
         ownOpen.call(document);
+        if (kept) {
+          for (const [type, list] of kept.listeners) {
+            windowTarget._listeners[type].push(...list);
+          }
+          Object.assign(windowTarget._handlers, kept.handlers);
+        }
         ownWrite.call(document, html);
         ownClose.call(document);
       },
@@ -67689,6 +67821,7 @@ export function installDom(
       );
     }
     dispatchOverridden(target, doc, asTrusted(new Event('unload')));
+    sendDeferred(doc);
     // a document unloaded lets its screen go (Screen Wake Lock, 8.3)
     releaseWakeLocks(doc);
     // and exits Picture-in-Picture (Picture-in-Picture, 4.3)
@@ -67798,6 +67931,9 @@ export function installDom(
         ]) {
           if (!el.paused) pauseMedia.call(el);
         }
+        // as Chromium has it, kept or not: a kept document may never be
+        // shown again, and nothing of it runs to send them
+        sendDeferred(d);
       } finally {
         d._unloadCounter -= 1;
       }
@@ -74874,6 +75010,30 @@ export function installDom(
       },
     }.fetch,
   );
+  if (call('secureContext') === true) {
+    define('FetchLaterResult', FetchLaterResult);
+    define(
+      'fetchLater',
+      {
+        fetchLater(this: Any, input: Any, init: Any = undefined): Any {
+          if (arguments.length < 1) {
+            throw new TypeError(
+              "Failed to execute 'fetchLater' on 'Window': 1 argument required, but only 0 present.",
+            );
+          }
+          const frame =
+            this && this !== G && typeof this === 'object'
+              ? proxiedFrames.get(this)
+              : undefined;
+          return fetchLaterOf(
+            (frame && keptFrameWindows.get(frame)?.doc) ?? document,
+            input,
+            init,
+          );
+        },
+      }.fetchLater,
+    );
+  }
   // WebAssembly's compile, as the page's. The runtime's asynchronous one
   // settles its promise from a task of the host's, in a context that runs
   // its microtasks only when the engine enters it, so what waited on it

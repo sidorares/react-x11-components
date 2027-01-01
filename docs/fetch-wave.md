@@ -128,7 +128,7 @@ flag, every reader "fully reads" it, a clone tees it. Add
 
 ### `fetchLater` — 4.6
 
-Not defined. Deferred fetching sends at `pagehide` or after
+Built since: see `fetchLater()` in the `<Html>` page. Deferred fetching sends at `pagehide` or after
 `activateAfter`, inside a quota delegated to frames by permissions policy.
 The unload path it needs exists (`__unload`, the back-forward cache's
 freeze). Chromium alone ships it, so it waits behind the cross-browser

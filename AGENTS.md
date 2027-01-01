@@ -10557,6 +10557,12 @@ a `DataCloneError`.
   the realm is captured before a page can have replaced it. WPT's mocks of these are the runner's (`fake-devices.ts`), and
   tell it what a test set by a line on the console, which is heard before
   the page's next statement.
+- **What a document deferred is sent as it goes, kept or not**
+  (`sendDeferred`, after its `unload` or as it is hidden). Its quota is the
+  host's to say (`deferFetch`), since the documents of a page share it
+  whichever realm runs them: **anything new that ends a document without
+  `unloadOne` or `hideTree` calls `sendDeferred`**, or what it deferred is
+  lost.
 - **WebUSB's devices are the host's, and everything a browser decides about
   them is the host half's** (`scripts/usb.ts` over `HtmlDevices.usb`, the
   page's classes in `usb-apis.ts`). The seam says which devices are attached,
