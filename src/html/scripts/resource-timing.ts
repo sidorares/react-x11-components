@@ -108,6 +108,17 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       url: string;
       element: () => unknown;
     }): unknown;
+    /** A Container Timing entry: what an element with a `containertiming`
+     *  attribute has painted so far, its elements as `largestPaint`'s are. */
+    containerTiming(record: {
+      startTime: number;
+      firstRenderTime: number;
+      identifier: string;
+      size: number;
+      intersectionRect: unknown;
+      rootElement: () => unknown;
+      lastPaintedElement: () => unknown;
+    }): unknown;
     /** A Long Tasks entry: `name` whose task it was to this document, and
      *  the element that holds the frame it was of, where that is this
      *  document's to know. */
@@ -570,6 +581,41 @@ export function installResourceTiming(D: ResourceTimingDeps): {
     return json;
   };
 
+  /** Container Timing: what an element with a `containertiming` attribute
+   *  has painted, once for each frame that painted more of it. */
+  class PerformanceContainerTiming extends PerformanceEntry {
+    constructor(token?: Any) {
+      super(token);
+    }
+    get rootElement(): Any {
+      return slotOf(this, 'rootElement').rootElement();
+    }
+    get lastPaintedElement(): Any {
+      return slotOf(this, 'lastPaintedElement').lastPaintedElement();
+    }
+    override toJSON(this: Any): Any {
+      const json = super.toJSON();
+      delete json.id;
+      return withFields(PerformanceContainerTiming.prototype, this, json);
+    }
+  }
+  entryInterface(
+    PerformanceContainerTiming,
+    'PerformanceContainerTiming',
+    [
+      'identifier',
+      'intersectionRect',
+      'size',
+      'firstRenderTime',
+      'rootElement',
+      'lastPaintedElement',
+      'renderTime',
+      'paintTime',
+      'presentationTime',
+    ],
+    ['rootElement', 'lastPaintedElement'],
+  );
+
   /** Element Timing 1: when an element with an `elementtiming` attribute
    *  first showed its image or its text. Its times are the
    *  PaintTimingMixin's, as a largest contentful paint's are. */
@@ -1001,6 +1047,7 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       VisibilityStateEntry,
       LargestContentfulPaint,
       PerformanceElementTiming,
+      PerformanceContainerTiming,
       PerformanceLongTaskTiming,
       TaskAttributionTiming,
       PerformanceLongAnimationFrameTiming,
@@ -1075,6 +1122,19 @@ export function installResourceTiming(D: ResourceTimingDeps): {
           startTime: record.renderTime,
           duration: 0,
           paintTime: record.renderTime,
+          presentationTime: null,
+        });
+        return entry;
+      },
+      containerTiming(record) {
+        const entry = new PerformanceContainerTiming(KEY);
+        slots.set(entry, {
+          ...record,
+          name: '',
+          entryType: 'container',
+          duration: 0,
+          renderTime: record.startTime,
+          paintTime: record.startTime,
           presentationTime: null,
         });
         return entry;

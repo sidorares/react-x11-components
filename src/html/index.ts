@@ -2741,6 +2741,8 @@ export function makeHtmlHandle(
       markup: string,
       run?: (inline: Element) => void,
     ) => nodeRef.current?.parserWrite(script, markup, run) ?? false,
+    parserOpen: (element: Element) =>
+      nodeRef.current?.parserOpen(element) ?? false,
     parserResume: (script: Element) => nodeRef.current?.parserResume(script),
     loadHeldAgain: () => nodeRef.current?.loadHeldAgain() ?? false,
     loadSoon: () => nodeRef.current?.loadSoon(),
