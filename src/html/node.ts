@@ -421,6 +421,7 @@ import type {
 import { passiveValue, storedAsWritten } from './css/passive-properties.js';
 import { linkedParameters } from './linked-image.js';
 import {
+  runsRtl,
   blockify,
   holdsItems,
   drawnShadows,
@@ -6303,6 +6304,19 @@ export class HtmlViewNode extends Node {
       }
     }
     return null;
+  }
+
+  /** Whether a `<link>`'s sheet was asked for and came to nothing. */
+  sheetFailed(el: Element): boolean {
+    const facts = this._source.facts();
+    for (const refs of [facts.sheets, ...facts.shadows.map((s) => s.sheets)]) {
+      for (const ref of refs) {
+        if (ref.element === el && ref.kind === 'link' && !ref.constructed) {
+          return this._resources.state(ref.href) === 'failed';
+        }
+      }
+    }
+    return false;
   }
 
   /** Whether a `<link>`'s sheet is still to come, asked for or about to be:
@@ -17482,7 +17496,14 @@ export class HtmlViewNode extends Node {
     }
     const used = this._usedBox(box, own);
     if (read !== own || inCollapsingTable(box)) edgesAsRead(used, read);
-    return cssomStyle(read, this._scale, used, isItem(box));
+    // and a `min-width: auto` beside an aspect ratio stays `auto` (CSS
+    // Sizing 3, 3.2.1), on any box at all
+    return cssomStyle(
+      read,
+      this._scale,
+      used,
+      isItem(box) || read.aspectRatioWritten !== null,
+    );
   }
 
   /**
@@ -17504,7 +17525,10 @@ export class HtmlViewNode extends Node {
     return this._cascade?.visitedSets(element, props) ?? false;
   }
 
-  svgComputed(element: Element): Record<string, string> | null {
+  svgComputed(
+    element: Element,
+    computed = false,
+  ): Record<string, string> | null {
     const cascade = this._cascade;
     if (!cascade) return null;
     const memo = new Map<Element, Record<string, string>>();
@@ -17671,7 +17695,17 @@ export class HtmlViewNode extends Node {
       if (own.size) waits.set(out, own);
       return out;
     };
-    return of(element);
+    const out = of(element);
+    // and the keyword itself, which is what Typed OM reads as computed
+    const said = computed && waits.get(out);
+    return said
+      ? {
+          ...out,
+          ...Object.fromEntries(
+            [...said].filter(([, v]) => v.toLowerCase() === 'currentcolor'),
+          ),
+        }
+      : out;
   }
 
   /** What each element's SVG properties came to as a page last read them,
@@ -27404,6 +27438,18 @@ export class HtmlViewNode extends Node {
     if (!parent || (!root && !atTop && !isElement(parent))) return false;
     if (scope.tails && root) return false;
     let drawn = false;
+    // the root's box is laid out in its first `<body>`'s writing mode
+    // (`_principalStyleOf`), which another that comes or goes may change
+    if (
+      change.type === 'childList' &&
+      isElement(parent) &&
+      isRootElement(parent) &&
+      (change.removedNodes.some(isBody) ||
+        (change.addedNodes.some(isBody) &&
+          parent.children.filter(isBody).length > 1))
+    ) {
+      return false;
+    }
     if (change.type === 'childList') {
       let counted = false;
       for (const nodes of [change.addedNodes, change.removedNodes]) {
@@ -30129,7 +30175,7 @@ export class HtmlViewNode extends Node {
         physicalDeclarations(
           d.prop,
           d.value,
-          writing.direction === 'rtl',
+          runsRtl(writing),
           writing.writingMode,
         )) || [[d.prop, d.value]];
     // each frame's longhands and what they compute to for the element
@@ -44586,4 +44632,8 @@ function slotStyleAbove(
     }
   }
   return cascade.detailsContentStyleFor(parent, parentStyle);
+}
+
+function isBody(node: unknown): boolean {
+  return isElement(node as AnyNode) && tagOf(node as Element) === 'body';
 }

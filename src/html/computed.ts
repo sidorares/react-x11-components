@@ -51,6 +51,7 @@ import {
   specifiedValue,
 } from './css/specified.js';
 import {
+  runsRtl,
   CONTAIN_INLINE_SIZE,
   CONTAIN_LAYOUT,
   CONTAIN_PAINT,
@@ -1759,6 +1760,9 @@ export function computedOver(
     'column-height',
     style.columnHeight === null ? 'auto' : px(style.columnHeight, at),
   );
+  // as far as it was worked out, which a page's text rounds
+  const turn = style.passive['offset-rotate'];
+  if (turn) set('offset-rotate', turn);
   const stretch = Object.keys(STRETCHES).find(
     (name) => STRETCHES[name] === style.fontStretch,
   );
@@ -2353,7 +2357,7 @@ function fastRecord(
 function flowSides(style: ComputedStyle): readonly string[] {
   const mode = style.writingMode;
   const vertical = mode !== 'horizontal-tb';
-  const ltr = style.direction !== 'rtl';
+  const ltr = !runsRtl(style);
   const [blockStart, blockEnd] =
     mode === 'vertical-rl' || mode === 'sideways-rl'
       ? ['right', 'left']
@@ -2683,7 +2687,7 @@ function cornerAt(
   block: 'start' | 'end',
   inline: 'start' | 'end',
 ): number {
-  const rtl = style.direction === 'rtl';
+  const rtl = runsRtl(style);
   const b = physicalSide(`block-${block}`, rtl, style.writingMode);
   const i = physicalSide(`inline-${inline}`, rtl, style.writingMode);
   const across = b === 'top' || b === 'bottom';
@@ -3710,6 +3714,9 @@ const COMPOSED: object = Object.create(
             if (parsed !== null) {
               return cssomColor(parsed, value, style.color, style.colorSource);
             }
+          }
+          if (name === 'offset-rotate') {
+            return value.replace(/[\d.e+-]+(?=deg$)/, (d) => num(Number(d)));
           }
           return value;
         },

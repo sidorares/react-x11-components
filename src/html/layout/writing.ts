@@ -34,6 +34,7 @@ import {
   INLINE_BEFORE_ABSOLUTE,
   turnClippedAxis,
 } from '../css/style.js';
+import { setsUpright } from '../css/style.js';
 import { AUTO } from '../css/values.js';
 import type { Len } from '../css/values.js';
 import type { Matrix, Primitive, TransformFunction } from '../css/transform.js';
@@ -142,6 +143,7 @@ export function makeFrame(
     : box.style.writingMode;
   const style = copyStyle(frameStyle);
   style.display = 'block';
+  if (!back && setsUpright(box.style)) style.direction = 'ltr';
   style.transform = turnsUp(mode) ? ANTICLOCKWISE : CLOCKWISE;
   style.transformOrigin = [0, 0];
   // a multicol container's columns are its frame's: they run along its
@@ -502,6 +504,7 @@ export function framedStyle(
 ): ComputedStyle {
   const out = copyStyle(style);
   UNFRAMED.set(out, style);
+  if (setsUpright(style)) out.direction = 'ltr';
   // what was inline-level before it was made absolute still is: its
   // static position is on its line (`staticPositions`), which a mark kept
   // by the style it was made with says
