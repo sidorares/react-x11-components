@@ -631,6 +631,8 @@ import {
   maxScroll,
   ownScroll,
   scrollMoves,
+  pageScrollInFrame,
+  pageScrollOf,
   scrollInFrame,
   scrollOnPage,
   scrollElementOf,
@@ -649,6 +651,7 @@ import type {
   Viewport,
 } from './layout/scroll.js';
 import {
+  areasFor,
   initialPlace,
   lineUp,
   linesUp,
@@ -28736,13 +28739,34 @@ export class HtmlViewNode extends Node {
   ): { x: number; y: number } {
     const aim = this._targetBox(target);
     const snap = box.style.scrollSnapType && this._snapContainerOf(box);
-    if (snap && box.el) {
-      const at = aim ? lineUp(snap, aim, x, y) : snapTo(snap, x, y, scroll);
-      this._snapped.set(box.el, snapKeysOf(at, this._focus.element ?? null));
-      return at;
+    const lone =
+      !(snap && box.el) &&
+      aim &&
+      !scroll.named &&
+      this._snapContainerOf(box, aim);
+    if (!(snap && box.el) && !lone) return { x, y };
+    // a snap container is the page's, and the scroll its frames'
+    const framed = !!this._tree?.vertical && frameOfBox(box) !== null;
+    const state = framed ? scrollStateOf(box) : null;
+    if (state) {
+      ({ x, y } = pageScrollOf(box, { ...state, x, y }));
+      if (scroll.from) {
+        scroll = {
+          ...scroll,
+          from: pageScrollOf(box, { ...state, ...scroll.from }),
+        };
+      }
     }
-    const lone = aim && !scroll.named && this._snapContainerOf(box, aim);
-    return lone ? lineUp(lone, aim, x, y) : { x, y };
+    const at =
+      snap && box.el
+        ? aim
+          ? lineUp(snap, aim, x, y)
+          : snapTo(snap, x, y, scroll)
+        : lineUp(lone as SnapContainer, aim!, x, y);
+    if (snap && box.el) {
+      this._snapped.set(box.el, snapKeysOf(at, this._focus.element ?? null));
+    }
+    return state ? pageScrollInFrame(box, state, at) : at;
   }
 
   /** The first box of the element a scroll brings into view, which is the
@@ -28782,38 +28806,65 @@ export class HtmlViewNode extends Node {
     initial = false,
   ): SnapContainer | null {
     if (!only && !box.style.scrollSnapType) return null;
-    const state = scrollStateOf(box);
-    const left = box.x + box.borderLeft;
-    const top = box.y + box.borderTop;
+    const state = pageScrollOf(box, scrollStateOf(box));
+    const inside = {
+      x: box.x + box.borderLeft,
+      y: box.y + box.borderTop,
+      width: box.width - box.borderLeft - box.borderRight,
+      height: box.height - box.borderTop - box.borderBottom,
+    };
+    const port = frameOfBox(box) ? onPage(box, inside) : inside;
     const at = (child: Box, rect: SnapRect) =>
       scrollMoves(box, child)
-        ? { x: rect.x - left + state.x, y: rect.y - top + state.y }
+        ? { x: rect.x - port.x + state.x, y: rect.y - port.y + state.y }
         : null;
     const areas = only ? areaIn(box, only, at, initial) : snapAreasIn(box, at);
     if (!areas) return null;
     if (!only && this._cascade?.styledColumns) {
-      areas.push(...this._columnAreas(box));
+      areas.push(...this._columnAreas(box, at));
     }
     return {
       style: box.style,
-      areas,
-      width: state.clientWidth,
-      height: state.clientHeight,
-      maxX: maxScroll(state, 'x'),
-      maxY: maxScroll(state, 'y'),
+      areas: areasFor(box.style, areas),
+      width: state.width,
+      height: state.height,
+      maxX: state.maxX,
+      maxY: state.maxY,
       focused: this._snapFocused,
       targeted: this._snapTargeted,
     };
   }
 
   /**
-   * A multicol scroll container's columns as its snap areas, where its
-   * `::column` style has a `scroll-snap-align` (CSS Overflow 5, 5.1): each
-   * column box its last layout set, where it is at no scroll from the
-   * scrollport's corner. A column is no element's, so a snap to one keeps
-   * no key, and a snap event names none.
+   * The columns that are snap areas of a container, where their `::column`
+   * style has a `scroll-snap-align` (CSS Overflow 5, 5.1): its own, and on
+   * the axis one in it does not scroll, those of a multicol scroll
+   * container that scrolls on one axis alone. Each is a column box the last
+   * layout set. A column is no element's, so a snap to one keeps no key,
+   * and a snap event names none.
    */
-  private _columnAreas(box: Box): SnapArea[] {
+  private _columnAreas(container: Box, at: SnapPlace): SnapArea[] {
+    const out = isScroller(container) ? this._columnsOf(container, at) : [];
+    const walk = (b: Box): void => {
+      for (const child of b.children) {
+        if (
+          isScroller(child) &&
+          scrollsAlong(child.style, 'x') !== scrollsAlong(child.style, 'y')
+        ) {
+          for (const area of this._columnsOf(child, at)) {
+            const held = holdsArea(container, area.box);
+            if (held) out.push(held === 'xy' ? area : { ...area, ...held });
+          }
+        }
+        walk(child);
+      }
+    };
+    walk(container);
+    return out;
+  }
+
+  /** A multicol scroll container's columns, each where `at` has it. */
+  private _columnsOf(box: Box, at: SnapPlace): SnapArea[] {
     const el = box.el;
     // in a vertical writing mode the columns are the frame's, laid out in
     // its turned axes and moved with what the container scrolls
@@ -28825,27 +28876,21 @@ export class HtmlViewNode extends Node {
     const style = this._cascade.columnStyleFor(el, box.style);
     if (!style || style.scrollSnapAlign === NO_SNAP_ALIGN) return [];
     const state = scrollStateOf(box);
-    const inFrameOf = holder === box ? null : ({ parent: holder } as Box);
-    const left0 = box.x + box.borderLeft;
-    const top0 = box.y + box.borderTop;
+    // the container's own columns are where its layout put them, and a
+    // frame's where the scroll moved them
+    const byX = holder === box ? state.x - state.originX : 0;
+    const byY = holder === box ? state.y - state.originY : 0;
+    const inFrame = this._tree?.vertical ? ({ parent: holder } as Box) : null;
     const out: SnapArea[] = [];
     for (const row of rows) {
       for (const left of row.lefts) {
         let rect = {
-          x: holder.contentX + left,
-          y: holder.contentY + row.top,
+          x: holder.contentX + left - byX,
+          y: holder.contentY + row.top - byY,
           width: row.width,
           height: row.height,
         };
-        // where it is at no scroll: the container's own columns are where
-        // its layout put them, and a frame's where the scroll moved them
-        if (inFrameOf) rect = onPage(inFrameOf, rect);
-        const x = inFrameOf
-          ? rect.x - left0 + state.x
-          : rect.x - left0 + state.originX;
-        const y = inFrameOf
-          ? rect.y - top0 + state.y
-          : rect.y - top0 + state.originY;
+        if (inFrame) rect = onPage(inFrame, rect);
         const column = {
           style,
           el: null,
@@ -28853,10 +28898,12 @@ export class HtmlViewNode extends Node {
           parent: box,
           children: [],
         } as unknown as Box;
+        const place = at(column, rect);
+        if (!place) continue;
         out.push({
           box: column,
-          x,
-          y,
+          x: place.x,
+          y: place.y,
           width: rect.width,
           height: rect.height,
         });
@@ -28937,9 +28984,12 @@ export class HtmlViewNode extends Node {
       ? areaIn(root, only, at, initial)
       : snapAreasIn(root, at);
     if (!areas) return null;
+    if (!only && this._cascade?.styledColumns) {
+      areas.push(...this._columnAreas(root, at));
+    }
     return {
       style,
-      areas,
+      areas: areasFor(style, areas),
       width: port.width,
       height: port.height,
       maxX: Math.max(0, this._documentWidth - port.width),
@@ -30011,7 +30061,9 @@ export class HtmlViewNode extends Node {
     const snap = box?.style.scrollSnapType && this._snapContainerOf(box);
     if (!box || !snap) return undefined;
     const state = scrollStateOf(box);
-    return snapKeysOf(snapTo(snap, state.x, state.y, scroll), focus);
+    const now = pageScrollOf(box, state);
+    const from = pageScrollOf(box, { ...state, ...gesture.from });
+    return snapKeysOf(snapTo(snap, now.x, now.y, { from }), focus);
   }
 
   /** What the viewport was snapped to, as `_snapped` keeps it. */
@@ -30143,8 +30195,9 @@ export class HtmlViewNode extends Node {
       const area = lone?.areas[0];
       if (!lone || !area) continue;
       const place = initialPlace(lone, area);
-      const at = this._snapScroll(scroller, place.x, place.y, {});
       const state = scrollStateOf(scroller);
+      const to = pageScrollInFrame(scroller, state, place);
+      const at = this._snapScroll(scroller, to.x, to.y, {});
       if (Math.abs(at.x - state.x) >= 0.5 || Math.abs(at.y - state.y) >= 0.5) {
         this._layoutScroll(scroller, at.x / s, at.y / s);
       }
@@ -30218,7 +30271,8 @@ export class HtmlViewNode extends Node {
       }
       const snap = box && this._snapContainerOf(box);
       if (!box || !snap) continue;
-      const state = scrollStateOf(box);
+      const scrolled = scrollStateOf(box);
+      const state = pageScrollOf(box, scrolled);
       if (lostOnly && !lost(snap, keys, state.x, state.y)) continue;
       const at = resnap(
         snap,
@@ -30231,7 +30285,10 @@ export class HtmlViewNode extends Node {
       const moves =
         Math.abs(at.x - state.x) >= 0.5 || Math.abs(at.y - state.y) >= 0.5;
       this._noteSnapLaidOut(el, was, moves);
-      if (moves) this._layoutScroll(box, at.x / s, at.y / s);
+      if (moves) {
+        const to = pageScrollInFrame(box, scrolled, at);
+        this._layoutScroll(box, to.x / s, to.y / s);
+      }
     }
     // a mandatory container must be at rest at a snap position, whether or
     // not a script scrolled it — the viewport too, where the root is one
@@ -30259,12 +30316,14 @@ export class HtmlViewNode extends Node {
       }
       const snap = this._snapContainerOf(box);
       if (!snap) continue;
-      const state = scrollStateOf(box);
+      const scrolled = scrollStateOf(box);
+      const state = pageScrollOf(box, scrolled);
       const at = snapTo(snap, state.x, state.y);
       this._snapped.set(el, snapKeysOf(at, this._focus.element ?? null));
       this._seedSnapTold(el);
       if (Math.abs(at.x - state.x) >= 0.5 || Math.abs(at.y - state.y) >= 0.5) {
-        this._layoutScroll(box, at.x / s, at.y / s);
+        const to = pageScrollInFrame(box, scrolled, at);
+        this._layoutScroll(box, to.x / s, to.y / s);
       }
     }
   }
@@ -42422,7 +42481,7 @@ function snapAreasIn(container: Box, at: SnapPlace): SnapArea[] {
       if (canBeArea(child)) {
         const axes = holdsArea(container, child);
         const area = axes && areaAt(child, at);
-        if (area) out.push(axes === 'xy' ? area : { ...area, only: axes });
+        if (area) out.push(axes === 'xy' ? area : { ...area, ...axes });
       }
       walk(child);
     }
@@ -42448,7 +42507,7 @@ function areaIn(
   if (!axes) return null;
   const area = areaAt(box, at);
   if (!area) return null;
-  return [axes === 'xy' ? area : { ...area, only: axes }];
+  return [axes === 'xy' ? area : { ...area, ...axes }];
 }
 
 /** Whether a box can be a snap area: an element's or a pseudo-element's,
@@ -42470,18 +42529,26 @@ function canBeArea(box: Box, anyAlign = false): boolean {
  * its own. A scroll container between them that scrolls on one axis alone
  * — the other `clip` — takes the box on that axis and leaves it the outer
  * one's on the other (CSS Overflow 4, single-axis scroll containers; CSS
- * Scroll Snap 1, 5.1). Null where it is none of the container's.
+ * Scroll Snap 1, 5.1), lined up by its own writing mode. Null where it is
+ * none of the container's.
  */
-function holdsArea(container: Box, box: Box): 'x' | 'y' | 'xy' | null {
+function holdsArea(
+  container: Box,
+  box: Box,
+): { only: 'x' | 'y'; flow: ComputedStyle } | 'xy' | null {
   let x = true;
   let y = true;
+  let flow: ComputedStyle | null = null;
   for (let a = box.parent; a && a !== container; a = a.parent) {
     if (!isScroller(a) || !scrollMoves(a, box)) continue;
-    if (scrollsAlong(a.style, 'x')) x = false;
-    if (scrollsAlong(a.style, 'y')) y = false;
+    flow ??= a.style;
+    // its style is in the axes of its frames, and a snap in the page's
+    const turned = turnedOnPage(a);
+    if (scrollsAlong(a.style, turned ? 'y' : 'x')) x = false;
+    if (scrollsAlong(a.style, turned ? 'x' : 'y')) y = false;
     if (!x && !y) return null;
   }
-  return x && y ? 'xy' : x ? 'x' : 'y';
+  return flow && !(x && y) ? { only: x ? 'x' : 'y', flow } : 'xy';
 }
 
 function areaAt(box: Box, at: SnapPlace): SnapArea | null {
