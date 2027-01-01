@@ -135,6 +135,7 @@ import {
   setUpright,
   uprightInMixed,
 } from './writing.js';
+import { onRowBaseline } from './table.js';
 import { tableGrid } from './grid.js';
 import { endsShort, prettyBreaks, shortLine, spacedWords } from './pretty.js';
 import {
@@ -8265,17 +8266,13 @@ function alignmentLast(box: Box): number | null {
 
 /**
  * A table's baseline: its first row's (CSS 2.1 17.5.3), which is the first
- * line of a cell in the row, or where no cell in it has a line, one
- * synthesized from the row's first cell: the bottom of its padding box,
- * its padding below an empty cell's content taken in, as Chromium and
- * Gecko have it (WPT's synthesized-baseline-table-cell-001), where CSS 2.1
- * named the bottom of its content edge. The first and not the lowest, as
- * Chromium takes it: a row of empty cells of other borders, stretched to
- * the row, stood on the cell with the thinnest (WPT's
- * flex-align-baseline-table-001). Not the table's bottom: a table of
- * empty rows stands on its first one, and the rest hang below the line. A
- * first row of no cells at all gives its top, as in Chromium, however
- * tall it is (WPT's css-tables baseline-table).
+ * line of a cell aligned on it, or where no such cell has a line, the
+ * bottom content edge of the lowest cell in it, one spanning rows only where
+ * every cell does, as Chromium and Gecko have it: a cell's own
+ * `vertical-align` is `middle`, so most tables stand on that. Not the
+ * table's bottom: a table of empty rows stands on its first one, and the
+ * rest hang below the line. A first row of no cells at all gives its top,
+ * as in Chromium, however tall it is (WPT's css-tables baseline-table).
  */
 function tableBaseline(table: Box, last = false): number | null {
   const { rows, cells } = tableGrid(table);
@@ -8283,14 +8280,18 @@ function tableBaseline(table: Box, last = false): number | null {
   let row = 0;
   if (last) for (const cell of cells) row = Math.max(row, cell.row);
   let first: number | null = null;
+  let spanning: number | null = null;
   for (const cell of cells) {
     if (cell.row < row) continue;
     if (cell.row > row) break;
-    const found = firstBaselineIn(cell.box);
-    if (found !== null) return found;
     const b = cell.box;
-    first ??= b.y + b.height - b.borderBottom;
+    const found = onRowBaseline(b) ? firstBaselineIn(b) : null;
+    if (found !== null) return found;
+    const bottom = b.y + b.height - b.borderBottom - b.padBottom;
+    if (cell.rowSpan > 1) spanning = Math.max(spanning ?? bottom, bottom);
+    else first = Math.max(first ?? bottom, bottom);
   }
+  first ??= spanning;
   return first ?? (rows.length && !last ? rows[0].y : null);
 }
 
