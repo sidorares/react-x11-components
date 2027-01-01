@@ -57,7 +57,7 @@ import type { Matrix, TransformFunction } from './transform.js';
 import { specifiedValue, transformOriginSpecified } from './specified.js';
 import type { ShapeStylesOf } from '../scripts/svg-geometry.js';
 import { parseLength, splitValue } from './values.js';
-import { offsetMatrix } from './motion.js';
+import { elementById, offsetMatrix, svgShapeSubpaths } from './motion.js';
 import type { Motion } from './motion.js';
 import { clipPathOf, motionFrom, timelinesOf } from './style.js';
 import type { ClipPath, TimelineRef } from './style.js';
@@ -819,7 +819,7 @@ export class ShapeAnimations {
       }
     }
     const [ox, oy] = originIn(motion.origin, box, ctx);
-    const offset = this._offset(motion, box, ox, oy, ctx);
+    const offset = this._offset(motion, box, ox, oy, ctx, el);
     if (offset) m = multiply(offset, m);
     return multiply(multiply([1, 0, 0, 1, ox, oy], m), [1, 0, 0, 1, -ox, -oy]);
   }
@@ -837,6 +837,7 @@ export class ShapeAnimations {
     ox: number,
     oy: number,
     ctx: ShapeContext,
+    el: Element,
   ): Matrix | null {
     if (!onPath(motion)) return null;
     const p = motion.offset!;
@@ -871,6 +872,12 @@ export class ShapeAnimations {
       radii: [0, 0, 0, 0],
       radiiY: null,
       scale,
+      url: (id) => {
+        const named = elementById(el, id);
+        return named
+          ? svgShapeSubpaths(named, { x: 0, y: 0, w: 0, h: 0 }, scale)
+          : null;
+      },
     });
     return [m[0], m[1], m[2], m[3], m[4] / scale, m[5] / scale];
   }

@@ -203,10 +203,8 @@ function rotateComputed(taken: string, ctx: UnitContext): string {
     }
   }
   if (auto)
-    return angle === 0 && !/reverse/.test(taken)
-      ? 'auto'
-      : `auto ${num(angle)}deg`;
-  return `${num(angle)}deg`;
+    return angle === 0 && !/reverse/.test(taken) ? 'auto' : `auto ${angle}deg`;
+  return `${angle}deg`;
 }
 
 const COORD_BOXES = /^(?:content|padding|border|margin|fill|stroke|view)-box$/i;
@@ -297,8 +295,11 @@ function offsetPathTake(value: string): string | null {
       const ray = rayParts(fn[2]);
       if (!ray) return null;
       path = rayText(ray);
-    } else if (name === 'url') path = part;
-    else if (name === 'shape') {
+    } else if (name === 'url') {
+      // one with modifiers stays as it was written
+      const url = /^\s*(["']?)([^"'\s]*)\1\s*$/.exec(fn[2]);
+      path = url ? `url("${url[2]}")` : part;
+    } else if (name === 'shape') {
       const shape = shapeOutsideSpecified(part);
       if (!shape) return null;
       path = shape;

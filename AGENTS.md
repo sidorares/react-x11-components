@@ -3761,6 +3761,13 @@ the end of a left-to-right line is at that line's level without one, and joins
 nothing. They go in wherever the two sides are in two faces or at two sizes
 as well (`oneFace`), which no engine shapes as one.
 
+**A layout's text stays with it once its offsets have been asked**
+(`LAYOUT_RUNS`, `LAYOUT_OFFSETS`). A selection asks a layout for its offsets,
+which used to take the text's place, and what reads the text afterwards — the
+spaces a decoration leaves out, a min-content width — found none and went
+without, with nothing failing until something was selected. **Anything new kept
+of a layout goes beside its runs, never over them.**
+
 **What `text-overflow` cut is as long as it was to all but its drawing**
 (`uncutLine`): anything new that measures a line — how far a scroll container
 reaches, a fragment's rect — reads the uncut one, or a page's `scrollWidth >
@@ -8658,7 +8665,7 @@ closes a way out a DOM binding opens by accident:
   reads or commits the style in its `onfinish` finds the last frame. So
   **anything new that moves an animation's time — a setter, a method, a
   timer of its own — ends in `_schedule` or `_report`**, or what the page
-  reads and what is drawn come apart. And a hit test of the page's makes the frame a
+  reads and what is drawn come apart. And a hit test of the page's, or its read of a rectangle (`_settleRead`), makes the frame a
   script's change owes (`_prepareHit`), since the page's own frame may come before
   the document's. An element a script animates styles
   alone (`sharedStyleFor`): two items alike in every attribute share a
@@ -9087,7 +9094,11 @@ closes a way out a DOM binding opens by accident:
   natural size, and its `load` and the document's wait for it
   (`_svgRastersWaiting`). A page that makes its canvas only once the image is
   in finds the raster there only in those cases. **Anything new that hands
-  a page an `<img>`'s pixels at once reads `imagePixels`.**
+  a page an `<img>`'s pixels at once reads `imagePixels`.** The raster is
+  kept by the drawing the element shows, whose `link-parameters` make it one of
+  its own (`_drawingOf`), so **anything new that reads an image element's
+  drawing for a page asks `_drawingOf`**, and not the store by its URL. An image
+  there before the canvas has its raster made at the first draw that asks.
 - **A WebGL context answers whatever is asked, and draws what the host
   draws for it** (`webgl.ts`, source text handed to `installDom`). Chrome
   has WebGL wherever it has a canvas, in software where there is no GPU, so a
@@ -9302,6 +9313,12 @@ closes a way out a DOM binding opens by accident:
   `data` is what was posted: `new MessageEvent` reads an `undefined` member
   as none and makes it `null`, which is right for a page's event and was
   every posted `undefined`'s.
+  A canvas goes to a realm of this page's agent cluster alone, linked or not
+  (`K`'s `c`), and to a linked realm last of all: its `__message` copies the
+  message around a shell and only then asks for the canvas (`canvasText`), so a
+  copy that throws gives nothing up. And **what a realm on a port's way cannot
+  make is told on along the wire** (`_refused`), or the port it was sent to
+  hears nothing.
   **What a `postMessage` transfers is converted once, as Web IDL converts
   it** (`transferListOf`, `windowTransfer`, `optionsTransfer`): a
   `sequence<object>` read through its iterator, or a dictionary's
@@ -13637,6 +13654,11 @@ it down, and every other path in the containing block's reference box,
 moved into the box's coordinates; each is lines and cubic curves, an arc a
 quarter turn at most, whose direction is the curve's own and not a chord's,
 since a turn a tenth of a degree out moves a box's far corner a pixel.
+A `url(#id)` path is the named shape's geometry, which no selector and no style
+says, so a told change to a shape is a refresh of everything once any path has
+named one (`notePathUrl`, `changesMotionPath`): **anything new that reads a
+path's element out of the tree calls `notePathUrl`**, or what goes along it
+stays where the shape was.
 
 **Out of the plane, `placedMatrix` is a projection, and only one context
 draws through one.** A style out of the plane — by a function of its list,

@@ -3,7 +3,7 @@
 // (CSS Motion Path 1, 4), and the box is drawn and found where that puts it.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
-import { cleanup, expectPixel } from 'react-x11/test';
+import { act, cleanup, expectPixel } from 'react-x11/test';
 import {
   offsetMatrix,
   pathLength,
@@ -13,7 +13,16 @@ import {
 import type { Motion, MotionFrame } from '../../src/html/css/motion.js';
 import { addPassive, mixPassive } from '../../src/html/css/passive-mix.js';
 import { interpolateField } from '../../src/html/css/interpolate.js';
-import { findById, render, render2x, view } from './harness.js';
+import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { preloadHtmlScripts } from '../../src/html/index.js';
+import {
+  FONTS,
+  findById,
+  render,
+  render2x,
+  scriptedPage,
+  view,
+} from './harness.js';
 
 afterEach(cleanup);
 
@@ -352,3 +361,50 @@ test('a box an animation of offset-path runs is drawn on the path it comes to', 
     JSON.stringify(rect),
   );
 });
+
+test('a shape of a drawing goes along the path a url() names, and goes with it as it changes', async () => {
+  // WPT's css/motion/offset-path-url-012
+  const { result, node } = await render(
+    PAGE +
+      '<style>rect{offset-path:url(#p);offset-distance:50%;' +
+      'offset-rotate:0deg;offset-anchor:0 0}</style>' +
+      '<svg width="200" height="100" style="display:block">' +
+      '<path id="p" d="M0,0h100"/>' +
+      '<rect width="40" height="40" fill="#008000"/></svg>' +
+      '<div id="d" style="width:20px;height:20px;offset-path:url(#p);' +
+      'offset-distance:100%;offset-rotate:0deg;offset-anchor:0 0"></div>',
+  );
+  const el = view(node);
+  await expectPixel(result.ctx, 70, 20, GREEN);
+  await expectPixel(result.ctx, 20, 20, WHITE);
+  assert.strictEqual(el.elementRect(findById(el.document, 'd')!)!.x, 100);
+  const path = findById(el.document, 'p')!;
+  await act(() => {
+    path.attribs.d = 'M0,0h200';
+    el.touchDocument([
+      { type: 'attributes', target: path, attributeName: 'd', oldValue: '' },
+    ]);
+  });
+  await expectPixel(result.ctx, 110, 20, GREEN);
+  await expectPixel(result.ctx, 70, 20, WHITE);
+  assert.strictEqual(el.elementRect(findById(el.document, 'd')!)!.x, 200);
+});
+
+test(
+  'a rectangle read straight after a script seeks its animation is where the animation puts it',
+  { skip: !SCRIPTS_CONTAINED || !FONTS },
+  async () => {
+    await preloadHtmlScripts();
+    const { until } = await scriptedPage(
+      '<div id="t" style="width:20px;height:20px"></div><script>' +
+        'addEventListener("load", () => {' +
+        '  const a = t.animate({ translate: ["0px", "100px"] }, 1000);' +
+        '  a.pause(); const at = [];' +
+        '  for (const time of [0, 500, 250]) { a.currentTime = time;' +
+        '    at.push(t.getBoundingClientRect().x); }' +
+        '  a.cancel(); at.push(t.getBoundingClientRect().x);' +
+        '  console.log("at " + at); });</script>',
+    );
+    assert.strictEqual(await until('at'), '0,50,25,0');
+  },
+);

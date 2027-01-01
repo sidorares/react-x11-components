@@ -3335,9 +3335,13 @@ test('the same reach finds a window of one origin, so what finds nothing above c
 });
 
 test('what crosses origins still crosses: a clone, a port and what it answers, a canvas and what it draws', async () => {
+  // of another origin of its site, and so of its agent cluster, outside
+  // which a canvas is a messageerror (WPT's
+  // offscreencanvas.transferrable.agent-cluster)
+  const SUB = APP.replace('://', '://other.');
   const s = await scene(
     pressed(`
-      const w = window.open('${PROVIDER}side');
+      const w = window.open('${SUB}side');
       const shown = document.createElement('canvas');
       shown.width = 4;
       shown.height = 2;
@@ -3357,7 +3361,7 @@ test('what crosses origins still crosses: a clone, a port and what it answers, a
       });
     `),
     {
-      [`${PROVIDER}side`]: page(`
+      [`${SUB}side`]: page(`
         addEventListener('message', (e) => {
           const { hello, bytes, map, off } = e.data;
           console.log('got', e.origin, e.source === opener, hello, bytes.length, map.get(1), e.ports.length);
@@ -3371,7 +3375,7 @@ test('what crosses origins still crosses: a clone, a port and what it answers, a
     },
   );
   await s.press();
-  assert.equal(await s.until('source'), `true ${PROVIDER.slice(0, -1)}`);
+  assert.equal(await s.until('source'), `true ${SUB.slice(0, -1)}`);
   assert.equal(await s.until('got'), `${APP.slice(0, -1)} true there 3 one 1`);
   assert.equal(await s.until('reply'), 'through the port');
   if (FONTS) {
@@ -3379,6 +3383,29 @@ test('what crosses origins still crosses: a clone, a port and what it answers, a
       message: 'what the popup drew on the canvas it was handed',
     });
   }
+});
+
+test('a canvas sent to a window of another site is its messageerror, and what else is sent there still arrives', async () => {
+  const s = await scene(
+    pressed(`
+      const w = window.open('${PROVIDER}side');
+      addEventListener('message', () => {
+        const off = new OffscreenCanvas(4, 2);
+        w.postMessage(off, '*', [off]);
+        w.postMessage('after', '*');
+      });
+    `),
+    {
+      [`${PROVIDER}side`]: page(`
+        addEventListener('messageerror', (e) => console.log('refused', e.data, e.source === opener));
+        addEventListener('message', (e) => console.log('got', e.data));
+        opener.postMessage('ready', '*');
+      `),
+    },
+  );
+  await s.press();
+  assert.equal(await s.until('got'), 'after');
+  assert.equal(await s.until('refused'), 'null true');
 });
 
 test('a message goes only to the origin it is meant for, and says who sent it as the host knows', async () => {

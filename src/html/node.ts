@@ -37,6 +37,7 @@
 // element: the `TextRun` vocabulary, the per-run decoration painter, and the
 // bidi-correct selection bands. See `src/richtext/runs.ts`.
 import { XK_DOWN, XK_LEFT, XK_RIGHT, XK_UP } from 'react-x11/keysyms';
+import { changesMotionPath } from './css/motion.js';
 import { multiply3 } from './css/transform3d.js';
 import {
   cornerCursor,
@@ -6308,6 +6309,19 @@ export class HtmlViewNode extends Node {
     return null;
   }
 
+  /** Whether a `<link>`'s sheet was asked for and came to nothing. */
+  sheetFailed(el: Element): boolean {
+    const facts = this._source.facts();
+    for (const refs of [facts.sheets, ...facts.shadows.map((s) => s.sheets)]) {
+      for (const ref of refs) {
+        if (ref.element === el && ref.kind === 'link' && !ref.constructed) {
+          return this._resources.state(ref.href) === 'failed';
+        }
+      }
+    }
+    return false;
+  }
+
   /** Whether a `<link>`'s sheet is still to come, asked for or about to be:
    *  until it is in, a page finds no sheet on it (HTML 4.6.7.12). */
   sheetPending(el: Element): boolean {
@@ -6442,7 +6456,11 @@ export class HtmlViewNode extends Node {
         } | null)
       : null;
     if (url && image instanceof SvgDrawing) {
-      const raster = this._svgRasters.get(url);
+      // one shown before the page made a canvas has none yet: it is made
+      // now, for this draw where it can be read at once, and the next
+      const drawing = this._drawingOf(el, url)!;
+      if (!this._svgRasters.has(drawing)) this._svgRasterFor(el);
+      const raster = this._svgRasters.get(drawing);
       return raster && !(raster instanceof Promise) ? raster : null;
     }
     const data = image?.data;
@@ -6471,16 +6489,25 @@ export class HtmlViewNode extends Node {
     this._canvasSeen = true;
   }
 
-  /** The SVG images rasterized for a page's canvas to draw, by the URL an
-   *  `<img>` shows: straight RGBA at the image's natural size, a promise
+  /** The SVG images rasterized for a page's canvas to draw, by the drawing an
+   *  `<img>` shows, whose parameters make it one of its own: straight RGBA at the image's natural size, a promise
    *  while it is read back, or null where none can be made. */
   /** How many of `_svgRasters` are on their way: the document's `load`
    *  waits for them, as for the `<img>`s whose `load` they hold. */
   private _svgRastersWaiting = 0;
-  private readonly _svgRasters = new Map<
-    string,
+  private readonly _svgRasters = new WeakMap<
+    SvgDrawing,
     DrawingRaster | Promise<void> | null
   >();
+
+  /** The drawing an image element of a URL shows, with the parameters it
+   *  hands it, or null where that is no drawing. */
+  private _drawingOf(el: Element, url: string): SvgDrawing | null {
+    const image = this._resources.image(url);
+    if (!(image instanceof SvgDrawing)) return null;
+    const style = image.readsParameters ? this._styleOf(el) : null;
+    return this._linkedImage(image, url, style) as SvgDrawing;
+  }
 
   /**
    * The raster on its way for what `el` shows, where that is a drawing a
@@ -6499,10 +6526,10 @@ export class HtmlViewNode extends Node {
     }
     const url = this._requestOf(el);
     if (!url) return null;
-    const have = this._svgRasters.get(url);
+    const drawing = this._drawingOf(el, url);
+    if (!drawing) return null;
+    const have = this._svgRasters.get(drawing);
     if (have !== undefined) return have instanceof Promise ? have : null;
-    const drawing = this._resources.image(url);
-    if (!(drawing instanceof SvgDrawing)) return null;
     const size = this._resources.imageSize(url);
     const answer = this._drawingRaster(
       drawing,
@@ -6513,13 +6540,13 @@ export class HtmlViewNode extends Node {
       this._svgRastersWaiting += 1;
       const waiting = answer.then((raster) => {
         this._svgRastersWaiting -= 1;
-        this._svgRasters.set(url, raster);
+        this._svgRasters.set(drawing, raster);
         if (!this.destroyed) this._lifecycle();
       });
-      this._svgRasters.set(url, waiting);
+      this._svgRasters.set(drawing, waiting);
       return waiting;
     }
-    this._svgRasters.set(url, answer);
+    this._svgRasters.set(drawing, answer);
     return null;
   }
 
@@ -6537,8 +6564,8 @@ export class HtmlViewNode extends Node {
     const url = choosesSource(el)
       ? this._images.chosen(el)?.url
       : imageUrlOf(el);
-    const drawing = url ? this._resources.image(url) : null;
-    if (!(drawing instanceof SvgDrawing)) return null;
+    const drawing = url ? this._drawingOf(el, url) : null;
+    if (!drawing) return null;
     const answer = this._drawingRaster(drawing, width, height);
     return answer && Promise.resolve(answer);
   }
@@ -8489,9 +8516,13 @@ export class HtmlViewNode extends Node {
    * longer fits laid out again by its position options at once, as a
    * browser's forced layout places it, where a paint leaves it to the next
    * frame (CSS Anchor Positioning 1, 6.5): read in the animation frame
-   * after a scroll, it was where it no longer fit.
+   * after a scroll, it was where it no longer fit. And the frame a page's
+   * script owes an animation of its own is made first, once a change
+   * (`_prepareHit`): a rectangle read straight after a seek was where the
+   * animation had been (WPT's css/motion/offset-path-url-change).
    */
   private _settleRead(): void {
+    if (this._scriptsOwed) this._prepareHit();
     this._settle();
     this._reading = true;
     try {
@@ -11717,7 +11748,15 @@ export class HtmlViewNode extends Node {
     const s = this._scale;
     return this._images.chooseLaidOut(facts.pictures, (el) => {
       const box = this._firstBoxesOf(tree).get(el);
-      return box?.kind === 'replaced' ? box.contentWidth / s : null;
+      if (box?.kind !== 'replaced') return null;
+      const width = box.contentWidth / s;
+      const fit = box.style.objectFit;
+      if (fit === 'fill' || fit === 'none') return width;
+      return {
+        width,
+        height: box.contentHeight / s,
+        fit: fit === 'cover' ? 'cover' : 'contain',
+      };
     });
   }
 
@@ -17518,7 +17557,14 @@ export class HtmlViewNode extends Node {
     }
     const used = this._usedBox(box, own);
     if (read !== own || inCollapsingTable(box)) edgesAsRead(used, read);
-    return cssomStyle(read, this._scale, used, isItem(box));
+    // and a `min-width: auto` beside an aspect ratio stays `auto` (CSS
+    // Sizing 3, 3.2.1), on any box at all
+    return cssomStyle(
+      read,
+      this._scale,
+      used,
+      isItem(box) || read.aspectRatioWritten !== null,
+    );
   }
 
   /**
@@ -17540,7 +17586,10 @@ export class HtmlViewNode extends Node {
     return this._cascade?.visitedSets(element, props) ?? false;
   }
 
-  svgComputed(element: Element): Record<string, string> | null {
+  svgComputed(
+    element: Element,
+    computed = false,
+  ): Record<string, string> | null {
     const cascade = this._cascade;
     if (!cascade) return null;
     const memo = new Map<Element, Record<string, string>>();
@@ -17707,7 +17756,17 @@ export class HtmlViewNode extends Node {
       if (own.size) waits.set(out, own);
       return out;
     };
-    return of(element);
+    const out = of(element);
+    // and the keyword itself, which is what Typed OM reads as computed
+    const said = computed && waits.get(out);
+    return said
+      ? {
+          ...out,
+          ...Object.fromEntries(
+            [...said].filter(([, v]) => v.toLowerCase() === 'currentcolor'),
+          ),
+        }
+      : out;
   }
 
   /** What each element's SVG properties came to as a page last read them,
@@ -24827,11 +24886,14 @@ export class HtmlViewNode extends Node {
     return image;
   }
 
-  /** An SVG image with the parameters `box` hands it (`link-params.ts`), and
-   *  any other image as it is. */
-  private _linkedImage(image: unknown, url: string, box: Box | null): unknown {
+  /** An SVG image with the parameters an element of `style` hands it
+   *  (`link-params.ts`), and any other image as it is. */
+  private _linkedImage(
+    image: unknown,
+    url: string,
+    style: ComputedStyle | null | undefined,
+  ): unknown {
     if (!(image instanceof SvgDrawing) || !image.readsParameters) return image;
-    const style = box?.style;
     const said = style?.passive['link-parameters'];
     if (!said && !url.includes(FRAGMENT_DIRECTIVE_DELIMITER)) return image;
     const accent = style && accentOf(style);
@@ -26853,7 +26915,12 @@ export class HtmlViewNode extends Node {
     // no layout need follow
     this._tellSheets();
     this._highlightsChanged();
-    const scope = changes ? this._changeScope(changes) : null;
+    // a shape a motion path names is where what is on it goes, which no
+    // selector says
+    const scope =
+      changes && !changesMotionPath(changes)
+        ? this._changeScope(changes)
+        : null;
     if (!scope) {
       this._invalidate(Stale.Style);
       return;
@@ -28648,6 +28715,17 @@ export class HtmlViewNode extends Node {
         return false;
       }
       const row = was.rowOf(at);
+      // and a part of a table whose borders collapse draws none of its own:
+      // the table's grid has them, past the part and past the table
+      // (WPT's css-tables/collapsed-border-overflow-007)
+      if (at.kind !== 'table' && inCollapsingTable(at)) {
+        const old = row >= 0 ? row : was.rowOf(twins.get(at) ?? at);
+        if (old < 0 || bordersDiffer(was.styles[old], at.style)) {
+          let table = at.parent;
+          while (table && table.kind !== 'table') table = table.parent;
+          if (table && !claim(table)) return false;
+        }
+      }
       if (row >= 0) {
         const ink = drew(at, row);
         if (ink) inks.push(ink);
@@ -35602,7 +35680,7 @@ export class HtmlViewNode extends Node {
                 box,
               ),
               url,
-              box,
+              box?.style,
             );
       },
       imagePending: (box) => {
@@ -35625,7 +35703,7 @@ export class HtmlViewNode extends Node {
           : this._linkedImage(
               this._svgFrameOf(this._resources.image(url, stored), box),
               url,
-              box,
+              box?.style,
             );
         const size = image ? this._resources.imageSize(url, stored) : null;
         return image && size ? { image, ...size } : null;

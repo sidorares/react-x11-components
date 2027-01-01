@@ -690,11 +690,19 @@ the same way, and so does this:
   leaves the `<img>`'s ratio;
 - a source that is not chosen sizes nothing, whatever it says.
 
+**A source size may be of both axes**, `sizes="cover 300px 200px"` or
+`contain`, before a condition or after one.
+Each candidate is then measured by the width it comes to in that box: by
+the ratio of its `w` and `h` descriptors, or else of the `width` and
+`height` attributes, and by the box's width where it has neither.
+An `auto` of an image whose `object-fit` covers or contains is measured the
+same way, in its content box.
+
 **`sizes="auto"` is the image's laid-out width**, the width of its content
 box in CSS pixels, in an `<img loading="lazy">` whose `sizes` is `auto` or
 starts with `auto,`. WordPress 6.7 writes `sizes="auto, …"` on every lazy
-image. A `<source>` with no `sizes` before such an image counts as `auto`
-too. Such an image's source is chosen with the rest, and its candidate
+image. A `<source>` with no `sizes` takes its image's.
+An `auto` under a media condition is no size. Such an image's source is chosen with the rest, and its candidate
 once it is laid out, again whenever its width moves. Nothing is asked for
 until then, neither the size the entries after `auto` give nor the
 `src`.
@@ -2324,8 +2332,13 @@ them, and to another peer the host can reach.
   through (see "A canvas keeps `origin-clean`"), and one still on its way
   draws nothing, as HTML has it.
   An SVG image is drawn from a raster of it at its natural size, made before
-  its `load` in a document whose script has made a canvas or that holds one,
-  and for an `<img>` in no document; elsewhere it draws nothing.
+  its `load` where the page has made a canvas by then or the document holds one,
+  and for an `<img>` in no document.
+  One that came in before the page made its first canvas draws nothing the first
+  time, which has its raster made for the draws after, and `createImageBitmap`
+  waits for it.
+  The raster is of what the element shows: the fragment of its URL, a `blob:`
+  URL's too, and the parameters its `link-parameters` or its URL hands it.
   Its `:target` is the fragment its request carried to where it landed, a
   redirect's own where its `Location` had one (Fetch 4.4).
   Drawn larger than its natural size it is that raster scaled.
@@ -2339,6 +2352,10 @@ them, and to another peer the host can reach.
   resizes the element once a frame of that size is shown.
   A canvas transferred to a worker keeps the `lang` and `direction` its
   element had, for a context's `lang = 'inherit'` and `direction = 'inherit'`.
+  One goes to a worker of the page's and to a frame of its agent cluster, and
+  what the frame draws shows in the page. A frame of another site, a shared and
+  a service worker hear a `messageerror` in its place, as does the port of a
+  message that a realm on its way could not make.
 - **Text shaped once and drawn in parts** (`ctx.shapeText()`), in a page and a
   worker: a `ShapedText`, whose `glyphRuns()` and `glyphClusters()` are
   measured and drawn one by one (`fillGlyphRun()`, `strokeGlyphRuns()`), each
@@ -2575,6 +2592,10 @@ them, and to another peer the host can reach.
   face not loaded yet is asked for and drawn in what the list has until it
   lands, as a browser draws it.
   A string of two directions is drawn as its runs are, side by side.
+  A `direction` of `inherit` is the canvas's own `dir` where it is in no
+  document, and a null character takes no room.
+  `getContext` reads its options at every call and before it asks what the
+  canvas is, so a getter of theirs that gives it a context has given it that one.
   `strokeText` is a band along the glyphs'
   edges, so its joins are round and it draws no dash, and a worker has no
   fonts, so an `OffscreenCanvas` there draws no text and measures it as a
@@ -3750,6 +3771,9 @@ forwards is drawn at its end and any other not at all, as a CSS animation
 at rest is.
 A frame's document that has no script of its own lists its own the same way,
 and a page seeks, pauses and cancels them, on `contentDocument.timeline`.
+A rectangle read straight after a script changed an animation is where the
+animation has the box now: the frame it owes is made for the read, once a
+change.
 
 **A CSS animation is a `CSSAnimation` in `getAnimations()`** (CSS
 Animations 2, 4.1), listed before a script's, in its element's tree order
@@ -4888,8 +4912,9 @@ path is drawn and measured up to the command before it.
 A path of a move alone has no length, and is a point where it moves to.
 An `<svg>`'s `getIntersectionList`, `getEnclosureList`, `checkIntersection` and
 `checkEnclosure` go by the boxes of what a pointer could hit, cut by the clip
-paths around each, a `<use>`'s the box of what it draws; a shape's stroke and
-outline are not read, so a path whose box a rectangle meets is listed.
+paths around each, a `<use>`'s the box of what it draws.
+A shape with no fill is met by its outline, as wide as its stroke; a filled one
+by its box, which reaches past the shape.
 Each outermost `<svg>`, an SVG document's root and one in a `<foreignObject>`
 among them, hears its own `load` after the window's, as Chromium dispatches
 it; an inner one hears none.
@@ -7396,9 +7421,12 @@ things are not as a video's:
   and a page's thousand blips hold no thousand players. A failure is the
   next source's turn.
 
-There is no autoplay policy yet: a page plays when it asks, as it did when
-nothing was heard, so a host that shows pages it does not trust should
-mute them itself until the user has used them.
+A page plays when it asks, as it did when nothing was heard, so a host that
+shows pages it does not trust should mute them itself until the user has used
+them.
+A document whose Permissions Policy denies it `autoplay`, another origin's
+frame with no `allow="autoplay"` among them, plays nothing with sound until
+the user has pressed or typed in it: `play()` rejects with `NotAllowedError`.
 
 ## Embedded content
 
@@ -9460,6 +9488,8 @@ grid, centred on it, chosen from the cells, rows, row groups, columns, column
 groups and the table that meet there as CSS 2.1 17.6.2.1 chooses — `hidden`
 first, then the widest, then the style, then the box.
 A positioned row or cell, which is painted after the table's flow as a layer of its own, paints the collapsed borders around its cells over its background again, moved with its relative offset, as Blink does.
+No collapsed border is drawn inside a cell, where cells that span rows and
+columns share its slots, and one wider than its rows is drawn past the table.
 A caption is outside the table's border, above it or below it by
 `caption-side`, and an auto table is at least as wide as its caption's longest
 word.
@@ -10596,6 +10626,9 @@ height nothing.
   `offset-rotate`, `offset-position` and `offset-anchor`, and the `offset`
   shorthand, which sets all five and reads back from them as Chromium writes
   it.
+  A `url(#id)` names a shape of the document, for a box and for an element of
+  a drawing, and a change to that shape moves what goes along it.
+  One of another document, or of the page by its whole address, is not read.
 
 A transform is no part of layout: the box is laid out as though it had none,
 moved by the translation its transform comes to — `translate(-50%, -50%)`,
@@ -11810,6 +11843,8 @@ placed, as its box's are, so a tile placed at a fraction of a pixel, under
 `zoom` say, ends where the box does.
 A raster tile under a device pixel along an axis it repeats on is a pixel,
 as browsers draw it, so `background-size: 0.2px` fills its box.
+Under `background-clip: text` the background shows through the text's
+decorations and emphasis marks as well as its letters.
 Not yet: an SVG's tile, which is drawn once where it would be too many tiles.
 A background has any number of layers, each with its own image, repeat, size,
 position, attachment, origin and clip, painted bottom first over the colour,
@@ -12423,6 +12458,8 @@ a line's start and end, one run of them whichever elements they are in; under
 A space is any of Unicode's, and a plain space, tab or line feed at the very
 edge of a line whose white space collapses is the line breaker's, which hangs
 it and draws no rule there already.
+The letter spacing after a line's last letter is space too under `all`.
+A selection's or a highlight's own lines leave out the same spaces.
 `text-decoration-inset` (CSS Text Decoration 4, 2.6) moves an underline's and
 a line through's ends in from the start and the end of the element that set
 them, or out where it is negative: at the line holding its first character and
@@ -15438,6 +15475,8 @@ The document draws its box, and a text field's widget is mounted bare in it.
 A checkbox and a radio button are boxes with a `::checkmark`, which the page
 styles and animates as it does a customizable option's, and a checkbox a
 script made `indeterminate` shows a dash.
+`defaultindeterminate` in the markup is what a checkbox's `indeterminate` is
+until a click or a script sets it, and again after a reset.
 A `<meter>`'s fill is green, orange or red by its region, a `<progress>`'s its
 own colour, and a colour well is filled with its colour.
 A disabled one is at half its colour, under a `not-allowed` cursor.

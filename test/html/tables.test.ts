@@ -9,6 +9,7 @@ import {
   RED_PNG,
   boxOf,
   clipsAround,
+  fillsIn,
   fillsOf,
   findById,
   linesOf,
@@ -3776,6 +3777,72 @@ test('a table with a width of its own is as wide as its widest caption can be, w
     (id) => boxOf(el, id).width,
   );
   assert.deepStrictEqual(widths, [100, 100, 100, 150, 120, 80, 48, 48]);
+});
+
+test('no collapsed border is drawn inside a cell another overlaps', async () => {
+  // cells spanning rows and cells spanning columns share slots, and the
+  // rows' and the columns' own borders cross both of them (WPT's
+  // css-tables/tentative/border-collapse-spanning-cells-004)
+  const red = await fillsIn(
+    '<style>table{border-collapse:collapse;border:30px solid #008000}' +
+      'tr,col{border:20px solid #ff0000}' +
+      'td{padding:0;border:20px solid #008000}' +
+      'td[rowspan],td[colspan]{border:none}i{display:block;height:20px}' +
+      '.w{width:20px}</style><table><col><col><col><col>' +
+      '<tr><td><i class="w"></i></td><td rowspan="4"><i class="w"></i></td>' +
+      '<td><i class="w"></i></td><td rowspan="4"><i class="w"></i></td></tr>' +
+      '<tr><td colspan="4"><i></i></td></tr>' +
+      '<tr><td><i></i></td><td><i></i></td></tr>' +
+      '<tr><td colspan="4"><i></i></td></tr></table>',
+    '#ff0000',
+  );
+  assert.deepStrictEqual(red, []);
+});
+
+test('a collapsed border wider than its rows is drawn past the table', async () => {
+  // WPT's css-tables/collapsed-border-overflow-005: a layer of its own, the
+  // table was drawn no larger than its box
+  const { result, node } = await render(
+    '<style>html{background:#fff}body{margin:0}.t{display:table;' +
+      'table-layout:fixed;writing-mode:vertical-rl;margin-top:40px;' +
+      'height:20px;border-collapse:collapse;will-change:transform}' +
+      '.r{display:table-row;width:50px}.c{display:table-cell}' +
+      '.w{border-bottom:100px solid #008000}</style>' +
+      '<div style="display:flow-root;width:100px;height:100px">' +
+      '<div class="t"><div class="r"><div class="c w"></div>' +
+      '<div class="c"></div></div><div class="r"><div class="c w"></div>' +
+      '<div class="c"></div></div></div></div>',
+  );
+  const { abs } = view(node);
+  await expectPixel(result.ctx, abs.x + 50, abs.y + 3, '#008000');
+  await expectPixel(result.ctx, abs.x + 50, abs.y + 97, '#008000');
+});
+
+test('a collapsed border that changes colour is repainted past its table', async () => {
+  // the grid is the table's drawing, and no ink of the cell's whose border
+  // it is (WPT's css-tables/collapsed-border-overflow-007)
+  const { result, node } = await render(
+    '<style>html{background:#fff}body{margin:0}.t{display:table;' +
+      'table-layout:fixed;margin-left:40px;width:20px;' +
+      'border-collapse:collapse;will-change:transform}' +
+      '.r{display:table-row;height:50px}.c{display:table-cell}' +
+      '.w{border-right:100px solid #ff0000}' +
+      '.done .w{border-right-color:#008000}</style>' +
+      '<div id="t" class="t"><div class="r"><div class="c w"></div>' +
+      '<div class="c"></div></div></div>',
+  );
+  const el = view(node);
+  const { abs } = el;
+  await expectPixel(result.ctx, abs.x + 3, abs.y + 25, '#ff0000');
+  const t = findById(el.document, 't')!;
+  await act(() => {
+    t.attribs.class = 't done';
+    el.touchDocument([
+      { type: 'attributes', target: t, attributeName: 'class', oldValue: 't' },
+    ]);
+  });
+  await expectPixel(result.ctx, abs.x + 3, abs.y + 25, '#008000');
+  await expectPixel(result.ctx, abs.x + 97, abs.y + 25, '#008000');
 });
 
 const sizesOf = async (source: string, ids: string, width = 600) => {
