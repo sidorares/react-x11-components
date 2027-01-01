@@ -8413,3 +8413,43 @@ test('a box a break cuts short of its column has its bottom border in its last p
   assert.notDeepStrictEqual(await at(20, 89), [255, 0, 0]);
   assert.deepStrictEqual(await at(70, 44), [255, 0, 0]);
 });
+
+test('and one whose content alone goes on has it where it ends', async () => {
+  // css-break/flexbox/flex-item-content-overflow-001a
+  const { node } = await render(
+    '<div style="columns:2;column-fill:auto;column-gap:0;width:100px;height:80px">' +
+      '<div style="display:flex;height:50px"><div id="a" style="flex:1;border:10px solid;height:50px;box-sizing:border-box">' +
+      '<div style="height:140px"></div></div></div></div>',
+  );
+  const pieces = COLUMN_PIECES.get(boxOf(view(node), 'a') as never) ?? [];
+  assert.deepStrictEqual(
+    pieces.filter((p) => p.height > 0).map((p) => p.wholeHeight - p.height),
+    pieces.length ? [0] : [],
+  );
+});
+
+test('a document with a ruby in it leaves the columns of the next as they were', async () => {
+  // css-break/flexbox/multi-line-row-flex-fragmentation-093
+  const columns =
+    '<div style="columns:2;width:100px;height:100px;column-gap:0;column-fill:auto">' +
+    '<div style="display:flex;flex-wrap:wrap"><div style="width:25px"></div>' +
+    '<div style="width:25px;height:50px"><div id="c" style="height:210px"></div></div>' +
+    '<div id="a" style="width:25px;height:100px"></div><div id="b" style="width:25px;height:50px"></div></div></div>';
+  const set = async () => {
+    const { node } = await render(columns);
+    const el = view(node);
+    const at = ['a', 'b', 'c'].map((id) =>
+      (COLUMN_PIECES.get(boxOf(el, id) as never) ?? []).map((p) => [
+        p.x,
+        p.y,
+        p.height,
+      ]),
+    );
+    await cleanup();
+    return at;
+  };
+  const before = await set();
+  await render('<ruby>a<rt>b</rt></ruby>');
+  await cleanup();
+  assert.deepStrictEqual(await set(), before);
+});

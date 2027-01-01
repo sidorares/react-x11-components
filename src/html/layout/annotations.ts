@@ -247,7 +247,7 @@ export function marksPast(
 }
 
 /** Whether a line holds an annotation. */
-function annotates(line: LineBox): boolean {
+export function annotates(line: LineBox): boolean {
   return (
     line.atomics.some((placed) => RUBY_COLUMNS.has(placed.box)) ||
     line.texts.some((text) => EMPHASIS_MARKS.has(text))

@@ -56,7 +56,7 @@ import {
 } from './block.js';
 import { lanesAreRows, rowSubgrid } from './css-grid.js';
 import type { FontsLike } from './inline.js';
-import { LINE_GAPS, pastLine } from './annotations.js';
+import { LINE_GAPS, annotates, pastLine } from './annotations.js';
 import {
   annotated,
   CLEARED_FROM,
@@ -4615,7 +4615,11 @@ function trimmedColumns(
     return trim === 'trim-both' || trim === (end ? 'trim-end' : 'trim-start');
   };
   const cloning = gathered.cloned.filter((b) => b.style.textBoxTrim !== 'none');
-  if (box.style.textBoxTrim === 'none' && !cloning.length && !annotated.any) {
+  // — one of these columns', and not of another document the process laid
+  // out, which `annotated` says
+  const marked =
+    annotated.any && [...gathered.lines].some(([line]) => annotates(line));
+  if (box.style.textBoxTrim === 'none' && !cloning.length && !marked) {
     return null;
   }
   const lineOf = new Map<Group, LineBox>();
@@ -4656,7 +4660,7 @@ function trimmedColumns(
         // and the room an annotation past the line takes of the column, as
         // where a formatting context starts, but for what the line stands
         // down in its group already
-        const past = annotated.any && pastLine(line, group.block, fonts);
+        const past = marked && pastLine(line, group.block, fonts);
         if (past && !end && i > 0) {
           by -= Math.max(0, past.start - (line.y - group.top));
         } else if (past && end) {
@@ -6721,19 +6725,22 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       if (!clone && piece.y + piece.height > piece.wholeY + piece.wholeHeight) {
         piece.wholeHeight = piece.y + piece.height - piece.wholeY;
       }
-      // and one before the last, whose foot the room a break left runs on
-      // to, has none of the box's bottom border, which no break falls in
-      if (!clone && c < last && box.borderBottom > 0) {
-        piece.wholeHeight = Math.max(
-          piece.wholeHeight,
-          piece.y + piece.height - piece.wholeY + box.borderBottom,
-        );
-      }
       pieces.push(piece);
       x1 = Math.min(x1, piece.x);
       y1 = Math.min(y1, piece.y);
       x2 = Math.max(x2, piece.x + piece.width);
       y2 = Math.max(y2, piece.y + piece.height);
+    }
+    // and one before the last, whose foot the room a break left runs on to,
+    // has none of the box's bottom border, which no break falls in
+    if (!clone && pieces.length > 1 && box.borderBottom > 0) {
+      const end = pieces.findLastIndex((p) => p.height > EPS);
+      for (const piece of pieces.slice(0, Math.max(0, end))) {
+        piece.wholeHeight = Math.max(
+          piece.wholeHeight,
+          piece.y + piece.height - piece.wholeY + box.borderBottom,
+        );
+      }
     }
     // a box of a height of its own is as tall for a margin a break in it
     // dropped (`Room.gives`): it fills each column it is in to the foot,
