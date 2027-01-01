@@ -6979,7 +6979,7 @@ function inOrder(
 /** How opaque a paint is: a colour's alpha, and 1 for any other. */
 function paintAlpha(paint: string): number {
   const color = parseColor(paint);
-  return (color && rgbaOf(color)?.[3]) ?? 1;
+  return (color ? rgbaOf(color)?.[3] : null) ?? 1;
 }
 
 /** A copy of a text, and of all in it, that paints one of the two things it
