@@ -40623,7 +40623,10 @@ function draws(
   if (!isElement(node)) return true;
   if (!added) {
     const kept = tree.styles.get(node);
-    return kept !== undefined && kept.style.display !== 'none';
+    // an optgroup's `<legend>` in a list box is styled nowhere, and is its
+    // label (`_groupLabel`)
+    if (!kept) return tagOf(node) === 'legend';
+    return kept.style.display !== 'none';
   }
   if (!UNDRAWN_TAGS.has(tagOf(node))) return true;
   const parent = flatParentOf(node);
