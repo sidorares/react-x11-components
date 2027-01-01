@@ -27265,16 +27265,6 @@ export class HtmlViewNode extends Node {
     // a fragment a script builds before it puts it in, an element it took
     // out. Its coming in is a change to the document, and says so.
     if (!inDocument(change.target, this._source.document)) return true;
-    // The root's box is laid out in its first `<body>`'s writing mode and
-    // direction (`Builder._principalStyleOf`), and another may be first now
-    if (
-      change.type === 'childList' &&
-      isElement(change.target) &&
-      isRootElement(change.target) &&
-      changedNodes(change).some((n) => isElement(n) && tagOf(n) === 'body')
-    ) {
-      return false;
-    }
     // A view transition's pseudo-elements are the root element's, styled
     // from its rules as their tree is built (`_transitionTree`), which no
     // reach of a change says: an attribute of the root changed while the
