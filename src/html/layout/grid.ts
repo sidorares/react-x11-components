@@ -200,35 +200,8 @@ export function columnPartArea(
   if (table?.kind !== 'table') return null;
   const grid = tableGrid(table);
   const layer = group ? grid.columnGroups : grid.columnBoxes;
-  const first = layer.indexOf(box);
-  if (first < 0) return null;
-  const area = columnArea(box, layer, grid.rows, grid.cells);
-  if (area) return area;
-  // one that starts or ends inside a cell that spans past it has no cell to
-  // say where: the columns themselves do (WPT's css-tables/
-  // col-offsetwidth-span-starting-inside-spanning-cell)
-  const columns = COLUMNS.get(table);
-  const from = columns?.[first];
-  const to = columns?.[layer.lastIndexOf(box)];
-  const top = grid.rows[0];
-  const end = grid.rows[grid.rows.length - 1];
-  if (!from || !to || !top || !end) return null;
-  return {
-    x: table.x + from.left,
-    y: top.y,
-    width: to.right - from.left,
-    height: end.y + end.height - top.y,
-  };
-}
-
-/** Where each column of a table is across it, from its left edge, as its
- *  last layout set them. */
-const COLUMNS = new WeakMap<Box, { left: number; right: number }[]>();
-export function noteColumns(
-  table: Box,
-  columns: { left: number; right: number }[],
-): void {
-  COLUMNS.set(table, columns);
+  if (!layer.includes(box)) return null;
+  return columnArea(box, layer, grid.rows, grid.cells);
 }
 
 /**

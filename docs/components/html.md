@@ -9558,7 +9558,6 @@ row group's is placed in the row's own box; a gradient is placed so as much as
 an image is, and is drawn level with the page in a table a vertical writing
 mode turns.
 A `<col>` and a `<colgroup>` measure as that box, as CSS Tables 3 assigns it: `offsetWidth`, `getBoundingClientRect()` and `getClientRects()` read its columns across the rows, where they read nothing.
-One that starts or ends inside a cell spanning past it is measured by the columns themselves.
 
 `getBoxQuads()`, `convertQuadFromNode()`, `convertRectFromNode()` and
 `convertPointFromNode()` are on an element, a text and a document (CSSOM View's
