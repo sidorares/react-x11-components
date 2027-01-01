@@ -63,6 +63,7 @@ import { CORNER_SIDE_NAMES, cornerSideLonghands } from './corner-sides.js';
 import { parseCursor } from './cursor.js';
 import { textIndentParts } from './text-indent.js';
 import { CALC_SIZE, calcSizeOf } from './calc-size.js';
+import { stretches } from './stretch.js';
 import {
   parseMath,
   parseMathAngleWith,
@@ -1032,6 +1033,9 @@ export interface SizeOf {
   /** What an interpolation made it of, which says how it reads: the two `q`
    *  of the way between, or with no `q` one added to the other. */
   of?: { a: SizeOf; b: SizeOf; q: number | null };
+  /** The argument of the `stretch()` it was written as, whose length beside
+   *  it is that less the box's edges (`css/stretch.ts`). */
+  stretch?: Len;
 }
 
 /** Each corner's superellipse parameter (`ComputedStyle.cornerShape`). */
@@ -5588,7 +5592,7 @@ export function applyDeclaration(
       if (setCalcSize(style, name, value, ctx)) return;
       // a value that is no size sets nothing, an earlier declaration's
       // `calc-size()` and anchor size included
-      if (!ANCHOR_SIZE.test(value) && !takesSize(value, ctx, across, false)) {
+      if (!ANCHOR_SIZE.test(value) && !takesSize(value, ctx, false)) {
         return;
       }
       const sizeField = `${camel(name)}Size` as SizeField;
@@ -5609,7 +5613,7 @@ export function applyDeclaration(
         else style.minHeightKeyword = null;
         return;
       }
-      const keyword = contentSizeOf(value, ctx, across);
+      const keyword = contentSizeOf(value, ctx);
       if (keyword) {
         // `auto` beside it, which is a height's content height already
         (style as unknown as Record<string, unknown>)[camel(name)] = AUTO;
@@ -5649,7 +5653,7 @@ export function applyDeclaration(
     case 'max-height': {
       const across = name === 'max-width';
       if (setCalcSize(style, name, value, ctx)) return;
-      if (!ANCHOR_SIZE.test(value) && !takesSize(value, ctx, across, true)) {
+      if (!ANCHOR_SIZE.test(value) && !takesSize(value, ctx, true)) {
         return;
       }
       style[across ? 'maxWidthSize' : 'maxHeightSize'] = null;
@@ -5666,7 +5670,7 @@ export function applyDeclaration(
         else style.maxHeightKeyword = null;
         return;
       }
-      const keyword = contentSizeOf(value, ctx, name === 'max-width');
+      const keyword = contentSizeOf(value, ctx);
       if (keyword || value.toLowerCase() === 'none') {
         (style as unknown as Record<string, unknown>)[camel(name)] = 'none';
         if (name === 'max-width') style.maxWidthKeyword = keyword;
@@ -5688,19 +5692,22 @@ export function applyDeclaration(
       setInset(style, name, value, ctx);
       return;
     }
-    case 'size': {
+    case 'size':
+    case 'min-size':
+    case 'max-size': {
       // CSS Sizing 4, 3.1: a width and a height, the height the width
       // again where it is not given, and not one of `@page`'s page sizes
       const parts = splitValue(value);
       if (!parts.length || parts.length > 2) return;
       const [w, h = w] = parts;
-      const takes = (v: string, across: boolean): boolean =>
+      const takes = (v: string): boolean =>
         ANCHOR_SIZE.test(v) ||
         /^calc-size\(/i.test(v) ||
-        takesSize(v, ctx, across, false);
-      if (!takes(w, true) || !takes(h, false)) return;
-      applyDeclaration(style, parent, 'width', w, ctx);
-      applyDeclaration(style, parent, 'height', h, ctx);
+        takesSize(v, ctx, name === 'max-size');
+      if (!takes(w) || !takes(h)) return;
+      const of = name.slice(0, -4);
+      applyDeclaration(style, parent, `${of}width`, w, ctx);
+      applyDeclaration(style, parent, `${of}height`, h, ctx);
       return;
     }
     case 'inset': {
@@ -7221,6 +7228,13 @@ export function applyDeclaration(
           calc.len ?? (calc.keyword === 'content' ? 'content' : AUTO);
         return;
       }
+      const stretch = stretchArgument(value, ctx);
+      if (stretch !== null) {
+        stretches.any = true;
+        setFlexBasis(style, { flexBasis: stretch, flexBasisKeyword: null });
+        style.flexBasisSize = { size: 0, plus: 0, stretch };
+        return;
+      }
       const basis = flexBasisOf(value, ctx);
       if (basis) setFlexBasis(style, basis);
       return;
@@ -7921,13 +7935,9 @@ export const ANCHOR_SIZE_UNSET: Record<AnchorSizeField, Len | 'none'> = {
 /** Whether a size property takes a value that is no `calc-size()` and no
  *  anchor size: a content size's keyword, a length or percentage that is
  *  not negative (`auto` but for a limit), or a limit's `none`. */
-function takesSize(
-  value: string,
-  ctx: UnitContext,
-  across: boolean,
-  limit: boolean,
-): boolean {
-  if (contentSizeOf(value, ctx, across)) return true;
+function takesSize(value: string, ctx: UnitContext, limit: boolean): boolean {
+  if (stretchArgument(value, ctx) !== null) return true;
+  if (contentSizeOf(value, ctx)) return true;
   if (limit && value.trim().toLowerCase() === 'none') return true;
   const len = nonNegativeLen(parseLength(value, ctx), value);
   // a limit is no `auto`
@@ -8395,6 +8405,7 @@ function alignmentText(name: string, value: string): string | null {
   const self = name.endsWith('-self');
   const justify = name.startsWith('justify-');
   if (v === 'normal' || v === 'stretch') return v;
+  if (!content && /^(?:safe|unsafe) normal$/.test(v)) return v;
   if (self && v === 'auto') return v;
   if (self && ANCHOR_CENTER.test(v)) return 'anchor-center';
   if (content && CONTENT_DISTRIBUTIONS.has(v)) return v;
@@ -10727,11 +10738,27 @@ function setCalcSize(
   value: string,
   ctx: UnitContext,
 ): boolean {
+  const field = camel(name);
+  const fields = style as unknown as Record<string, unknown>;
+  const stretch = stretchArgument(value, ctx);
+  if (stretch !== null) {
+    stretches.any = true;
+    fields[field] = stretch;
+    fields[`${field}Keyword`] = null;
+    fields[`${field}Size`] = { size: 0, plus: 0, stretch };
+    // what an `anchor-size()` before it left
+    setAnchorSize(
+      style,
+      field as AnchorSizeField,
+      value,
+      name.endsWith('width') ? 'width' : 'height',
+      ctx,
+    );
+    return true;
+  }
   if (!CALC_SIZE.test(value)) return false;
   const calc = calcSizeOf(value, name, ctx);
   if (!calc) return true;
-  const field = camel(name);
-  const fields = style as unknown as Record<string, unknown>;
   fields[field] = calc.len ?? (name.startsWith('max-') ? 'none' : AUTO);
   fields[`${field}Keyword`] = calc.keyword;
   fields[`${field}Size`] = calc.sized;
@@ -10746,11 +10773,16 @@ function setCalcSize(
   return true;
 }
 
-function contentSizeOf(
-  value: string,
-  ctx: UnitContext,
-  inline: boolean,
-): ContentSize | null {
+/** A `stretch()`'s argument, a length or a percentage that is not negative
+ *  (CSS Sizing 4, 6.2); null for anything else. */
+function stretchArgument(value: string, ctx: UnitContext): Len | null {
+  const m = /^\s*stretch\((.*)\)\s*$/is.exec(value);
+  if (!m) return null;
+  const len = nonNegativeLen(parseLength(m[1], ctx), m[1].trim());
+  return len === AUTO ? null : len;
+}
+
+function contentSizeOf(value: string, ctx: UnitContext): ContentSize | null {
   const word = value.trim().toLowerCase();
   if (
     word === 'stretch' ||
@@ -10767,7 +10799,7 @@ function contentSizeOf(
   if (!m) return null;
   const fit = parseLength(m[1], ctx);
   if (fit === null || fit === AUTO || !notNegative(fit)) return null;
-  return inline ? { fit } : 'fit-content';
+  return { fit };
 }
 
 /** A `background-size`: `cover`, `contain`, `auto`, or one or two of a
@@ -11920,6 +11952,10 @@ function flexBasisOf(value: string, ctx: UnitContext): FlexBasis | null {
   }
   if (FLEX_BASIS_SIZES.has(word)) {
     return { flexBasis: AUTO, flexBasisKeyword: word as ContentSize };
+  }
+  if (word.startsWith('fit-content(')) {
+    const fit = contentSizeOf(word, ctx);
+    return fit && { flexBasis: AUTO, flexBasisKeyword: fit };
   }
   const len = parseLength(value, ctx);
   if (len === null) return null;
@@ -14934,6 +14970,22 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
     'height',
     'heightKeyword',
     'heightSize',
+  ],
+  'min-size': [
+    'minWidth',
+    'minWidthKeyword',
+    'minWidthSize',
+    'minHeight',
+    'minHeightKeyword',
+    'minHeightSize',
+  ],
+  'max-size': [
+    'maxWidth',
+    'maxWidthKeyword',
+    'maxWidthSize',
+    'maxHeight',
+    'maxHeightKeyword',
+    'maxHeightSize',
   ],
   'interpolate-size': ['interpolateSize'],
   'reading-flow': ['readingFlow'],

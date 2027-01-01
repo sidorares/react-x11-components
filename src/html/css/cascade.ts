@@ -302,6 +302,7 @@ import {
   mathmlUserAgent,
 } from './mathml.js';
 import { holdsMathBoxes, mathRoleOfTag } from '../layout/math-boxes.js';
+import { settleStretch, stretches } from './stretch.js';
 import type { UnitContext } from './values.js';
 import {
   FIXED_SIZE,
@@ -14901,6 +14902,7 @@ export class Cascade {
     }
     settleClamp(style, parentStyle);
     settleAlign(style, parentStyle);
+    if (stretches.any) settleStretch(style, parentStyle);
     // `auto` is the parent's used value where that is `none` or `all`
     // (CSS UI 4, 6.1), which is what the parent's style holds: so text in
     // a `user-select: none` toolbar is none however deep

@@ -125,6 +125,8 @@ import {
   verticalMode,
 } from '../css/style.js';
 import { AUTO, isTransparent } from '../css/values.js';
+import { copyComputedStyle } from '../css/style.js';
+import { stretches, stretchesByBox } from '../css/stretch.js';
 import { passiveValue } from '../css/passive-properties.js';
 import { focusableElement } from '../focus.js';
 import {
@@ -469,6 +471,19 @@ export function boxesMade(): number {
  * access in the layout and paint loops a fixed offset rather than a
  * megamorphic lookup.
  */
+/** The styles made for one box, whose `stretch()`s are set by its edges. */
+const STRETCHED = new WeakSet<ComputedStyle>();
+
+/** Give a box a style of its own where its `stretch()`s turn on edges that
+ *  are percentages (`css/stretch.ts`): whether it has one. */
+export function ownStretch(box: Box): boolean {
+  if (STRETCHED.has(box.style)) return true;
+  if (!stretchesByBox(box.style)) return false;
+  box.style = copyComputedStyle(box.style);
+  STRETCHED.add(box.style);
+  return true;
+}
+
 export class Box {
   kind: BoxKind;
   el: Element | null;
@@ -687,6 +702,7 @@ export class Box {
     // the element's style stays the unvisited one, so what a page reads of
     // it is too, and a restyle in place finds this no element's and builds
     this.style = visitedSeen.any ? (VISITED_PAINT.get(style) ?? style) : style;
+    if (stretches.any) ownStretch(this);
   }
 
   append(child: Box): void {

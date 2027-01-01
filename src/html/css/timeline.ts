@@ -2935,6 +2935,14 @@ let transitGenerations = 0;
  * tab-size-interpolation).
  */
 const HALVES: Readonly<Record<string, readonly string[]>> = {
+  // a size, and the `stretch()` it was written as
+  width: ['widthSize'],
+  height: ['heightSize'],
+  minWidth: ['minWidthSize'],
+  minHeight: ['minHeightSize'],
+  maxWidth: ['maxWidthSize'],
+  maxHeight: ['maxHeightSize'],
+  flexBasis: ['flexBasisSize'],
   containIntrinsicWidth: ['containIntrinsicAutoWidth'],
   containIntrinsicAutoWidth: ['containIntrinsicWidth'],
   containIntrinsicHeight: ['containIntrinsicAutoHeight'],

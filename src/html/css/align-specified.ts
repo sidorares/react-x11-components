@@ -176,7 +176,7 @@ const alignmentOf = (name: string, w: string[]): string | null => {
       if (
         one === 'normal' ||
         one === 'stretch' ||
-        one === 'anchor-center' ||
+        (one === 'anchor-center' && name.endsWith('-self')) ||
         (self && one === 'auto')
       ) {
         return one;

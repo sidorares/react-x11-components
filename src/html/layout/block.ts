@@ -34,6 +34,7 @@ import {
 } from '../css/values.js';
 import type { Len } from '../css/values.js';
 import { sizeAt } from '../css/calc-size.js';
+import { resolveStretch, stretches } from '../css/stretch.js';
 import {
   anchorCalls,
   anchorInset,
@@ -230,6 +231,7 @@ import {
   isBlank,
   unclampBox,
   FIT_FACTORS,
+  ownStretch,
 } from './boxes.js';
 import type {
   BoxTree,
@@ -10063,9 +10065,9 @@ function edgesOfContent(box: Box, percentBase: number): number | undefined {
 }
 
 /** The room `fit-content` fits a box's content in: what its margins leave,
- *  or `fit-content()`'s argument as a width of its own, of `percentBase`
- *  where it is a percentage — an indefinite one leaving the content its
- *  widest. */
+ *  or what they leave of `fit-content()`'s argument (CSS Sizing 4, 6.1), of
+ *  `percentBase` where it is a percentage — an indefinite one leaving the
+ *  content its widest. */
 function fitRoom(
   box: Box,
   size: ContentSize,
@@ -10073,10 +10075,8 @@ function fitRoom(
   percentBase: number,
 ): number {
   if (typeof size !== 'object') return available;
-  const fit = Math.max(0, resolve(size.fit, percentBase, 0));
-  return box.style.boxSizing === 'border-box'
-    ? Math.max(fit, box.setExtraX)
-    : fit + box.setExtraX;
+  const fit = resolve(size.fit, percentBase, 0);
+  return Math.max(box.setExtraX, fit - box.marginLeft - box.marginRight);
 }
 
 /**
@@ -17451,6 +17451,14 @@ export function resolveEdges(box: Box, containingWidth: number): void {
     }
   }
   if (box.kind === 'table' || box.kind === 'table-cell') collapseEdges(box);
+  if (stretches.any && ownStretch(box)) {
+    const inner = box.style.boxSizing !== 'border-box';
+    resolveStretch(
+      box.style,
+      box.marginLeft + box.marginRight + (inner ? box.horizontalExtra : 0),
+      box.marginTop + box.marginBottom + (inner ? box.verticalExtra : 0),
+    );
+  }
   // and the room classic scrollbars take, inside its border (`gutters.ts`)
   if (gutters.bars !== null) takeGutter(box);
 }
