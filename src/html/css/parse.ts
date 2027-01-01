@@ -33,6 +33,7 @@ import {
 import {
   closingParen,
   hasIdentFunction,
+  validIdents,
   hasTreeCounting,
   hasVar,
   namespacedAttrs,
@@ -1586,7 +1587,10 @@ export function parseDeclarations(text: string): Declaration[] {
           ) {
             // a `random()` that is none makes the declaration none, as a
             // math function that is none does
-            if (hasRandom(value) && !validRandoms(value)) {
+            if (
+              (hasRandom(value) && !validRandoms(value)) ||
+              (hasIdentFunction(value) && !validIdents(value))
+            ) {
               i = end + 1;
               continue;
             }

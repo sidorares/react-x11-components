@@ -419,7 +419,12 @@ import {
   sheetConditions,
   supportsCondition,
 } from '../css/parse.js';
-import { closeBrackets, hasVar, isDeclarationValue } from '../css/vars.js';
+import {
+  closeBrackets,
+  hasTreeCounting,
+  hasVar,
+  isDeclarationValue,
+} from '../css/vars.js';
 import {
   PageZlib,
   closeChannel,
@@ -1414,6 +1419,9 @@ export interface HandleInternals {
   /** What the viewport's classic scrollbars take of it, in CSS pixels
    *  (`HtmlViewNode.viewportBarRoom`). */
   viewportBarRoom?(): { width: number; height: number };
+  /** And what they take whatever the document comes to, which its viewport
+   *  units leave out (`HtmlViewNode.viewportReserved`). */
+  viewportReserved?(): { width: number; height: number };
   /** The window's `requestResize()` (`HtmlViewNode.requestResize`): the
    *  `<iframe>` the document is shown in given its size, false where the
    *  document is shown in none or did not opt in. */
@@ -3919,7 +3927,8 @@ const CSS_WIDE_VALUE =
   /^\s*(?:inherit|initial|unset|revert|revert-layer|revert-rule)\s*$/i;
 
 /** A value that is none until something is substituted in it. */
-const PENDING_VALUE = /(?<![\w-])(?:var|env|attr)\(/i;
+const PENDING_VALUE =
+  /(?<![\w-])(?:var|env|attr|ident|if|inherit|random-item)\(/i;
 
 /** The legacy name aliases of the UI properties (CSS UI 4, 7.2.2): the
  *  `-webkit-` name every engine reads `appearance` under, which a block
@@ -4111,7 +4120,7 @@ const NUMBER =
  */
 function tidyValue(value: string): string {
   if (!/[.+'(]|-0/.test(value)) return value;
-  if (/\b(?:var|env|attr|random-item)\(/i.test(value)) return value;
+  if (/\b(?:var|env|attr|inherit|random-item)\(/i.test(value)) return value;
   let out = '';
   let i = 0;
   let plain = '';
@@ -4406,6 +4415,8 @@ function pageDeclarations(
       continue;
     }
     if (!PAGE_CONTEXT.test(prop)) continue;
+    // a page has no siblings to count (CSS Values 5, 9)
+    if (hasTreeCounting(d.value)) continue;
     const one = `${prop}: ${d.value}${d.important ? ' !important' : ''}`;
     for (const x of declarationsIn(one)) put(x);
   }
@@ -30277,7 +30288,20 @@ export class DomHost {
       return style;
     };
     cascade.stylesOf = (e) => styled.get(e);
-    const style = styleOf(el);
+    let style = styleOf(el);
+    // its viewport units are less the bars its root always shows, as the
+    // view that draws it has them
+    if (cascade.readsViewportWidth || cascade.readsViewportHeight) {
+      const room = (
+        this._drawing(el) as Partial<HandleInternals> | null
+      )?.viewportReserved?.();
+      const was = cascade.reserved;
+      if (room && (room.width !== was.width || room.height !== was.height)) {
+        cascade.reserved = room;
+        styled.clear();
+        style = styleOf(el);
+      }
+    }
     if (pseudo === 'before' || pseudo === 'after') {
       return cascade.pseudoComputedStyle(el, pseudo, style);
     }

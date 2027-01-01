@@ -668,3 +668,164 @@ test('a percentage of nothing compares as a number does, and a color-scheme is r
     'light dark only',
   );
 });
+
+/** What `script`, a function's body, comes to in a page of `body`. */
+async function answered(body: string, script: string): Promise<unknown> {
+  const page = await scriptedPage(
+    `${body}<script>console.log('R ' + JSON.stringify((() => {${script}})()))</script>`,
+  );
+  return JSON.parse(await page.until('R '));
+}
+
+test(
+  "an if()'s style() compares as the element computes, and ident(), inherit() and random-item() are read by their grammar",
+  { skip: !SCRIPTS_CONTAINED && 'no contained script engine' },
+  async () => {
+    // WPT's if-conditionals, if-cycle, sibling-function-if-style-query,
+    // ident-function-*, inherit-function-*, random-in-ident and
+    // random-item-nested
+    const body =
+      '<style>' +
+      '@property --c { syntax: "<color>"; inherits: true; initial-value: blue }' +
+      '@property --l { syntax: "<length>"; inherits: false; initial-value: 3px }' +
+      '#o { --i: outer } #e { font-size: 20px; --x: 3 }</style>' +
+      '<div id="o"><p></p><div id="e"></div></div>';
+    const read =
+      'const e = document.getElementById("e"); return cases.map(([own, prop, value]) => {' +
+      ' e.style.cssText = own; const n = e.style.length; e.style.setProperty(prop, value);' +
+      ' return e.style.length === n ? null : getComputedStyle(e).getPropertyValue(prop) })';
+    const conditions: [string, string, boolean][] = [
+      // a registered property's values are its type's
+      ['--c: green', 'style(--c: #008000)', true],
+      ['--l: 2em', 'style(--l: 40px)', true],
+      ['--x: 1.0', 'style(--x: 1)', false],
+      // a keyword is what it comes to here
+      ['--i: outer', 'style(--i: inherit)', true],
+      ['--i: inner', 'style(--i: unset)', false],
+      ['--l: 3px', 'style(--l: unset)', true],
+      // a range is in the element's units, and may count its siblings
+      ['', 'style(10em > 199px)', true],
+      ['', 'style(sibling-index() = 2)', true],
+      ['', 'style(random(1, 10) < random(11, 30))', true],
+      // a var() of nothing matches nothing, and a condition may be one
+      ['', 'style(--none: var(--none))', false],
+      ['--else: else', 'var(--else)', true],
+      // what is no condition holds nowhere
+      ['', 'style(--x) and invalid', false],
+    ];
+    const values: [string, string, string | null][] = [
+      ['--r', 'if(style(--x): a; else: b!)', null],
+      ['view-transition-name', 'ident(3 "a")', '\\33 a'],
+      ['color', 'inherit(--none, {rgb(1, 2, 3)})', 'rgb(1, 2, 3)'],
+      ['color', 'random-item({fixed 0}, rgb(1, 2, 3), blue)', 'rgb(1, 2, 3)'],
+      ['width', 'attr(data-foo &, 30px)', '30px'],
+      // and what is none as it is parsed
+      ['view-transition-name', 'ident()', null],
+      ['view-transition-name', 'ident(a, b)', null],
+      ['view-transition-name', 'ident(a {})', null],
+      ['left', 'inherit(, 1px)', null],
+      ['color', 'inherit(--x, red {})', null],
+    ];
+    const cases = [
+      ...conditions.map(([own, test]) => [
+        own,
+        '--r',
+        `if(${test}: yes; else: no)`,
+      ]),
+      ...values.map(([prop, value]) => ['', prop, value]),
+      ['', 'animation-name', 'ident("a" random(1, 999))'],
+    ];
+    const got = (await answered(
+      body,
+      `const cases = ${JSON.stringify(cases)}; ${read}`,
+    )) as (string | null)[];
+    const name = got.pop();
+    assert.deepEqual(
+      got.map((v, i) => `${cases[i][0]} ${cases[i][2]} = ${v}`),
+      [
+        ...conditions.map(
+          ([own, , yes], i) => `${own} ${cases[i][2]} = ${yes ? 'yes' : 'no'}`,
+        ),
+        ...values.map(([, value, to]) => ` ${value} = ${to}`),
+      ],
+    );
+    assert.match(name!, /^a\d+$/);
+    // the units are the element's in a document that registers nothing too
+    assert.equal(
+      await answered(
+        '<div id="e" style="font-size: 20px; --r: if(style(10em > 199px): yes; else: no)"></div>',
+        'return getComputedStyle(document.getElementById("e")).getPropertyValue("--r")',
+      ),
+      'yes',
+    );
+  },
+);
+
+test(
+  "a position's logical sides are the writing mode's, and a ::part() rule's attr() and siblings are its host's",
+  { skip: !SCRIPTS_CONTAINED && 'no contained script engine' },
+  async () => {
+    // WPT's position-computed, attr-pseudo-element-originating and
+    // tree-scoped-sibling-function
+    const modes: [string, string][] = [
+      ['', '0% 0%'],
+      ['direction: rtl; ', '100% 0%'],
+      ['writing-mode: vertical-rl; ', '100% 0%'],
+      ['writing-mode: vertical-lr; direction: rtl; ', '0% 100%'],
+      ['writing-mode: sideways-lr; ', '0% 100%'],
+    ];
+    const styles = [
+      ...modes.map(([mode]) => `${mode}object-position: x-start y-start`),
+      'object-position: y-end 20% x-end 10px',
+    ];
+    assert.deepEqual(
+      await answered(
+        // a `revert-rule` ahead of them, which styles the part once more
+        '<style>#h::part(--p) { color: revert-rule;' +
+          ' width: attr(data-w type(<length>), 1px);' +
+          ' order: sibling-index() }</style><img id="i">' +
+          '<div id="h" data-w="30px"><template shadowrootmode="open">' +
+          '<i></i><b part="--p" data-w="5px"></b></template></div>',
+        `const i = document.getElementById('i'), h = document.getElementById('h');
+        const out = ${JSON.stringify(styles)}.map((s) => {
+          i.style.cssText = s; return getComputedStyle(i).objectPosition });
+        const part = () => { const s = getComputedStyle(h.shadowRoot.querySelector('b'));
+          return s.order + ' ' + s.width };
+        out.push(part()); h.setAttribute('data-w', '40px'); out.push(part());
+        return out;`,
+      ),
+      [
+        ...modes.map(([, at]) => at),
+        'calc(100% - 10px) 80%',
+        '1 30px',
+        '1 40px',
+      ],
+    );
+  },
+);
+
+test(
+  "a frame's viewport units leave out the scrollbars its root always shows",
+  { skip: !SCRIPTS_CONTAINED && 'no contained script engine' },
+  async () => {
+    // WPT's viewport-units-scrollbars-compute
+    const page = await scriptedPage(
+      `<iframe id="f" style="width: 200px; height: 100px"></iframe><script>
+      const f = document.getElementById('f'), d = f.contentDocument;
+      const at = (flow) => { d.body.innerHTML = '<style>* { margin: 0 } html { overflow: ' + flow +
+        ' } div { height: 100vw }</style><div></div>';
+        return f.contentWindow.getComputedStyle(d.querySelector('div')).height };
+      console.log('R ' + [at('visible'), at('scroll')].join());</script>`,
+      5000,
+      {},
+      1,
+      undefined,
+      {},
+      { scrollbars: 'classic' },
+    );
+    const line = await page.until('R ');
+    const [all, less] = line.split(',').map(parseFloat);
+    assert.equal(all, 200);
+    assert.ok(less < all && less > 150, `${less}`);
+  },
+);

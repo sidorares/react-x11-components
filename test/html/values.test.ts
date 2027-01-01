@@ -903,11 +903,11 @@ metric(
         '#e { --c: if(style(--mode: dark): var(--blue); else: red); ' +
         '--blue: #0000ff; color: var(--c) }' +
         // not, and, or; media() and supports(); a range — and a `not`
-        // beside an `and` in no brackets is no condition, which makes its
-        // if() none as it is parsed, and the declaration before it stands,
-        // as one of a branch with no `:` does
+        // beside an `and` in no brackets is no condition, which holds
+        // nowhere; a branch with no `:` makes its if() none as it is
+        // parsed, and the declaration before it stands
         '#f { color: if((not style(--one: 2)) and media(width >= 1px): #0000ff; else: red) }' +
-        '#j { color: #0000ff; color: if(not style(--one: 2) and media(width >= 1px): red; else: red) }' +
+        '#j { color: red; color: if(not style(--one: 2) and media(width >= 1px): red; else: #0000ff) }' +
         '#l { color: #0000ff; color: if(style(--one: 1): red; else red) }' +
         '#g { color: if(media(width > 100000px) or style(--n > 4): red; ' +
         'supports(display: grid): #0000ff) }' +
