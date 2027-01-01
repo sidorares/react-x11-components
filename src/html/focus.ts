@@ -46,7 +46,7 @@ import {
   optionDisabled,
   rootOf,
 } from './form.js';
-import { focusGroupsOf } from './focusgroup.js';
+import { focusGroupOwnerOf, focusGroupsOf } from './focusgroup.js';
 import { readingFlowContainer } from './reading.js';
 import {
   aheadOfScroller,
@@ -394,6 +394,11 @@ export function stepFrom(
     const inside = from && !isPlace(from) ? negativeOwnerOf(from) : null;
     for (const stop of skipped) {
       if (inside && holds(inside, stop.element)) continue;
+      // and a focusgroup's items are its own, whatever host inside it they
+      // are in: Tab enters it at one of them
+      const owner = focusGroupOwnerOf(stop.element);
+      const host = owner && negativeOwnerOf(stop.element);
+      if (host && host !== owner && holds(owner, host)) continue;
       (passed ??= new Set()).add(stop);
     }
   }
