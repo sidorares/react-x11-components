@@ -46,8 +46,8 @@ export interface SnapArea {
   /** The one axis it is the container's area on, where a single-axis
    *  scroll container between them holds it on the other. */
   only?: Axis;
-  /** That scroll container's style, whose block and inline axes the area's
-   *  alignment is then of. */
+  /** That scroll container's style, whose writing mode then says which axis
+   *  is the area's block axis: where each starts is still the container's. */
   flow?: ComputedStyle;
 }
 
@@ -133,7 +133,7 @@ function alignOn(c: SnapContainer, area: SnapArea, axis: Axis): SnapAlign {
   const flow = area.flow ?? c.style;
   const align =
     area.box.style.scrollSnapAlign[axis === blockAxisOf(flow) ? 0 : 1];
-  if (!startsHigh(flow, axis)) return align;
+  if (!startsHigh(c.style, axis)) return align;
   return align === 'start' ? 'end' : align === 'end' ? 'start' : align;
 }
 

@@ -14014,6 +14014,7 @@ On a container that snaps on one axis, only an area the snapport shows
 across it is a snap position, so one pushed out to the side is passed over;
 an area of no width shows where it touches the snapport.
 An area is the nearest scroll container's on each axis that container scrolls on: one inside a single-axis scroll container, `overflow: auto clip`, is that container's area across and the outer snap container's down, as Chromium has it.
+Which of the two values of its `scroll-snap-align` is for which axis is then the inner container's writing mode's to say, and its `::column`s are handed out the same way.
 On both axes a
 scroll with no direction rests at the nearest pair of places, one on each,
 at which the snapport shows both areas, which may be one area's place on
