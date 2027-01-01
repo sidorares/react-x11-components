@@ -1822,6 +1822,15 @@ function clip(c: Triple): Triple {
 }
 
 /** Gamma-encoded sRGB in a canvas's colour space. */
+/** Unclipped sRGB in a canvas's colour space: brought into its gamut, as
+ *  the document's gradients and a canvas's colours are, or `exact`, as a
+ *  `float16` canvas keeps it. */
+export function intoCanvas(rgb: Triple, space: string, exact: boolean): Triple {
+  return exact
+    ? inDestination(space, rgb)
+    : (gamutMap(rgb, space).map(clamp01) as Triple);
+}
+
 function inDestination(space: string, rgb: Triple): Triple {
   if (space === 'srgb') return rgb;
   if (space === 'srgb-linear') return linearize(rgb);
@@ -2392,6 +2401,19 @@ export function mixIn(
   space: string,
   method = 'shorter',
 ): string | null {
+  const mixed = mixedIn(a, b, t, space, method);
+  return mixed && serializeFine(mixed.rgb, mixed.a);
+}
+
+/** The same as numbers, its sRGB not clipped: what a canvas's gradient of an
+ *  interpolation method of its own is made of. */
+export function mixedIn(
+  a: string,
+  b: string,
+  t: number,
+  space: string,
+  method: string,
+): { rgb: Triple; a: number } | null {
   const x = readRgba(a);
   const y = readRgba(b);
   if (!x || !y) return null;
@@ -2410,6 +2432,5 @@ export function mixIn(
     }
   }
   const rgb = fromSpace(space, out);
-  if (!rgb) return null;
-  return serializeFine(rgb, alpha);
+  return rgb && { rgb, a: alpha };
 }

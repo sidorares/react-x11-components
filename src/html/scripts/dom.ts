@@ -26676,6 +26676,18 @@ export function installDom(
     colourOf,
     (value) => colourIn(value, 'srgb', true),
     (rgb, to) => convertColour(rgb, 'srgb', to),
+    (stops, space, hue, steps, into, exact) => {
+      const answer = call(
+        'gradientMix',
+        JSON.stringify(stops),
+        space,
+        hue,
+        `${steps},${into},${exact}`,
+      );
+      return typeof answer === 'string' && answer
+        ? answer.split(',').map(Number)
+        : null;
+    },
   );
   const IDENTITY = [1, 0, 0, 1, 0, 0];
 
@@ -26688,6 +26700,20 @@ export function installDom(
    *  is an `OffscreenCanvas` (4.12.5.1.6). */
   const canvasColours = new Map<string, string | null>();
   const CURRENT_COLOR = /currentcolor/i;
+  const LIGHT_DARK_COLOR = /light-dark\(/i;
+  /** Whether a canvas's used colour scheme is dark (CSS Color Adjust 1,
+   *  2.2): light for one in no document, and for an `OffscreenCanvas`. */
+  const darkScheme = (canvas: Any): boolean => {
+    if (!(canvas instanceof HTMLCanvasElement) || !canvas.isConnected) {
+      return false;
+    }
+    const names = str(getComputedStyle(canvas).colorScheme).split(/\s+/);
+    return (
+      names.includes('dark') &&
+      (!names.includes('light') ||
+        !!G.matchMedia('(prefers-color-scheme: dark)').matches)
+    );
+  };
   const canvasColour = (value: string, canvas?: Any): string | null => {
     if (CURRENT_COLOR.test(value)) {
       const current =
@@ -26696,11 +26722,15 @@ export function installDom(
           : 'rgb(0, 0, 0)';
       value = value.replace(/currentcolor/gi, current);
     }
-    let text = canvasColours.get(value);
+    // a `light-dark()` is picked by the canvas's own scheme, as it is set
+    const scheme =
+      LIGHT_DARK_COLOR.test(value) && darkScheme(canvas) ? 'dark' : 'light';
+    const key = scheme === 'dark' ? `dark ${value}` : value;
+    let text = canvasColours.get(key);
     if (text === undefined) {
-      text = str(call('canvasColor', value) ?? '') || null;
+      text = str(call('canvasColor', value, scheme) ?? '') || null;
       if (canvasColours.size > 4096) canvasColours.clear();
-      canvasColours.set(value, text);
+      canvasColours.set(key, text);
     }
     return text;
   };

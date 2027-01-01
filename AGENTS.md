@@ -8944,6 +8944,12 @@ closes a way out a DOM binding opens by accident:
   for a `float16` one, where `colourOf` is sRGB rounded to bytes. What goes
   through the host, a filter and a file, is bytes. An `ImageBitmap` keeps
   the floats beside its sRGB bytes, in their own space (`BitmapSlot.wide`).
+  **A gradient is a table of steps, each mixed at its middle, and two past
+  them** for before the first stop and after the last (`placeOf`), which a
+  place past either end reads: a step's middle is no stop's colour. A
+  gradient with a `colorInterpolationMethod` is mixed on the host
+  (`gradientMix`) by what mixes the document's gradients (`mixedIn`), and a
+  conic one's table is as fine as `conicTable`'s, so the two draw alike.
 - **A canvas draws an SVG `<img>` from a raster made before its `load`**
   (`_svgRasterFor`): a canvas reads an `<img>`'s pixels at once
   (`imagePixels`), and a drawing has none until it is drawn on a surface

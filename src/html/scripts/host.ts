@@ -345,6 +345,8 @@ import {
   colorFormText,
   LIGHT_DARK,
   lightDark,
+  intoCanvas,
+  mixedIn,
   rgbaExactIn,
   rgbaIn,
   rgbaOf,
@@ -3249,12 +3251,32 @@ const LEGACY_CHANNELS = /^\s*(?:rgb|hsl)a?\(\s*(?!from\s)/i;
 function canvasColorValue(
   value: string,
   view: Partial<HandleInternals> | null,
+  scheme: 'light' | 'dark' = 'light',
 ): string {
   let v = value.trim();
   if (SYSTEM_COLOR.test(v)) v = systemColors(v, view?.systemColors?.());
-  if (LIGHT_DARK.test(v)) v = lightDark(v, 'light') ?? v;
+  if (LIGHT_DARK.test(v)) v = lightDark(v, scheme) ?? v;
   return v;
 }
+
+/** A colour a page names on a canvas, as `canvasColorValue` has it, or ''
+ *  for a `light-dark()` that is none: of other than two parts, or with a
+ *  part that is no colour, whichever of them is picked. */
+function canvasColorText(
+  value: string,
+  view: Partial<HandleInternals> | null,
+  scheme: 'light' | 'dark' = 'light',
+): string {
+  if (!LIGHT_DARK.test(value)) return canvasColorValue(value, view);
+  for (const s of ['light', 'dark'] as const) {
+    if (lightDark(value, s) === null) return '';
+    if (!rgbaOf(canvasColorValue(value, view, s))) return '';
+  }
+  return canvasColorValue(value, view, scheme);
+}
+
+/** How many steps a canvas's gradient is laid down in (`raster.ts`). */
+const GRADIENT_STEPS_MOST = 4096;
 
 /** An alpha byte as a canvas writes it: the shortest decimal that comes
  *  back to the same byte, as Chrome has it — `0.5`, `0.25`, `0.004`. */
@@ -15406,7 +15428,7 @@ export class DomHost {
     [
       'color',
       function (op, a, b, c, d) {
-        const rgba = rgbaOf(canvasColorValue(text(a), this._seams.handle));
+        const rgba = rgbaOf(canvasColorText(text(a), this._seams.handle));
         return rgba ? rgba.map((v) => Math.round(v * 255)).join(',') : '';
       },
     ],
@@ -15414,7 +15436,7 @@ export class DomHost {
     [
       'colorIn',
       function (op, a, b, c, d) {
-        const value = canvasColorValue(text(a), this._seams.handle);
+        const value = canvasColorText(text(a), this._seams.handle);
         // a `float16` canvas's: nothing clipped, and nothing rounded
         if (c === true) {
           const exact = rgbaExactIn(value, text(b));
@@ -15422,6 +15444,43 @@ export class DomHost {
         }
         const rgba = rgbaIn(value, text(b));
         return rgba ? rgba.map((v) => Math.round(v * 255)).join(',') : '';
+      },
+    ],
+    // a canvas's gradient mixed in a space of its own, by a hue method: its
+    // stops `[offset, colour]` as JSON, and as `d` how many steps of it are
+    // asked for, in which colour space, and whether unclipped. Answered as
+    // straight channels and alpha, or '' where a space or a colour is none
+    [
+      'gradientMix',
+      function (op, a, b, c, d) {
+        const stops = (JSON.parse(text(a)) as [number, string][]).map(
+          ([at, colour]): [number, string] => [
+            at,
+            canvasColorText(colour, this._seams.handle),
+          ],
+        );
+        const [count, into, exact] = text(d).split(',');
+        const steps = Math.min(GRADIENT_STEPS_MOST, Number(count) || 0);
+        const out: number[] = [];
+        // and two past the last, before the first stop and after the last
+        for (let i = 0; i < steps + 2; i += 1) {
+          const t = i < steps ? (i + 0.5) / steps : i === steps ? -1 : 2;
+          let k = 0;
+          while (k < stops.length && stops[k][0] <= t) k += 1;
+          const from = stops[Math.max(0, k - 1)];
+          const to = stops[Math.min(stops.length - 1, k)];
+          const span = to[0] - from[0];
+          const mixed = mixedIn(
+            from[1],
+            to[1],
+            span > 0 ? (t - from[0]) / span : 0,
+            text(b),
+            text(c),
+          );
+          if (!mixed) return '';
+          out.push(...intoCanvas(mixed.rgb, into, exact === 'true'), mixed.a);
+        }
+        return out.join(',');
       },
     ],
     // and as a canvas reads one back (HTML 4.12.5.1.6, "serialization of
@@ -15570,7 +15629,11 @@ export class DomHost {
     [
       'canvasColor',
       function (op, a, b, c, d) {
-        const value = canvasColorValue(text(a), this._seams.handle);
+        const value = canvasColorText(
+          text(a),
+          this._seams.handle,
+          b === 'dark' ? 'dark' : 'light',
+        );
         const rgba = rgbaOf(value);
         if (!rgba) return '';
         // a legacy colour is one with a `none` in it too, which a canvas
