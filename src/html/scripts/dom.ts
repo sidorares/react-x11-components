@@ -68072,7 +68072,7 @@ export function installDom(
         href,
         str(anchor.getAttribute('download') ?? ''),
         blob instanceof Blob ? base64OfBytes(blob._bytes) : '',
-        blob instanceof Blob ? blob.type : '',
+        `${linkReferrerPolicy({ sourceElement: anchor })} ${blob instanceof Blob ? blob.type : ''}`,
       ) === true
     );
   };

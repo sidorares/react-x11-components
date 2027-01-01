@@ -3974,9 +3974,8 @@ never run a script.
 The `Unsafe` forms are Trusted Types sinks, sanitize only where one is named,
 and run what they put in where `runScripts` is true.
 A stream's parser is the host's (`streamingFragment`), and each chunk puts in
-what it settled: every top-level node but the last, which may still be open
-or a text still growing, so the last comes in with the next one or at
-`close()`.
+what it settled: every top-level node but a last one still open, or a text still
+growing, which comes in once it is closed, with the next node or at `close()`.
 That is coarser than a browser, which puts nodes in as they are parsed.
 A stream before a child errors with `HierarchyRequestError` once that child
 has moved, and `streamHTML` empties its node as it is called.
@@ -6767,8 +6766,9 @@ clicked with no document around it, which is how a page saves what it has
 built. Another origin's `download` says nothing, as in a browser: the link is
 followed, and it is the response that decides.
 
-`HtmlDownloadRequest` is the `url`, the `filename` the attribute said, and for
-a `blob:` the `bytes` and `type`, which no network could reach.
+`HtmlDownloadRequest` is the `url`, the `filename` the attribute said, the
+`referrer` and `referrerPolicy` its `Referer` is worked out from, and for a
+`blob:` the `bytes` and `type`, which no network could reach.
 `HtmlNetwork.download(request, signal, from)` answers with what to write:
 `filename`, `type`, `size` where the server said, and `body`, which arrives a
 chunk at a time and has none of a document's limit on it.

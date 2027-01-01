@@ -103,7 +103,12 @@ metric(
     const shown = await page(LINK('href="report.pdf" download="out.pdf"'));
     await shown.press();
     assert.deepEqual(shown.saved, [
-      { url: 'https://example.test/dir/report.pdf', filename: 'out.pdf' },
+      {
+        url: 'https://example.test/dir/report.pdf',
+        filename: 'out.pdf',
+        referrer: PAGE,
+        referrerPolicy: '',
+      },
     ]);
     assert.deepEqual(shown.followed, []);
   },
@@ -366,3 +371,34 @@ nodeTest('a page’s bytes need no network', async () => {
   for await (const chunk of source.body) chunks.push(chunk);
   assert.equal(new TextDecoder().decode(chunks[0]), 'made');
 });
+
+nodeTest(
+  'a download says who referred it, under the policy it was asked for with',
+  async (t) => {
+    // WPT's download-referrerpolicy
+    const heard: (string | undefined)[] = [];
+    const server = createServer((request, response) => {
+      heard.push(request.headers.referer);
+      response.end('x');
+    });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    t.after(() => server.close());
+    const { port } = server.address() as AddressInfo;
+    const at = `http://127.0.0.1:${port}`;
+    const network = new HtmlNetwork();
+    for (const policy of ['', 'origin', 'no-referrer'] as const) {
+      const source = await network.download(
+        {
+          url: `${at}/get`,
+          filename: '',
+          referrer: `${at}/page?q`,
+          referrerPolicy: policy,
+        },
+        new AbortController().signal,
+        `${at}/page?q`,
+      );
+      for await (const _ of source.body);
+    }
+    assert.deepEqual(heard, [`${at}/page?q`, `${at}/`, undefined]);
+  },
+);

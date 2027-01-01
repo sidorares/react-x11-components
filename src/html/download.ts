@@ -14,6 +14,8 @@
 // `download` on the response has the body with no limit on it, where the body
 // of a document has one.
 
+import type { ReferrerPolicy } from './referrer.js';
+
 declare const URL: new (url: string) => { protocol: string; pathname: string };
 
 /** What a page asked to have saved. */
@@ -29,6 +31,12 @@ export interface HtmlDownloadRequest {
   bytes?: Uint8Array;
   /** Their type. */
   type?: string;
+  /** The address its `Referer` is worked out from, the document's whose link
+   *  it is, and the policy it is worked out under, the link's own or its
+   *  document's (HTML 4.6.5, "download the hyperlink"): absent, none is
+   *  sent. */
+  referrer?: string | null;
+  referrerPolicy?: ReferrerPolicy;
 }
 
 /** `onDownload`: a page asked for something to be saved. */
