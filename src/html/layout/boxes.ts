@@ -955,6 +955,31 @@ export const CLAMP_ESCAPES = new WeakMap<Box, Box[]>();
  *  in them (CSS Overflow 4, 5.3.1): set as each is laid out. */
 export const CLAMP_CUT = new WeakSet<Box>();
 
+/** Whether a clamp hides a box: it is past a clamp point, or in one that is
+ *  and in nothing that escapes it. */
+export function pastClamp(box: Box): boolean {
+  const path = new Set<Box>();
+  for (let at: Box | null = box; at; at = at.parent) {
+    if (
+      CLAMPED.has(at) &&
+      !CLAMP_ESCAPES.get(at)?.some((escaped) => path.has(escaped))
+    ) {
+      return true;
+    }
+    path.add(at);
+  }
+  return false;
+}
+
+/** The nearest line-clamp container around a float, which cuts it
+ *  (`CLAMP_CUT`), or null. */
+export function clampCutAround(float: Box): Box | null {
+  for (let at = float.parent; at; at = at.parent) {
+    if (at.style.lineClamp !== null) return CLAMP_CUT.has(at) ? at : null;
+  }
+  return null;
+}
+
 /**
  * How many times a box went into `CLAMPED` or came out of it, or went into
  * `CLIPPED_CELLS`: what a layout marks that the order of the layers reads

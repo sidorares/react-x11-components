@@ -3695,10 +3695,10 @@ metric(
 metric(
   'a balanced clamp evens out the lines it keeps, the ellipsis on the last',
   async () => {
-    // WPT's text-wrap-balance-line-clamp-003 and -004: the clamp first,
-    // its third line displaced by the ellipsis, then balanced; and where
-    // nothing can come down beside the ellipsis, it is alone on the line
-    // it displaced, not after the line before
+    // the clamp first, its third line cut at the letters that fit beside
+    // the ellipsis, as Chromium and Firefox cut it (WPT's
+    // block-ellipsis-043), then balanced: the two lines before it are as
+    // even as they come beside a last line the word fills
     const { node } = await render(
       '<style>body{margin:0} div{font-family:monospace;width:9.1ch;' +
         'text-wrap-style:balance;line-clamp:3}</style>' +
@@ -3707,9 +3707,9 @@ metric(
     );
     const el = view(node);
     const a = lineTextsOf(el, 'a').map((text) => text.trim());
-    assert.deepStrictEqual(a.slice(0, 2), ['1 2 3', '4 5 6']);
+    assert.deepStrictEqual(a.slice(0, 2), ['1 2 3 4 5', '6 7 8 9']);
     assert.strictEqual(a.length, 3);
-    assert.strictEqual(lastRunText(linesOf(el, 'a')[2]), '…');
+    assert.strictEqual(lastRunText(linesOf(el, 'a')[2]), '\u2026');
     const b = lineTextsOf(el, 'b').map((text) => text.trim());
     assert.deepStrictEqual(b.slice(0, 2), ['12345678', '123456']);
     assert.strictEqual(b.length, 3);
