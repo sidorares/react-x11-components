@@ -12086,6 +12086,9 @@ has its header row at the left with the rows under it.
   make it, and no item of a flex box whatever its `white-space`; a line
   break straight after `<pre>`'s start tag is dropped, as HTML's parser
   drops it) and CSS Text 4's halves of it
+- the other space separators at a line's end, an em space or a thin one as
+  much as an ideographic one, which hang there as white space does, while an
+  ogham space mark there goes
 - `white-space-collapse` and `text-wrap-mode`
 - `white-space-trim`, on its own and in `white-space`, which sets it back to
   `none` where it does not name it: `discard-before` and `discard-after` take
