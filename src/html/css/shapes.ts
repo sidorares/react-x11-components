@@ -47,6 +47,10 @@ export interface DrawingUnits {
  *  element inherits, over its own attribute. */
 export type ShapeStyle = Readonly<Record<string, string>>;
 
+/** The name a `ShapeStyle` has a `::selection`'s `text-shadow` by, which is
+ *  cast beside the text's own and not in place of it. */
+export const SELECTION_SHADOW = '-rx-selection-text-shadow';
+
 /** What the rules give the elements of one drawing, and all of it as a
  *  string: what a drawing's tree was last made with (`SvgDrawing`). */
 export interface ShapeStyles {
