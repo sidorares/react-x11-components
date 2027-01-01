@@ -15021,6 +15021,51 @@ test("a control's form attribute names a form in its own tree, only while it is 
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '|||true');
 });
 
+test('a scroll method answers a promise of whether another scroll interrupted it, settled once its own is over', async () => {
+  // CSSOM View 4 (WPT's css/cssom-view/element-scroll-promise*,
+  // window-scroll-promises and scroll-arguments)
+  const doc = await hosted(
+    '<style>.s { overflow: scroll; width: 100px; height: 100px } .s div { height: 2000px }</style>' +
+      '<div class="s" id="s"><div></div><div id="t"></div></div><p id="out"></p><script>(async () => {' +
+      'const s = document.getElementById("s"), t = document.getElementById("t"), r = [];' +
+      'r.push((await s.scrollTo({ top: 50 })).interrupted, s.scrollTop);' +
+      'const a = s.scrollTo({ top: 900, behavior: "smooth" });' +
+      'const b = s.scrollBy({ top: 300, behavior: "smooth" });' +
+      'r.push((await a).interrupted, (await b).interrupted, s.scrollTop);' +
+      'const c = t.scrollIntoView({ behavior: "smooth" }); s.scrollTop = 10;' +
+      'r.push((await c).interrupted, s.scrollTop);' +
+      'const d = t.scrollIntoView({ behavior: "smooth" }); s.remove();' +
+      'r.push(typeof (await d).interrupted);' +
+      'for (const bad of [() => s.scrollTo(5), () => s.scrollBy({ behavior: "" }), () => t.scrollIntoView({ behavior: "x" }), () => window.scrollTo(5)])' +
+      '  r.push(await bad().then(() => "none", (e) => e.name));' +
+      'r.push((await window.scrollTo(0, 0)).interrupted);' +
+      'document.getElementById("out").textContent = r.join(" "); })()</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.equal(
+    text,
+    'false 50 true false 350 true 10 boolean TypeError TypeError TypeError TypeError false',
+  );
+});
+
+test('scrollParent is the scroll container on the containing blocks that the element can see, else what scrolls the page', async () => {
+  // CSSOM View 7.1 (WPT's css/cssom-view/scrollParent and its
+  // -shadow-tree)
+  const doc = await hosted(
+    '<!doctype html><style>.s { overflow: scroll; height: 100px } .r { position: relative } .f { transform: scale(1) }</style>' +
+      '<div id="plain"></div><div class="s" id="three"><p id="fixedRoot" style="position: fixed"></p>' +
+      '<div class="f"><div class="s" id="two"><div class="r"><div class="s" id="one">' +
+      '<p id="child"></p><p id="none" style="display: none"></p><p id="abs" style="position: absolute"></p>' +
+      '<p id="fixed" style="position: fixed"></p><div id="host"><b id="light"></b></div></div></div></div></div></div>' +
+      '<p id="out"></p><script>const root = host.attachShadow({ mode: "open" });' +
+      'root.innerHTML = "<div id=in style=\'overflow: scroll; height: 50px\'><i></i><slot></slot></div>";' +
+      'const name = (e) => { const p = e.scrollParent(); return p === document.scrollingElement ? "page" : p ? p.id : String(p); };' +
+      'out.textContent = [plain, child, none, abs, fixed, fixedRoot, light, root.querySelector("i"), document.body, document.documentElement].map(name).join(" ");</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.equal(text, 'page one null two three null one in page null');
+});
+
 test('scrollIntoView brings what an svg holds into view, where it is drawn', async () => {
   // CSSOM View 7.1 (WPT's css/cssom-view/scrollIntoView-svg-shape and
   // -svg-container): a shape has no box, and nothing scrolled for one

@@ -14029,7 +14029,12 @@ frame for a quarter to most of a second, eased, with one `scrollend` at its
 end. A scroll of the same scroller ends it, but for one to where it is going
 already, which goes on; nested scrollers line the element up where the
 smooth scrolls inside them will leave it; and a scroller that snaps scrolls
-at once. A scroll that brings an element into view — `scrollIntoView`, the
+at once.
+Each of those methods answers a promise of `{ interrupted }`, settled once
+every scroll it started is over (CSSOM View 4).
+`scrollParent()` is the scroll container that scrolls an element, past one in
+a shadow tree the element is not in.
+A scroll that brings an element into view — `scrollIntoView`, the
 URL's fragment — lines the element up as its
 `scroll-snap-align` says where it is an area, whatever `block` and `inline`
 asked, in a container that snaps and in one that does not; A scroll container further out lines up the
