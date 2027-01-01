@@ -459,6 +459,7 @@ import { propertyRuleText, readPropertyRule } from '../css/property-rule.js';
 import {
   focusableElement,
   focusDelegateOf,
+  interactivityOf,
   isInert,
   isTabbable,
 } from '../focus.js';
@@ -12216,6 +12217,17 @@ export class DomHost {
         return slots.map((slot) => this.idOf(slot)).join(',');
       },
     ],
+    // the documents whose focused element was taken out since the last
+    // microtask asked, the focus not moved since (`focusreset`)
+    [
+      'focusResets',
+      function (op, a, b, c, d) {
+        if (a === 1) this._focusResetHeard = true;
+        const docs = this._focusResets;
+        this._focusResets = [];
+        return docs.map((doc) => this.idOf(doc)).join(',');
+      },
+    ],
     [
       'cssEventsHeard',
       function (op, a, b, c, d) {
@@ -17881,7 +17893,16 @@ export class DomHost {
         // a page's realm asks for the shorthands (`d`) only where it reads
         // one: they are no part of what a read of a longhand sends
         const send = (style: Record<string, string> | null): string =>
-          style ? JSON.stringify(d ? cssomShorthands(style) : style) : '';
+          style ? JSON.stringify(d ? composed(style) : style) : '';
+        // an element's `interactivity` is its ancestors' too, which its
+        // style alone does not say
+        const composed = (style: Record<string, string>) =>
+          part
+            ? cssomShorthands(style)
+            : {
+                ...cssomShorthands(style),
+                interactivity: interactivityOf(this._element(a)),
+              };
         // the computed values, which Typed OM reifies (`computedStyleMap`)
         if (d === 'values') {
           const el = this._element(a);
@@ -19550,6 +19571,7 @@ export class DomHost {
         // what a script took out with the focus has it no more (HTML's
         // removing steps), which `<Html>` still holds until its next render:
         // let go of quietly, so that a focus given back to it is told
+        this._focusResets = [];
         if (this._focusFixedUp) this._handle.forgetFocus?.(this._focusFixedUp);
         this._focusFixedUp = null;
         // whether the page asked for the focus to show, or not (FocusOptions'
@@ -19597,6 +19619,7 @@ export class DomHost {
       'blur',
       function (op, a, b, c, d) {
         this._focusAsks += 1;
+        this._focusResets = [];
         if (!this._opView || this._focusing === this._node(a)) {
           this._focusing = null;
         }
@@ -23457,6 +23480,42 @@ export class DomHost {
     }
   }
 
+  /** Whether a page listens for `focusreset`, and the documents it is owed
+   *  to: their focused element was taken out, and nothing has moved the
+   *  focus since. */
+  private _focusResetHeard = false;
+  private _focusResets: Document[] = [];
+
+  /** What a script took out of `parent` held its document's focused element,
+   *  a frame the focus is in among them: the document is owed `focusreset`
+   *  in the observers' microtask (whatwg/html#11995). */
+  private _focusResetOwed(parent: AnyNode, removed: readonly AnyNode[]): void {
+    const doc = this._ownerOf(parent);
+    if (shadowIncludingRoot(parent) !== doc) return;
+    const waiting = this._focusing;
+    const active =
+      waiting && this._ownerOf(waiting) === doc
+        ? waiting
+        : (this._drawing(parent)?.activeElement as Element | null | undefined);
+    // the frame the focus is in, which is in no document by now
+    const inFrame =
+      this._s.focused !== doc && this._s.focused
+        ? this._s.frameOf.get(this._s.focused)
+        : undefined;
+    const focused = active ?? inFrame;
+    if (!focused || focused === this._focusFixedUp) return;
+    const out = new Set<AnyNode>(removed);
+    let at = focused as AnyNode | null;
+    while (at) {
+      if (out.has(at)) {
+        this._focusResets.push(doc);
+        this._moQueued();
+        return;
+      }
+      at = at instanceof ShadowRoot ? at.host : at.parent;
+    }
+  }
+
   /** Whether what a script took out held the focused element: it lost the
    *  focus as it went (`_focusFixedUp`). */
   private _focusRemoved(removed: readonly AnyNode[]): void {
@@ -23495,7 +23554,10 @@ export class DomHost {
     this._tell(parent, change);
     if (removed.length) {
       if (this._containers?.any) this._containers.removed(removed);
-      if (!this._moving) this._focusRemoved(removed);
+      if (!this._moving) {
+        if (this._focusResetHeard) this._focusResetOwed(parent, removed);
+        this._focusRemoved(removed);
+      }
       if (!this._moving && this._captureOf) this._captureOut(removed);
       this._pointerLost(parent, removed);
       if (!this._moving) this._renderBlocking.removed();

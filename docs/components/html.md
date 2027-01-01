@@ -7828,6 +7828,11 @@ A focused element a script disables, hides or makes unfocusable keeps the
 page's focus, as `activeElement`, until the rendering update after its
 animation frame callbacks and resize observers, which blurs it (HTML
 8.1.7.3, the focus fixup); one taken out loses it at once.
+Its document hears `focusreset` in the mutation observers' microtask, unless
+something is focused before then.
+`interactivity: inert` makes an element and what it holds inert as the `inert`
+attribute does, and `interactivity: auto` in it takes that back. One set back
+with `initial` is still as its parent is, where CSS has it `auto`.
 That update asks the element itself, as the change left it, so the first
 frame after the change blurs it however late the document is redrawn.
 A focus no widget or stop has taken yet is fixed up the same way, a host its
@@ -15058,7 +15063,8 @@ github.com's login field takes Primer's accent border and inset shadow,
 where it kept its grey border. The field's ring is its element's
 `outline`, which the document draws round the border box — the UA sheet's
 `:focus-visible { outline: auto 1px -webkit-focus-ring-color }`, Chrome's,
-which is the palette's ring — and
+which is the palette's ring, in the element's `accent-color` where it has
+one — and
 the widget draws none of its own, so a page's `outline: none` takes it
 away and a ring of the page's own takes its place. Core's ring, round a
 widget that is only the content box of a field the page drew, stood inside
@@ -15657,7 +15663,15 @@ passes over, as Blink's does, and which a selection across it neither
 lights nor sets in its `::selection` colour. The caret and the bands of text fixed to
 the viewport are where the scroll draws it.
 
+**A `<frameset>` divides the window among its frames** (HTML 15.6), a
+grid whose tracks its `cols` and `rows` list: pixels while there is room,
+percentages, and `*` for what is left.
+Its `border`, 6 pixels where nothing says, is drawn between the frames in its
+`bordercolor`, and a `frameborder` of 0 takes it away.
+A frame is mounted as an `<iframe>` is, and no edge of one is dragged.
+
 **What `user-select: none` keeps out is no part of a selection.**
+An `auto` in one reads `auto` and does as its parent does.
 `user-select` (and `-webkit-user-select`) is CSS UI 4's: `none` leaves
 an element's text out, and `auto` inside it is `none` too, so a toolbar's
 labels are out however deep, while `text` takes a descendant back in. On a

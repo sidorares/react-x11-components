@@ -882,6 +882,7 @@ function mayTakeSizeContainment(el: Element, style: ComputedStyle): boolean {
 /** The elements a box may be replaced for (`replacedKind`, and an
  *  `<object>`'s image). */
 const MAYBE_REPLACED = new Set([
+  'frame',
   'img',
   'svg',
   'iframe',
@@ -15101,12 +15102,15 @@ export class Cascade {
     if (stretches.any) settleStretch(style, parentStyle);
     // `auto` is the parent's used value where that is `none` or `all`
     // (CSS UI 4, 6.1), which is what the parent's style holds: so text in
-    // a `user-select: none` toolbar is none however deep
-    if (
-      style.userSelect === 'auto' &&
-      (parentStyle.userSelect === 'none' || parentStyle.userSelect === 'all')
-    ) {
-      style.userSelect = parentStyle.userSelect;
+    // a `user-select: none` toolbar is none however deep, and reads `auto`
+    if (style.userSelect.startsWith('auto')) {
+      const above = parentStyle.userSelect;
+      style.userSelect =
+        above === 'none' || above === 'auto none'
+          ? 'auto none'
+          : above === 'all' || above === 'auto all'
+            ? 'auto all'
+            : 'auto';
     }
     settleOverflow(style);
     settleOutline(style, this._lookFor(style), this.scale * zoom);
@@ -19877,6 +19881,22 @@ function presentationHints(
       (type && BULLETS.has(type.toLowerCase()) ? type.toLowerCase() : null);
     if (mapped) push('list-style-type', mapped);
   }
+  if (tag === 'frameset') {
+    push('grid-template-columns', frameTracks(attr(el, 'cols')));
+    push('grid-template-rows', frameTracks(attr(el, 'rows')));
+    const gap = framesetBorder(el);
+    if (gap !== 6) {
+      push('gap', `${gap}px`);
+      push('column-rule-width', `${gap}px`);
+      push('row-rule-width', `${gap}px`);
+    }
+    const color = attr(el, 'bordercolor');
+    const legacy = color && legacyColor(color);
+    if (legacy) {
+      push('column-rule-color', legacy);
+      push('row-rule-color', legacy);
+    }
+  }
   if (tag === 'iframe') {
     // what it does not read as a number other than zero takes the border
     // the UA sheet gives every frame away (HTML 15.4.4), as Chromium reads
@@ -19985,6 +20005,62 @@ function ratioHint(
   if (w >= 0 && h >= 0 && !/%/.test(width + height)) {
     push('aspect-ratio', `auto ${w} / ${h}`);
   }
+}
+
+/** The tracks a `<frameset>`'s `cols` or `rows` lists (HTML 15.6, "rules for
+ *  parsing a list of dimensions"): a length takes its pixels while there is
+ *  room, a percentage its share, and a relative one what they leave. */
+function frameTracks(list: string | undefined): string {
+  const sizes = (list ?? '')
+    .replace(/,$/, '')
+    .split(',')
+    .map((text) => {
+      const m = /^[\s]*(\d*)(\.[\d\s]*)?\s*([%*]?)/.exec(text)!;
+      const value =
+        Number(m[1] || 0) + Number(`0${(m[2] ?? '').replace(/\s/g, '')}`);
+      const unit = m[1] || m[3] ? m[3] || 'px' : '*';
+      return { value: unit === '*' && !m[1] ? 1 : value, unit };
+    });
+  const has = (unit: string): boolean => sizes.some((s) => s.unit === unit);
+  // with nothing to take what is left, the sizes are shares of it all
+  const shares = !has('*') && !(has('%') && has('px'));
+  const percent = sizes.reduce(
+    (sum, s) => (s.unit === '%' ? sum + s.value : sum),
+    0,
+  );
+  const most = Math.max(1, ...sizes.map((s) => s.value));
+  return sizes
+    .map(({ value, unit }) => {
+      if (unit === '*' || shares) {
+        // no share so large that one beside it is a fraction of a pixel
+        const share = most > MOST_SHARE ? (value / most) * MOST_SHARE : value;
+        return `minmax(0, ${Math.max(share, unit === '*' ? 1 : 0)}fr)`;
+      }
+      return unit === '%'
+        ? `minmax(0, ${percent > 100 ? (value / percent) * 100 : value}%)`
+        : `minmax(0, ${Math.min(value, 1e5)}px)`;
+    })
+    .join(' ');
+}
+
+const MOST_SHARE = 500;
+
+/** The room between a `<frameset>`'s frames: its `border`, or that of the
+ *  frameset it is in, 6 pixels where none says, as Chromium has it, and
+ *  none under a `frameborder` of 0. */
+function framesetBorder(el: Element): number {
+  for (
+    let at: Element | null = el;
+    at && tagOf(at) === 'frameset';
+    at = at.parent as Element | null
+  ) {
+    const on = attr(at, 'frameborder')?.trim().toLowerCase();
+    if (on === '0' || on === 'no') return 0;
+    const border = nonNegativeInteger(attr(at, 'border'));
+    if (border !== null && border !== undefined) return Math.min(border, 1000);
+    if (on !== undefined) return 6;
+  }
+  return 6;
 }
 
 const SIZED = new Set([

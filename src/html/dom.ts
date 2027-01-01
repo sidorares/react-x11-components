@@ -339,7 +339,7 @@ export function setScriptText(el: Element, text: string): void {
  */
 const UNENDED_SCRIPTS = new WeakSet<Element>();
 /** The document a node is in, through the hosts of its shadow trees. */
-function documentAround(node: AnyNode): Document | null {
+export function documentAround(node: AnyNode): Document | null {
   let at: AnyNode | null = node;
   while (at) {
     // a shadow root is a `Document` too
