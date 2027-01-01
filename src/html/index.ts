@@ -2631,8 +2631,10 @@ export function makeHtmlHandle(
     timelineSource: (element, axis) =>
       nodeRef.current?.timelineSourceOf(element, axis),
     cancelCss: (kind, key) => nodeRef.current?.cancelCss(kind, key),
-    cssKeyframes: (element, pseudo, name, easing) =>
-      nodeRef.current?.cssKeyframesOf(element, pseudo, name, easing) ?? null,
+    cssKeyframes: (element, pseudo, name, easing, rule) =>
+      nodeRef.current?.cssKeyframesOf(element, pseudo, name, easing, rule) ??
+      null,
+    keyframesRule: (name) => nodeRef.current?.keyframesRule(name) ?? null,
     focusStartAt: (element) => nodeRef.current?.startAt(element),
     transitionCaptureOld: (scope, roots) =>
       nodeRef.current?.transitionCaptureOld(scope, roots) ?? '',

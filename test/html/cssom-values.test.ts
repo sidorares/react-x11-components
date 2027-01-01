@@ -2435,3 +2435,16 @@ test("a var() in a size query's length is the container's, its fallback taken wh
   );
   assert.deepStrictEqual(out, ['rgb(0, 128, 0)']);
 });
+
+test('an @page rule keeps a property that does not apply to a page, as any block does', async () => {
+  // WPT's css-page/cssom/margin-001
+  const page = await scriptedPage(
+    '<style>@page { color: red; column-count: 7; margin-left: 1px }</style>' +
+      '<script>var s = document.styleSheets[1].cssRules[0].style;' +
+      's.setProperty("z-index", "3"); console.log("is " + Array.from(s))</script>',
+  );
+  assert.equal(
+    await page.until('is'),
+    'color,column-count,margin-left,z-index',
+  );
+});

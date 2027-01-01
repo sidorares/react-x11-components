@@ -1699,9 +1699,12 @@ export function containerBoxes(
   /** What a drag's layout set aside, which is the tree's for as long as it
    *  lives and in no walk down `children` (`asideOf`). */
   aside: ReadonlyMap<Box, Box[]> | null = null,
+  /** The HTML its drawings hold, whose boxes are in trees of their own. */
+  foreign: BoxTree['foreign'] = undefined,
 ): Map<Element, Box> {
   const out = new Map<Element, Box>();
   const stack: Box[] = [root];
+  if (foreign) for (const { tree } of foreign.values()) stack.push(tree.root);
   while (stack.length) {
     const box = stack.pop()!;
     if (
@@ -3185,7 +3188,9 @@ export function buildSubtrees(
   );
   const next: BoxTree = {
     ...tree,
-    ...(tree.containers && { containers: containerBoxes(tree.root) }),
+    ...(tree.containers && {
+      containers: containerBoxes(tree.root, null, tree.foreign),
+    }),
     ...stylers,
     text,
     textBoxes,
@@ -4902,7 +4907,17 @@ class Builder {
     // finds its container among: this build's as it goes, and the tree's
     // once it is the tree's
     const styles = this._styles;
-    cascade.stylesOf = (el) => styles.get(el)?.style;
+    // and in what its drawings hold, each a tree of its own, which a query
+    // asked again after a layout finds its container in
+    const foreignStyle = (el: Element): ComputedStyle | undefined => {
+      if (!this._foreign) return undefined;
+      for (const { tree } of this._foreign.values()) {
+        const found = tree.styles.get(el);
+        if (found) return found.style;
+      }
+      return undefined;
+    };
+    cascade.stylesOf = (el) => styles.get(el)?.style ?? foreignStyle(el);
     cascade.pageColorScheme = metaColorScheme(root);
     // what the HTML parser's documents have, written or implied: an XML
     // document's root element is whatever it says, with nothing around it
@@ -5370,7 +5385,9 @@ class Builder {
     assignSubtreeRanges(rootBox);
     const copies = this._copies!;
     return {
-      ...(cascade.readsContainers && { containers: containerBoxes(rootBox) }),
+      ...(cascade.readsContainers && {
+        containers: containerBoxes(rootBox, null, this._foreign ?? undefined),
+      }),
       ...(this._foreign && { foreign: this._foreign }),
       root: rootBox,
       anonymous,

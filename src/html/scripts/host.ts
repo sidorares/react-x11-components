@@ -376,7 +376,7 @@ import {
 import type { ComputedStyle, FontQuery, RootLook } from '../css/style.js';
 import type { CanvasText } from '../canvas-text.js';
 import type { DocumentFontFace, FontMatch, WebFonts } from '../fonts.js';
-import type { FontFaceInit, Stylesheet } from '../css/parse.js';
+import type { FontFaceInit, KeyframesRule, Stylesheet } from '../css/parse.js';
 import { mediaListItems } from '../css/media-text.js';
 import { parseContainerPrelude } from '../css/containers.js';
 import {
@@ -1683,6 +1683,7 @@ export interface HandleInternals {
     pseudo: string,
     name: string,
     lastEasing?: string,
+    rule?: KeyframesRule | null,
   ):
     | {
         /** A number, or a timeline offset (`cover 0%`). */
@@ -1694,6 +1695,8 @@ export interface HandleInternals {
         values: Record<string, string>;
       }[]
     | null;
+  /** The document's `@keyframes` of a name (`HtmlViewNode.keyframesRule`). */
+  keyframesRule(name: string): KeyframesRule | null;
   /** Move the sequential focus navigation starting point (HTML 6.6.4) to
    *  an element, as the focusing steps for it do whether or not it takes
    *  the focus (`HtmlViewNode.startAt`). */
@@ -4486,16 +4489,10 @@ function pageDescriptor(name: string, value: string): string | null {
   return turns[0] === 'landscape' ? `${sizes[0]} landscape` : sizes[0];
 }
 
-/** The properties an `@page` rule declares beside its descriptors: those
- *  of the page context (CSS Paged Media 3, 8), its margins, its box's
- *  padding, border and background, and the text it is drawn in. */
-const PAGE_CONTEXT =
-  /^(?:margin(?:-.+)?|padding(?:-.+)?|border(?!-(?:collapse|spacing)$)(?:-.+)?|background(?:-.+)?|outline(?:-.+)?|box-shadow|color|font(?:-.+)?|line-height|direction|counter-(?:increment|reset|set)|quotes|visibility)$/;
-
 /** An `@page` block's declarations, in order: its descriptors by their
- *  grammars (`pageDescriptor`), and the properties of the page context as
- *  any block takes them, a shorthand as its longhands; what is none of
- *  either dropped, and the last of each name standing. */
+ *  grammars (`pageDescriptor`), and every property as any block takes it,
+ *  one that does not apply to a page among them, a shorthand as its
+ *  longhands; the last of each name standing. */
 function pageDeclarations(
   block: string | null | undefined,
 ): { prop: string; value: string; important: boolean }[] {
@@ -4512,7 +4509,6 @@ function pageDeclarations(
       if (value !== null) put({ prop, value, important: d.important });
       continue;
     }
-    if (!PAGE_CONTEXT.test(prop)) continue;
     // a page has no siblings to count (CSS Values 5, 9)
     if (hasTreeCounting(d.value)) continue;
     const one = `${prop}: ${d.value}${d.important ? ' !important' : ''}`;
@@ -4559,7 +4555,6 @@ function withPageDeclaration(
     if (said === null) return null;
     set = said ? [{ prop, value: said, important }] : [];
   } else {
-    if (!PAGE_CONTEXT.test(prop)) return null;
     // as a block of it alone takes it
     const alone = withDeclaration('', prop, value, priority);
     if (alone === null) return null;
@@ -19023,10 +19018,20 @@ export class DomHost {
       function (op, a, b, c, d) {
         this.flush();
         const el = this._element(a);
+        // the animation's key and its easing as last read
+        const [, key, easing] = /^(\d*) (.*)$/s.exec(text(d))!;
         const handle = this._drawing(el) as Partial<HandleInternals> | null;
+        // the rule is of the animation's document, which its target, one a
+        // page set, need not be in
+        const own = key ? this._cssView(key) : handle;
         const frames =
-          handle?.cssKeyframes?.(el, text(b), text(c), text(d) || undefined) ??
-          null;
+          handle?.cssKeyframes?.(
+            el,
+            text(b),
+            text(c),
+            easing || undefined,
+            own === handle ? null : own?.keyframesRule?.(text(c)),
+          ) ?? null;
         // an unresolved offset, NaN, which JSON has none of, as `'nan'`
         return frames
           ? JSON.stringify(frames, (k, v) =>

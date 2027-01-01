@@ -968,3 +968,24 @@ test('an effect taken from a CSS animation keeps the frames its rule gives, and 
   );
   assert.equal(await page.until('out'), '2,true,1,100000,1,0.5,1');
 });
+
+test('a CSS animation given an element of another document has its own document’s frames there, and one in skipped content its implicit one', async () => {
+  // WPT's css-animations/KeyframeEffect-getKeyframes-cross-document
+  const page = await scriptedPage(
+    '<style>@keyframes k { to { background-color: currentcolor } }</style>' +
+      '<div id="o"><p id="p" style="color:rgb(0,0,255);animation:k 9s"></p></div>' +
+      '<iframe id="f" srcdoc="<p id=q style=color:rgb(1,2,3)></p>"></iframe>' +
+      '<script>onload = function () {' +
+      ' var e = p.getAnimations()[0].effect, r = [];' +
+      ' var g = function () { var k = e.getKeyframes();' +
+      '  r.push(k.length, k[k.length - 1].backgroundColor) };' +
+      ' o.style.contentVisibility = "hidden"; p.style.color = "rgb(4,5,6)"; g();' +
+      ' e.target = f.contentDocument.getElementById("q"); g();' +
+      ' e.target.style.color = "rgb(7,8,9)"; g();' +
+      ' console.log("got " + r.join("|")) }</script>',
+  );
+  assert.equal(
+    await page.until('got'),
+    '2|rgb(4, 5, 6)|2|rgb(1, 2, 3)|2|rgb(7, 8, 9)',
+  );
+});

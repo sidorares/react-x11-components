@@ -15826,7 +15826,13 @@ export class HtmlViewNode extends Node {
       if (!found) return null;
       out.push({ x: found.x, y: found.y, width: 0, height: found.height });
     } else {
-      collectBands(tree.root, from, to, 0, 0, out, true, shift);
+      // each text's own, one after another on a line among them (CSSOM View
+      // 6.2), where one band for both is what a selection is drawn as
+      for (const text of tree.textNodes) {
+        const a = Math.max(from, text.start);
+        const b = Math.min(to, text.end);
+        if (a < b) collectBands(tree.root, a, b, 0, 0, out, true, shift);
+      }
     }
     return out.map((r) => ({
       x: r.x / s,
@@ -22151,12 +22157,27 @@ export class HtmlViewNode extends Node {
     const cascade = this._cascade;
     if (!cascade?.readsContainers) return null;
     const boxes = this._containerBoxesOf(tree);
-    return cascade.containersMoved(
+    const { foreign } = tree;
+    const drawings = new Set<Element>();
+    const moved = cascade.containersMoved(
       containerSizer(tree, boxes),
       (el) => this._scrollStatesOf(boxes.get(el)),
-      (el) => tree.styles.has(el),
+      (el) => {
+        if (tree.styles.has(el)) return true;
+        // what a drawing's `<foreignObject>` holds is styled in a tree of
+        // its own, built with the drawing
+        if (!foreign) return false;
+        for (const object of foreign.values()) {
+          if (!object.tree.styles.has(el) || !object.svg.el) continue;
+          drawings.add(object.svg.el);
+          return true;
+        }
+        return false;
+      },
       () => (this._unboxed = null),
     );
+    for (const el of drawings) moved?.add(el);
+    return moved;
   }
 
   /** The tree whose boxes hold what the last layout gave them, while the
@@ -22227,7 +22248,11 @@ export class HtmlViewNode extends Node {
   /** A tree's containers (`BoxTree.containers`): one built before any style
    *  read one has none taken, and takes them as a read first asks. */
   private _containerBoxesOf(tree: BoxTree): Map<Element, Box> {
-    return (tree.containers ??= containerBoxes(tree.root, asideOf(tree)));
+    return (tree.containers ??= containerBoxes(
+      tree.root,
+      asideOf(tree),
+      tree.foreign,
+    ));
   }
 
   /**
@@ -27112,6 +27137,16 @@ export class HtmlViewNode extends Node {
     // a fragment a script builds before it puts it in, an element it took
     // out. Its coming in is a change to the document, and says so.
     if (!inDocument(change.target, this._source.document)) return true;
+    // The root's box is laid out in its first `<body>`'s writing mode and
+    // direction (`Builder._principalStyleOf`), and another may be first now
+    if (
+      change.type === 'childList' &&
+      isElement(change.target) &&
+      isRootElement(change.target) &&
+      changedNodes(change).some((n) => isElement(n) && tagOf(n) === 'body')
+    ) {
+      return false;
+    }
     // A view transition's pseudo-elements are the root element's, styled
     // from its rules as their tree is built (`_transitionTree`), which no
     // reach of a change says: an attribute of the root changed while the
@@ -29993,6 +30028,13 @@ export class HtmlViewNode extends Node {
    * subject's view, or none — and range, and where its time is on the
    * clock's. Keyed by its run, which a page's `CSSAnimation` is kept by.
    */
+  /** The `@keyframes` of a name, for an animation of this document's whose
+   *  effect a page gave an element of another's (`cssKeyframesOf`). */
+  keyframesRule(name: string): KeyframesRule | null {
+    this._prepare(this._width);
+    return this._cascade?.keyframes(name) ?? null;
+  }
+
   /**
    * A CSS animation's keyframes as `getKeyframes()` lists them (CSS
    * Animations 2, 4.3): its `@keyframes`' frames in order of offset, each
@@ -30014,6 +30056,9 @@ export class HtmlViewNode extends Node {
     /** Its `animation-timing-function` as last read, for one no style of
      *  the tree's says it of: taken away, or skipped. */
     lastEasing = 'ease',
+    /** The rule, where the animation is of another document's than its
+     *  target, a page having set it: that document's (`keyframesRule`). */
+    given: KeyframesRule | null = null,
   ):
     | {
         offset: number | { rangeName: string; pct: number };
@@ -30027,7 +30072,7 @@ export class HtmlViewNode extends Node {
     | null {
     this._prepare(this._width);
     const cascade = this._cascade;
-    const rule = cascade?.keyframes(name) ?? null;
+    const rule = given ?? cascade?.keyframes(name) ?? null;
     if (!rule) return null;
     // one that sets nothing an animation runs has no frames
     if (!rule.frames.some((f) => f.declarations.length)) return [];
@@ -30158,9 +30203,12 @@ export class HtmlViewNode extends Node {
     // style under its animations, of those properties alone, and no frame
     // where every one is set there (CSS Animations 1, 3)
     let record: Record<string, string> | undefined;
-    // an element that is not rendered has no style to run from or to
+    // an element that is not displayed has no style to run from or to, and
+    // one in what `content-visibility` skips has
+    const tree = this._tree;
     const rendered =
-      !!this._tree?.styles.has(element) &&
+      !!tree &&
+      (tree.styles.has(element) || inSkipped(tree, element)) &&
       this._styleOf(element)?.display !== 'none';
     const implicit = (at: number): Frame | null => {
       if (!rendered) return null;
@@ -30289,6 +30337,8 @@ export class HtmlViewNode extends Node {
     const cascade = this._cascade;
     if (pseudo || !tree || !cascade) return null;
     const parent = flatParentOf(element);
+    // one no slot of its host's takes has no style to read a frame by
+    if (!parent && isElement(element.parent)) return null;
     const parentStyle =
       (parent && isElement(parent) ? this._styleOf(parent) : null) ??
       tree.root.style;

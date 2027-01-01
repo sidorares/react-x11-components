@@ -7508,7 +7508,7 @@ export function installDom(
         target._id,
         effect._css.pseudo,
         effect._css.name,
-        effect._css.easing,
+        (effect._css.key ?? '') + ' ' + (effect._css.easing ?? ''),
       ),
     );
     if (!raw) return [];
@@ -7722,7 +7722,12 @@ export function installDom(
     }
     /** The CSS animation it is of, where it is one's: its name and its
      *  pseudo-element's key, by which the host answers its keyframes. */
-    _css: { name: string; pseudo: string; easing?: string } | null = null;
+    _css: {
+      name: string;
+      pseudo: string;
+      key?: number;
+      easing?: string;
+    } | null = null;
     /** Whether a page set its keyframes (`setKeyframes()`), which stand
      *  over a CSS animation's `@keyframes` from then on. */
     _ownFrames = false;
@@ -11789,6 +11794,7 @@ export function installDom(
         effect._css = {
           name: info.name,
           pseudo: String(info.pseudo || '').replace(/^:+/, ''),
+          key: info.key,
         };
         a = new CSSAnimation(effect, cssTimelineOf(info.timeline, el));
         a._on = el;
