@@ -8471,7 +8471,7 @@ it, against the viewport's `top` and start side alone.
 A float, an inline-block and an absolute box of `width: auto` shrink to fit
 the room their margins leave, and an absolute box the room its offset or its
 static position leaves: at `left: 50%` it has half the width.
-One centred about its static position has twice the room there is to the nearer side of its containing block.
+One centred about its static position has twice the room there is to the nearer side of its containing block, by its own `justify-self` in a block's flow as by its flex box's or its grid's alignment.
 None is narrower than its longest word.
 An absolute box with both offsets down and `height: auto` has the height they
 leave it as a definite one, so a percentage height in it is of that height, a
@@ -9606,8 +9606,10 @@ the start and `space-around` and `space-evenly` in the middle, and only an
 A `last baseline` is at the end, as in Firefox and Safari, where Chrome does
 not take one, and a block taller than the column it is in keeps its content at
 its start.
-It does not apply in a vertical writing mode yet, where the content starts at
-the top as before.
+In a vertical writing mode it moves the content across the page, floats and
+static positions with it, in the box that turns its flow.
+In a cell, `unsafe` may set the content past the cell's top, which a collapsed
+row can leave too short for it.
 A block that makes a formatting context of its own — an `overflow` that
 scrolls (any but `visible` and `clip`), a table, `display: flow-root`, a list
 item written `flow-root list-item`, or an inline one written

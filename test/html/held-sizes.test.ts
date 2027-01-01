@@ -132,3 +132,43 @@ metric(
     assert.strictEqual(boxOf(el, 'i').y - boxOf(el, 'g').y, 112.5);
   },
 );
+
+metric(
+  "align-content moves what a vertical flow's root holds down the flow, floats and all, and an unsafe one goes past a cell's top",
+  async () => {
+    const root = (id: string, mode: string) =>
+      `<div id="${id}" style="writing-mode:${mode};width:100px;height:60px;align-content:end">` +
+      `<i id="${id}f" style="float:left;width:20px;height:20px"></i><div style="width:20px;height:30px"></div></div>`;
+    const { node } = await render(
+      root('l', 'vertical-lr') +
+        root('r', 'vertical-rl') +
+        '<table style="border-spacing:0"><tr style="height:30px"><td id="c" rowspan="2" style="padding:0;align-content:unsafe end">' +
+        '<div id="d" style="width:9px;height:60px"></div></td></tr><tr style="height:30px;visibility:collapse"></tr></table>',
+    );
+    const el = view(node);
+    const at = (id: string) =>
+      el.elementRect(findById(el.document, id)!)!.x -
+      el.elementRect(findById(el.document, id[0])!)!.x;
+    assert.strictEqual(at('lf'), 80);
+    assert.strictEqual(at('rf'), 0);
+    assert.strictEqual(boxOf(el, 'd').y - boxOf(el, 'c').y, -30);
+  },
+);
+
+metric(
+  "a turned grid counts its columns against its greatest size, a replaced box is held to its widest, and justify-self leaves a static position's room",
+  async () => {
+    const { node } = await render(
+      '<div style="writing-mode:vertical-rl;width:500px"><div id="g" style="display:grid;writing-mode:horizontal-tb;grid-auto-rows:50px;grid-template-columns:repeat(auto-fill,50px);max-width:50%"><div></div></div></div>' +
+        '<div style="width:0;height:100px"><canvas id="c" width="100" height="100" style="width:100%;min-width:max-content"></canvas></div>' +
+        '<div style="position:relative;width:400px;height:20px"><div style="margin-left:80px;width:140px">' +
+        '<div id="a" style="position:absolute;justify-self:center"><i style="display:inline-block;width:250px"></i> <i style="display:inline-block;width:250px"></i></div></div></div>',
+    );
+    const el = view(node);
+    // along its lines, down the frame it is in
+    assert.strictEqual(boxOf(el, 'g').height, 250);
+    assert.strictEqual(boxOf(el, 'c').width, 100);
+    // twice the 150 from its centre to the nearer side
+    assert.strictEqual(boxOf(el, 'a').width, 300);
+  },
+);
