@@ -42,6 +42,7 @@ import type { installEme } from './eme.js';
 import type { installMediaCapabilities } from './media-capabilities.js';
 import type { installBackgroundApis } from './background.js';
 import type { installObservable } from './observable.js';
+import type { installBoxQuads } from './box-quads.js';
 import type { installNavigatorApis } from './navigator-apis.js';
 import type { installMachineApis } from './machine-apis.js';
 import type { installShapedText } from './shaped-text.js';
@@ -165,6 +166,7 @@ export function installDom(
   backgroundApi: typeof installBackgroundApis,
   privateTokensApi: typeof installPrivateTokens,
   observableApi: typeof installObservable,
+  boxQuadsApi: typeof installBoxQuads,
   webnnApi: typeof installWebNN,
   webnnOps: typeof webnnOperations,
   namedAccess: boolean,
@@ -674,6 +676,7 @@ export function installDom(
     'canvasColor',
     'supports',
     'rect',
+    'boxSpace',
     'rects',
     'svg',
     'svgLength',
@@ -4783,6 +4786,17 @@ export function installDom(
   };
   /** The geometry interfaces, which are made after these. */
   const geom = (): Any => GEOMETRY.classes;
+  /** `box-quads.ts`, made as a page first calls one of its methods. */
+  let boxQuadsMade: ReturnType<typeof installBoxQuads> | null = null;
+  const boxQuads = (): Any =>
+    (boxQuadsMade ??= boxQuadsApi({
+      // a node of a linked realm answers by its own
+      space: (node: Any) => node._boxSpace(),
+      frameOf: (doc: Any) => doc._frameAround(),
+      classes: geom,
+      isNode: (value: Any) => typeof value?._boxSpace === 'function',
+      error: (message, name) => new DOMException(message, name),
+    }));
   const newMatrix = (init?: Any): Any =>
     init === undefined
       ? new (geom().DOMMatrix)()
@@ -13549,6 +13563,20 @@ export function installDom(
     splitText(offset: Any): Any {
       return wrap(Number(call('splitText', this._id, Number(offset) >>> 0)));
     }
+    /** Its lines as a range measures them, with no edges, from the first's
+     *  corner (`box-quads.ts`): bounds, where a transform turns them. */
+    _boxSpace(): Any {
+      const range = new Range();
+      range.selectNodeContents(this);
+      const lines = Array.from(range.getClientRects()) as Any[];
+      if (!lines.length || !this.data) return null;
+      const { x, y } = lines[0];
+      const box = lines.flatMap((r) => [r.x - x, r.y - y, r.width, r.height]);
+      return {
+        map: [1, 0, x, 0, 1, y, 0, 0, 1],
+        boxes: { margin: box, border: box, padding: box, content: box },
+      };
+    }
   }
   Object.defineProperty(Text.prototype, 'nodeType', nodeTypeOf(3));
   class Comment extends CharacterData {
@@ -15821,6 +15849,34 @@ export function installDom(
       if (!r) return new DOMRect();
       const v = scrollAround(this);
       return GEOMETRY.laid(r[0] - v.scrollX, r[1] - v.scrollY, r[2], r[3]);
+    }
+    /** Its boxes in a space of its own, and the map to its viewport
+     *  (`box-quads.ts`). */
+    _boxSpace(): Any {
+      const flat = String(call('boxSpace', this._id) ?? '');
+      if (flat) {
+        const [map, margin, border, padding, content] = flat
+          .split('|')
+          .map((part) => part.split(',').map(Number));
+        const v = scrollAround(this);
+        for (let i = 0; i < 3; i += 1) {
+          map[i] -= v.scrollX * map[6 + i];
+          map[3 + i] -= v.scrollY * map[6 + i];
+        }
+        return { map, boxes: { margin, border, padding, content } };
+      }
+      // what an `<svg>` holds has one box, its own, through its matrix
+      const at = this as Any;
+      const m = at.ownerSVGElement && at.getScreenCTM?.();
+      if (!m || !at.getClientRects().length) return null;
+      const b = at.getBBox();
+      const x = m.a * b.x + m.c * b.y + m.e;
+      const y = m.b * b.x + m.d * b.y + m.f;
+      const box = [0, 0, b.width, b.height];
+      return {
+        map: [m.a, m.c, x, m.b, m.d, y, 0, 0, 1],
+        boxes: { margin: box, border: box, padding: box, content: box },
+      };
     }
     getClientRects(): Any {
       // a rectangle a fragment: each piece columns broke a box into, each
@@ -39901,6 +39957,24 @@ export function installDom(
     }
     // the root, or in quirks mode the body where it scrolls nothing of
     // its own, and else nothing (CSSOM View 7)
+    /** The element that shows this document in the one around it. */
+    _frameAround(): Any {
+      return this === document
+        ? frameElementNow()
+        : wrap(Number(call('frameElement', this._id)));
+    }
+    /** Its viewport, whichever box is asked for (`box-quads.ts`). */
+    _boxSpace(): Any {
+      const root = this.documentElement;
+      if (!root || (this !== document && !this.defaultView)) return null;
+      const v = this === document ? viewport() : (frameViewport(this) as Any);
+      const [barX, barY] = barRoom(this);
+      const box = [0, 0, v.width - barX, v.height - barY];
+      return {
+        map: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+        boxes: { margin: box, border: box, padding: box, content: box },
+      };
+    }
     get scrollingElement(): Any {
       if (!call('quirks', this._id)) return this.documentElement;
       const body = this.body;
@@ -45423,6 +45497,31 @@ export function installDom(
       fits: fits === 1,
     };
   };
+  // CSSOM View's GeometryUtils, on each interface that has the mixin
+  for (const Interface of [Element, Text, Document] as Any[]) {
+    const utils = {
+      getBoxQuads(options: Any = undefined): Any {
+        return boxQuads().quads(this, options);
+      },
+      convertQuadFromNode(quad: Any, from: Any, options: Any = undefined): Any {
+        return boxQuads().convert(this, 'Quad', quad, from, options);
+      },
+      convertRectFromNode(rect: Any, from: Any, options: Any = undefined): Any {
+        return boxQuads().convert(this, 'Rect', rect, from, options);
+      },
+      convertPointFromNode(
+        point: Any,
+        from: Any,
+        options: Any = undefined,
+      ): Any {
+        return boxQuads().convert(this, 'Point', point, from, options);
+      },
+    };
+    Object.defineProperties(
+      Interface.prototype,
+      Object.getOwnPropertyDescriptors(utils),
+    );
+  }
   /** The viewport of a frame's document of this realm's, which has no realm
    *  of its own: its frame's content box, scrolled as its view has it. */
   const frameViewport = (

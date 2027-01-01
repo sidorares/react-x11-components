@@ -2402,6 +2402,7 @@ export function makeHtmlHandle(
       nodeRef.current?.viewportMoves(element) ?? 'xy',
     elementRects: (element: Element) =>
       nodeRef.current?.elementRects(element) ?? null,
+    boxSpace: (element: Element) => nodeRef.current?.boxSpace(element) ?? null,
     pseudoElementRect: (
       element: Element,
       which: string,
