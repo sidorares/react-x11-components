@@ -14731,6 +14731,8 @@ One is disabled at the end of what its scroller can come to rest at, a snap
 container's last snap position.
 The buttons and the group are in the scroller's writing mode, as its content
 is.
+A marker is inert as its group is, or by its own rules, and works where only
+the element it is of is inert.
 It takes the focus, and follows no link around the scroller; a button of an
 element that scrolls nothing is no control, and the click is the link's.
 `:hover` and `:active` after a marker, a button or the group are the
