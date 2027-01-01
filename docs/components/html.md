@@ -11545,8 +11545,6 @@ A pattern with no tile, one with no `width` or `height`, a `viewBox` of no
 area or nothing in it, paints what a paint server that is not there does.
 A gradient's stop may be `currentcolor`, its stops are mixed in linear light
 under `color-interpolation: linearRGB`, and a radial one's start at its `fr`.
-A user's event at a `<use>` is heard first by the element it names, whose
-listeners its copy has (SVG 2, 5.6), with that element for its target there.
 A shape is painted in its `paint-order`, where a text's is not read yet.
 A `fill` or a `stroke` whose `url()` names no paint server is its fallback,
 `url(#x) green`, or `none` where it has none (SVG 2, 13.2), and a `url()`'s

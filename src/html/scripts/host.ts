@@ -12074,11 +12074,10 @@ export class DomHost {
       function (op, a, b, c, d) {
         return eventPath(
           this._node(a),
-          b === true || b === 'user',
+          b === true,
           c ? this._node(c) : null,
           (node) => this.idOf(node),
           d ? this._node(d) : null,
-          b === 'user',
         );
       },
     ],

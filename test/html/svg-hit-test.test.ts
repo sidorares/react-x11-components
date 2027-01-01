@@ -5,8 +5,7 @@
 // case expects is what Chromium answers.
 import assert from 'node:assert/strict';
 import { afterEach, test as nodeTest } from 'node:test';
-import { act, cleanup, fireEvent, screen } from 'react-x11/test';
-import type { DrawnNode } from 'react-x11';
+import { cleanup } from 'react-x11/test';
 
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
@@ -287,45 +286,4 @@ test('a shape with no area is under no point, however wide its stroke', async ()
     ]),
     ['svg', 'e'],
   );
-});
-
-test("a user's events at a <use> are heard by what it draws, whose listeners its copy has", async () => {
-  // SVG 2, 5.6, and WPT's svg/struct/scripted/use-event-*-no-loss-of-events:
-  // the handlers of the element a <use> names were never run for it
-  const page = await scriptedPage(
-    `<body style="margin:0"><svg width="200" height="100" style="display:block">
-       <defs><rect id="r" width="100" height="100" onclick="said('attribute', event)"/></defs>
-       <use id="u" href="#r"/></svg>
-     <script>
-       var out = [];
-       var said = function (who, e) { out.push(who + ' ' + e.type + ' ' + e.target.id + ' ' + e.composedPath().length); };
-       var r = document.getElementById('r'), u = document.getElementById('u');
-       r.addEventListener('mouseover', function (e) { said('listener', e); r.setAttribute('fill', 'red'); });
-       u.addEventListener('click', function (e) { said('use', e); });
-       // a script's event at the use is the use's alone
-       u.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-       document.addEventListener('click', function (e) { said('document', e); console.log('out ' + out.join(';')); });
-     </script>`,
-    5000,
-    {},
-    1,
-    undefined,
-    {},
-    { 'data-testname': 'doc' },
-  );
-  const doc = screen.getByTestName('doc') as DrawnNode;
-  const at = { dx: 50 - doc.abs.width / 2, dy: 50 - doc.abs.height / 2 };
-  await act(() => fireEvent.mouseMove(doc, at));
-  await act(() => fireEvent.mouseDown(doc, at));
-  await act(() => fireEvent.mouseUp(doc, at));
-  const out = (await page.until('out')).split(';');
-  page.result.unmount();
-  const depth = Number(out[0].split(' ')[3]);
-  assert.deepEqual(out, [
-    `use click u ${depth}`,
-    `listener mouseover r ${depth + 1}`,
-    `attribute click r ${depth + 1}`,
-    `use click u ${depth}`,
-    `document click u ${depth}`,
-  ]);
 });
