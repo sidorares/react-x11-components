@@ -6480,6 +6480,9 @@ interface Backdrop {
   y: number;
   width: number;
   height: number;
+  /** The part of the box it is good for, in the window's pixels, where it
+   *  was made for no more than that (`makeBackdrop`'s `region`). */
+  part?: Rect;
 }
 
 /** What a box's backdrop is filtered by: `backdropFilter`'s, or a list of
@@ -6569,7 +6572,24 @@ function paintBackdrop(
   // where the box is in the window, which the document is painted in
   const sx = options.surfaceX ?? 0;
   const sy = options.surfaceY ?? 0;
+  // Only what the paint can show of it: a clip cuts the rest. Where the
+  // context runs the filter itself, and so the backdrop is made in this
+  // paint and kept for no other, it is made for that part of the box and
+  // no more — a comparison card a slider's drag repaints a sliver of was
+  // painted behind, blurred and drawn whole at every step of it
+  const damage = options.damage;
+  const need =
+    !turn && damage && runsFilters(ctx)
+      ? rectWithin(damage, { x: x + sx, y: y + sy, width: w, height: h })
+      : undefined;
+  if (need === null) return;
   let made = bp.made.get(box);
+  // one made for another part of the box, by the paint of a later box's
+  // backdrop, is made again where it does not hold this one
+  if (made?.part && !(need && holdsRect(made.part, need))) {
+    if (!made.kept) made.surface.destroy?.();
+    made = undefined;
+  }
   if (made === undefined) {
     if (turn) {
       // what is behind all the window's pixels the box is drawn over, and
@@ -6589,7 +6609,9 @@ function paintBackdrop(
         { ...own, blur: own.blur * scale },
         options,
       );
-    } else made = makeBackdrop(box, bp, x + sx, y + sy, w, h, own, options);
+    } else {
+      made = makeBackdrop(box, bp, x + sx, y + sy, w, h, own, options, need);
+    }
     bp.made.set(box, made);
   }
   if (!made) return;
@@ -6696,6 +6718,10 @@ function paintBackdropThrough(
   const sx = options.surfaceX ?? 0;
   const sy = options.surfaceY ?? 0;
   let made = bp.made.get(box);
+  if (made?.part) {
+    if (!made.kept) made.surface.destroy?.();
+    made = undefined;
+  }
   if (made === undefined) {
     // blurred as far as the box's own blur is at its middle, since the
     // filter runs in the box's coordinates
@@ -6987,6 +7013,9 @@ function makeBackdrop(
   h: number,
   filter: BackdropFilter,
   at: PaintOptions,
+  /** The part of the box the paint can show, in the window's pixels, where
+   *  the backdrop is to be made for no more than that. */
+  region?: Rect,
 ): Backdrop | null {
   const root = bp.root;
   const k = Math.max(1, Math.floor(filter.blur / BACKDROP_PX));
@@ -7003,8 +7032,35 @@ function makeBackdrop(
       ? [near, length / near]
       : [Math.max(1, Math.ceil(length / k)), k];
   };
-  const [across, kx] = cells(w);
-  const [down, ky] = cells(h);
+  let [across, kx] = cells(w);
+  let [down, ky] = cells(h);
+  // The cells of the box's grid the part falls in, and as far past it as
+  // the blur reaches, so every pixel of it is what the whole box's would
+  // be: an edge of these that is not the box's own is mirrored where no
+  // pixel of the part is reached
+  let part: Rect | undefined;
+  if (region && !filter.url && !filter.steps) {
+    const i0 = Math.max(0, Math.floor((region.x - x) / kx) - pad);
+    const i1 = Math.min(
+      across,
+      Math.ceil((region.x + region.width - x) / kx) + pad,
+    );
+    const j0 = Math.max(0, Math.floor((region.y - y) / ky) - pad);
+    const j1 = Math.min(
+      down,
+      Math.ceil((region.y + region.height - y) / ky) + pad,
+    );
+    // worth it where it is well short of the whole
+    if (i1 > i0 && j1 > j0 && (i1 - i0) * (j1 - j0) * 2 < across * down) {
+      x += i0 * kx;
+      y += j0 * ky;
+      across = i1 - i0;
+      down = j1 - j0;
+      w = across * kx;
+      h = down * ky;
+      part = region;
+    }
+  }
   const outW = across + 2 * pad;
   const outH = down + 2 * pad;
   if (outW > RASTER_SIDE || outH > RASTER_SIDE) return null;
@@ -7188,7 +7244,30 @@ function makeBackdrop(
     y,
     width: across * kx,
     height: down * ky,
+    part,
   };
+}
+
+/** Whether a context runs `filter` itself, rather than taking the property
+ *  and doing nothing with it. */
+function runsFilters(ctx: PaintContext): boolean {
+  const filtering = ctx as { filter?: string };
+  if (!('filter' in filtering)) return false;
+  const was = filtering.filter;
+  filtering.filter = 'blur(1px)';
+  const runs = filtering.filter === 'blur(1px)';
+  filtering.filter = was;
+  return runs;
+}
+
+/** Whether `inner` is all of it inside `outer`. */
+function holdsRect(outer: Rect, inner: Rect): boolean {
+  return (
+    inner.x >= outer.x &&
+    inner.y >= outer.y &&
+    inner.x + inner.width <= outer.x + outer.width &&
+    inner.y + inner.height <= outer.y + outer.height
+  );
 }
 
 /**
@@ -14384,6 +14463,23 @@ type ClipSpace = Pick<PaintOptions, 'originX' | 'originY' | 'scale' | 'damage'>;
 /** The document's own coordinates, as a space to place a clip in. */
 const DOCUMENT: ClipSpace = { originX: 0, originY: 0, scale: 1, damage: null };
 
+/** The rectangle a box's `clip-path` cuts to, in document coordinates, where
+ *  it is a plain one: an `inset()`, a `rect()` or an `xywh()` with square
+ *  corners. Null for any other. */
+export function clipRectangle(box: Box): Rect | null {
+  const path = box.style.clipPath;
+  if (
+    !path ||
+    path.radii ||
+    (path.shape !== 'inset' && path.shape !== 'rect' && path.shape !== 'xywh')
+  ) {
+    return null;
+  }
+  const { rect, radii, polygons } = clipPathOf(box, DOCUMENT);
+  if (radii || polygons) return null;
+  return { x: rect.x, y: rect.y, width: rect.w, height: rect.h };
+}
+
 /**
  * A box's `clip-path` in window coordinates (CSS Masking 1, 5.1): the
  * rectangle its shape is (CSS Shapes 1, 3.1), each edge on the pixel it
@@ -17702,6 +17798,15 @@ export function paintOrderOf(box: Box): number[] | null {
     item = below;
   }
   return key.reverse();
+}
+
+/** What two rects share, or null. */
+function rectWithin(a: Rect, b: Rect): Rect | null {
+  const x = Math.max(a.x, b.x);
+  const y = Math.max(a.y, b.y);
+  const width = Math.min(a.x + a.width, b.x + b.width) - x;
+  const height = Math.min(a.y + a.height, b.y + b.height) - y;
+  return width > 0 && height > 0 ? { x, y, width, height } : null;
 }
 
 /** Whether two rectangles share any area. */

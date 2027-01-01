@@ -1276,6 +1276,16 @@ export class AnimationTimeline {
     return true;
   }
 
+  /** Nothing `el`'s animations drew in the last frame could be seen: none
+   *  of them wants a frame before `until`. `wake` takes it back. */
+  defer(el: object, until: number): void {
+    for (const all of [this._targets, this._transitions, this._scripts]) {
+      for (const target of all.get(el)?.values() ?? []) {
+        if (target.next < until) target.next = until;
+      }
+    }
+  }
+
   /** `el` came into view after a frame passed it over (`rest`): its
    *  animations are due at the next frame. */
   wake(el: object): void {

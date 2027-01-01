@@ -13740,6 +13740,26 @@ and a listener of a legacy name counts (`CSS_EVENTS`). And **only
 a box with a rectangle is asked**: an inline box, which lines cut into
 pieces, runs its frames as it did.
 
+**A restyle given up on keeps what it ended.** A run that is over is gone
+from the timeline once the style at its end is worked out, so a walk that
+refused part way — or a frame whose build then waited for the pane's scroll
+(`_scrollOwesFrame`) — left each element it had reached at its last frame
+for good: a card on font.subf.dev that faded in on a scroll stayed at an
+opacity of 0.92. `_restyleInPlace` notes those (`_unapplied`) for the next
+build or frame. **Anything new that works a style out on the document's
+timeline and may throw it away notes what that ended** (`_endingRuns`), or
+works it out on a fork, as a read does.
+
+**A frame that shows nothing waits, and so does what a drag set aside.** An
+element out of the viewport whose frame claimed nothing that can be seen is
+held a quarter of a second (`_holdUnseen`, `UNSEEN_FRAME_MS`), even where a
+page hears CSS events, which `_unsampled` could not skip: its events come of
+its frames, so they are late by that much at most, and a scroll that brings
+it in wakes it. And the animations of a box a drag's layout set aside run no
+frame until the drag rests (`_setAsideNow`): a wave of font weights below the
+fold built and repainted the window twenty-five times a second while a hand
+held its edge still.
+
 **A `::before` or an `::after` an animation turns, scales or fades is
 restyled where it is**, as an element's box is (`_restyleInPlace`): its new
 translation moved in (`retranslate`), how far it reaches and the order its
@@ -14004,6 +14024,17 @@ runs to, and a child under it runs to what that one would give it, while
 what it draws of a field none runs on inherits the parent's value as
 drawn. Anything new that hands a child a parent's style for a transition
 to read hands the settled one through `settledOf`.
+
+**A `clip-path` is taken in place, and repaints what it uncovered.** One
+basic shape to another, neither a `url()`, moves no box and no layer, so
+`hoverChange` takes it (the box's ink worked out again with the ones that
+moved). Where a clip alone differs and is a rectangle, the strips between the
+old one and the new are claimed and nothing else (`clipsAlone`,
+`_clippedDifference`): the compare slider on font.subf.dev repainted both
+panes of code at every step of its drag. And a backdrop filter made for part
+of a box is made for the part a paint can show (`makeBackdrop`'s `region`,
+`Backdrop.part`): the whole of a sticky header's was blurred for each strip a
+scroll exposed under it.
 
 **A dragged width lays out what can be seen, and sets the rest aside.**
 While the width keeps moving, `_stopAt` hands `layoutDocument` an `until`,
