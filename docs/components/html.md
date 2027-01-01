@@ -2284,7 +2284,7 @@ them, and to another peer the host can reach.
   A canvas transferred to a worker keeps the `lang` and `direction` its
   element had, for a context's `lang = 'inherit'` and `direction = 'inherit'`.
 - **A filter of objects**: `new CanvasFilter({ name: 'gaussianBlur',
-  stdDeviation: 4 })`, or a list of them, is a value `ctx.filter` takes and
+stdDeviation: 4 })`, or a list of them, is a value `ctx.filter` takes and
   reads back, in a page and a worker. The names are the ones a layer's
   `filter` takes: `gaussianBlur`, `dropShadow`, `colorMatrix`,
   `componentTransfer`, `convolveMatrix` and `turbulence`.
