@@ -149,6 +149,7 @@ import {
   declareAdopts,
   setAdoptedBy,
   streamingFragment,
+  noteDefaultStyle,
   notePreferredSet,
   frameInserted,
   frameOrderOf,
@@ -1717,6 +1718,8 @@ export interface HandleInternals {
   /** Where a `<link>`'s stylesheet came from (`HtmlViewNode.sheetResponse`),
    *  which a page reads its rules by. */
   sheetResponse?(element: Element): ImageResponse | null;
+  /** Whether it is still to come (`HtmlViewNode.sheetPending`). */
+  sheetPending?(element: Element): boolean;
   /** What the document's media queries are answered from, as a key that
    *  moves where an answer may (`HtmlViewNode.mediaEnvironment`). */
   mediaEnvironment(): string;
@@ -14660,6 +14663,13 @@ export class DomHost {
       },
     ],
     [
+      'sheetPending',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        return !!this._imageDrawn(el)?.sheetPending?.(el);
+      },
+    ],
+    [
       'sheetRules',
       function (op, a, b, c, d) {
         const state = this._sheetOf(this._element(a));
@@ -16087,7 +16097,8 @@ export class DomHost {
                 ) &&
                 // a disabled one has no sheet (HTML 4.6.7), and an
                 // alternate one has one that styles nothing
-                el.attribs.disabled === undefined),
+                el.attribs.disabled === undefined &&
+                !this._imageDrawn(el)?.sheetPending?.(el)),
             root.children,
           )
             // what a `<template>` holds is no part of the document
@@ -28315,6 +28326,9 @@ export class DomHost {
     for (const el of found) {
       if (FRAME_TAGS.has(el.name)) this._framesPending.add(el);
     }
+    for (const el of steps) {
+      if (el.name === 'script') this.scriptsPending.add(el);
+    }
     // the details put in that have yet to be, as DOM's insert takes each
     // node in turn and runs its insertion steps before the next is in
     let pending: Set<Element> | null = null;
@@ -28351,7 +28365,18 @@ export class DomHost {
         // or changed saying it (HTML 4.2.5.1, `referrer`): a script put in
         // before it fetches under the policy before
         if (el.name === 'meta') {
-          if (!isForeign(el)) notePragmaLanguage(el);
+          if (!isForeign(el)) {
+            notePragmaLanguage(el);
+            // told apart from its insertion, which a script put in before it
+            // may have styled the document for already
+            if (noteDefaultStyle(el)) {
+              this._tell(el, {
+                type: 'attributes',
+                target: el,
+                attributeName: 'content',
+              });
+            }
+          }
           const root = shadowIncludingRoot(el);
           if (root instanceof Document) {
             this._noteReferrer(el, true);
@@ -28382,8 +28407,10 @@ export class DomHost {
           continue;
         }
         if (this._disposed) return;
-        if (el.name === 'script') this._prepareScript(el);
-        else if (el.name === 'link') this._preloadLink(el);
+        if (el.name === 'script') {
+          this.scriptsPending.delete(el);
+          this._prepareScript(el);
+        } else if (el.name === 'link') this._preloadLink(el);
         else {
           this._framesPending.delete(el);
           frameInserted(el);
@@ -28392,8 +28419,14 @@ export class DomHost {
       }
     } finally {
       for (const el of found) this._framesPending.delete(el);
+      for (const el of steps) this.scriptsPending.delete(el);
     }
   }
+
+  /** The scripts put in whose post-connection steps have yet to run
+   *  (`_connected`): theirs to start, where one put in before them has the
+   *  document looked at, which would take them for its own to run later. */
+  readonly scriptsPending = new Set<Element>();
 
   /** The frames put in whose post-connection steps have yet to run
    *  (`_connected`), which hold no navigable until they do. */

@@ -3501,6 +3501,13 @@ for (const [name, axis, slot] of RULE_INSET_LONGHANDS) {
     return inset === 'join' ? 'overlap-join' : len(inset, scale);
   };
 }
+// a logical corner's shape, by the writing mode and the direction
+for (const block of ['start', 'end'] as const) {
+  for (const inline of ['start', 'end'] as const) {
+    SHORTHANDS[`corner-${block}-${inline}-shape`] = (_, style) =>
+      cornerShapeText(style.cornerShape[cornerAt(style, block, inline)]);
+  }
+}
 for (const name of CORNER_SIDE_NAMES) {
   SHORTHANDS[name] = (all) => cornerSideComposed(name, (n) => all[n] ?? null)!;
 }

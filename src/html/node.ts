@@ -6135,6 +6135,17 @@ export class HtmlViewNode extends Node {
     return null;
   }
 
+  /** Whether a `<link>`'s sheet is still to come, asked for or about to be:
+   *  until it is in, a page finds no sheet on it (HTML 4.6.7.12). */
+  sheetPending(el: Element): boolean {
+    const href = this._urls.resolve(attr(el, 'href') ?? '');
+    if (!href || linkApplies(el, relTokens(attr(el, 'rel'))) === 'no') {
+      return false;
+    }
+    const state = this._resources.state(href);
+    return state === 'pending' || state === null;
+  }
+
   /**
    * What a page reads of an `<img>`: whether its image has come to
    * something (`complete`), its size in CSS pixels at the density it was
@@ -39334,8 +39345,8 @@ function inShadowTree(node: AnyNode): boolean {
 
 /**
  * Whether a `<meta>` is one the cascade reads (`metaColorScheme`,
- * `pragmaLanguage`): a `name="color-scheme"` or an `http-equiv=
- * "content-language"` — as it is, or with `name` read as `value`, as it
+ * `pragmaLanguage`): a `name="color-scheme"`, or an `http-equiv=
+ * "content-language"` or `"default-style"` — as it is, or with `name` read as `value`, as it
  * was before a change of that attribute. Any other is an element like any:
  * the Guardian's scripts, Next.js's and npm's put in the `<meta>`s of a
  * page's social cards and referrer policy, and each restyled the whole
@@ -39347,7 +39358,9 @@ function pragmaMeta(el: Element, name?: string, value?: string): boolean {
       ? value!
       : (attr(el, attribute) ?? '').trim().toLowerCase();
   return (
-    read('name') === 'color-scheme' || read('http-equiv') === 'content-language'
+    read('name') === 'color-scheme' ||
+    read('http-equiv') === 'content-language' ||
+    read('http-equiv') === 'default-style'
   );
 }
 
