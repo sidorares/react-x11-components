@@ -187,6 +187,7 @@ import {
   inActiveTransition,
   inTopLayer,
   isModal,
+  hasSlotted,
   setActiveTransition,
   isDropDown,
   anyPickerOpen,
@@ -23505,6 +23506,7 @@ export class DomHost {
       // and the fullscreen element (Selectors 4, 9.5)
       modal: (el) => isModal(el) || isFullscreen(el),
       'popover-open': (el) => isPopoverOpen(el),
+      'has-slotted': (el) => el.name === 'slot' && hasSlotted(el),
       'interest-source': (el) => isInterestSource(el),
       'interest-target': (el) => isInterestTarget(el),
       // what started the navigation going on, as the cascade answers it

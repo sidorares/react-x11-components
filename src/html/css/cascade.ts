@@ -68,6 +68,7 @@ import {
   isInputButton,
   inActiveTransition,
   isModal,
+  hasSlotted,
   holdModalPlacement,
   leavingModal,
   leftTopLayer,
@@ -2657,23 +2658,6 @@ function readPart(
 const PART_AT = /^::part\(/i;
 const PART_NAME = /^-?[_a-zA-Z\u0080-\uffff][-\w\u0080-\uffff]*$/;
 
-/** Whether a slot of a shadow tree has anything assigned to it, after
- *  flattening: a slot assigned to it counts by what it has, assigned or
- *  its fallback (DOM 4.2.2.3, "find flattened slottables"). */
-function hasSlotted(slot: Element, nested = false): boolean {
-  const root = shadowRootAround(slot);
-  // a `<slot>` outside a shadow tree is no slot, and assigned as it is
-  if (!root) return nested;
-  const assigned = root.assignedTo(slot);
-  const nodes = assigned.length || !nested ? assigned : slot.children;
-  for (const node of nodes) {
-    if (!isElement(node) || node.name !== 'slot') {
-      if (isElement(node) || node.type === 'text') return true;
-    } else if (hasSlotted(node, true)) return true;
-  }
-  return false;
-}
-
 /** The parent of an element in the shadow-including tree: the host for the
  *  top of a shadow tree. */
 function shadowIncludingParent(el: Element): Element | null {
@@ -4978,7 +4962,8 @@ const PSEUDO_READS: Record<string, readonly string[]> = {
   // the document's mode, which nothing changes but a document made anew
   '-rx-quirks': [],
   '-rx-html-document': [],
-  'has-slotted': [],
+  // told of each slot a change of what is assigned reaches (`slotsReached`)
+  'has-slotted': ['a:-rx-slotted'],
   // what the URL's fragment names, which an `id` or a link's `name` is
   target: ['a:id', 'a:name'],
   checked: ['a:checked', 'a:selected', 'a:type'],
@@ -8288,6 +8273,11 @@ export class Cascade {
    *  in a field restyles nothing. */
   get readsControls(): boolean {
     return this._reads('a:-rx-form');
+  }
+
+  /** Whether a rule reads what a slot has (`slotsReached`). */
+  get readsSlotted(): boolean {
+    return this._reads('a:-rx-slotted');
   }
 
   /** Whether a rule reads a direction a text can turn (`directionHolder`),
