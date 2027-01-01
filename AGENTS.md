@@ -3778,6 +3778,17 @@ cut so tells an intrinsic width it was** (`CUT_LINES`, beside the engine's
 `truncated`), as one the engine cut does: it is wider than it was drawn,
 and what a probe measured of it is of what was drawn.
 
+**What a clamp hides is nowhere to everything, its widgets included**
+(`pastClamp`). A box past a clamp point, and an atomic on a line the clamp
+drops (`countLines`), is in `CLAMPED`: it is not painted, mounted or counted
+in what a container scrolls (`reachOf`), but for what escapes it
+(`CLAMP_ESCAPES`). So **anything new mounted for a box, or measured of one,
+asks `pastClamp` once `layerMarks.moved` says a clamp has hidden anything**, or
+a field past the last line is drawn over the one before. And a clamp's last
+line with no word that fits beside the ellipsis is cut at a letter, as
+Chromium and Firefox cut it, where Safari drops the line whole (WPT's
+block-ellipsis-043 against -018).
+
 **Only one line that does not wrap, ending in `…`, is the engine's to
 cut** (`cutOf`, `linesCut`, `cutApart`). The engines draw no ellipsis but
 their own and cut no line they wrap, so a block whose lines wrap and a
@@ -14355,7 +14366,9 @@ anchor is found again as its element's nth text box, anything else by its
 element. **A snap container, and a scroll container only a layout scrolled
 — to its `scroll-initial-target` — take no anchor**: the layout puts them
 where they are to be (`_resnap`, `_toInitialTargets`), and anchoring would
-undo it. **What moves the
+undo it. So one that came to snap since its anchor was taken keeps none either,
+and a snap container is one only while it has an area it may line up
+(`_snapsAgain`). **What moves the
 anchor itself is no anchoring's** (2.4, `suppressionKeys`): a change to the
 position, offsets, margins, padding, size or transform of a box from the
 anchor up to its scroller, or to how many of the elements beside one are out

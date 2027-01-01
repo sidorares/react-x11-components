@@ -7739,8 +7739,16 @@ function reachOf(
     scale < 1 &&
     propertyOf(el, 'vector-effect', ctx.styles)?.trim() ===
       'non-scaling-stroke';
+  // a length a rule or a `style` gives over its attribute, as it is drawn
   const len = (attr: string, of: number): number =>
-    reachLength(svgAttr(el, attr), of, size, ctx);
+    reachLength(
+      (GEOMETRY_OF[attr]?.has(name)
+        ? propertyOf(el, attr, ctx.styles)
+        : undefined) ?? svgAttr(el, attr),
+      of,
+      size,
+      ctx,
+    );
   // a stroke past the geometry, as far as a miter at the default limit
   // takes it; and the markers on its vertices
   const shape = (edges: Edges | null): Edges | null => {
