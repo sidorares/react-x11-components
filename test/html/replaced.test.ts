@@ -483,9 +483,26 @@ metric(
         });
       }
     };
-    await clock.frame();
+    // the engine is a chunk each image asks for, in a frame or more after it
+    // is first drawn, and its clock starts there
+    const begun = async () => {
+      await act();
+      const { data } = await (
+        ctx as {
+          getImageData(
+            x: number,
+            y: number,
+            w: number,
+            h: number,
+          ): Promise<{ data: ArrayLike<number> }>;
+        }
+      ).getImageData(abs.x + 10, abs.y + 10, 1, 1);
+      return data[1] === 255;
+    };
+    for (let i = 0; i < 100 && !(await begun()); i += 1) await clock.frame();
+    const from = clock.time;
     await shows(['#00ff00', '#00ff00', '#ff0000', '#ff0000'], 'as it is drawn');
-    while (clock.time < 300) await clock.frame();
+    while (clock.time < from + 300) await clock.frame();
     await shows(['#00ff00', '#0000ff', '#ff0000', '#ff0000'], 'a while on');
   },
 );
