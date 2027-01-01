@@ -268,7 +268,8 @@ when:
     against the base: under `<base href="other.html">`, `#x` names nothing
     here and blocks nothing.
   - **What takes it out:** an expect link leaves when the element its
-    `href` names is in the tree (by `id`, or an `<a name>`), or when the
+    `href` names is in the tree (by `id`, or an `<a name>`) and the parser
+    has met its end tag, or when the
     parse ends without it, and stays out if that element is renamed. A
     script, a sheet or a `<style>` leaves at its `load` or `error`. An inline
     module leaves once its imports have run. Any of them leaves when it is
@@ -354,6 +355,12 @@ when:
     render-blocking set, and for a `<style>` the parser made anywhere, as
     Chromium has it. What it imports is its fetch's, and a preload a
     blocking sheet or script took up is theirs.
+  - **`initiatorUrl` is what asked for it**: the script whose code set an
+    element's source, called `fetch()` or armed the timer that did, the
+    stylesheet or the module that named it, and the document for what its
+    markup names.
+    A callback a worker hands `scheduler.postTask()` is the worker's own
+    script's.
   - **What a stylesheet of another origin asks for makes no entry** — its
     imports, its fonts and its images (`ResourceRequest.opaqueSheet`).
   - **Not yet:** a frame's document, and an `<object>`'s or an `<embed>`'s
@@ -5420,12 +5427,30 @@ frame handed a feature hands it on by default to the frames of its own origin
 it holds.
 What `allow` says is read as the frame's navigation begins, so a page that
 changes it after changes nothing of the document that navigation brought.
-An opaque origin is held by `*` alone: `'src'` of a sandboxed frame is no
-document's, where Chromium's holds the sandbox's first document.
+An opaque origin is held by `*` alone, but for `'src'`, which holds the
+document of the `data:` URL a frame's `src` names and, in a sandbox, one of the
+origin it names.
+A header may name a scheme (`https:`), or an origin with a `*` for its host, the
+start of its host or its port.
 `document.fullscreenEnabled` and `requestFullscreen()` ask it, beside every
 permission a policy-controlled feature decides (`navigator.permissions`,
 geolocation, the camera and microphone, wake locks, storage access) and a
 synchronous `XMLHttpRequest`.
+A document whose policy has no `unload` is told `pagehide` and no `unload` as it
+goes.
+
+A page reads its policy in `document.permissionsPolicy`, and what an `<iframe>`'s
+attributes would make of its document's in `iframe.permissionsPolicy`.
+`features()` leaves out the features nothing here uses, such as
+`browsing-topics`, since a page takes one in the list for the feature itself.
+A feature the page uses against its policy is a `permissions-policy-violation`
+report, to its `ReportingObserver`s and to the endpoint the header's `report-to`
+names, or the `default` one.
+`Permissions-Policy-Report-Only` refuses nothing and reports what it would.
+An `allow` that hands on what the page may not use is a
+`potential-permissions-policy-violation`.
+Asking whether a feature is allowed, as `document.fullscreenEnabled` does, is no
+use of it and reports nothing, and a worker reports nothing.
 
 **A frame whose document is a network error shows an error page of no
 origin** — a connection that failed, a response the runtime's HTTP parser

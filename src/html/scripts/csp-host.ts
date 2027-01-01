@@ -163,28 +163,8 @@ const FACADE_FILES = new Set(['engine:facade', 'evalmachine.<anonymous>']);
  * runtime whose `captureStackTrace` hands no call sites over (Bun).
  */
 export function runningScriptAt(): CspWhere | null {
-  const E = Error as unknown as {
-    prepareStackTrace?: unknown;
-    stackTraceLimit?: number;
-    captureStackTrace?: (target: object) => void;
-  };
-  if (typeof E.captureStackTrace !== 'function') return null;
-  const format = E.prepareStackTrace;
-  const limit = E.stackTraceLimit;
-  let sites: unknown = null;
-  try {
-    E.prepareStackTrace = (_error: unknown, given: unknown) => given;
-    E.stackTraceLimit = 200;
-    const held: { stack?: unknown } = {};
-    E.captureStackTrace(held);
-    sites = held.stack;
-  } finally {
-    E.prepareStackTrace = format;
-    E.stackTraceLimit = limit;
-  }
-  if (!Array.isArray(sites)) return null;
   let inFacade = false;
-  for (const site of sites as CallSite[]) {
+  for (const site of callSites()) {
     const file = site.getFileName();
     if (typeof file === 'string' && FACADE_FILES.has(file)) {
       inFacade = true;
@@ -197,6 +177,8 @@ export function runningScriptAt(): CspWhere | null {
     // evaluated from, the frame under it
     if (site.isEval?.()) {
       const named = site.getScriptNameOrSourceURL?.();
+      // an interface the realm makes as it is first touched (`xr.ts`)
+      if (typeof named === 'string' && FACADE_FILES.has(named)) continue;
       if (typeof named === 'string' && named !== '') {
         return {
           sourceFile: named,
@@ -216,6 +198,50 @@ export function runningScriptAt(): CspWhere | null {
     };
   }
   return null;
+}
+
+/**
+ * The script whose function the task under way called, by its URL: the
+ * outermost of the page's frames, where `runningScriptAt` is the innermost.
+ * A listener of the document's that calls a library is the document's.
+ */
+export function callingScript(): string | null {
+  let inFacade = false;
+  let found: string | null = null;
+  for (const site of callSites()) {
+    const file = site.getFileName();
+    if (typeof file !== 'string' || file === '') continue;
+    if (FACADE_FILES.has(file)) inFacade = true;
+    else if (!inFacade || site.isEval?.() || site.isNative()) continue;
+    else if (file.startsWith('node:') || file.startsWith('engine:')) break;
+    else found = file;
+  }
+  return found;
+}
+
+/** The host's stack as the runtime has it, empty on one that hands no call
+ *  sites over (Bun). */
+function callSites(): CallSite[] {
+  const E = Error as unknown as {
+    prepareStackTrace?: unknown;
+    stackTraceLimit?: number;
+    captureStackTrace?: (target: object) => void;
+  };
+  if (typeof E.captureStackTrace !== 'function') return [];
+  const format = E.prepareStackTrace;
+  const limit = E.stackTraceLimit;
+  let sites: unknown = null;
+  try {
+    E.prepareStackTrace = (_error: unknown, given: unknown) => given;
+    E.stackTraceLimit = 200;
+    const held: { stack?: unknown } = {};
+    E.captureStackTrace(held);
+    sites = held.stack;
+  } finally {
+    E.prepareStackTrace = format;
+    E.stackTraceLimit = limit;
+  }
+  return Array.isArray(sites) ? (sites as CallSite[]) : [];
 }
 
 /**

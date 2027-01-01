@@ -463,6 +463,7 @@ import { ContainerTiming } from './container-timing.js';
 import { containerRootsOf } from '../paint-timing.js';
 import type { AgentCluster } from './agent-cluster.js';
 import {
+  ELEMENT_INITIATORS,
   ENTRY_TIMES,
   navigationFields,
   resourceEntry,
@@ -639,6 +640,7 @@ import {
   PageCsp,
   cspNonceOf,
   reportEndpointsOf,
+  callingScript,
   runningScriptAt,
 } from './csp-host.js';
 import { FrameStylePolicies } from './frame-styles.js';
@@ -694,10 +696,12 @@ import type { HtmlPermissions, HtmlPermissionState } from '../permissions.js';
 import { PERMISSION_NAMES, POLICY_FEATURES } from '../permissions.js';
 import {
   allowlistMatches,
+  allowlistText,
   delegates,
   containerPolicy,
   defaultAllowlist,
   parsePermissionsPolicy,
+  supportedFeatures,
 } from '../permissions-policy.js';
 import type {
   ContainerAttributes,
@@ -851,6 +855,9 @@ export interface FetchRequest {
   /** The body's bytes, where it is not text — a stream read to its end, a
    *  `Blob`, an `ArrayBuffer`, a multipart form — sent as they are. */
   bytes?: Uint8Array;
+  /** A worker's module's importer, by its URL, for its resource timing
+   *  entry: the page's runner's to read, and no host's. */
+  importer?: string;
   /**
    * Whether the body was a page's `ReadableStream`, read to its end before
    * it was handed over: a body whose source is null (Fetch 2.2.5), which
@@ -1210,6 +1217,8 @@ interface PageRequest extends FetchRequest {
   /** What made it, which its resource timing entry says: `fetch`,
    *  `xmlhttprequest`, `beacon`, `other`. */
   initiator?: string;
+  /** The script that made it, for that entry (`DomHost.initiatorUrl`). */
+  initiatorUrl?: string | null;
   /** The element that made it, which a policy's violation is told at: a
    *  media element's CORS request. Never the page's to say. */
   element?: Element;
@@ -1259,6 +1268,28 @@ const LINK_FETCH_ATTRIBUTES = new Set([
   'crossorigin',
 ]);
 
+/** The elements whose own resource `<Html>` asks for after the script that
+ *  named it has gone on, and the attributes that name it. */
+const SOURCE_ELEMENTS = new Set([
+  'embed',
+  'image',
+  'img',
+  'input',
+  'link',
+  'object',
+  'script',
+  'video',
+]);
+const NAMES_SOURCE = new Set([
+  'data',
+  'href',
+  'poster',
+  'rel',
+  'src',
+  'srcset',
+  'xlink:href',
+]);
+
 /** A request's preload key (HTML 4.6.7.12): what a preload and the request
  *  that consumes it agree on. */
 const preloadKey = (request: PageRequest): string =>
@@ -1268,6 +1299,7 @@ const preloadKey = (request: PageRequest): string =>
 const timingOf = (request: PageRequest): Omit<ResourceContext, 'origin'> => ({
   name: request.url,
   initiatorType: request.initiator ?? 'fetch',
+  initiatorUrl: request.initiatorUrl,
   mode: request.mode,
 });
 
@@ -5067,6 +5099,8 @@ export interface Entries {
   /** Whether this realm's code is running (`ScriptEngine.running`): where
    *  it is not, what calls into it is another realm's. */
   readonly running?: boolean;
+  /** The classic script running at its top level (`ScriptEngine.scriptUrl`). */
+  readonly scriptUrl?: string | null;
   /** Run now what a task owed the realms it reached, before the next task
    *  (`ScriptEngine.drainOwed`). */
   drainOwed?(): void;
@@ -5477,6 +5511,8 @@ export class DomShared {
    *  at a time as it is first asked, and its declared policy (9.6). */
   readonly inheritedPolicies = new WeakMap<Document, Map<string, boolean>>();
   readonly declaredPolicies = new WeakMap<Document, PolicyDirective>();
+  /** What each document's `Permissions-Policy-Report-Only` declares. */
+  readonly reportedPolicies = new WeakMap<Document, PolicyDirective>();
   /** The windows that can reach each other over this tree, once one has
    *  opened another (`./popups.ts`). */
   windows: WindowGroup | null = null;
@@ -8429,6 +8465,11 @@ export class DomHost {
     },
     scriptMade: (el) => this._forceAsync.has(el),
     connected: (el) => documentHolding(el) === this.document,
+    // a frame's document has its parse kept by it, and a page's its view
+    open: (el) =>
+      parseOf(this.document)?.isOpen(el) ??
+      this._handle.parserOpen?.(el) ??
+      false,
   });
 
   /** What an element fetches settled, or the script ran: it holds the
@@ -20758,6 +20799,7 @@ export class DomHost {
               ? 'page'
               : false;
         const page = !!(bits & 2);
+        const by = page ? this._callerKnown() : null;
         // what the page's realm clamped already, by the timer's nesting
         // level (HTML 8.6), and an interval's repeats past five levels
         const ms = Math.max(0, Number(b) || 0);
@@ -20778,7 +20820,12 @@ export class DomHost {
             this._timers.delete(id);
             this._due.delete(id);
           }
-          this.entries?.call('__timer', [id]);
+          this._timerBy = by;
+          try {
+            this.entries?.call('__timer', [id]);
+          } finally {
+            this._timerBy = null;
+          }
         };
         this._arm(id, fire, ms, urgent, page);
         return null;
@@ -21302,6 +21349,31 @@ export class DomHost {
         if (b === undefined || b === null) return this._featureAllowed(text(a));
         const doc = this._node(b);
         return doc instanceof Document && this._featureAllowed(text(a), doc);
+      },
+    ],
+    // the same as the page uses it, which reports what a policy refuses
+    [
+      'featureUsed',
+      function (op, a, b) {
+        if (b === undefined || b === null) return this._featureUsed(text(a));
+        const doc = this._node(b);
+        return doc instanceof Document && this._featureUsed(text(a), doc);
+      },
+    ],
+    // whether a document that goes is told `unload`
+    [
+      'unloadAllowed',
+      function (op, a) {
+        const doc = this._node(a);
+        if (!(doc instanceof Document)) return true;
+        return this._featureValue(doc, 'unload', null, true);
+      },
+    ],
+    // what `permissionsPolicy` answers of a document or an `<iframe>`
+    [
+      'permissionsPolicy',
+      function (op, a, b, c, d) {
+        return this._policyRead(this._node(a), text(b), c, d);
       },
     ],
     // the cues a media element shows changed (`text-tracks.ts`): kept on
@@ -22014,6 +22086,14 @@ export class DomHost {
   ): void {
     if (type === 'characterData') this._styleBlockChanged(target.parent);
     if (type === 'attributes') {
+      if (
+        name &&
+        NAMES_SOURCE.has(name) &&
+        target instanceof Element &&
+        SOURCE_ELEMENTS.has(target.name)
+      ) {
+        this._noteInitiator([target]);
+      }
       if (name === 'containertiming' && target instanceof Element) {
         this._timesElements = true;
         this._containers ??= new ContainerTiming();
@@ -25622,7 +25702,9 @@ export class DomHost {
     if (!resumed && this._waitsLazily(frame, navigated, post)) return;
     // what the document it brings may use is what the frame said as its
     // navigation began, whatever a page sets after (Permissions Policy 9.4)
-    this._s.startedContainers.set(frame, this._containerAttributes(frame));
+    const attributes = this._containerAttributes(frame);
+    this._s.startedContainers.set(frame, attributes);
+    this._potentialViolations(frame, attributes);
     this._s.startedFramePolicies.set(frame, iframePolicyOf(frame));
     this._startedPolicies.delete(frame);
     // and so are its sandboxing flags (HTML 7.4.2.2, "navigate": the
@@ -26005,6 +26087,7 @@ export class DomHost {
     const clock: ResourceClock | null = /^https?:/i.test(src)
       ? { start: performance.now(), hops: [] }
       : null;
+    const initiatorUrl = clock && this.initiatorUrl();
     // the redirects it goes by, which its container's embedder policies are
     // asked of as its response is (`_embedderRefuses`)
     const redirects: RedirectHop[] = [];
@@ -26135,6 +26218,7 @@ export class DomHost {
           if (!clock?.hops.length || !told || saved) return;
           this._markTiming(clock, {
             name: asked,
+            initiatorUrl,
             initiatorType: frame.name,
             mode: 'navigate',
           });
@@ -27940,17 +28024,29 @@ export class DomHost {
     // keeps its document, and what blocked rendering still does
     if (this._moving) return;
     const selects = anySelectedContent();
-    const found = DomUtils.findAll(
-      (el) =>
+    // what a script put in is its to have asked for, one it named the
+    // source of before among it
+    const sourced: Element[] = [];
+    const running = !!this.entries?.running;
+    const found = DomUtils.findAll((el) => {
+      if (
+        running &&
+        SOURCE_ELEMENTS.has(el.name) &&
+        !ELEMENT_INITIATORS.has(el)
+      ) {
+        sourced.push(el);
+      }
+      return (
         (selects && (el.name === 'option' || el.name === 'selectedcontent')) ||
         el.name === 'script' ||
         el.name === 'link' ||
         el.name === 'style' ||
         el.name === 'details' ||
         el.name === 'meta' ||
-        FRAME_TAGS.has(el.name),
-      nodes as AnyNode[],
-    );
+        FRAME_TAGS.has(el.name)
+      );
+    }, nodes as AnyNode[]);
+    this._noteInitiator(sourced);
     // each blocks the document's rendering where it may still be added to
     // what does (HTML 3.1.6), whatever its preparing does next
     if (found.length) {
@@ -28742,6 +28838,7 @@ export class DomHost {
   /** A request the document makes for a link, timed as a page's `fetch`
    *  is, so the page reads its resource timing entry (`_markTiming`). */
   private _timedFetch(request: PageRequest): Promise<FetchResponse> {
+    request = { ...request, initiatorUrl: this.initiatorUrl() };
     // no network has a blob URL: it is what it names as the request is made,
     // which a page may revoke straight after (Fetch 4.2, "blob")
     if (/^blob:/i.test(request.url)) {
@@ -30361,6 +30458,7 @@ export class DomHost {
         origin: () => this._origin(),
         originless: () => this.originless,
         allowed: (name) => this._featureAllowed(name),
+        used: (name) => this._featureUsed(name),
         granted: (name) => this._permissionState(name) === 'granted',
         tell: (name, input) => {
           if (!this._disposed) this.entries?.call(name, input);
@@ -32404,6 +32502,148 @@ export class DomHost {
   }
 
   /**
+   * A policy-controlled feature the page uses (Permissions Policy 9.10,
+   * "check permissions policy", and 9.12, "generate report for violation of
+   * permissions policy on settings"): where its document may not use it, or
+   * a `Permissions-Policy-Report-Only` would have it not, the document's
+   * observers hear of it and the endpoint its declaration names is sent it.
+   */
+  private _featureUsed(
+    feature: string,
+    doc: Document = this.document,
+  ): boolean {
+    const allowed = this._featureAllowed(feature, doc);
+    // a worker's features are its owner's, whose endpoints it has not
+    if (this.workerScope) return allowed;
+    if (!allowed) {
+      this._policyReport(doc, feature, 'enforce');
+    } else {
+      const would = this._declaredPolicy(doc, true).get(feature);
+      if (would && !allowlistMatches(would, this._docOrigin(doc), true)) {
+        this._policyReport(doc, feature, 'report');
+      }
+    }
+    return allowed;
+  }
+
+  /** The features a frame's `allow` hands its document that the document it
+   *  is in may not, told as its navigation begins (Permissions Policy 9.13,
+   *  "generate report for potential violation"). */
+  private _potentialViolations(frame: Element, at: ContainerAttributes): void {
+    if (!at.iframe || !at.allow) return;
+    const doc = this._ownerOf(frame);
+    const own = this._docOrigin(doc);
+    for (const [feature, list] of containerPolicy(at, own)) {
+      if (!allowlistMatches(list, at.declared)) continue;
+      const same = at.declared === own;
+      const would = this._declaredPolicy(doc, true).get(feature);
+      const disposition =
+        !this._featureValue(doc, feature, null) ||
+        !this._featureValue(doc, feature, same ? null : at.declared)
+          ? 'enforce'
+          : would && !allowlistMatches(would, at.declared, same)
+            ? 'report'
+            : null;
+      if (disposition) this._policyReport(doc, feature, disposition, at);
+    }
+  }
+
+  /** One of those two reports. */
+  private _policyReport(
+    doc: Document,
+    featureId: string,
+    disposition: 'enforce' | 'report',
+    container?: ContainerAttributes,
+  ): void {
+    const own = doc === this.document;
+    const url = own ? this.url : this._documentUrl(doc);
+    const type = container
+      ? 'potential-permissions-policy-violation'
+      : 'permissions-policy-violation';
+    const at = !container && this.entries?.running ? runningScriptAt() : null;
+    const body = {
+      featureId,
+      sourceFile: at?.sourceFile ? reportedUrl(at.sourceFile) : null,
+      lineNumber: at?.lineNumber ?? null,
+      columnNumber: at?.columnNumber ?? null,
+      disposition,
+      ...(container && {
+        allowAttribute: container.allow,
+        srcAttribute: container.src ?? null,
+      }),
+    };
+    if (own) this._observeReport(type, reportedUrl(url), JSON.stringify(body));
+    const declared = this._declaredPolicy(doc, disposition === 'report');
+    const endpoints = own
+      ? this.reportEndpoints
+      : reportEndpointsOf(this.responseHeadersOf(doc));
+    const endpoint = endpointUrl(
+      endpoints.get(declared.get(featureId)?.reportTo ?? 'default'),
+      url,
+    );
+    if (!endpoint) return;
+    this._sendReport(
+      endpoint,
+      JSON.stringify([
+        { type, age: 0, url: reportedUrl(url), user_agent: '', body },
+      ]),
+      'application/reports+json',
+    );
+  }
+
+  /** What a `PermissionsPolicy` answers (Permissions Policy 6.1), of a
+   *  document or of what an `<iframe>`'s attributes say now would be its
+   *  document's. */
+  private _policyRead(
+    node: AnyNode | null,
+    what: string,
+    name: Primitive | undefined,
+    origin: Primitive | undefined,
+  ): Primitive {
+    const features = supportedFeatures();
+    if (what === 'features') return JSON.stringify(features);
+    let allows: (feature: string, of: string | null) => boolean;
+    let listed: (feature: string) => string[];
+    const byDefault = (feature: string, own: string): string[] =>
+      defaultAllowlist(feature) === '*' ? ['*'] : [own];
+    if (node instanceof Document) {
+      allows = (feature, of) => this._featureValue(node, feature, of);
+      listed = (feature) => {
+        if (!this._policyInherited(node, feature)) return [];
+        const declared = this._declaredPolicy(node).get(feature);
+        return declared
+          ? allowlistText(declared)
+          : byDefault(feature, this._docOrigin(node));
+      };
+    } else if (node instanceof Element) {
+      const parent = this._ownerOf(node);
+      const at = this._containerAttributes(node);
+      const policy = containerPolicy(at, this._docOrigin(parent));
+      const inherits = (feature: string): boolean =>
+        this._containerValue(parent, feature, at.declared, policy);
+      allows = (feature, of) =>
+        inherits(feature) &&
+        (of === null ||
+          of === at.declared ||
+          defaultAllowlist(feature) === '*');
+      listed = (feature) =>
+        inherits(feature) ? byDefault(feature, at.declared) : [];
+    } else {
+      return null;
+    }
+    if (what === 'allowed') {
+      return JSON.stringify(features.filter((f) => allows(f, null)));
+    }
+    const feature = text(name);
+    const known = features.includes(feature);
+    if (what === 'list') return JSON.stringify(known ? listed(feature) : []);
+    if (!known) return false;
+    if (origin === undefined || origin === null) return allows(feature, null);
+    const of = originOf(text(origin));
+    return !!of && of !== 'null' && allows(feature, of);
+  }
+
+  /**
    * Permissions Policy 9.8, "get feature value for origin": a feature the
    * document's inherited policy disables is disabled for every origin, and
    * one its response declares is enabled for the origins its allowlist
@@ -32414,8 +32654,9 @@ export class DomHost {
     doc: Document,
     feature: string,
     origin: string | null,
+    gone = false,
   ): boolean {
-    if (!this._policyInherited(doc, feature)) return false;
+    if (!this._policyInherited(doc, feature, gone)) return false;
     const declared = this._declaredPolicy(doc).get(feature);
     if (!declared) return true;
     return origin === null
@@ -32431,54 +32672,95 @@ export class DomHost {
    * what the frame's `allow` says of it, as it stood when the navigation
    * began; else its default allowlist, `'self'` the origin of the document
    * around the frame. Kept by the document, as a document's policy is made
-   * once.
+   * once. `gone` asks it of a document whose frame may be out already.
    */
-  private _policyInherited(doc: Document, feature: string): boolean {
+  private _policyInherited(
+    doc: Document,
+    feature: string,
+    gone = false,
+  ): boolean {
     const frame = this._s.frameOf.get(doc);
     if (!frame) return true;
     const kept = this._s.inheritedPolicies.get(doc)?.get(feature);
     if (kept !== undefined) return kept;
     // a document whose frame has gone, or shows another, is no longer
     // fully active, and has no feature
-    const parent = this._frameParent(doc);
-    const parentRealm = parent && this._realmOf(parent);
-    if (!parent || !parentRealm) return false;
-    let value: boolean;
-    const parentOrigin = parentRealm._docOrigin(parent);
-    const origin = this._docOrigin(doc);
-    if (
-      !parentRealm._featureValue(parent, feature, null) ||
-      !parentRealm._featureValue(parent, feature, origin)
-    ) {
-      value = false;
-    } else {
-      // as it stood when the navigation began, else as it stands
-      const container =
-        this._s.containers.get(doc) ?? parentRealm._containerAttributes(frame);
-      const list = containerPolicy(container, parentOrigin).get(feature);
-      value = list
-        ? allowlistMatches(list, origin) ||
-          // `'src'` of a `data:` URL is the document it brought, which no
-          // origin says, and none the frame went to after (WPT's
-          // iframe-allow)
-          (origin === 'null' &&
-            list.src === 'null' &&
-            container.data !== undefined &&
-            parentRealm._frameAt.get(frame) === container.data)
-        : defaultAllowlist(feature) === '*' ||
-          (origin !== 'null' && origin === parentOrigin);
+    let parent = this._frameParent(doc);
+    if (!parent && gone) {
+      // the realm the frame was in knows its document, and this one not
+      const around = doc === this.document ? this.frameParent : this;
+      parent = around?._ownerOf(frame) ?? null;
+      if (parent === doc) parent = null;
     }
+    const parentRealm = parent && this._realmOf(parent);
+    if (!parent || !parentRealm) return gone;
+    // as it stood when the navigation began, else as it stands
+    const container =
+      this._s.containers.get(doc) ?? parentRealm._containerAttributes(frame);
+    // `'src'` of a `data:` URL is the document it brought, which no origin
+    // says, and none the frame went to after (WPT's iframe-allow); and of a
+    // sandboxed frame, the document its `src` names and no other it goes to
+    const at = parentRealm._frameAt.get(frame);
+    const src =
+      at !== undefined &&
+      (container.data !== undefined
+        ? at === container.data
+        : container.sandboxed !== undefined &&
+          at.split('#')[0] === container.sandboxed.split('#')[0]);
+    const value = parentRealm._containerValue(
+      parent,
+      feature,
+      this._docOrigin(doc),
+      containerPolicy(container, parentRealm._docOrigin(parent)),
+      src,
+      gone,
+    );
     let map = this._s.inheritedPolicies.get(doc);
     if (!map) this._s.inheritedPolicies.set(doc, (map = new Map()));
     map.set(feature, value);
     return value;
   }
 
+  /** What a document hands the frame its container policy is of, for an
+   *  origin: nothing it may not use itself or for that origin, else what the
+   *  policy says, else the feature's default. */
+  private _containerValue(
+    doc: Document,
+    feature: string,
+    origin: string,
+    policy: PolicyDirective,
+    /** Whether the opaque origin asked of is the one `'src'` names. */
+    isSrc = false,
+    gone = false,
+  ): boolean {
+    if (
+      !this._featureValue(doc, feature, null, gone) ||
+      !this._featureValue(doc, feature, origin, gone)
+    ) {
+      return false;
+    }
+    const list = policy.get(feature);
+    if (!list) {
+      return (
+        defaultAllowlist(feature) === '*' ||
+        (origin !== 'null' && origin === this._docOrigin(doc))
+      );
+    }
+    return (
+      allowlistMatches(list, origin) ||
+      (isSrc && origin === 'null' && list.src === 'null')
+    );
+  }
+
   /** A document's declared policy (Permissions Policy 9.6): what the
-   *  response it came in said in `Permissions-Policy`, kept by the
-   *  document. A document of no response declares nothing. */
-  private _declaredPolicy(doc: Document): PolicyDirective {
-    const kept = this._s.declaredPolicies.get(doc);
+   *  response it came in said in `Permissions-Policy`, or in
+   *  `Permissions-Policy-Report-Only`, kept by the document. A document of
+   *  no response declares nothing. */
+  private _declaredPolicy(doc: Document, reportOnly = false): PolicyDirective {
+    const all = reportOnly
+      ? this._s.reportedPolicies
+      : this._s.declaredPolicies;
+    const kept = all.get(doc);
     if (kept) return kept;
     const own = this._s.runs.get(doc) as DomHost | undefined;
     const parent = this._frameParent(doc);
@@ -32488,8 +32770,12 @@ export class DomHost {
         : parent
           ? (this._realmOf(parent)?.responseHeadersOf(doc) ?? [])
           : [];
-    const policy = parsePermissionsPolicy(headers, this._docOrigin(doc));
-    this._s.declaredPolicies.set(doc, policy);
+    const policy = parsePermissionsPolicy(
+      headers,
+      this._docOrigin(doc),
+      reportOnly ? 'permissions-policy-report-only' : undefined,
+    );
+    all.set(doc, policy);
     return policy;
   }
 
@@ -32705,13 +32991,17 @@ export class DomHost {
     const ownerOrigin = this._docOrigin(this._ownerOf(frame));
     let declared = ownerOrigin;
     let data: string | undefined;
-    if (this._frameSandbox(frame) & SB_ORIGIN) declared = 'null';
-    else if (iframe && frame.attribs.srcdoc === undefined) {
-      const raw = frame.attribs.src;
-      if (raw !== undefined) {
-        const url = this._resolve(raw.trim(), frame, true);
+    let sandboxed: string | undefined;
+    const raw = frame.attribs.src;
+    const boxed = (this._frameSandbox(frame) & SB_ORIGIN) !== 0;
+    if (boxed) declared = 'null';
+    if (iframe && frame.attribs.srcdoc === undefined && raw !== undefined) {
+      const url = this._resolve(raw.trim(), frame, true);
+      if (!boxed) {
         declared = originOf(url) || declared;
         if (/^data:/i.test(url)) data = url;
+      } else if (/^https?:/i.test(url)) {
+        sandboxed = url;
       }
     }
     return {
@@ -32720,6 +33010,8 @@ export class DomHost {
       allowfullscreen: frame.attribs.allowfullscreen !== undefined,
       declared,
       data,
+      sandboxed,
+      src: raw,
     };
   }
 
@@ -33324,22 +33616,19 @@ export class DomHost {
         headers.push(['ping-from', document]);
       }
       headers.push(['ping-to', target]);
-      this._fetchFor(
-        {
-          url,
-          method: 'POST',
-          headers,
-          body: 'PING',
-          mode: 'no-cors',
-          credentials: 'include',
-          redirect: 'follow',
-          uaHeaders: headers.map(([k]) => k),
-          referrerSource: 'no-referrer',
-          destination: '',
-          initiator: 'ping',
-        },
-        new AbortController().signal,
-      ).then(release, () => {});
+      this._timedFetch({
+        url,
+        method: 'POST',
+        headers,
+        body: 'PING',
+        mode: 'no-cors',
+        credentials: 'include',
+        redirect: 'follow',
+        uaHeaders: headers.map(([k]) => k),
+        referrerSource: 'no-referrer',
+        destination: '',
+        initiator: 'ping',
+      }).then(release, () => {});
     }
   }
 
@@ -33392,7 +33681,10 @@ export class DomHost {
     };
     let request: PageRequest;
     try {
-      request = this._pageRequest(json);
+      request = {
+        ...this._pageRequest(json),
+        initiatorUrl: this.initiatorUrl(),
+      };
     } catch {
       return;
     }
@@ -33542,12 +33834,42 @@ export class DomHost {
     try {
       const record = resourceEntry(clock, {
         ...context,
+        initiatorUrl: context.initiatorUrl ?? this._documentUrl(doc),
         origin: this._originOfDocument(doc),
       });
       if (record) this._entryMade(record, 0, doc);
     } catch (error) {
       this._seams.log('warn', `A resource timing entry was not made: ${error}`);
     }
+  }
+
+  /** The script whose top level set the page's timer now running, by its
+   *  URL. */
+  private _timerBy: string | null = null;
+
+  /** The script that called for what runs now, where that is known with no
+   *  look at the stack: a classic script at its top level, or what set the
+   *  timer whose task this is. */
+  private _callerKnown(): string | null {
+    return this.entries?.running
+      ? (this.entries.scriptUrl ?? this._timerBy)
+      : null;
+  }
+
+  /** The script that asks for a resource now, by its URL (Resource Timing,
+   *  `initiatorUrl`), or null where none runs and it is the document's own:
+   *  the one the task under way began in, and not a library it called, and
+   *  for a timer the one that set it, whose callback may be another's. */
+  initiatorUrl(): string | null {
+    if (!this.entries?.running) return null;
+    return this._callerKnown() ?? callingScript();
+  }
+
+  /** The script running notes itself as what an element's resource is asked
+   *  for by (`ELEMENT_INITIATORS`). */
+  private _noteInitiator(els: readonly Element[]): void {
+    const url = els.length ? this.initiatorUrl() : null;
+    if (url) for (const el of els) ELEMENT_INITIATORS.set(el, url);
   }
 
   /** Where the realm's `performance.now()` counts from on this thread's
@@ -33674,7 +33996,10 @@ export class DomHost {
       if (context) this._markTiming(clock, context);
     };
     try {
-      request = this._pageRequest(json);
+      request = {
+        ...this._pageRequest(json),
+        initiatorUrl: this.initiatorUrl(),
+      };
       const {
         bytes,
         chunks: _chunks,
@@ -33967,6 +34292,7 @@ export class DomHost {
       // a resource timing entry of the element's, told once the body is
       // in, or as the fetch ends short of it (Resource Timing 2, 4.2.1)
       const clock: ResourceClock = { start: performance.now(), hops: [] };
+      const initiatorUrl = this.initiatorUrl();
       let timed = false;
       const timeIt = (failed = false): void => {
         if (timed) return;
@@ -33975,6 +34301,7 @@ export class DomHost {
         if (failed) clock.failed = true;
         this._markTiming(clock, {
           name: first,
+          initiatorUrl,
           initiatorType: tagOf(el),
           mode: cors ? 'cors' : 'no-cors',
         });
