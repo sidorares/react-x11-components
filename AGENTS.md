@@ -10780,10 +10780,18 @@ Bun, so the handshake carries the opener's `Origin`, the network's
 is read only where undici publishes it (`undici:websocket:open`, Node 24
 and later), and stored before the page hears `open`. **Anything new the
 adapter tells waits behind `open`** (`held`), since the cookie is stored
-a microtask after the runtime's `open` event. **And an `error` is the
+a microtask after the runtime's `open` event. And `open` is told a task
+after it, once undici has read what came in the handshake's own packet: a
+close frame there is answered as the server's, where a page that closes as
+it hears `open` had sent a close of its own first. **What waits as the
+server closes is cut** (`cut`, read as the send watch asks
+`bufferedAmount()`): undici goes on writing it, and says the close was
+clean. **And an `error` is the
 socket's end**, told as `failed` there, whatever `close` comes after it:
 Node 22's undici fires none after a refused handshake, and a socket that
-waited for one hung in CONNECTING. **A `wss:` socket goes over the
+waited for one hung in CONNECTING. But one after the page has closed an
+open socket is a close of 1006 and no error: nothing failed, the connection
+went before the server's close frame, which undici errors for too. **A `wss:` socket goes over the
 `undici` peer's `WebSocket` where it is 8.11.2 or later**
 (`loadHttp2WebSocket`, `socketsVersion`): the runtime's offers HTTP/1.1
 alone, so a socket to a server that speaks only HTTP/2 never opened, which
