@@ -190,7 +190,13 @@ import {
   isPickerOpen,
   setPickerOpen,
   isNavigationSource,
+  anyInterest,
+  interestsIn,
+  isInterestSource,
+  isInterestTarget,
   isPopoverOpen,
+  noteInterest,
+  setInterest,
   setNavigationSource,
   isMuted,
   hasMediaFlag,
@@ -7485,7 +7491,7 @@ export class DomHost {
     this._ruleSets.set(key, kept);
     if (kept.set.prefetch.some((r) => r.eagerness !== 'immediate')) {
       this._linksWatched = true;
-      this.movesHeard = true;
+      this._movesHeard = true;
     }
     this._speculateSoon();
   }
@@ -8916,7 +8922,11 @@ export class DomHost {
   private _viewports = new Map<number, string>([[1, '']]);
   /** Whether a page listens for what a pointer's moves make: until one
    *  does `<Html>` tells it nothing of them (`noteHeard`). */
-  movesHeard = false;
+  private _movesHeard = false;
+  get movesHeard(): boolean {
+    // an interest invoker goes by what the pointer is over, heard or not
+    return this._movesHeard || anyInterest();
+  }
   /** Whether a page listens for what an animation or a transition tells,
    *  or has asked for its animations: until it does, `<Html>` runs no frame
    *  of an animation that draws nothing (`HtmlViewNode._drawsNothing`). */
@@ -11898,7 +11908,7 @@ export class DomHost {
     [
       'movesHeard',
       function (op, a, b, c, d) {
-        this.movesHeard = true;
+        this._movesHeard = true;
         const el = this._handle.pointerDrawn?.() ?? null;
         this._under = el;
         return el ? this.idOf(el) : 0;
@@ -13885,6 +13895,25 @@ export class DomHost {
       },
     ],
 
+    // whether anything has an `interestfor`, which a script's says it does;
+    // and an invoker's interest: shown in `b`, lost at 0, and asked
+    [
+      'interestSeen',
+      function (op, a, b, c, d) {
+        if (a === true) noteInterest();
+        return anyInterest();
+      },
+    ],
+    [
+      'interest',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        if (typeof b === 'number') {
+          this._interestSet(el, b ? this._element(b) : null);
+        }
+        return isInterestSource(el);
+      },
+    ],
     // what started the navigation going on, or 0 where none is
     // (`:navigation-source`), told as a change of an attribute nothing has
     [
@@ -22406,6 +22435,20 @@ export class DomHost {
     this._changed(el, 'attributes', 'open', old);
   }
 
+  /** An invoker shows interest in `target`, or in nothing, told as changes
+   *  of attributes nothing has, which `:interest-source` and
+   *  `:interest-target` read. */
+  private _interestSet(invoker: Element, target: Element | null): void {
+    const was = setInterest(invoker, target);
+    if (was === target) return;
+    const told = (el: Element, name: string): void => {
+      if (!this._inShownDocument(el)) return;
+      this._tell(el, { type: 'attributes', target: el, attributeName: name });
+    };
+    told(invoker, '-rx-interest-source');
+    for (const el of [was, target]) if (el) told(el, '-rx-interest-target');
+  }
+
   /** The selects with an update of their selectedcontent elements pending
    *  (HTML 4.10.7, "pending selectedcontent update"), which a microtask of
    *  the page's makes unless something does before it. */
@@ -22875,6 +22918,11 @@ export class DomHost {
         this._shutPicker(el, parent);
       }
     }
+    // an invoker or its target taken out shows interest no more, and hears
+    // nothing of it
+    if (removed.length && !this._moving) {
+      for (const el of interestsIn(removed)) this._interestSet(el, null);
+    }
     if (anyNoneSelected()) this._optionsListChanged(parent, added, removed);
     if (anySelectedContent()) this._selectedTouched(parent, added, removed);
     // a policy a `<meta>` brings is the document's once the element is in
@@ -23185,6 +23233,8 @@ export class DomHost {
       // and the fullscreen element (Selectors 4, 9.5)
       modal: (el) => isModal(el) || isFullscreen(el),
       'popover-open': (el) => isPopoverOpen(el),
+      'interest-source': (el) => isInterestSource(el),
+      'interest-target': (el) => isInterestTarget(el),
       // what started the navigation going on, as the cascade answers it
       'navigation-source': (el) => isNavigationSource(el),
       // a scroll marker's state, as the element view worked it out

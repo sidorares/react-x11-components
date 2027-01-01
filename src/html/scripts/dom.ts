@@ -2280,6 +2280,25 @@ export function installDom(
       return retargetTo(this._sourceElement, this.currentTarget);
     }
   }
+  /** An interest invoker's `interest` and `loseinterest`, at the element
+   *  its `interestfor` names (Interest Invokers). */
+  class InterestEvent extends Event {
+    declare _sourceElement: Any;
+    constructor(type: Any, init: Any = {}) {
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to construct 'InterestEvent': 1 argument required, but only 0 present.",
+        );
+      }
+      init ??= {};
+      super(type, init);
+      this._sourceElement = sourceInit(init, 'InterestEvent');
+    }
+    /** Retargeted as a `ToggleEvent`'s is. */
+    get source(): Any {
+      return retargetTo(this._sourceElement, this.currentTarget);
+    }
+  }
   /** A snap container's `scrollsnapchange` and `scrollsnapchanging` (CSS
    *  Scroll Snap 2, 6.1): the elements it is snapped to, or about to be, in
    *  its block axis and its inline axis. */
@@ -3411,7 +3430,9 @@ export function installDom(
     // the node the path would go on to, as a relatedTarget does, and is
     // otherwise no relatedTarget (`event-path.ts`)
     const source =
-      event instanceof CommandEvent || event instanceof ToggleEvent
+      event instanceof CommandEvent ||
+      event instanceof ToggleEvent ||
+      event instanceof InterestEvent
         ? event._sourceElement
         : null;
     const packed = String(
@@ -11946,6 +11967,7 @@ export function installDom(
   /** The mouse, the one pointer there is, and what a page hears of it
    *  (`pointers.ts`). */
   const POINTERS: Any = pointersApi({
+    overMoved: (now: Any) => interestMoved('hover', now),
     PointerEvent,
     MouseEvent,
     TouchEvent,
@@ -12064,7 +12086,8 @@ export function installDom(
    *  set it to goes, as an ARIA reference's does (HTML 2.6.1, the attribute
    *  change steps; WPT's popovertarget-reflection). */
   const elementReferenceChanged = (el: Any, n: string): void => {
-    if (n === 'popovertarget') explicitPopoverTargets.delete(el);
+    if (n === 'interestfor') interestReferenceChanged(el);
+    else if (n === 'popovertarget') explicitPopoverTargets.delete(el);
     else explicitCommandTargets.delete(el);
   };
 
@@ -15527,7 +15550,7 @@ export function installDom(
       // before it is set, so that a handler finds the attribute it replaces
       if (n.startsWith('on')) handlerAttributeChanged(this, n.slice(2), true);
       if (n.startsWith('aria-')) ariaReferenceChanged(this, n);
-      if (n === 'popovertarget' || n === 'commandfor') {
+      if (n === 'popovertarget' || n === 'commandfor' || n === 'interestfor') {
         elementReferenceChanged(this, n);
       }
       const popoverWas = n === 'popover' ? popoverType(this) : undefined;
@@ -15642,7 +15665,7 @@ export function installDom(
       }
       if (n === 'nonce') nonces.delete(this);
       if (n.startsWith('aria-')) ariaReferenceChanged(this, n);
-      if (n === 'popovertarget' || n === 'commandfor') {
+      if (n === 'popovertarget' || n === 'commandfor' || n === 'interestfor') {
         elementReferenceChanged(this, n);
       }
       const popoverWas = n === 'popover' ? popoverType(this) : undefined;
@@ -21402,6 +21425,10 @@ export function installDom(
         beforeToggle(el, 'open', 'closed', source);
         if (!popoverValid(el, true, raise)) return;
       }
+      if (interests.size) {
+        loseInterestIn(el, fireEvents);
+        if (!popoverValid(el, true, raise)) return;
+      }
       call('popoverOpen', el._id, false);
       if (state.watcher) destroyCloseWatcher(state.watcher);
       state.watcher = null;
@@ -21419,7 +21446,16 @@ export function installDom(
       if (previous) {
         state.previous = null;
         const active = focusedIn(document);
-        if (focusPrevious && active && el.contains(active)) previous.focus();
+        if (focusPrevious && active && el.contains(active)) {
+          // given back, the focus is no interest the user shows
+          const was = interestQuiet;
+          interestQuiet = true;
+          try {
+            previous.focus();
+          } finally {
+            interestQuiet = was;
+          }
+        }
       }
     } finally {
       if (!nested) state.hiding = false;
@@ -21535,6 +21571,270 @@ export function installDom(
       ? root.getElementById(id)
       : (root.querySelector?.(`#${cssEscape(id)}`) ?? null);
   };
+  // --- interest invokers -----------------------------------------------------
+  //
+  // `interestfor` on a button, a link or an area (Interest Invokers, as
+  // Chromium has it): the pointer or the focus that stays on one for its
+  // `interest-delay-start` shows interest in the element it names, which is
+  // told `interest` and, a popover, shown; and where it has been off both for
+  // its `interest-delay-end`, that is told `loseinterest` and hidden. What is
+  // in the element keeps the interest, its own invokers' targets among it.
+  // What shows interest is the host's to hold, which takes it from what
+  // leaves the document and answers `:interest-source` by it.
+
+  /** What each invoker shows interest in, and the timers on their way. */
+  const interests = new Map<Any, Any>();
+  const interestStarts = new Map<Any, number>();
+  const interestEnds = new Map<Any, number>();
+  /** The invokers what the pointer is over, and what has the focus, keep. */
+  const interestKept: { hover: Set<Any>; focus: Set<Any> } = {
+    hover: new Set(),
+    focus: new Set(),
+  };
+  /** While the focus is given back by a popover that hides. */
+  let interestQuiet = false;
+  const explicitInterestTargets = new WeakMap<Any, Any>();
+  const interestForAttribute = (el: Any): Any => {
+    const id = attrValue(el, 'interestfor');
+    if (id === null) return null;
+    const set = explicitInterestTargets.get(el);
+    if (set && id === '') return reflectedInScope(el, set) ? set : null;
+    if (!id) return null;
+    const root = el.getRootNode();
+    return root.getElementById
+      ? root.getElementById(id)
+      : (root.querySelector?.(`#${cssEscape(id)}`) ?? null);
+  };
+  /** What an element is an interest invoker of, or null: a button that is
+   *  not disabled, or a link that goes somewhere. */
+  const interestTargetOf = (el: Any): Any => {
+    if (attrValue(el, 'interestfor') === null) return null;
+    const invokes =
+      el instanceof HTMLButtonElement
+        ? !isDisabled(el)
+        : el instanceof SVGAElement
+          ? attrValue(el, 'href') !== null ||
+            attrValue(el, 'xlink:href') !== null
+          : (el instanceof HTMLAnchorElement ||
+              el instanceof HTMLAreaElement) &&
+            attrValue(el, 'href') !== null;
+    return invokes ? interestForAttribute(el) : null;
+  };
+  const interestTimer = (timers: Map<Any, number>, el: Any): void => {
+    const id = timers.get(el);
+    if (id === undefined) return;
+    timers.delete(el);
+    clearTimer(id);
+  };
+  const interestLater = (
+    timers: Map<Any, number>,
+    el: Any,
+    property: 'interestDelayStart' | 'interestDelayEnd',
+    run: () => void,
+  ): void => {
+    const delay = str(getComputedStyle(el)[property]);
+    const ms =
+      delay === 'normal'
+        ? property === 'interestDelayStart'
+          ? 500
+          : 250
+        : parseFloat(delay) * 1000;
+    if (ms === 0) return run();
+    timers.set(
+      el,
+      setTimer(
+        () => {
+          timers.delete(el);
+          run();
+        },
+        ms,
+        [],
+        false,
+      ),
+    );
+  };
+  /** What an invoker shows interest in, where it still does: the host took
+   *  it from one that left the document. */
+  const interestHeld = (el: Any): Any => {
+    const target = interests.get(el);
+    if (!target) return null;
+    if (call('interest', el._id) === true) return target;
+    interests.delete(el);
+    return null;
+  };
+  const interestDropped = (el: Any): void => {
+    interestTimer(interestStarts, el);
+    interestTimer(interestEnds, el);
+    if (interests.delete(el)) call('interest', el._id, 0);
+  };
+  /** An `interestfor` set or taken away: what it showed goes unsaid. */
+  const interestReferenceChanged = (el: Any): void => {
+    explicitInterestTargets.delete(el);
+    interestDropped(el);
+    call('interestSeen', true);
+  };
+  const interestEvent = (
+    type: string,
+    invoker: Any,
+    target: Any,
+    cancelable: boolean,
+  ): boolean =>
+    dispatch(
+      target,
+      trusted(
+        new InterestEvent(type, {
+          cancelable,
+          composed: true,
+          source: invoker,
+        }),
+      ),
+    );
+  /** Interest lost, unless the page cancels it where it may: whether it
+   *  was. The target is hidden where `hide` says. */
+  const loseInterest = (
+    invoker: Any,
+    cancelable: boolean,
+    hide: boolean,
+  ): boolean => {
+    interestTimer(interestStarts, invoker);
+    interestTimer(interestEnds, invoker);
+    const target = interestHeld(invoker);
+    if (!target) return false;
+    if (interestTargetOf(invoker) === target) {
+      const go = interestEvent('loseinterest', invoker, target, cancelable);
+      if (!go && cancelable) return false;
+      // a listener that took it away has it lost, and hides nothing
+      if (interestHeld(invoker) !== target) return true;
+    }
+    interestDropped(invoker);
+    if (hide && popoverShowing(target)) {
+      hidePopoverOf(target, true, true, false);
+    }
+    return true;
+  };
+  /** A popover hides, and with it the interest shown in it. */
+  const loseInterestIn = (target: Any, fireEvents: boolean): void => {
+    for (const [invoker, at] of [...interests]) {
+      if (at !== target) continue;
+      if (fireEvents) loseInterest(invoker, false, false);
+      else interestDropped(invoker);
+    }
+  };
+  /** Escape loses all interest at once: whether there was any to lose. */
+  const loseAllInterest = (): boolean => {
+    for (const el of [...interestStarts.keys()]) {
+      interestTimer(interestStarts, el);
+    }
+    let lost = false;
+    for (const invoker of [...interests.keys()].reverse()) {
+      if (loseInterest(invoker, false, true)) lost = true;
+    }
+    return lost;
+  };
+  const showInterest = (invoker: Any): void => {
+    const target = interestTargetOf(invoker);
+    if (!target || !invoker.isConnected || interestHeld(invoker)) return;
+    // one invoker at a time shows interest in an element, which the last
+    // one loses at once
+    for (const [other, at] of [...interests]) {
+      if (at === target && !loseInterest(other, true, true)) {
+        if (interestHeld(other)) return;
+      }
+    }
+    if (!interestEvent('interest', invoker, target, true)) return;
+    if (interestTargetOf(invoker) !== target || !invoker.isConnected) return;
+    interests.set(invoker, target);
+    call('interest', invoker._id, target._id);
+    if (popoverType(target) !== null && !popoverShowing(target)) {
+      showPopoverOf(target, false, invoker);
+    }
+  };
+  /** The invokers `from` keeps: each around it, and each that shows
+   *  interest in something around it, with what those keep in turn. */
+  const interestKeepers = (from: Any): { kept: Set<Any>; nearest: Any } => {
+    const kept = new Set<Any>();
+    let nearest: Any = null;
+    const up = (start: Any, direct: boolean): void => {
+      for (
+        let at = start;
+        at;
+        // out of a frame's document at the frame
+        at = flatParentNode(at) ?? at.defaultView?.frameElement
+      ) {
+        if (!(at instanceof Element)) continue;
+        if (interestTargetOf(at) && !kept.has(at)) {
+          kept.add(at);
+          if (direct) nearest ??= at;
+        }
+        for (const [invoker, target] of interests) {
+          if (target !== at || kept.has(invoker)) continue;
+          kept.add(invoker);
+          up(invoker, false);
+        }
+      }
+    };
+    up(from, true);
+    return { kept, nearest };
+  };
+  /** What the pointer is over, or what has the focus, is another element. */
+  const interestMoved = (by: 'hover' | 'focus', now: Any): void => {
+    if (call('interestSeen') !== true) return;
+    const was = interestKept[by];
+    const { kept, nearest } = interestKeepers(now);
+    interestKept[by] = kept;
+    for (const invoker of kept) interestTimer(interestEnds, invoker);
+    for (const invoker of was) {
+      if (kept.has(invoker)) continue;
+      interestTimer(interestStarts, invoker);
+      if (!interestHeld(invoker) || interestEnds.has(invoker)) continue;
+      interestLater(interestEnds, invoker, 'interestDelayEnd', () =>
+        loseInterest(invoker, true, true),
+      );
+    }
+    if (!nearest || interestStarts.has(nearest) || interestHeld(nearest))
+      return;
+    if (by === 'focus' && interestQuiet) return;
+    interestLater(interestStarts, nearest, 'interestDelayStart', () =>
+      showInterest(nearest),
+    );
+  };
+  /** The focus left an element for none of this document's: for a frame's,
+   *  which the host has once its op is over, or for nothing. */
+  const interestUnfocused = (): void => {
+    if (!interestKept.focus.size) return;
+    queueMicrotask(() => interestMoved('focus', focusedIn(document)));
+  };
+  for (const Kind of [
+    HTMLButtonElement,
+    HTMLAnchorElement,
+    HTMLAreaElement,
+    SVGAElement,
+  ]) {
+    const member: Any = {
+      get interestForElement(): Any {
+        return interestForAttribute(this);
+      },
+      set interestForElement(v: Any) {
+        if (v === null || v === undefined) {
+          this.removeAttribute('interestfor');
+          return;
+        }
+        if (!(v instanceof Element)) {
+          throw new TypeError(
+            `Failed to set the 'interestForElement' property on '${Kind.name}': Failed to convert value to 'Element'.`,
+          );
+        }
+        this.setAttribute('interestfor', '');
+        explicitInterestTargets.set(this, v);
+      },
+    };
+    Object.defineProperty(
+      Kind.prototype,
+      'interestForElement',
+      Object.getOwnPropertyDescriptor(member, 'interestForElement')!,
+    );
+  }
+
   /** HTML's commands, which a `command` attribute names in any case; a
    *  custom one starts with two dashes and is kept as written. */
   const BUTTON_COMMANDS = new Set([
@@ -54679,7 +54979,7 @@ export function installDom(
     ...(
       'AbstractRange Attr AudioTrack AudioTrackList CDATASection CommandEvent ' +
       'CustomElementRegistry CustomStateSet DOMStringMap DOMTokenList Document ' +
-      'ElementInternals History MediaError MimeTypeArray MutationObserver ' +
+      'ElementInternals History InterestEvent MediaError MimeTypeArray MutationObserver ' +
       'MutationRecord NamedNodeMap NavigateEvent Navigation NavigationActivation ' +
       'NavigationCurrentEntryChangeEvent NavigationDestination ' +
       'NavigationHistoryEntry NavigationPrecommitController NavigationTransition ' +
@@ -74164,6 +74464,7 @@ export function installDom(
     NavigationPrecommitController,
     ToggleEvent,
     CommandEvent,
+    InterestEvent,
     SnapEvent,
     AnimationPlaybackEvent,
     AnimationEffect,
@@ -80325,7 +80626,8 @@ export function installDom(
         }
         // Escape the page let be is a close request, at the close watchers
         // of the window it was typed in (HTML 6.10.1)
-        if (go && key === 'Escape') {
+        // interest the user shows is what it loses first
+        if (go && key === 'Escape' && !loseAllInterest()) {
           closeRequest(target.nodeType === 9 ? target : target.ownerDocument);
         }
         // Escape lets a lock go, whatever the page did with it (Pointer
@@ -80532,14 +80834,15 @@ export function installDom(
             }),
           ),
         );
+        interestMoved('focus', target);
         return go;
       }
-      case 'focusout':
+      case 'focusout': {
         dispatchTask(
           target,
           trusted(focusEvent('blur', target, { relatedTarget: related })),
         );
-        return dispatchTask(
+        const go = dispatchTask(
           target,
           trusted(
             focusEvent('focusout', target, {
@@ -80548,6 +80851,9 @@ export function installDom(
             }),
           ),
         );
+        if (!related) interestUnfocused();
+        return go;
+      }
       case 'toggle':
         return dispatchTask(
           target,
@@ -82266,6 +82572,7 @@ export function installDom(
         ),
       );
     }
+    if (focused && !element) interestUnfocused();
     if (element && focused) {
       dispatch(element, trusted(focusEvent('focus', element)));
     }
@@ -84136,6 +84443,7 @@ export function installDom(
     ['UserActivation', 'hasBeenActive isActive', ''],
     ['ToggleEvent', 'oldState newState source', ''],
     ['CommandEvent', 'source command', ''],
+    ['InterestEvent', 'source', ''],
     ['BarProp', 'visible', ''],
     ['NavigationDestination', 'key id', 'getState:0'],
     ['PopStateEvent', 'state hasUAVisualTransition', ''],
@@ -84284,7 +84592,7 @@ export function installDom(
   // reads `item`, `length` and `namedItem`.
   for (const name of Object.getOwnPropertyNames(G)) {
     if (
-      !/^(?:HTML\w+|Document|XMLDocument|DocumentFragment|ShadowRoot|Node|NodeList|RadioNodeList|Element|Attr|CharacterData|Range|MathMLElement|DOMStringList|DOMStringMap|DOMTokenList|DOMParser|XMLSerializer|CanvasGradient|CanvasPattern|TextMetrics|Path2D|ImageBitmap|ImageBitmapRenderingContext|OffscreenCanvas|MessageEvent|MessageChannel|MessagePort|BroadcastChannel|EventSource|Worker|SharedWorker|TextTrack\w*|TimeRanges|TrackEvent|ValidityState|CustomElementRegistry|ElementInternals|DataTransfer\w*|History|Navigat(?:ion|eEvent|ionHistoryEntry|ionDestination|ionPrecommitController)|PluginArray|MimeTypeArray|Worklet|Storage|StorageEvent|MediaError|VideoTrackList|AudioTrackList|UserActivation|ToggleEvent|CommandEvent|BarProp|PopStateEvent|Page\w+Event|BeforeUnloadEvent)$/.test(
+      !/^(?:HTML\w+|Document|XMLDocument|DocumentFragment|ShadowRoot|Node|NodeList|RadioNodeList|Element|Attr|CharacterData|Range|MathMLElement|DOMStringList|DOMStringMap|DOMTokenList|DOMParser|XMLSerializer|CanvasGradient|CanvasPattern|TextMetrics|Path2D|ImageBitmap|ImageBitmapRenderingContext|OffscreenCanvas|MessageEvent|MessageChannel|MessagePort|BroadcastChannel|EventSource|Worker|SharedWorker|TextTrack\w*|TimeRanges|TrackEvent|ValidityState|CustomElementRegistry|ElementInternals|DataTransfer\w*|History|Navigat(?:ion|eEvent|ionHistoryEntry|ionDestination|ionPrecommitController)|PluginArray|MimeTypeArray|Worklet|Storage|StorageEvent|MediaError|VideoTrackList|AudioTrackList|UserActivation|ToggleEvent|CommandEvent|InterestEvent|BarProp|PopStateEvent|Page\w+Event|BeforeUnloadEvent)$/.test(
         name,
       )
     ) {
