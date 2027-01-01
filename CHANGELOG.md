@@ -1,5 +1,104 @@
 # Changelog
 
+## [0.93.0](https://github.com/sidorares/react-x11-components/compare/v0.92.0...v0.93.0) (2027-01-01)
+
+
+### Features
+
+* **html:** `document.setSequentialFocusStartingPoint()` says where Tab goes on from ([56261cb](https://github.com/sidorares/react-x11-components/commit/56261cb764a113952fcd3bff7bcbce86daa8bf24))
+* **html:** `removeTextTrack()` takes out a track `addTextTrack()` made ([56261cb](https://github.com/sidorares/react-x11-components/commit/56261cb764a113952fcd3bff7bcbce86daa8bf24))
+* **html:** a template's `htmlFor` reflects its `for` ([56261cb](https://github.com/sidorares/react-x11-components/commit/56261cb764a113952fcd3bff7bcbce86daa8bf24))
+* **html:** an SVG text casts its `text-shadow` ([41ae494](https://github.com/sidorares/react-x11-components/commit/41ae494558f08f809746b3d755aee98eaaf7108c))
+* **html:** an SVG text's stroke is drawn, in its paint-order ([#4936](https://github.com/sidorares/react-x11-components/issues/4936)) ([41ae494](https://github.com/sidorares/react-x11-components/commit/41ae494558f08f809746b3d755aee98eaaf7108c))
+
+
+### Bug Fixes
+
+* **html:** a canvas that is `reset()` can be read again ([56261cb](https://github.com/sidorares/react-x11-components/commit/56261cb764a113952fcd3bff7bcbce86daa8bf24))
+* **html:** a dialog whose `open` attribute is taken away is closed ([56261cb](https://github.com/sidorares/react-x11-components/commit/56261cb764a113952fcd3bff7bcbce86daa8bf24))
+* **html:** a drop-down goes on showing its option as a script puts others in ahead of it ([6556a83](https://github.com/sidorares/react-x11-components/commit/6556a83d1f3f9f81c344f233dad36e1ce75014bc))
+* **html:** a drop-down keeps the option it shows, and labels from legends and images ([#4939](https://github.com/sidorares/react-x11-components/issues/4939)) ([6556a83](https://github.com/sidorares/react-x11-components/commit/6556a83d1f3f9f81c344f233dad36e1ce75014bc))
+* **html:** a form the parser gave controls it does not hold leaves them as it goes ([56261cb](https://github.com/sidorares/react-x11-components/commit/56261cb764a113952fcd3bff7bcbce86daa8bf24))
+* **html:** a form's `text/plain` body is sent as `text/plain` alone ([56261cb](https://github.com/sidorares/react-x11-components/commit/56261cb764a113952fcd3bff7bcbce86daa8bf24))
+* **html:** a popover whose attribute goes while it shows tells both its toggles ([56261cb](https://github.com/sidorares/react-x11-components/commit/56261cb764a113952fcd3bff7bcbce86daa8bf24))
+* **html:** a press whose target its `pointerdown` listener removed dismisses no popover ([56261cb](https://github.com/sidorares/react-x11-components/commit/56261cb764a113952fcd3bff7bcbce86daa8bf24))
+* **html:** a switch is never `:indeterminate` ([56261cb](https://github.com/sidorares/react-x11-components/commit/56261cb764a113952fcd3bff7bcbce86daa8bf24))
+* **html:** an optgroup in a list box is labelled by its `<legend>` ([6556a83](https://github.com/sidorares/react-x11-components/commit/6556a83d1f3f9f81c344f233dad36e1ce75014bc))
+* **html:** an option in no `<select>` is a plain block ([6556a83](https://github.com/sidorares/react-x11-components/commit/6556a83d1f3f9f81c344f233dad36e1ce75014bc))
+* **html:** an option shows an image in it by its `alt` ([6556a83](https://github.com/sidorares/react-x11-components/commit/6556a83d1f3f9f81c344f233dad36e1ce75014bc))
+* **html:** an SVG image with no `viewBox` is scaled by percentage sizes too ([41ae494](https://github.com/sidorares/react-x11-components/commit/41ae494558f08f809746b3d755aee98eaaf7108c))
+* **html:** Enter on a checkbox or a radio submits its form, and ticks nothing ([56261cb](https://github.com/sidorares/react-x11-components/commit/56261cb764a113952fcd3bff7bcbce86daa8bf24))
+* **html:** forms, dialogs and popovers, and small APIs beside them ([#4935](https://github.com/sidorares/react-x11-components/issues/4935)) ([56261cb](https://github.com/sidorares/react-x11-components/commit/56261cb764a113952fcd3bff7bcbce86daa8bf24))
+
+## [0.92.0](https://github.com/sidorares/react-x11-components/compare/v0.91.0...v0.92.0) (2027-01-01)
+
+
+### Features
+
+* **browser:** bradawl runs on Bun where bunx started it ([#4934](https://github.com/sidorares/react-x11-components/issues/4934)) ([ce3e9c4](https://github.com/sidorares/react-x11-components/commit/ce3e9c4b4f29100ea2669f4eec6ec0327ea20080))
+* **html:** `interactivity: inert` makes an element and what it holds inert ([70da026](https://github.com/sidorares/react-x11-components/commit/70da026102fd277887ae0d4ce3c629bdd94b68bf))
+* **html:** a document hears `focusreset` when its focused element is taken out ([70da026](https://github.com/sidorares/react-x11-components/commit/70da026102fd277887ae0d4ce3c629bdd94b68bf))
+* **html:** a frameset divides the window among its frames ([70da026](https://github.com/sidorares/react-x11-components/commit/70da026102fd277887ae0d4ce3c629bdd94b68bf))
+* **html:** an [@container](https://github.com/container) in an [@function](https://github.com/function) asks the element's containers ([07ce51d](https://github.com/sidorares/react-x11-components/commit/07ce51d53dd0b55ad2484f21c7de680bd216502b))
+* **html:** an [@function](https://github.com/function) is found in the tree its rule is in ([07ce51d](https://github.com/sidorares/react-x11-components/commit/07ce51d53dd0b55ad2484f21c7de680bd216502b))
+* **html:** an [@function](https://github.com/function)'s types compute, and its scope is its own ([07ce51d](https://github.com/sidorares/react-x11-components/commit/07ce51d53dd0b55ad2484f21c7de680bd216502b))
+* **html:** an [@function](https://github.com/function)'s types compute, in its own tree and containers ([#4924](https://github.com/sidorares/react-x11-components/issues/4924)) ([07ce51d](https://github.com/sidorares/react-x11-components/commit/07ce51d53dd0b55ad2484f21c7de680bd216502b))
+* **html:** CSSFunctionRule, and functions that do not parse are dropped ([#4928](https://github.com/sidorares/react-x11-components/issues/4928)) ([475f3e8](https://github.com/sidorares/react-x11-components/commit/475f3e8686f146b1f68e9ca4616c3360cf980e2e))
+* **html:** CSSFunctionRule, CSSFunctionDeclarations and their descriptors ([475f3e8](https://github.com/sidorares/react-x11-components/commit/475f3e8686f146b1f68e9ca4616c3360cf980e2e))
+* **html:** framesets, interactivity and focusreset ([#4925](https://github.com/sidorares/react-x11-components/issues/4925)) ([70da026](https://github.com/sidorares/react-x11-components/commit/70da026102fd277887ae0d4ce3c629bdd94b68bf))
+* **html:** ruby-overhang: none is taken as spaces, and Chinese annotations are centred ([aedeacc](https://github.com/sidorares/react-x11-components/commit/aedeacc1bcc21930d4eb47b4e950b4fddfdcdf56))
+* **html:** stretch() and fit-content() of a length as sizes, and flex-start computes to flow-start ([#4921](https://github.com/sidorares/react-x11-components/issues/4921)) ([d988911](https://github.com/sidorares/react-x11-components/commit/d9889113721bb920638e3a4ec63217dda744f0ce))
+* **html:** word-break: auto-phrase keeps Japanese phrases whole ([c5d979d](https://github.com/sidorares/react-x11-components/commit/c5d979d07bbfbc44768158094a93f8771ffb9665))
+
+
+### Bug Fixes
+
+* **html:** `user-select: auto` reads `auto` inside an element of `none` or `all` ([70da026](https://github.com/sidorares/react-x11-components/commit/70da026102fd277887ae0d4ce3c629bdd94b68bf))
+* **html:** a box centred about its static position shrinks to fit the room around it ([3c28a85](https://github.com/sidorares/react-x11-components/commit/3c28a85fd34764a52c8f438332983009098d93cd))
+* **html:** a canvas filter of one unblurred `drop-shadow()` is exact ([858a43d](https://github.com/sidorares/react-x11-components/commit/858a43deff60bcdc9dbaceb119a5817a8c7fcd14))
+* **html:** a canvas is tainted by a filter that would tell of a visited link, or draws another origin's image ([f3724f9](https://github.com/sidorares/react-x11-components/commit/f3724f975e4c578bdc672aff8cfaeb78c242ba81))
+* **html:** a canvas with `image-orientation: none` draws an image as its file stores it ([858a43d](https://github.com/sidorares/react-x11-components/commit/858a43deff60bcdc9dbaceb119a5817a8c7fcd14))
+* **html:** a canvas's url() filter draws in the colours the document's rules set ([#4931](https://github.com/sidorares/react-x11-components/issues/4931)) ([f3724f9](https://github.com/sidorares/react-x11-components/commit/f3724f975e4c578bdc672aff8cfaeb78c242ba81))
+* **html:** a cell's relative offset down is a percentage of its row's own height ([3c28a85](https://github.com/sidorares/react-x11-components/commit/3c28a85fd34764a52c8f438332983009098d93cd))
+* **html:** a computed `outline` lists its width, style and colour in that order ([70da026](https://github.com/sidorares/react-x11-components/commit/70da026102fd277887ae0d4ce3c629bdd94b68bf))
+* **html:** a custom function's rule and its calls are judged as browsers do ([475f3e8](https://github.com/sidorares/react-x11-components/commit/475f3e8686f146b1f68e9ca4616c3360cf980e2e))
+* **html:** a float a negative margin took clear of its block leaves later floats free ([3c28a85](https://github.com/sidorares/react-x11-components/commit/3c28a85fd34764a52c8f438332983009098d93cd))
+* **html:** a frame's viewport units leave out its scrollbars ([0becf0c](https://github.com/sidorares/react-x11-components/commit/0becf0c196174fc8ad1f4cf6746c269a82962d3a))
+* **html:** a line breaks beside a padded box as it does between its letters, and a ruby's annotation is centred over its base ([#4920](https://github.com/sidorares/react-x11-components/issues/4920)) ([aedeacc](https://github.com/sidorares/react-x11-components/commit/aedeacc1bcc21930d4eb47b4e950b4fddfdcdf56))
+* **html:** a line-clamp ellipsis follows the letters that fit ([43ba6bf](https://github.com/sidorares/react-x11-components/commit/43ba6bf2058f254bf664fb3579a72737936b4105))
+* **html:** a margin after the last line adds no column to a clamp ([43ba6bf](https://github.com/sidorares/react-x11-components/commit/43ba6bf2058f254bf664fb3579a72737936b4105))
+* **html:** a part's attr() is its host's ([0becf0c](https://github.com/sidorares/react-x11-components/commit/0becf0c196174fc8ad1f4cf6746c269a82962d3a))
+* **html:** a percentage inset of a relative inline box reads as the length it moves it by ([398b1c0](https://github.com/sidorares/react-x11-components/commit/398b1c0847450dfbba54de421c970d1662bfc544))
+* **html:** a ruby's annotation is centred over the spaces that are its base's ([aedeacc](https://github.com/sidorares/react-x11-components/commit/aedeacc1bcc21930d4eb47b4e950b4fddfdcdf56))
+* **html:** a rule in an [@scope](https://github.com/scope) takes a relative selectorText, and one of :not(:scope) leaves with its root ([398b1c0](https://github.com/sidorares/react-x11-components/commit/398b1c0847450dfbba54de421c970d1662bfc544))
+* **html:** a scroll container that comes to snap keeps no scroll anchor ([e774666](https://github.com/sidorares/react-x11-components/commit/e774666c3c08a9bd8094b8fa76d253c82c960593))
+* **html:** a snap container with no area to snap to keeps what it shows by its anchor ([e774666](https://github.com/sidorares/react-x11-components/commit/e774666c3c08a9bd8094b8fa76d253c82c960593))
+* **html:** a style element that held nothing keeps the rules a page inserts in it ([398b1c0](https://github.com/sidorares/react-x11-components/commit/398b1c0847450dfbba54de421c970d1662bfc544))
+* **html:** a var() takes its name from another substitution, and a page's edits of an imported sheet style it ([#4927](https://github.com/sidorares/react-x11-components/issues/4927)) ([398b1c0](https://github.com/sidorares/react-x11-components/commit/398b1c0847450dfbba54de421c970d1662bfc544))
+* **html:** an `ImageBitmap` of a turned image is drawn as stored on a canvas with `image-orientation: none` ([f3724f9](https://github.com/sidorares/react-x11-components/commit/f3724f975e4c578bdc672aff8cfaeb78c242ba81))
+* **html:** an `outline: auto` with no colour of its own is in the element's `accent-color` ([70da026](https://github.com/sidorares/react-x11-components/commit/70da026102fd277887ae0d4ce3c629bdd94b68bf))
+* **html:** an annotation overhangs a neighbour only over its blank side ([aedeacc](https://github.com/sidorares/react-x11-components/commit/aedeacc1bcc21930d4eb47b4e950b4fddfdcdf56))
+* **html:** an env() fallback may be in a {} block, and an empty one is nothing beside a bracket ([398b1c0](https://github.com/sidorares/react-x11-components/commit/398b1c0847450dfbba54de421c970d1662bfc544))
+* **html:** an if()'s style() compares as the element computes ([0becf0c](https://github.com/sidorares/react-x11-components/commit/0becf0c196174fc8ad1f4cf6746c269a82962d3a))
+* **html:** an image drawn on a canvas turned a quarter or a half is its own pixels ([858a43d](https://github.com/sidorares/react-x11-components/commit/858a43deff60bcdc9dbaceb119a5817a8c7fcd14))
+* **html:** an image in a raised or a top-aligned inline box goes with it ([#4922](https://github.com/sidorares/react-x11-components/issues/4922)) ([3c28a85](https://github.com/sidorares/react-x11-components/commit/3c28a85fd34764a52c8f438332983009098d93cd))
+* **html:** an svg that clips one axis shows a rule's size on the other ([43ba6bf](https://github.com/sidorares/react-x11-components/commit/43ba6bf2058f254bf664fb3579a72737936b4105))
+* **html:** canvas drop shadows are exact, and image-orientation: none on a canvas ([#4919](https://github.com/sidorares/react-x11-components/issues/4919)) ([858a43d](https://github.com/sidorares/react-x11-components/commit/858a43deff60bcdc9dbaceb119a5817a8c7fcd14))
+* **html:** every space separator hangs at a line's end, and an ogham space mark goes ([#4918](https://github.com/sidorares/react-x11-components/issues/4918)) ([2dea409](https://github.com/sidorares/react-x11-components/commit/2dea4099a0e7cdcd68fdc06b8ebbfbcc8d57f47c))
+* **html:** ident(), inherit(), attr() and random-item() by their grammar ([0becf0c](https://github.com/sidorares/react-x11-components/commit/0becf0c196174fc8ad1f4cf6746c269a82962d3a))
+* **html:** if(), ident(), inherit() and ::part() read values as CSS says ([#4917](https://github.com/sidorares/react-x11-components/issues/4917)) ([0becf0c](https://github.com/sidorares/react-x11-components/commit/0becf0c196174fc8ad1f4cf6746c269a82962d3a))
+* **html:** insets past each other leave no room for width: fit-content either ([3c28a85](https://github.com/sidorares/react-x11-components/commit/3c28a85fd34764a52c8f438332983009098d93cd))
+* **html:** letters that join do so in another face or size ([#4926](https://github.com/sidorares/react-x11-components/issues/4926)) ([c5d979d](https://github.com/sidorares/react-x11-components/commit/c5d979d07bbfbc44768158094a93f8771ffb9665))
+* **html:** line-clamp cuts at letters, and hides all that is past it ([#4933](https://github.com/sidorares/react-x11-components/issues/4933)) ([43ba6bf](https://github.com/sidorares/react-x11-components/commit/43ba6bf2058f254bf664fb3579a72737936b4105))
+* **html:** line-clamp with a count and auto stops at whichever is first ([43ba6bf](https://github.com/sidorares/react-x11-components/commit/43ba6bf2058f254bf664fb3579a72737936b4105))
+* **html:** object-position takes the writing mode's sides ([0becf0c](https://github.com/sidorares/react-x11-components/commit/0becf0c196174fc8ad1f4cf6746c269a82962d3a))
+* **html:** overflow-wrap cuts the words of the element that asks ([c5d979d](https://github.com/sidorares/react-x11-components/commit/c5d979d07bbfbc44768158094a93f8771ffb9665))
+* **html:** rules a page puts in an imported sheet style the document ([398b1c0](https://github.com/sidorares/react-x11-components/commit/398b1c0847450dfbba54de421c970d1662bfc544))
+* **html:** scroll-state(scrollable) is of the axes a user scrolls, and a container at rest near a snap position is snapped to it ([#4929](https://github.com/sidorares/react-x11-components/issues/4929)) ([e774666](https://github.com/sidorares/react-x11-components/commit/e774666c3c08a9bd8094b8fa76d253c82c960593))
+* **html:** the shadow of a layer's CSS filter falls the way the drawing was turned ([858a43d](https://github.com/sidorares/react-x11-components/commit/858a43deff60bcdc9dbaceb119a5817a8c7fcd14))
+* **html:** what line-clamp hides is not drawn, mounted or scrolled to ([43ba6bf](https://github.com/sidorares/react-x11-components/commit/43ba6bf2058f254bf664fb3579a72737936b4105))
+* **terminal:** Ctrl chords work under a non-Latin keyboard layout ([#4937](https://github.com/sidorares/react-x11-components/issues/4937)) ([7da7117](https://github.com/sidorares/react-x11-components/commit/7da7117d7e8b0118f6ace179853704138aa6ac23))
+
 ## [0.91.0](https://github.com/sidorares/react-x11-components/compare/v0.90.1...v0.91.0) (2027-01-01)
 
 

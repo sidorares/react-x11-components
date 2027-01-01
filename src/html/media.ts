@@ -99,6 +99,7 @@ import {
   VIEWPORT_STICKY,
 } from './layout/block.js';
 import type { Box, BoxTree } from './layout/boxes.js';
+import { layerMarks, pastClamp } from './layout/boxes.js';
 import { containmentApplies, DRAWING_FRAMES } from './layout/boxes.js';
 import { framed, frameOf, heldOffPage, onPage } from './layout/writing.js';
 import {
@@ -694,7 +695,8 @@ export function embeddedRectsOf(
       ...at,
       ...(veiled && { veiled: true as const }),
       ...(over.length && { over: around(over.map((c) => c.rect)) }),
-      kind: tagOf(placed.element) as EmbeddedKind,
+      // a frameset's frame is an `<iframe>` to what mounts it
+      kind: tagOf(placed.element).replace(/^frame$/, 'iframe') as EmbeddedKind,
       preferredScheme: preferred(box.style),
       ...(passedOver(box, inert) && { passedOver: true as const }),
     };
@@ -848,6 +850,7 @@ function unmountedOf(tree: BoxTree, box: Box): ReturnType<typeof placementOf> {
   const el = box.el;
   if (!el || box.replaced !== 'frame' || tagOf(el) === 'canvas') return null;
   if (box.style.visibility !== 'visible' || heldBack(tree, box)) return null;
+  if (layerMarks.moved && pastClamp(box)) return null;
   const at = framedDrawingRect(box);
   const width = Math.round(at.w);
   const height = Math.round(at.h);
@@ -922,6 +925,8 @@ function placementOf(
   if (!el) return null;
   // set aside by a layout that stopped short of it (`heldBack`)
   if (heldBack(tree, box)) return null;
+  // nor one past a clamp point, which is nowhere
+  if (layerMarks.moved && pastClamp(box)) return null;
   if (box.style.visibility !== 'visible') return null;
   const atViewport = drawnAtViewport(box);
   if (atViewport && !fixed) return null;

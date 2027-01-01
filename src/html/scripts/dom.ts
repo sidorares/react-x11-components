@@ -393,6 +393,7 @@ export function installDom(
     if (
       op !== 'computed' &&
       op !== 'computedShorthands' &&
+      op !== 'computedPassive' &&
       op !== 'computedSvg' &&
       op !== 'editingStyle' &&
       op !== 'colorText' &&
@@ -613,6 +614,7 @@ export function installDom(
     'cssEventsHeard',
     'selectionHeard',
     'slotsHeard',
+    'focusResets',
     'signalSlots',
     'ceIs',
     'parent',
@@ -710,6 +712,7 @@ export function installDom(
     'offset',
     'computed',
     'computedShorthands',
+    'computedPassive',
     'computedSvg',
     'customProperty',
     'at',
@@ -2834,6 +2837,7 @@ export function installDom(
   /** Whether a page listens for `slotchange`, which has the host watch
    *  slot assignment (`_slotsMoved`) from then on. */
   let slotsHeard = false;
+  let focusResetHeard = false;
   /** Whether a script has attached a shadow root, from which the host
    *  watches slot assignment too (`attachShadow`): what is signalled is
    *  taken at each microtask, and dispatched where a listener is there to
@@ -2856,6 +2860,10 @@ export function installDom(
     if (type === 'slotchange' && !slotsHeard) {
       slotsHeard = true;
       call('slotsHeard');
+    }
+    if (type === 'focusreset' && !focusResetHeard) {
+      focusResetHeard = true;
+      call('focusResets', 1);
     }
     if (
       !cssEventsHeard &&
@@ -5846,6 +5854,10 @@ export function installDom(
         // a unit, or a function, Typed OM has no numeric value for
       }
     }
+    // `anchor-scope: --a` is one name, a keyword as `all` is
+    if (name === 'anchor-scope' && /^--[\w-]+$/.test(v)) {
+      return new CSSKeywordValue(v);
+    }
     if (/^-?[a-z_][\w-]*$/i.test(v)) {
       // a colour's name is a colour, which Typed OM 1 has no class for,
       // where `currentcolor` is a keyword
@@ -5863,7 +5875,7 @@ export function installDom(
    *  `CSSStyleValue` (5.5): their lists and lines and numbers are no
    *  class's, nor are a family's names. */
   const UNREIFIED =
-    /^(?:font-family|transition-property|counter-(?:increment|reset|set)|grid-(?:row|column)-(?:start|end)|vertical-align|column-rule-width|will-change)$/;
+    /^(?:font-family|transition-property|counter-(?:increment|reset|set)|grid-(?:row|column)-(?:start|end)|vertical-align|will-change)$/;
   /** Of those, the ones whose one keyword is a keyword all the same. */
   const LONE_KEYWORD: Record<string, string> = {
     'counter-increment': 'none',
@@ -5874,11 +5886,12 @@ export function installDom(
     'grid-column-start': 'auto',
     'grid-column-end': 'auto',
     'will-change': 'auto',
+    'transition-property': 'none',
   };
   /** The properties whose computed value is a value a side, or an axis,
    *  however few it is written with, which Typed OM 1 has no class for. */
   const COMPUTED_SIDES =
-    /^(?:border-image|mask-border)-(?:outset|repeat|slice|width)$/;
+    /^(?:(?:border-image|mask-border)-(?:outset|repeat|slice|width)|border-(?:top|bottom)-(?:left|right)-radius|column-rule-(?:style|width))$/;
   /** A value's top-level comma-separated parts. */
   const commaParts = (text: string): string[] => {
     const out: string[] = [];
@@ -5984,7 +5997,12 @@ export function installDom(
     ) {
       return reifyDeclared(name, text);
     }
-    return [ofProperty(name, reifyComputed(text))];
+    return [
+      ofProperty(
+        name,
+        name === 'anchor-scope' ? reifyValue(name, text) : reifyComputed(text),
+      ),
+    ];
   };
   /** An element's computed values from the host, by kebab-case name, or
    *  null where it answers none — an element in no document. */
@@ -6513,7 +6531,9 @@ export function installDom(
           `Failed to execute 'append' on 'StylePropertyMap': ${why}`,
         );
       };
-      if (name.startsWith('--') || !LIST_VALUED.test(name)) {
+      // a list of filters is one with no commas in it
+      const spaced = name === 'filter' || name === 'backdrop-filter';
+      if (name.startsWith('--') || (!spaced && !LIST_VALUED.test(name))) {
         fail(`The property ${name} is not list-valued.`);
       }
       if (!values.length) return;
@@ -6529,13 +6549,29 @@ export function installDom(
         }
       }
       const current = str(this._decl.getPropertyValue(name)).trim();
-      if (wide.test(current) || /var\(/i.test(current)) {
+      // a shorthand's `var()` is its longhands' too
+      const whole = /^(?:transition|animation|background|mask)(?=-)/.exec(name);
+      if (
+        wide.test(current) ||
+        /var\(/i.test(current) ||
+        (whole && /var\(/i.test(str(this._decl.getPropertyValue(whole[0]))))
+      ) {
         fail('There is no list to append to.');
       }
-      const texts = this._texts('append', name, values);
+      const none = /^none$/i;
+      if (
+        spaced &&
+        (none.test(current) || values.some((v) => none.test(String(v).trim())))
+      ) {
+        fail('`none` is no list of filters.');
+      }
+      const texts = spaced
+        ? values.flatMap((v) => this._texts('append', name, [v]))
+        : this._texts('append', name, values);
+      const between = spaced ? ' ' : ', ';
       this._decl.setProperty(
         name,
-        current ? `${current}, ${texts.join(', ')}` : texts.join(', '),
+        [...(current ? [current] : []), ...texts].join(between),
       );
     }
     delete(property: Any): void {
@@ -15933,7 +15969,12 @@ export function installDom(
         elementReferenceChanged(this, n);
       }
       const popoverWas = n === 'popover' ? popoverType(this) : undefined;
+      const unopened =
+        n === 'open' &&
+        this instanceof HTMLDialogElement &&
+        attrValue(this, n) !== null;
       call('delAttr', this._id, n);
+      if (unopened) dialogUnopened(this);
       // and with it the namespace it was set in, which one set in its place
       // has none of
       this._unprefixedSpaces?.delete(n);
@@ -18690,13 +18731,13 @@ export function installDom(
     past.set(key, found[0]);
     return found[0];
   };
-  /** An image's form owner (HTML 4.10.17.3): the form around it, or the
-   *  one the parser associated it with while the two share a tree. */
+  /** An image's form owner (HTML 4.10.17.3): the one the parser associated
+   *  it with while the two share a tree, or the form around it. */
   const imageFormOf = (el: Any): Any => {
-    const around = el.closest('form');
-    if (around) return around;
     const parsed = wrap(call('parsedForm', el._id));
-    return parsed && parsed.getRootNode() === el.getRootNode() ? parsed : null;
+    return parsed && parsed.getRootNode() === el.getRootNode()
+      ? parsed
+      : el.closest('form');
   };
   const formOf = (el: Any): Any => {
     // HTML 4.10.17.3: the attribute counts only while the control is
@@ -18712,13 +18753,13 @@ export function installDom(
         ? found
         : null;
     }
-    const around = el.closest('form');
-    if (around || named !== null) return around;
     // the parser's form pointer, while the two share a tree, which
     // associates no form-associated custom element (HTML 13.2.6.1)
-    if (customOf.get(el)?.def?.formAssociated) return null;
-    const parsed = wrap(call('parsedForm', el._id));
-    return parsed && parsed.getRootNode() === el.getRootNode() ? parsed : null;
+    if (named === null && !customOf.get(el)?.def?.formAssociated) {
+      const parsed = wrap(call('parsedForm', el._id));
+      if (parsed && parsed.getRootNode() === el.getRootNode()) return parsed;
+    }
+    return el.closest('form');
   };
 
   /** Where a URL is: its parts, as `location` and `a.pathname` read them. */
@@ -19680,7 +19721,12 @@ export function installDom(
     beforeToggle(el, 'open', 'closed', source);
     if (!el.hasAttribute('open')) return;
     queueToggle(el, 'open', source);
-    el.removeAttribute('open');
+    closingDialog = el;
+    try {
+      el.removeAttribute('open');
+    } finally {
+      closingDialog = null;
+    }
     const open = openDialogs.indexOf(el);
     if (open >= 0) openDialogs.splice(open, 1);
     dropDialogCloseWatcher(el);
@@ -19708,16 +19754,29 @@ export function installDom(
     // a dialog that held the focus itself, with nothing to give it back
     // to, is no longer rendered to hold it (HTML 6.6.5, the focus fixup)
     if (focusedIn(document) === el) el.blur();
-    setTimer(
-      () => {
-        const ev = new Event('close');
-        ev.isTrusted = true;
-        dispatch(el, ev);
-      },
-      0,
-      [],
-      false,
-    );
+    queueDialogClose(el);
+  };
+  const queueDialogClose = (el: Any): void => {
+    setTimer(() => dispatch(el, trusted(new Event('close'))), 0, [], false);
+  };
+  /** The dialog `close()` is taking `open` from, whose steps are its own. */
+  let closingDialog: Any = null;
+  /** An open dialog's `open` attribute was taken away by nothing that closes
+   *  it (whatwg/html#10124): it is closed all the same, a modal one out of
+   *  the top layer, with `close` told and the focus given back to nothing. */
+  const dialogUnopened = (el: Any): void => {
+    const modal = isModalDialog(el);
+    const open = openDialogs.indexOf(el);
+    if (closingDialog === el || (!modal && !el.isConnected)) return;
+    if (open >= 0) openDialogs.splice(open, 1);
+    dropDialogCloseWatcher(el);
+    if (modal) {
+      call('modal', el._id, false);
+      const i = modalDialogs.indexOf(el);
+      if (i >= 0) modalDialogs.splice(i, 1);
+    }
+    dialogState(el).previous = null;
+    queueDialogClose(el);
   };
   /** The open dialogs list as the `open` attributes have it: a dialog
    *  open by its attribute — parsed open, or set by `setAttribute` — that
@@ -21406,11 +21465,9 @@ export function installDom(
     /** What had the focus as the first popover of a stack was shown,
      *  given back as it is hidden. */
     previous: Any;
-    /** The state its pending `toggle` started from, while one is. */
-    toggleFrom: string | null;
-    /** What the last change before that `toggle` was made by: the
-     *  invoker that showed or hid it, or null. */
-    toggleSource: Any;
+    /** Its pending `toggle`: the state it started from, the last it came
+     *  to, and the invoker that made that change, or null. */
+    toggle: { from: string; to: string; source: Any } | null;
     /** Its place on its window's close watchers, while it is showing as
      *  an auto or hint popover (HTML's popover close watcher). */
     watcher: CloseWatcherRecord | null;
@@ -21424,8 +21481,7 @@ export function installDom(
         mode: null,
         trigger: null,
         previous: null,
-        toggleFrom: null,
-        toggleSource: null,
+        toggle: null,
         watcher: null,
       };
       popoverStates.set(el, state);
@@ -21439,10 +21495,14 @@ export function installDom(
   /** The auto popover the showing hints hang off, where they do (HTML's
    *  hint stack parent). */
   let hintStackParent: Any = null;
-  /** A popover being shown, and how many are being hidden: no popover is
-   *  shown meanwhile. */
-  let showingPopover = false;
-  let hidingPopovers = 0;
+  /** How many of a document's popovers are being shown or hidden: no
+   *  popover of it is shown meanwhile. */
+  const popoversBusy = new Map<Any, number>();
+  const popoverBusy = (doc: Any, by: number): void => {
+    const n = (popoversBusy.get(doc) ?? 0) + by;
+    if (n) popoversBusy.set(doc, n);
+    else popoversBusy.delete(doc);
+  };
   /** `popover`'s state: `auto` for an empty or `auto` value, `hint`, and
    *  `manual` for any other; null for none. */
   const popoverType = (el: Any): string | null => {
@@ -21654,20 +21714,22 @@ export function installDom(
    *  last (HTML's "queue a popover toggle event task"). */
   const queuePopoverToggle = (el: Any, from: string, source: Any): void => {
     const state = popoverState(el);
-    state.toggleSource = source;
-    if (state.toggleFrom !== null) return;
-    state.toggleFrom = from;
+    const to = from === 'open' ? 'closed' : 'open';
+    if (state.toggle) {
+      state.toggle.to = to;
+      state.toggle.source = source;
+      return;
+    }
+    const task = { from, to, source };
+    // one that is no popover any more starts over if it comes to be one
+    if (popoverType(el) !== null) state.toggle = task;
     setTimer(
       () => {
-        const old = state.toggleFrom ?? from;
-        const by = state.toggleSource;
-        state.toggleFrom = null;
-        state.toggleSource = null;
-        const now = popoverShowing(el) ? 'open' : 'closed';
+        if (state.toggle === task) state.toggle = null;
         const ev = new ToggleEvent('toggle', {
-          oldState: old,
-          newState: now,
-          source: by,
+          oldState: task.from,
+          newState: task.to,
+          source: task.source,
         });
         ev.isTrusted = true;
         dispatch(el, ev);
@@ -21681,7 +21743,7 @@ export function installDom(
    *  auto popover in a hint made a hint, the popover put in the top layer
    *  and on its stack, and the focus given to what in it is `autofocus`. */
   const showPopoverOf = (el: Any, raise: boolean, source: Any): void => {
-    if (showingPopover || hidingPopovers) {
+    if (popoversBusy.has(el.ownerDocument)) {
       if (raise) {
         throw new DOMException(
           'A popover cannot be shown while another is being shown or hidden.',
@@ -21692,7 +21754,7 @@ export function installDom(
     }
     if (!popoverValid(el, false, raise)) return;
     const doc = el.ownerDocument;
-    showingPopover = true;
+    popoverBusy(doc, 1);
     try {
       if (!beforeToggle(el, 'closed', 'open', source)) return;
       if (!popoverValid(el, false, raise, doc)) return;
@@ -21777,7 +21839,7 @@ export function installDom(
       state.previous = restore ? focused : null;
       queuePopoverToggle(el, 'closed', source);
     } finally {
-      showingPopover = false;
+      popoverBusy(doc, -1);
     }
   };
   /** The popovers being hidden for a change of their type: one whose
@@ -21811,7 +21873,8 @@ export function installDom(
     const nested = state.hiding;
     state.hiding = true;
     if (nested) fireEvents = false;
-    hidingPopovers += 1;
+    const doc = el.ownerDocument;
+    popoverBusy(doc, 1);
     try {
       const inAuto = prune(autoPopovers).includes(el);
       const inHint = prune(hintPopovers).includes(el);
@@ -21821,15 +21884,15 @@ export function installDom(
           hideStackUntil(null, 'hint', focusPrevious, fireEvents);
         }
         if (inAuto) hideStackUntil(el, 'auto', focusPrevious, fireEvents);
-        if (!popoverValid(el, true, raise)) return;
+        if (!popoverValid(el, true, raise, doc)) return;
       }
       if (fireEvents) {
         beforeToggle(el, 'open', 'closed', source);
-        if (!popoverValid(el, true, raise)) return;
+        if (!popoverValid(el, true, raise, doc)) return;
       }
       if (interests.size) {
         loseInterestIn(el, fireEvents);
-        if (!popoverValid(el, true, raise)) return;
+        if (!popoverValid(el, true, raise, doc)) return;
       }
       call('popoverOpen', el._id, false);
       if (state.watcher) destroyCloseWatcher(state.watcher);
@@ -21861,7 +21924,7 @@ export function installDom(
       }
     } finally {
       if (!nested) state.hiding = false;
-      hidingPopovers -= 1;
+      popoverBusy(doc, -1);
     }
   };
   /** HTML's popover removing steps, for what is above one in its stack:
@@ -22426,8 +22489,11 @@ export function installDom(
   ): void => {
     if (topPopover()) {
       const ancestor = topmostClickedPopover(target);
-      if (type === 'pointerdown') pressedPopover = ancestor;
-      else {
+      // a target its own listener took out was pressed nowhere the release
+      // can be
+      if (type === 'pointerdown') {
+        pressedPopover = target?.isConnected === false ? NO_PRESS : ancestor;
+      } else {
         const same = ancestor === pressedPopover;
         pressedPopover = null;
         if (same) hidePopoversUntil(ancestor, false, true);
@@ -27486,6 +27552,8 @@ export function installDom(
         state.base = null;
       }
       unroom(state);
+      // and nothing is left of what was drawn that a page may not read
+      state.tainted = false;
       if (state.rec) {
         state.rec.push(['X']);
         nativeDirty(this._canvas);
@@ -29759,6 +29827,9 @@ export function installDom(
      *  an `ImageData` of half floats. What a display-p3 canvas and a
      *  `float16` one draw it from. */
     wide?: WideBits | null;
+    /** The image it is a whole copy of, where its file says to turn it, and
+     *  its address then: a canvas that turns none draws that as stored. */
+    turned?: { image: Any; src: string };
   }
   const bitmapSlots = new WeakMap<object, BitmapSlot>();
   const slotGet: Any = WeakMap.prototype.get;
@@ -30074,6 +30145,17 @@ export function installDom(
   /** Each `<img>`'s pixels as last drawn, by the address they were of and
    *  whether they were asked for wide: a page that draws one image at every
    *  frame asks the host for it once. */
+  /** Whether a context's canvas draws an image as its file has it, whatever
+   *  turn its EXIF asks for: one in the document whose `image-orientation`
+   *  is `none`, as Chrome has it. */
+  const drawsAsStored = (context: Any): boolean => {
+    const canvas = context?._canvas;
+    return (
+      canvas instanceof HTMLCanvasElement &&
+      canvas.isConnected &&
+      getComputedStyle(canvas).getPropertyValue('image-orientation') === 'none'
+    );
+  };
   interface ElementPixels {
     data: Uint8ClampedArray;
     width: number;
@@ -30161,7 +30243,7 @@ export function installDom(
           'InvalidStateError',
         );
       }
-      const wide = bitmapOf(source).wide;
+      const { wide, turned } = bitmapOf(source);
       const p3 = (context?._settings?.colorSpace ?? 'srgb').startsWith(
         'display-p3',
       );
@@ -30171,6 +30253,14 @@ export function installDom(
         height: bitmapOf(source).height,
         ...((p3 || float) && wide ? { space: wide.space } : {}),
       };
+      // a bitmap is the image it was made of, as its canvas turns it
+      if (
+        turned &&
+        drawsAsStored(context) &&
+        str(call('image', turned.image._id, 'src') ?? '') === turned.src
+      ) {
+        from = imageElementPixels(turned.image, p3 || float, 'stored') ?? from;
+      }
     } else if (
       source instanceof HTMLCanvasElement ||
       source instanceof OffscreenCanvas
@@ -30197,14 +30287,7 @@ export function installDom(
       // a canvas's own `image-orientation: none` draws an image as its file
       // has it, as Chrome does (csswg-drafts#4666). Its style is asked only
       // for an image that is turned
-      const canvas = context?._canvas;
-      if (
-        pixels?.turned &&
-        canvas instanceof HTMLCanvasElement &&
-        canvas.isConnected &&
-        getComputedStyle(canvas).getPropertyValue('image-orientation') ===
-          'none'
-      ) {
+      if (pixels?.turned && drawsAsStored(context)) {
         pixels = imageElementPixels(source, wide, 'stored') ?? pixels;
       }
       if (pixels) {
@@ -31184,7 +31267,11 @@ export function installDom(
       }
       const unusable = (why: string) =>
         new DOMException(`${where}: ${why}`, 'InvalidStateError');
-      const made = (from: Pixels, wide?: WideBits | null): Promise<Any> => {
+      const made = (
+        from: Pixels,
+        wide?: WideBits | null,
+        turned?: BitmapSlot['turned'],
+      ): Promise<Any> => {
         const cut = croppedPixels(from, crop, options);
         const cutWide = wide
           ? {
@@ -31198,6 +31285,7 @@ export function installDom(
             () => {
               const bitmap = bitmapFrom({ from: cut, wide: cutWide });
               bitmapOf(bitmap).tainted = !originClean(image);
+              if (turned) bitmapOf(bitmap).turned = turned;
               resolve(bitmap);
             },
             0,
@@ -31344,6 +31432,15 @@ export function installDom(
           : imageElementPixels(image, false, kind);
         if (frame) {
           const wide = video ? null : imageElementPixels(image, true, kind);
+          const whole =
+            !video &&
+            kind === true &&
+            (frame as ElementPixels).turned &&
+            !crop &&
+            across === undefined &&
+            options.imageOrientation !== 'flipY'
+              ? { image, src: str(call('image', image._id, 'src') ?? '') }
+              : undefined;
           return made(
             {
               data: new Uint8ClampedArray(frame.data),
@@ -31353,6 +31450,7 @@ export function installDom(
             wide?.space
               ? { data: new Uint8ClampedArray(wide.data), space: 'display-p3' }
               : null,
+            whole,
           );
         }
         return made({
@@ -34085,6 +34183,19 @@ export function installDom(
       }
       return textTracksOf.add(this, kind, label, language);
     }
+    removeTextTrack(track: Any): void {
+      if (!textTracksOf.isTrack(track)) {
+        throw new TypeError(
+          "Failed to execute 'removeTextTrack' on 'HTMLMediaElement': parameter 1 is not of type 'TextTrack'.",
+        );
+      }
+      if (!textTracksOf.remove(this, track)) {
+        throw new DOMException(
+          "Failed to execute 'removeTextTrack' on 'HTMLMediaElement': The track was not added by addTextTrack() to this element.",
+          'NotFoundError',
+        );
+      }
+    }
     /** Media Capture from DOM Elements, 2: a stream of what it plays. */
     captureStream(): Any {
       if (!(this instanceof HTMLMediaElement)) {
@@ -35493,6 +35604,7 @@ export function installDom(
     /** The texts of what its block holds, before what may not stand where
      *  it is is left out (`keptRules`). */
     _texts(): string[] {
+      if (inFunction(this)) return functionItems(blockOf(this._text));
       const how = this._nesting();
       if (!how) {
         return JSON.parse(String(call('cssRules', blockOf(this._text))));
@@ -35509,6 +35621,7 @@ export function installDom(
     }
     /** The texts of the rules it holds, as `cssRules` lists them. */
     _children(): string[] {
+      if (inFunction(this)) return this._texts();
       const inStyle = this._inStyle();
       return this._texts().filter((_, i, texts) =>
         keptRules(texts, true, inStyle).includes(i),
@@ -35551,6 +35664,16 @@ export function installDom(
     /** The text of the one rule `given` is, where it may stand in this
      *  rule's block, or an error for `insertRule` to throw. */
     _ruleFor(given: string): string {
+      if (inFunction(this)) {
+        const items = functionItems(given);
+        if (items.length === 1) return items[0];
+        // a rule of another kind may not stand there
+        oneRule(given);
+        throw new DOMException(
+          `Failed to insert the rule '${given}': it may not be in a function.`,
+          'HierarchyRequestError',
+        );
+      }
       const nesting = this._nesting();
       let text: string;
       try {
@@ -35912,6 +36035,25 @@ export function installDom(
     }
     return false;
   };
+  /** Whether a rule is a `@function`, or in one, where only declarations
+   *  and conditional rules of them stand (CSS Mixins 1, 2). */
+  const inFunction = (rule: Any): boolean => {
+    for (let at = rule; at; at = at._parent) {
+      if (at instanceof CSSFunctionRule) return true;
+    }
+    return false;
+  };
+  /** What a `@function`'s body holds, as its `cssRules` lists it: each
+   *  conditional rule, and each run of declarations, marked with a `;`. */
+  const functionItems = (block: string): string[] => {
+    const parts = blockPartsOf(block, false);
+    return [`;${parts.own}`, ...parts.items].filter((text) =>
+      text[0] === ';'
+        ? String(call('blockNames', text.slice(1), 'function') ?? '') !== ''
+        : /^@(?:media|supports|container)(?![\w-])/i.test(text) &&
+          !droppedRule(text),
+    );
+  };
   /** Whether a rule's block is read as CSS Nesting reads one: it is an
    *  `@scope`, or in a style rule or an `@scope`, through group rules. */
   const inNesting = (rule: Any): boolean => {
@@ -35983,7 +36125,7 @@ export function installDom(
         return;
       }
       // one nested in a style rule is relative to it, `&` standing for it
-      if (nestedInStyle(this)) {
+      if (this.parentRule && inNesting(this.parentRule)) {
         if (!nestedSelectorValid(given)) return;
       } else {
         // a namespace prefix is the sheet's, which a query knows nothing of
@@ -36263,6 +36405,12 @@ export function installDom(
       if (this._sheet) return this._sheet;
       const href = this.href;
       if (!href) return null;
+      // none where its `supports()` does not hold, which asks for none
+      // (CSS Conditional 5, 6.4's `@import`)
+      const supports = this.supportsText;
+      if (supports !== null && call('supports', `(${supports})`) !== true) {
+        return null;
+      }
       // its URL against the sheet that imports it, as it was fetched
       let url = href;
       try {
@@ -36380,6 +36528,17 @@ export function installDom(
         `${at ?? '@keyframes'} ${written} {${blockOf(this._text)}}`,
       );
     }
+    // a name written as a string is the identifier it holds, where it may
+    // be one (CSSOM 6.4.2)
+    override get cssText(): string {
+      const raw = conditionOf(this._text);
+      if (!/^["']/.test(raw)) return this._text;
+      const name = raw.slice(1, -1);
+      if (!keyframesNameValid(name) || /^["']/.test(name)) return this._text;
+      const at = this._text.indexOf(raw);
+      return this._text.slice(0, at) + name + this._text.slice(at + raw.length);
+    }
+    override set cssText(_v: Any) {}
     _childList: Any = null;
     _childText: string | null = null;
     get cssRules(): Any {
@@ -37921,6 +38080,11 @@ export function installDom(
   const droppedRule = (text: string): boolean =>
     // `@charset` is no rule (CSS Syntax 3, 8.3)
     /^@charset(?![\w-])/i.test(text) ||
+    // nor is a `@function` with no block, or whose prelude is no function's
+    // (CSS Mixins 1, 2)
+    (/^@function(?![\w-])/i.test(text) &&
+      (blockStart(text) < 0 ||
+        call('functionRule', conditionOf(text)) === '')) ||
     // nor is what reads as a custom property's declaration, a name that
     // starts with `--` and a colon: a qualified rule that does is consumed
     // with its block and is nothing (CSS Syntax 3, "consume a qualified
@@ -38100,7 +38264,91 @@ export function installDom(
     }
     override set cssText(_v: Any) {}
   }
+  /** What a run of a `@function`'s declarations holds (CSS Mixins 1, 7):
+   *  the function's locals, and its `result`. A sheet makes it, never a
+   *  page. */
+  class CSSFunctionDescriptors extends CSSStyleDeclaration {
+    constructor() {
+      super();
+    }
+    get result(): string {
+      return this.getPropertyValue('result');
+    }
+    set result(v: Any) {
+      // `[LegacyNullToEmptyString]`
+      this.setProperty('result', v === null ? '' : v);
+    }
+  }
+  idlAttributes(CSSFunctionDescriptors);
+  /** A run of declarations in a `@function`'s body, or in a conditional
+   *  rule there. */
+  class CSSFunctionDeclarations extends CSSRule {
+    _style: Any = null;
+    get style(): Any {
+      const run = (): string => unmarked(this._text);
+      const write = (body: string): void =>
+        putRule(this, body ? `;${body}` : '');
+      return (this._style ??= writableStyle(
+        {
+          value: (name) =>
+            String(call('blockValue', run(), name, 'function') ?? ''),
+          // none is important
+          priority: () => '',
+          set: (name, value, priority) => {
+            const next = call('functionBlockSet', run(), name, value, priority);
+            if (typeof next === 'string') write(next);
+          },
+          names: () =>
+            String(call('blockNames', run(), 'function') ?? '')
+              .split(',')
+              .filter(Boolean),
+          text: () => String(call('blockText', run(), 'function') ?? ''),
+          setText: (text) =>
+            write(String(call('blockText', text, 'function') ?? '')),
+          rule: this,
+        },
+        false,
+        CSSFunctionDescriptors.prototype,
+      ));
+    }
+    set style(v: Any) {
+      this.style.cssText = v;
+    }
+    override get cssText(): string {
+      return String(this.style.cssText);
+    }
+    override set cssText(_v: Any) {}
+  }
+  idlAttributes(CSSFunctionDeclarations);
+  /** A `@function` rule (CSS Mixins 1, 7): its name, its parameters and
+   *  the type it returns, and in its `cssRules` the runs of declarations
+   *  and the conditional rules its body holds. */
+  class CSSFunctionRule extends CSSGroupingRule {
+    _parts(): Any {
+      return JSON.parse(String(call('functionRule', conditionOf(this._text))));
+    }
+    get name(): string {
+      return this._parts().name;
+    }
+    get returnType(): string {
+      return this._parts().returnType;
+    }
+    getParameters(): Any[] {
+      return this._parts().parameters;
+    }
+    override get cssText(): string {
+      let text = `${this._parts().prelude} {`;
+      const rules = this.cssRules;
+      for (let i = 0; i < rules.length; i += 1) {
+        text += ` ${String(rules[i].cssText)}`;
+      }
+      return `${text} }`;
+    }
+    override set cssText(_v: Any) {}
+  }
+  idlAttributes(CSSFunctionRule);
   const RULE_CLASSES: Record<string, Any> = {
+    function: CSSFunctionRule,
     'starting-style': CSSStartingStyleRule,
     scope: CSSScopeRule,
     'view-transition': CSSViewTransitionRule,
@@ -38127,14 +38375,11 @@ export function installDom(
   /** What an at-rule is, its vendor's prefix off; '' for no at-rule. */
   const atRuleKind = (text: string): string =>
     /^@(?:-[a-z]+-)?([a-z-]+)/i.exec(text)?.[1].toLowerCase() ?? '';
-  /** An at-rule of a name no class here and no rule of the cascade's has. A
-   *  `@function` is the cascade's, with no class of its own yet. */
+  /** An at-rule of a name no class here and no rule of the cascade's has. */
   const unknownAtRule = (text: string): boolean => {
     const kind = atRuleKind(text);
     return (
-      kind !== '' &&
-      kind !== 'function' &&
-      !Object.prototype.hasOwnProperty.call(RULE_CLASSES, kind)
+      kind !== '' && !Object.prototype.hasOwnProperty.call(RULE_CLASSES, kind)
     );
   };
   const ruleOf = (text: string, sheet: Any, parent: Any = null): Any => {
@@ -38146,7 +38391,10 @@ export function installDom(
     }
     // a run of declarations after a nested rule (`blockPartsOf`)
     if (text[0] === ';') {
-      const rule = new CSSNestedDeclarations(text, sheet);
+      const Run = inFunction(parent)
+        ? CSSFunctionDeclarations
+        : CSSNestedDeclarations;
+      const rule = new Run(text, sheet);
       rule._parent = parent;
       return rule;
     }
@@ -38191,9 +38439,10 @@ export function installDom(
     }
     const items: Any[] = [];
     const used = new Set<Any>();
-    // an `@page`'s are its page-margin rules and no others (`_texts`)
+    // an `@page`'s are its page-margin rules and no others, and what a
+    // `@function` holds is read by its own grammar (`_texts`)
     const kept =
-      parent instanceof CSSPageRule
+      parent instanceof CSSPageRule || inFunction(parent)
         ? texts.keys()
         : keptRules(texts, !!parent, !!parent?._inStyle?.());
     for (const i of kept) {
@@ -38501,7 +38750,7 @@ export function installDom(
           if (this._owner) this._owner.setAttribute('media', text);
           else {
             this._media = text;
-            if (this._constructed) readopt(this);
+            rulesMoved(this);
           }
         },
       ));
@@ -38578,7 +38827,7 @@ export function installDom(
         // a list held from before the insert lists the new rule
         // (`sheet.cssRules[sheet.insertRule(…)]` reads the list first)
         if (this._list) void this.cssRules;
-        if (this._constructed) readopt(this);
+        rulesMoved(this);
         return at;
       }
       // a rule the host would keep and CSS drops (`droppedRule`)
@@ -38655,7 +38904,7 @@ export function installDom(
           this._listOf = this._rules;
           detachRule(gone);
         }
-        if (this._constructed) readopt(this);
+        rulesMoved(this);
         return;
       }
       const map = this._hostMap();
@@ -39219,6 +39468,21 @@ export function installDom(
   const readopt = (sheet: Any): void => {
     if (adoptedSheets.includes(sheet)) adopt();
     if (sheet._adopted) tellSheet(sheet);
+  };
+  /** The rules a sheet keeps for itself changed: a constructed one's, or an
+   *  imported one's, which the host reads in place of what was fetched for
+   *  the element whose sheet, or a sheet it imports, imports it. */
+  const rulesMoved = (sheet: Any): void => {
+    if (sheet._constructed) {
+      readopt(sheet);
+      return;
+    }
+    let top = sheet;
+    // none, where the rule was taken out of its sheet
+    while (top?._ownerRule) top = top._ownerRule.parentStyleSheet;
+    if (top?._owner) {
+      call('importEdited', top._owner._id, sheet.href, sheet._rules.join('\n'));
+    }
   };
 
   class HTMLStyleElement extends HTMLElement {
@@ -41018,6 +41282,16 @@ export function installDom(
       return (this._fontSet ??= new FontFaceSet(FONT_SET, this));
     }
     _fontSet: Any;
+    /** Where Tab goes on from, with the focus left as it is (HTML 6.6.3). */
+    setSequentialFocusStartingPoint(node: Any): void {
+      if (!(node instanceof Node)) {
+        throw new TypeError(
+          "Failed to execute 'setSequentialFocusStartingPoint' on 'Document': parameter 1 is not of type 'Node'.",
+        );
+      }
+      const at = node instanceof Element ? node : node.parentElement;
+      if (at?.isConnected) call('focusStart', at._id);
+    }
     hasFocus(): boolean {
       return (
         call('hasFocus', this === document ? undefined : this._id) === true
@@ -42460,6 +42734,7 @@ export function installDom(
     [
       HTMLTemplateElement,
       {
+        htmlFor: named('for', TEXT),
         shadowRootMode: keyword(['open', 'closed']),
         shadowRootDelegatesFocus: FLAG,
         shadowRootClonable: FLAG,
@@ -45403,6 +45678,7 @@ export function installDom(
     enumerable: true,
   });
   handlerProperty(Document.prototype, 'readystatechange');
+  handlerProperty(Document.prototype, 'focusreset');
   // Fullscreen 2's handlers are Element's and Document's, and no window's,
   // each checking what it is called on
   for (const type of ['fullscreenchange', 'fullscreenerror']) {
@@ -61990,6 +62266,10 @@ export function installDom(
     return shorthandNames;
   };
 
+  /** The properties a computed style lists and composes as they are read:
+   *  asked for once, as a page first lists one. */
+  let passiveNames: string[] | null = null;
+
   /** SVG's properties, which a computed style answers as a page reads one
    *  (`svg-properties.ts`): asked for once, in either spelling. */
   let svgNames: Set<string> | null = null;
@@ -62079,6 +62359,13 @@ export function installDom(
         // that copies a style item by item, as html2canvas does, would set
         // it over them, or take them all off with a '' it reads
         if (!COMPUTED_SHORTHANDS.has(name)) names.push(name);
+      }
+      if (json) {
+        for (const name of (passiveNames ??= JSON.parse(
+          call('computedPassive'),
+        ) as string[])) {
+          if (!(name in values)) names.push(name);
+        }
       }
       // in lexicographical order, a vendor's after the standard ones, as
       // Chrome, Firefox and WebKit list them (CSSOM 9, `getComputedStyle`)
@@ -63272,7 +63559,9 @@ export function installDom(
       // (DOM 4.3, "notify mutation observers", steps 2 and 3)
       const signalled =
         slotsHeard || slotsTracked ? idList(call('signalSlots')) : [];
-      for (const id of observing.size ? idList(call('observed')) : []) {
+      for (const id of observing.size || focusResetHeard
+        ? idList(call('observed'))
+        : []) {
         const observer = observing.get(id);
         if (!observer) continue;
         const records = observer.takeRecords();
@@ -63286,6 +63575,11 @@ export function installDom(
       // a slot nobody listens for hears nothing, and costs no path
       for (const id of slotsHeard ? signalled : []) {
         dispatch(wrap(id), trusted(new Event('slotchange', { bubbles: true })));
+      }
+      // a document whose focused element was taken out, with no focus given
+      // since, hears so in the same microtask (whatwg/html#11995)
+      for (const id of focusResetHeard ? idList(call('focusResets')) : []) {
+        dispatch(wrap(id), trusted(new Event('focusreset')));
       }
     });
   };
@@ -76105,6 +76399,9 @@ export function installDom(
     CSSKeyframesRule,
     CSSKeyframeRule,
     CSSViewTransitionRule,
+    CSSFunctionDeclarations,
+    CSSFunctionDescriptors,
+    CSSFunctionRule,
     CSSPositionTryRule,
     CSSCounterStyleRule,
     CSSFontFeatureValuesRule,
@@ -81182,7 +81479,7 @@ export function installDom(
   // the host queued a record for an observer of this realm's, or observes
   // a removed node for one: the mutation observer microtask, queued now
   entry('__moQueued', () => {
-    if (observing.size) notifyObservers();
+    if (observing.size || focusResetHeard) notifyObservers();
     return true;
   });
   // the parser put nodes in the document since a script ran — the host

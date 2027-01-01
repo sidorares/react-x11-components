@@ -18,6 +18,7 @@ import {
   PASSIVE,
   passiveValue,
 } from './css/passive-properties.js';
+import { BROWSER_PROPERTIES } from './css/property-names.js';
 
 /** The passive properties, in the order a computed style lists them. */
 const PASSIVE_NAMES = Object.keys(PASSIVE);
@@ -109,6 +110,7 @@ import {
   splitCommas,
   splitValue,
   stretchKeyword,
+  STRETCHES,
 } from './css/values.js';
 import { colorFormText, rgbaOf } from './css/color.js';
 import {
@@ -1721,6 +1723,48 @@ export function computedOver(
   out['border-right-width'] = px(style.borderRightWidth, at);
   out['border-bottom-width'] = px(style.borderBottomWidth, at);
   out['border-left-width'] = px(style.borderLeftWidth, at);
+  // some are read through what the record inherits, and composes
+  const set = (name: string, value: string): void => {
+    Object.defineProperty(out, name, {
+      value,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  };
+  // a colour that is `currentcolor` computes to the keyword (CSS Color 4,
+  // 14.4), and a `caret-color` of `auto` to that, where `getComputedStyle`
+  // answers the colour each is used as
+  const colors: [string, string | null][] = [
+    ['background-color', style.backgroundColor],
+    ['border-top-color', style.borderTopColor],
+    ['border-right-color', style.borderRightColor],
+    ['border-bottom-color', style.borderBottomColor],
+    ['border-left-color', style.borderLeftColor],
+    ['outline-color', style.outlineColor],
+    ['column-rule-color', style.columnRule.color],
+    ['text-decoration-color', style.textDecorationColor ?? 'currentColor'],
+    ['caret-color', style.caretTextColor === null ? style.caretColor : ''],
+    ['accent-color', passiveValue(style.passiveInherited, 'accent-color')],
+    [
+      'text-emphasis-color',
+      passiveValue(style.passiveInherited, 'text-emphasis-color'),
+    ],
+  ];
+  for (const [name, color] of colors) {
+    if (color && /^currentcolor$/i.test(color)) set(name, 'currentcolor');
+  }
+  if (style.caretColor === null && style.caretTextColor === null) {
+    set('caret-color', 'auto');
+  }
+  set(
+    'column-height',
+    style.columnHeight === null ? 'auto' : px(style.columnHeight, at),
+  );
+  const stretch = Object.keys(STRETCHES).find(
+    (name) => STRETCHES[name] === style.fontStretch,
+  );
+  if (stretch) set('font-stretch', stretch);
   logicalProperties(out, style);
   out['animation-duration'] = style.animations.durations
     .map((d) => (d === 'auto' ? 'auto' : secondsText(d)))
@@ -1779,7 +1823,10 @@ function cssomAt(
     cursor: cursorText(style.cursor),
     'pointer-events':
       style.passiveInherited['pointer-events'] ?? style.pointerEvents,
-    'user-select': style.userSelect,
+    // `auto` whatever its parent's makes it do
+    'user-select': style.userSelect.startsWith('auto')
+      ? 'auto'
+      : style.userSelect,
     isolation: style.isolation,
     'mix-blend-mode': style.mixBlendMode,
     'will-change': style.willChangeNames,
@@ -3339,7 +3386,7 @@ const SHORTHANDS: Record<string, Composer> = {
       cornerAt(style, 'end', 'end'),
     ),
   outline: (all) =>
-    `${all['outline-color']} ${all['outline-style']} ${all['outline-width']}`,
+    `${all['outline-width']} ${all['outline-style']} ${all['outline-color']}`,
   'scroll-margin': (_, style, scale) => shortest(scrollMargins(style, scale)),
   'scroll-padding': (_, style, scale) => shortest(scrollPaddings(style, scale)),
   background: backgroundText,
@@ -3695,6 +3742,13 @@ export const COMPOSED_NAMES: readonly string[] = [
   ...SHORTHAND_NAMES,
   ...PASSIVE_NAMES,
 ];
+
+/** The passive properties a computed style's list has beside what its record
+ *  holds: longhands, as every browser lists them, though a page's realm asks
+ *  for their values only as it reads one. */
+export const LISTED_PASSIVE: readonly string[] = PASSIVE_NAMES.filter(
+  (name) => BROWSER_PROPERTIES.includes(name) && !(name in SHORTHANDS),
+);
 
 /** A record's shorthands as they compose, all of them, for a page's realm. */
 export function cssomShorthands(

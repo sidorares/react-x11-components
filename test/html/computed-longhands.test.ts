@@ -341,6 +341,20 @@ test('contain-intrinsic-size computes, logical halves and shorthand too, and el.
   ]);
 });
 
+test('user-select reads auto in an element of none or all, which it does as', async () => {
+  // WPT's css-ui/user-select-inheritance
+  const page = await scriptedPage(
+    `<div id="a" style="user-select: none"><p id="b"><b id="c">c</b></p></div>
+     <div style="user-select: all"><p id="d">d</p></div><script>
+      console.log('out ' + ['a', 'b', 'c', 'd'].map(function (id) {
+        return getComputedStyle(document.getElementById(id)).userSelect;
+      }).join(' '));
+    </script>`,
+  );
+  assert.strictEqual(await page.until('out'), 'none auto auto auto');
+  page.result.unmount();
+});
+
 test('appearance computes to none but on a control the UA sheet gives a look, and its -webkit- aliases read the property', async () => {
   // WPT's widgets/appearance/default-styles, whose answers are Chrome's:
   // `appearance` is `none` initially (CSS UI 4, 7.2), and a computed style

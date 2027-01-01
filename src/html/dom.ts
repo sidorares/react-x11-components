@@ -339,7 +339,7 @@ export function setScriptText(el: Element, text: string): void {
  */
 const UNENDED_SCRIPTS = new WeakSet<Element>();
 /** The document a node is in, through the hosts of its shadow trees. */
-function documentAround(node: AnyNode): Document | null {
+export function documentAround(node: AnyNode): Document | null {
   let at: AnyNode | null = node;
   while (at) {
     // a shadow root is a `Document` too
@@ -4223,6 +4223,30 @@ export function setEditedLinkSheet(el: Element, text: string): boolean {
   return true;
 }
 
+/** The rules a page's script left in the sheets an element's `@import`s
+ *  brought, by the URL each is of, as an edited `<link>`'s are kept. */
+const EDITED_IMPORTS = new WeakMap<Element, Map<string, string>>();
+
+/** What a page's script left of a sheet an element's imports, or undefined
+ *  where it edited none of it. */
+export function editedImport(el: Element, url: string): string | undefined {
+  return EDITED_IMPORTS.get(el)?.get(url);
+}
+
+/** Keep what a page's script left of a sheet an element's imports: whether
+ *  that changed what the cascade reads. */
+export function setEditedImport(
+  el: Element,
+  url: string,
+  text: string,
+): boolean {
+  let edits = EDITED_IMPORTS.get(el);
+  if (!edits) EDITED_IMPORTS.set(el, (edits = new Map()));
+  if (edits.get(url) === text) return false;
+  edits.set(url, text);
+  return true;
+}
+
 function scanElements(
   facts: ScannedFacts,
   elements: Iterable<Element>,
@@ -4881,6 +4905,9 @@ class Handler extends TreeHandler {
         outsideButBeside(opened, this.form))
     ) {
       PARSED_FORMS.set(opened, this.form);
+      const given = PARSED_CONTROLS.get(this.form);
+      if (given) given.push(opened);
+      else PARSED_CONTROLS.set(this.form, [opened]);
       parsedFormsMade = true;
     }
     this._afterPre =
@@ -6284,6 +6311,8 @@ const outsideButBeside = (el: Element, form: Element): boolean => {
 /** The controls HTML's parser gave the `<form>` it met last, which they are
  *  not in: `<table><form><tr><td><input>` closes the form as it opens. */
 const PARSED_FORMS = new WeakMap<Element, Element>();
+/** And each such form's controls. */
+const PARSED_CONTROLS = new WeakMap<Element, Element[]>();
 
 /** Whether the parser has given any control a form it is not in. */
 let parsedFormsMade = false;
@@ -6311,6 +6340,18 @@ export function forgetParsedForms(removed: AnyNode): void {
   const visit = (el: Element): void => {
     const form = PARSED_FORMS.get(el);
     if (form && !inside(form)) PARSED_FORMS.delete(el);
+    // and a form taken away from its controls leaves them to what is
+    // around them
+    const given = PARSED_CONTROLS.get(el);
+    if (given) {
+      const kept = given.filter((c) => PARSED_FORMS.get(c) === el && inside(c));
+      for (const control of given) {
+        if (!kept.includes(control) && PARSED_FORMS.get(control) === el) {
+          PARSED_FORMS.delete(control);
+        }
+      }
+      PARSED_CONTROLS.set(el, kept);
+    }
     for (const child of el.children) {
       if (child instanceof Element) visit(child);
     }

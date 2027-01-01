@@ -311,6 +311,25 @@ img:is([sizes="auto" i], [sizes^="auto," i]) {
   contain: size !important;
   contain-intrinsic-size: 300px 150px;
 }
+/* a frameset is the window divided among its frames (HTML 15.6) */
+frameset {
+  display: grid !important;
+  height: 100vh;
+  overflow: hidden !important;
+  gap: 6px;
+  grid-auto-rows: 0;
+  column-rule: 6px solid #d0d0d0;
+  row-rule: 6px solid #d0d0d0;
+}
+frameset > frameset { height: auto; min-width: 0; min-height: 0; }
+frameset > frame {
+  display: block !important;
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0;
+  min-height: 0;
+  overflow: clip;
+}
 /* never loaded: a box of its own size, framed as a browser frames one */
 iframe { border: 2px inset; }
 /* a poster is drawn within the video's box at its own ratio (HTML 15.4.1) */
@@ -502,14 +521,15 @@ select {
 select[multiple]:not([size="1"]), select[size]:not([size="0"], [size="1"], [size=""]) {
   vertical-align: text-bottom;
 }
-option { display: block; padding-block: 0 1px; padding-inline: 2px; min-block-size: 1.2em; white-space: nowrap; }
+option { display: block; }
+select option { padding-block: 0 1px; padding-inline: 2px; min-block-size: 1.2em; white-space: nowrap; }
 optgroup { display: block; font-weight: bolder; }
 optgroup > option { padding-inline-start: 20px; }
 /* a focused list box's selection colours are the user agent's over a page's
    own option colours, as Chromium forces them (crbug.com/415953695), and
    the page's \`option:checked\` colours stand while it has no focus; a
    customizable select's options are the page's to colour */
-option:checked { background-color: light-dark(#c8c8c8, #545454); }
+select option:checked { background-color: light-dark(#c8c8c8, #545454); }
 select:not(:-rx-base-select):focus option:checked {
   background-color: SelectedItem !important; color: SelectedItemText !important;
 }

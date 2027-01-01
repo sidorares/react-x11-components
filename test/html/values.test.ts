@@ -1102,7 +1102,9 @@ test('a @function rule is parsed with its parameters, types, defaults and body',
   assert.strictEqual(f.readsMedia, true);
   // `color` is no descriptor of a function's, and goes
   assert.deepStrictEqual(
-    f.body.map((item) => (item.kind === 'media' ? '@media' : item.name)),
+    f.body.map((item) =>
+      item.kind === 'descriptor' ? item.name : `@${item.kind}`,
+    ),
     ['--local', 'result', '@media'],
   );
   // a resize across the body's media query restyles
@@ -1111,7 +1113,7 @@ test('a @function rule is parsed with its parameters, types, defaults and body',
   const env = {
     media: () => false,
     supports: () => false,
-    fn: () => ({ params: [], returns: null, body: [] }),
+    fn: () => ({ fn: { params: [], returns: null, body: [] }, tree: null }),
   };
   assert.strictEqual(
     substitute('"--f(1px)" a--f(1px)', null, env),
@@ -3934,7 +3936,7 @@ const USED_ROWS: [string, 'before' | 'after' | null, Record<string, string>][] =
     [
       'shifted',
       'before',
-      { top: '10px', right: 'auto', bottom: '-10px', left: '5%' },
+      { top: '10px', right: '-10px', bottom: '-10px', left: '10px' },
     ],
     [
       'ib',
@@ -4061,7 +4063,7 @@ const USED_ROWS: [string, 'before' | 'after' | null, Record<string, string>][] =
     [
       'e-shifted',
       null,
-      { top: '10px', right: 'auto', bottom: '-10px', left: '5%' },
+      { top: '10px', right: '-10px', bottom: '-10px', left: '10px' },
     ],
     ['e-ib', null, { 'margin-left': '20px' }],
     ['e-grid', null, { 'margin-left': '5px', 'padding-left': '5px' }],
@@ -4908,20 +4910,20 @@ const SHORTHAND_ROWS: readonly (readonly [string, string, string])[] = [
     'direction: rtl; border-right: 2px dashed blue',
     '2px dashed rgb(0, 0, 255)',
   ],
-  ['outline', 'outline: 2px solid red', 'rgb(255, 0, 0) solid 2px'],
-  ['outline', 'outline: 2px auto red', 'rgb(255, 0, 0) auto 2px'],
+  ['outline', 'outline: 2px solid red', '2px solid rgb(255, 0, 0)'],
+  ['outline', 'outline: 2px auto red', '2px auto rgb(255, 0, 0)'],
   [
     'outline',
     'outline-style: none; outline-width: 5px',
-    'rgb(0, 0, 0) none 5px',
+    '5px none rgb(0, 0, 0)',
   ],
-  ['outline', 'outline: thick double', 'rgb(0, 0, 0) double 5px'],
-  ['outline', 'outline: 0 solid', 'rgb(0, 0, 0) solid 0px'],
-  ['outline', 'color: red', 'rgb(255, 0, 0) none 3px'],
+  ['outline', 'outline: thick double', '5px double rgb(0, 0, 0)'],
+  ['outline', 'outline: 0 solid', '0px solid rgb(0, 0, 0)'],
+  ['outline', 'color: red', '3px none rgb(255, 0, 0)'],
   [
     'outline',
     'display: none; outline: 2px solid red',
-    'rgb(255, 0, 0) solid 2px',
+    '2px solid rgb(255, 0, 0)',
   ],
   ['border-spacing', 'border-spacing: 1px 2px', '1px 2px'],
   ['border-spacing', 'border-spacing: 3px', '3px'],
@@ -7345,6 +7347,43 @@ test('a shadow whose colour is no legacy colour runs in Oklab, and is drawn as t
   assert.equal(mixed[0].color, '#2e2e2e');
 });
 
+test('a var() takes its name from another substitution, and a name or a fallback in a {} block', async () => {
+  const { validVars } = await import('../../src/html/css/vars.js');
+  // WPT's css-variables/variable-reference-name-substitution and
+  // var-fallback-braces (CSS Variables 2, 3.1; CSS Values 5, 3.1)
+  const props = new Map([
+    ['--other', '10px'],
+    ['--my', '--other'],
+    ['--indirect', '--my'],
+    ['--two', '--other --other'],
+    ['--dashes', '--'],
+  ]);
+  const sub = (v: string) =>
+    validVars(v) ? substitute(v, (name) => props.get(name)) : 'invalid';
+  assert.equal(sub('var(var(--my))'), '10px');
+  assert.equal(sub('var(var(var(--indirect)))'), '10px');
+  assert.equal(sub('var( var(--my) )'), '10px');
+  assert.equal(sub('var(var(--none), 30px)'), '30px');
+  assert.equal(sub('var(var(--two), 50px)'), '50px');
+  assert.equal(sub('var(var(--other), 60px)'), '60px');
+  assert.equal(sub('var(var(--my), 20px) 1px'), '10px 1px');
+  assert.equal(sub('var({--other})'), '10px');
+  assert.equal(sub('var( { var(--my) }, 1px)'), '10px');
+  assert.equal(sub('var({--none}, 90px)'), '90px');
+  assert.equal(sub('var(--none, {a, b})'), 'a, b');
+  assert.equal(sub('var(--none, { rgb(1, 2, 3) } )'), 'rgb(1, 2, 3)');
+  assert.equal(sub('var(--none, {a} b)'), 'invalid');
+  assert.equal(sub('var(--none, {a}, b)'), 'invalid');
+  assert.equal(sub('var({--other} 1)'), 'invalid');
+  assert.equal(sub('var({})'), 'invalid');
+  assert.equal(sub('var(1px)'), 'invalid');
+  // an env()'s as well, and an empty one is nothing between two brackets
+  // (css-env/env-fallback-braces and -substitution)
+  assert.equal(sub('env(none, { rgb(1, 2, 3) })'), 'rgb(1, 2, 3)');
+  assert.equal(sub('env(none, {a} b)'), 'invalid');
+  assert.equal(sub('[env(none,)]'), '[]');
+});
+
 test('an env() is taken as it is parsed whatever it names, but for nothing or a {} block, and a bracket its fallback leaves open refuses it', async () => {
   // CSS Environment Variables 1, 3 (WPT's css-env/syntax): what it names
   // is judged as it is substituted, as a var()'s value is
@@ -7599,4 +7638,19 @@ test('images and masks read back as they were set', async () => {
     'image-set(url("a.png") calc(1dppx * sibling-index()))',
   );
   assert.strictEqual(specifiedValue('mask-border-mode', 'both'), null);
+});
+
+test('color(rec2100-linear …) is rec2020’s primaries with no transfer', () => {
+  // WPT's css-color-hdr/rec2100-linear-001 and -005
+  const near = (text: string, want: readonly number[]) => {
+    const got = /rgba?\(([^)]*)\)/.exec(parseColor(text) ?? '');
+    const hex = /^#(..)(..)(..)$/.exec(parseColor(text) ?? '');
+    const c = hex
+      ? hex.slice(1).map((v) => parseInt(v, 16))
+      : got![1].split(',').slice(0, 3).map(Number);
+    want.forEach((v, i) => assert.ok(Math.abs(c[i] - v) <= 1, `${text}: ${c}`));
+  };
+  near('color(rec2100-linear 0.071079 0.198492 0.018999)', [0, 128, 0]);
+  near('color(rec2100-linear 0.956687 0.988638 0.104405)', [255, 255, 0]);
+  near('color(rec2100-linear 1 1 1)', [255, 255, 255]);
 });

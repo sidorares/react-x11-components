@@ -191,7 +191,11 @@ import {
   cutClipColumns,
   REPEATED,
 } from './layout/multicol.js';
-import { LEGEND_PLACE, legendsPlaced } from './layout/fieldset.js';
+import {
+  LEGEND_PLACE,
+  legendPlacedIn,
+  legendsPlaced,
+} from './layout/fieldset.js';
 import { paintOrder } from './layout/planes.js';
 import type { Corner, Piece, Plane } from './layout/planes.js';
 import { ownBorders } from './layout/gutters.js';
@@ -236,6 +240,7 @@ import {
   CLAMPED,
   CLAMP_ESCAPES,
   CLAMP_CUT,
+  clampCutAround,
   CLIPPED_CELLS,
   COLLAPSED_CELLS,
   COLUMN_LINES,
@@ -12480,9 +12485,24 @@ function flowFlex(parent: Box, child: Box, options: PaintOptions): boolean {
 /** Whether a table's captions are outside what it clips: `overflow` clips
  *  the table box (the CSS 2.1 errata, 11.1.1), and paint containment the
  *  table wrapper box, its principal box, captions and all (CSS Containment
- *  2, 3.4). */
+ *  2, 3.4). A fieldset's legend is outside what it clips the same way. */
 function captionsOutside(box: Box): boolean {
-  return box.kind === 'table' && !contained(box, CONTAIN_PAINT);
+  return (
+    (box.kind === 'table' || legendPlacedIn(box) !== undefined) &&
+    !contained(box, CONTAIN_PAINT)
+  );
+}
+
+/** Whether a child is outside what its parent's `overflow` clips: a table's
+ *  caption, and a fieldset's rendered legend, whose `overflow` is its
+ *  anonymous content box's (HTML 15.3.13). */
+function outsideClip(child: Box): boolean {
+  return (
+    child.kind === 'table-caption' ||
+    (legendsPlaced.any &&
+      child.parent !== null &&
+      LEGEND_PLACE.get(child.parent)?.legend === child)
+  );
 }
 
 /** Which of a box's children a pass over its flow takes: all of them, or,
@@ -12604,21 +12624,9 @@ function layersIn(group: Box): Box[] {
   );
 }
 
-/** The nearest line-clamp container around a float, which cuts it
- *  (`CLAMP_CUT`), or null. */
-function clampCutAround(float: Box): Box | null {
-  for (let at = float.parent; at; at = at.parent) {
-    if (at.style.lineClamp !== null) return CLAMP_CUT.has(at) ? at : null;
-  }
-  return null;
-}
-
 /** Whether a pass takes a child (`Part`). */
 function takes(part: Part, child: Box): boolean {
-  return (
-    part === ALL_PARTS ||
-    (child.kind === 'table-caption') === (part === CAPTIONS)
-  );
+  return part === ALL_PARTS || outsideClip(child) === (part === CAPTIONS);
 }
 
 /**
@@ -14727,7 +14735,7 @@ export function clipFor(
   let below = box;
   for (let at = box.parent; at?.parent; below = at, at = at.parent) {
     const applies =
-      !(captionsOutside(at) && below.kind === 'table-caption') &&
+      !(captionsOutside(at) && outsideClip(below)) &&
       escaping.every((o) => holds(at, containingBlockOf(o)));
     if (applies) {
       if (clipsOverflow(at)) {
@@ -18564,12 +18572,7 @@ function flexItem(box: Box): boolean {
 export function clipsFor(box: Box, context: Box): Box[] {
   let from: Box | null = box.parent;
   // a caption is outside the table box that clips (`paintContent`)
-  if (
-    box.kind === 'table-caption' &&
-    from &&
-    from !== context &&
-    captionsOutside(from)
-  ) {
+  if (outsideClip(box) && from && from !== context && captionsOutside(from)) {
     from = from.parent;
   }
   if (box.outOfFlow) {
@@ -25351,7 +25354,7 @@ function drawingFilterPainter(
     const made = (as: string, run: FilterStep[]) => {
       const kept = store.at(
         job.element,
-        `drawing filter${as}`,
+        `drawing filter${as}${job.shadow ?? ''}`,
         box,
         r.width,
         tall,

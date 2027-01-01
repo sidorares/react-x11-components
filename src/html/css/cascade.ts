@@ -342,6 +342,7 @@ import {
   resolveIdentFunctions,
   ANIMATION_TAINT,
   ATTR_TAINT,
+  DASHED_CALL,
   STYLE_QUERY,
   substituteIn,
   substituteUnmoved,
@@ -881,6 +882,7 @@ function mayTakeSizeContainment(el: Element, style: ComputedStyle): boolean {
 /** The elements a box may be replaced for (`replacedKind`, and an
  *  `<object>`'s image). */
 const MAYBE_REPLACED = new Set([
+  'frame',
   'img',
   'svg',
   'iframe',
@@ -937,6 +939,8 @@ interface TreeRules {
   slotted: SlottedRule[];
   parts: PartRule[];
   keyframes: Map<string, KeyframesRule[]>;
+  /** Its `@function` rules by name, in the order written; null for none. */
+  functions: Map<string, FunctionRule[]> | null;
   /** Its `@position-try` rules' declarations, the last of each name. */
   positionTries: Map<
     string,
@@ -960,6 +964,7 @@ function newTreeRules(id: number): TreeRules {
     slotted: [],
     parts: [],
     keyframes: new Map(),
+    functions: null,
     positionTries: new Map(),
     counters: [],
   };
@@ -4057,6 +4062,19 @@ function scopeProbes(rule: StyleRule): readonly string[] {
     }
   }
   kept = [rooted(rule.selector), ...limits];
+  // one that names its root only to say what it is not, `:not(:scope)`, is
+  // in the scope all the same, which its root's start decides
+  if (
+    around &&
+    around !== '*' &&
+    /:scope(?![\w-])/i.test(rule.selector) &&
+    !/^:where\(:scope\)/i.test(rule.selector) &&
+    !/:scope(?![\w-])/i.test(
+      rule.selector.replace(/\((?:[^()]|\([^()]*\))*\)/g, '()'),
+    )
+  ) {
+    kept = [...kept, `:is(${around}) ${kept[0]}`];
+  }
   SCOPE_PROBES.set(rule, kept);
   return kept;
 }
@@ -5159,6 +5177,7 @@ const PSEUDO_READS: Record<string, readonly string[]> = {
   default: ['a:checked', 'a:selected', 'a:type', 'a:form', 'a:-rx-form'],
   indeterminate: [
     'a:type',
+    'a:switch',
     'a:checked',
     'a:name',
     'a:form',
@@ -5943,6 +5962,9 @@ class MutationRules {
         note('s', CHANGES_SELF, null, null, stable, 'any', null);
         note('n', CHANGES_SELF, null, null, stable);
       }
+      // and a call's function may read one, by the names the cascade keeps
+      // (`_callAttributes`)
+      if (DASHED_CALL.test(declaration.value)) note('a:()', CHANGES_SELF, null);
       if (!declaration.value.includes('attr(')) continue;
       for (const m of declaration.value.matchAll(ATTR_FUNCTION)) {
         // a name a `var()` gives, or one in a namespace, which the element
@@ -7188,13 +7210,16 @@ export class Cascade {
       this.displaySource
         ? segmentEnvironment(this.display, name, indices)
         : undefined,
-    fn: (name) => this._functionNamed(name),
+    fn: (name, tree) => this._functionNamed(name, tree as ShadowRoot | null),
     matches: matchesSyntax,
   };
   private _ifMedia = new Map<string, MediaCondition[]>();
-  /** The document's `@function` rules by name, in the order written; null
-   *  for a document with none. */
-  private _functions: Map<string, FunctionRule[]> | null = null;
+  /** Whether what a call of some `@function` comes to is the element's to
+   *  say (`FunctionRule.readsElement`), or the tree's its name is in. */
+  private _callsElement = false;
+  /** The attributes the functions' `attr()`s read, which a call reads; null
+   *  for none. */
+  private _callAttributes: Set<string> | null = null;
   /** Whether any tree has a `@position-try` rule (`TreeRules`). */
   private _positionTries = false;
   /** Whether a position option's style is being cascaded, which tries no
@@ -7263,6 +7288,11 @@ export class Cascade {
    *  reads, which is then in no sharing key: such a style is kept for no
    *  other element and for no later build (`_computedFor`). */
   private _attributeRead = false;
+  /** Whether it is a pseudo-element's, which its element is a container of. */
+  private _stylingPseudo = false;
+  /** The tree each declaration of it that may call a function was written
+   *  in, where that is a shadow tree; null where none is. */
+  private _callTrees: Map<Declaration, ShadowRoot> | null = null;
   /** The host each `::part()` declaration of the style being worked out is
    *  of (`Candidate.host`); null where none is. */
   private _partHosts: Map<Declaration, Element> | null = null;
@@ -7493,16 +7523,6 @@ export class Cascade {
       for (const rule of sheet.properties ?? []) {
         this._propertyRules.push(rule);
         if (rule.media) this._propertyMedia.push(rule.media);
-      }
-      // and the functions, every one of a name: which one a call finds is
-      // asked as it is made (`_functionNamed`)
-      for (const rule of sheet.functions ?? []) {
-        this._functions ??= new Map();
-        let named = this._functions.get(rule.name);
-        if (!named) this._functions.set(rule.name, (named = []));
-        named.push(rule);
-        if (rule.media || rule.readsMedia)
-          this._ifEnv.functionsReadMedia = true;
       }
       this._addSheet(sheet, this._document, breakpoints);
     }
@@ -7887,6 +7907,22 @@ export class Cascade {
     if (!this._filed.has(sheet)) {
       this._filed.set(sheet, rules);
       this._fileRules(sheet, rules);
+    }
+    // the functions, every one of a name: which one a call finds is asked
+    // as it is made (`_functionNamed`)
+    for (const rule of sheet.functions ?? []) {
+      rules.functions ??= new Map();
+      let named = rules.functions.get(rule.name);
+      if (!named) rules.functions.set(rule.name, (named = []));
+      named.push(rule);
+      const element = rule.readsElement || rules !== this._document;
+      if (element) this._callsElement = true;
+      if (element || rule.media || rule.readsMedia) {
+        this._ifEnv.callsVary = true;
+      }
+      for (const name of rule.attributes) {
+        (this._callAttributes ??= new Set()).add(name);
+      }
     }
     // a position option, the last of a name in the latest layer of the
     // tree (CSS Anchor Positioning 1, 4.2: a name is cascaded as an
@@ -8376,6 +8412,8 @@ export class Cascade {
     add(`a:${name}`);
     // what an `attr()` reads by a name not known until it is read
     add('a:*');
+    const called = this._callAttributes;
+    if (called?.has(asciiLower(name)) || called?.has('*')) add('a:()');
     const tests = rules.tests(name);
     if (tests) {
       // an element with the value it had and one with the value it has, by
@@ -9386,14 +9424,30 @@ export class Cascade {
   }
 
   /**
-   * The `@function` a call of `name` finds, or null (CSS Mixins 1, 2.1): of
-   * the document's rules of the name whose media hold, the one in the
-   * latest layer — no layer outranking any, as for a style rule — and the
-   * last of those. A rule under a media query is read as a `vmin` is, so a
-   * style that called it is computed again when the viewport moves.
+   * The `@function` a call of `name` in a tree finds, and the tree it is in,
+   * or null (CSS Mixins 1, 2.1): the tree's own, then each tree's around it
+   * out to the document's, as an animation's name is looked for.
    */
-  private _functionNamed(name: string): FunctionRule | null {
-    const named = this._functions?.get(name);
+  private _functionNamed(
+    name: string,
+    tree: ShadowRoot | null,
+  ): { fn: FunctionRule; tree: ShadowRoot | null } | null {
+    for (let root = tree; root; root = shadowRootAround(root.host)) {
+      const fn = this._functionIn(this._rootInfo(root).rules, name);
+      if (fn) return { fn, tree: root };
+    }
+    const fn = this._functionIn(this._document, name);
+    return fn && { fn, tree: null };
+  }
+
+  /**
+   * One tree's `@function` of a name: of the rules whose media hold, the one
+   * in the latest layer — no layer outranking any, as for a style rule — and
+   * the last of those. A rule under a media query is read as a `vmin` is, so
+   * a style that called it is computed again when the viewport moves.
+   */
+  private _functionIn(rules: TreeRules, name: string): FunctionRule | null {
+    const named = rules.functions?.get(name);
     if (!named) return null;
     let found: FunctionRule | null = null;
     for (const rule of named) {
@@ -10903,6 +10957,8 @@ export class Cascade {
     // keyed by the element
     let attributes = false;
     let items = false;
+    // the tree each calls its functions from, where some are called
+    let trees: Map<string, ShadowRoot> | null = null;
     for (const c of candidates) {
       if (!this._hasCustom(c)) continue;
       key += `${this._idOf(c.declarations)}:${c.only},`;
@@ -10912,6 +10968,11 @@ export class Cascade {
           if (!d.custom) continue;
           if (ATTR_IN.test(d.value)) attributes = true;
           if (hasRandomItem(d.value)) items = true;
+          // what a function reads may be any of it
+          if (this._callsElement && DASHED_CALL.test(d.value)) {
+            trees ??= new Map();
+            attributes = items = inherits = true;
+          }
         }
       }
     }
@@ -10951,6 +11012,10 @@ export class Cascade {
         }
         if (!REVERT_LAYER.test(d.value)) {
           own.set(d.prop, d.value);
+          if (trees) {
+            if (c.tree) trees.set(d.prop, c.tree);
+            else trees.delete(d.prop);
+          }
           const marks =
             (d.tainted ? ATTR_TAINT : 0) | (d.animated ? ANIMATION_TAINT : 0);
           if (marks) (tainted ??= new Map()).set(d.prop, marks);
@@ -10958,7 +11023,10 @@ export class Cascade {
           // a `var()` whose fallback may come to a `revert-layer` or a
           // `revert-rule` rolls back as one written there does, which only
           // its substitution can tell (WPT's revert-layer-in-fallback)
-          if (REVERT_IN_FALLBACK.test(d.value) && d.value.includes('var(')) {
+          if (
+            (REVERT_IN_FALLBACK.test(d.value) && d.value.includes('var(')) ||
+            (trees && DASHED_CALL.test(d.value))
+          ) {
             before ??= customBefore(candidates, c, resets);
             (reverts ??= new Map()).set(d.prop, {
               layer:
@@ -10985,6 +11053,10 @@ export class Cascade {
       : env;
     if (items)
       withAttributes = { ...withAttributes, randomItem: this._randomItem };
+    if (trees) {
+      const container = this._containerAsker();
+      withAttributes = { ...withAttributes, trees, container };
+    }
     const made = customProperties(
       own,
       parent,
@@ -10999,7 +11071,7 @@ export class Cascade {
     // and so does an `if()`'s `style()`, which compares in its units
     let queries = false;
     for (const value of own.values()) queries ||= STYLE_QUERY.test(value);
-    if (queries || (this._registered && this._setsRegistered(own))) {
+    if (queries || trees || (this._registered && this._setsRegistered(own))) {
       DECLARED.set(made, {
         own,
         parent,
@@ -11059,7 +11131,7 @@ export class Cascade {
     const cycles = noted
       ? new Set([...noted.values()].flatMap((names) => [...names]))
       : null;
-    if (ELEMENT_UNITS.test(read) || cycles) key = null;
+    if (ELEMENT_UNITS.test(read) || cycles || declared.env?.trees) key = null;
     else if (queries || FONT_UNITS.test(read)) {
       key = [
         ctx.em,
@@ -11124,6 +11196,17 @@ export class Cascade {
       kept.set(key, made);
     }
     return made;
+  }
+
+  /** Whether a function's `@container` queries hold of the element, or the
+   *  pseudo-element, being styled now: an answer no other shares. */
+  private _containerAsker(): (queries: unknown) => boolean {
+    const el = this._styling!;
+    const self = this._stylingPseudo;
+    return (queries) => {
+      this._containerUnitRead = true;
+      return this._containersHold([queries as ContainerQuery[]], el, self);
+    };
   }
 
   /** What an `if()`'s `style()` reads of an element: its units, its
@@ -14598,13 +14681,18 @@ export class Cascade {
     // `::part()` rule's, the host's
     this._styling = el;
     let hosts: Map<Declaration, Element> | null = null;
+    let trees: Map<Declaration, ShadowRoot> | null = null;
     for (const c of candidates) {
-      if (!c.host) continue;
+      if (!c.host && !(this._callsElement && c.tree)) continue;
       for (const d of c.declarations) {
-        if (d.vars) (hosts ??= new Map()).set(d, c.host);
+        if (!d.vars) continue;
+        if (c.host) (hosts ??= new Map()).set(d, c.host);
+        if (c.tree) (trees ??= new Map()).set(d, c.tree);
       }
     }
     this._partHosts = hosts;
+    this._callTrees = trees;
+    this._stylingPseudo = !own;
     // a script can read what a canvas's content is drawn in: none of it
     // is the palette's
     if (own && this.canvasContent && !parentStyle.webColors) {
@@ -15041,12 +15129,15 @@ export class Cascade {
     if (stretches.any) settleStretch(style, parentStyle);
     // `auto` is the parent's used value where that is `none` or `all`
     // (CSS UI 4, 6.1), which is what the parent's style holds: so text in
-    // a `user-select: none` toolbar is none however deep
-    if (
-      style.userSelect === 'auto' &&
-      (parentStyle.userSelect === 'none' || parentStyle.userSelect === 'all')
-    ) {
-      style.userSelect = parentStyle.userSelect;
+    // a `user-select: none` toolbar is none however deep, and reads `auto`
+    if (style.userSelect.startsWith('auto')) {
+      const above = parentStyle.userSelect;
+      style.userSelect =
+        above === 'none' || above === 'auto none'
+          ? 'auto none'
+          : above === 'all' || above === 'auto all'
+            ? 'auto all'
+            : 'auto';
     }
     settleOverflow(style);
     settleOutline(style, this._lookFor(style), this.scale * zoom);
@@ -15354,6 +15445,8 @@ export class Cascade {
     if (!back) {
       const styling = this._styling;
       const hosts = this._partHosts;
+      const trees = this._callTrees;
+      const pseudo = this._stylingPseudo;
       const root = this._root;
       back = this._cascadeStyle(
         roll.el,
@@ -15365,6 +15458,8 @@ export class Cascade {
       );
       this._styling = styling;
       this._partHosts = hosts;
+      this._callTrees = trees;
+      this._stylingPseudo = pseudo;
       // it is no root's font for the rest of the document
       this._root = root;
       styles.set(key, back);
@@ -15513,8 +15608,8 @@ export class Cascade {
     // the tree around it knows no siblings of (CSS Values 5, 9)
     const host = this._partHosts?.get(d);
     const styling = this._styling;
-    if (host) this._styling = host;
     const env = this._declarationEnv(d, parentStyle, style, ctx);
+    if (host) this._styling = host;
     let value = (moves ? substituteUnmoved : substituteIn)(
       d.value,
       style.custom,
@@ -15592,7 +15687,16 @@ export class Cascade {
     let env = hasInherit(d.value)
       ? this._inheritEnv(parentStyle, d.prop)
       : this._ifEnv;
-    if (STYLE_QUERY.test(d.value)) {
+    // a function may read any of it, and of what is around the call
+    const calls = this._callsElement && DASHED_CALL.test(d.value);
+    if (calls) {
+      env = {
+        ...this._inheritEnv(parentStyle, d.prop),
+        tree: this._callTrees?.get(d) ?? null,
+        container: this._containerAsker(),
+      };
+    }
+    if (calls || STYLE_QUERY.test(d.value)) {
       env = {
         ...env,
         property: env.property ?? standardName(d.prop),
@@ -15603,7 +15707,7 @@ export class Cascade {
         ),
       };
     }
-    if (ATTR_IN.test(d.value)) {
+    if (calls || ATTR_IN.test(d.value)) {
       env = {
         ...env,
         attribute: this._attributeOf,
@@ -15611,7 +15715,7 @@ export class Cascade {
         randomsEarly: env.randomsEarly ?? { n: 0 },
       };
     }
-    if (hasRandomItem(d.value)) {
+    if (calls || hasRandomItem(d.value)) {
       env = {
         ...env,
         property: env.property ?? standardName(d.prop),
@@ -15747,10 +15851,14 @@ export class Cascade {
       parent && isTag(parent) ? this._styleAt(parent) : this.initial;
     const styling = this._styling;
     const hosts = this._partHosts;
+    const trees = this._callTrees;
+    const pseudo = this._stylingPseudo;
     const root = this._root;
     const style = this.styleFor(el, parentStyle, false, false);
     this._styling = styling;
     this._partHosts = hosts;
+    this._callTrees = trees;
+    this._stylingPseudo = pseudo;
     this._root = root;
     return style;
   }
@@ -17045,6 +17153,31 @@ export class Cascade {
       consider(index.rootRules);
     }
     consider(index.universal);
+  }
+
+  /** Whether what the rules set of `props` for an element in a link, or of
+   *  one, is otherwise where the link is visited: whether it is or not, so
+   *  that the answer says nothing of where the user has been. */
+  visitedSets(el: Element, props: readonly string[]): boolean {
+    const link = this._nearestLink(el);
+    if (!link) return false;
+    const won = (): string => {
+      const { normal, important } = this.declarationsOf(el);
+      const values: Record<string, string> = {};
+      for (const d of [...normal, ...important]) {
+        if (props.includes(d.prop)) values[d.prop] = d.value;
+      }
+      return props.map((name) => values[name] ?? '').join('\n');
+    };
+    const plain = won();
+    this._visitedMode = true;
+    this._visitedFor = link;
+    try {
+      return won() !== plain;
+    } finally {
+      this._visitedMode = false;
+      this._visitedFor = null;
+    }
   }
 
   /** The declarations that reach an element, in cascade order, its
@@ -19800,6 +19933,22 @@ function presentationHints(
       (type && BULLETS.has(type.toLowerCase()) ? type.toLowerCase() : null);
     if (mapped) push('list-style-type', mapped);
   }
+  if (tag === 'frameset') {
+    push('grid-template-columns', frameTracks(attr(el, 'cols')));
+    push('grid-template-rows', frameTracks(attr(el, 'rows')));
+    const gap = framesetBorder(el);
+    if (gap !== 6) {
+      push('gap', `${gap}px`);
+      push('column-rule-width', `${gap}px`);
+      push('row-rule-width', `${gap}px`);
+    }
+    const color = attr(el, 'bordercolor');
+    const legacy = color && legacyColor(color);
+    if (legacy) {
+      push('column-rule-color', legacy);
+      push('row-rule-color', legacy);
+    }
+  }
   if (tag === 'iframe') {
     // what it does not read as a number other than zero takes the border
     // the UA sheet gives every frame away (HTML 15.4.4), as Chromium reads
@@ -19908,6 +20057,62 @@ function ratioHint(
   if (w >= 0 && h >= 0 && !/%/.test(width + height)) {
     push('aspect-ratio', `auto ${w} / ${h}`);
   }
+}
+
+/** The tracks a `<frameset>`'s `cols` or `rows` lists (HTML 15.6, "rules for
+ *  parsing a list of dimensions"): a length takes its pixels while there is
+ *  room, a percentage its share, and a relative one what they leave. */
+function frameTracks(list: string | undefined): string {
+  const sizes = (list ?? '')
+    .replace(/,$/, '')
+    .split(',')
+    .map((text) => {
+      const m = /^[\s]*(\d*)(\.[\d\s]*)?\s*([%*]?)/.exec(text)!;
+      const value =
+        Number(m[1] || 0) + Number(`0${(m[2] ?? '').replace(/\s/g, '')}`);
+      const unit = m[1] || m[3] ? m[3] || 'px' : '*';
+      return { value: unit === '*' && !m[1] ? 1 : value, unit };
+    });
+  const has = (unit: string): boolean => sizes.some((s) => s.unit === unit);
+  // with nothing to take what is left, the sizes are shares of it all
+  const shares = !has('*') && !(has('%') && has('px'));
+  const percent = sizes.reduce(
+    (sum, s) => (s.unit === '%' ? sum + s.value : sum),
+    0,
+  );
+  const most = Math.max(1, ...sizes.map((s) => s.value));
+  return sizes
+    .map(({ value, unit }) => {
+      if (unit === '*' || shares) {
+        // no share so large that one beside it is a fraction of a pixel
+        const share = most > MOST_SHARE ? (value / most) * MOST_SHARE : value;
+        return `minmax(0, ${Math.max(share, unit === '*' ? 1 : 0)}fr)`;
+      }
+      return unit === '%'
+        ? `minmax(0, ${percent > 100 ? (value / percent) * 100 : value}%)`
+        : `minmax(0, ${Math.min(value, 1e5)}px)`;
+    })
+    .join(' ');
+}
+
+const MOST_SHARE = 500;
+
+/** The room between a `<frameset>`'s frames: its `border`, or that of the
+ *  frameset it is in, 6 pixels where none says, as Chromium has it, and
+ *  none under a `frameborder` of 0. */
+function framesetBorder(el: Element): number {
+  for (
+    let at: Element | null = el;
+    at && tagOf(at) === 'frameset';
+    at = at.parent as Element | null
+  ) {
+    const on = attr(at, 'frameborder')?.trim().toLowerCase();
+    if (on === '0' || on === 'no') return 0;
+    const border = nonNegativeInteger(attr(at, 'border'));
+    if (border !== null && border !== undefined) return Math.min(border, 1000);
+    if (on !== undefined) return 6;
+  }
+  return 6;
 }
 
 const SIZED = new Set([
