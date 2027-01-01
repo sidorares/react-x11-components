@@ -1880,7 +1880,7 @@ test('a filter named in another document is run over a box once the document may
     '<style>body{margin:0} div{width:40px;height:20px;background:#ff0000}' +
       '#a{filter:url(/own.svg#f)}' +
       "#b{filter:url('https://b.example/f.svg#f' cross-origin(anonymous))}" +
-      "#c{filter:url('https://b.example/f.svg#f')}</style>" +
+      "#c{filter:url('https://b.example/shut.svg#f')}</style>" +
       '<div id="a"></div><div id="b"></div><div id="c"></div>',
     400,
     {
@@ -1896,7 +1896,9 @@ test('a filter named in another document is run over a box once the document may
           url: r.url,
           headers: [
             ['Content-Type', 'image/svg+xml'],
-            ['Access-Control-Allow-Origin', '*'],
+            ...(r.url.includes('shut')
+              ? []
+              : [['Access-Control-Allow-Origin', '*'] as const]),
           ],
         };
       },
@@ -1909,9 +1911,9 @@ test('a filter named in another document is run over a box once the document may
   // one no CORS let through names no filter, which has the list ignored
   await waitForPixel(ctx, 20, 50, '#ff0000', { message: 'not let through' });
   assert.deepStrictEqual(asked.sort(), [
-    'https://a.example/own.svg ',
-    'https://b.example/f.svg ',
+    'https://a.example/own.svg anonymous',
     'https://b.example/f.svg anonymous',
+    'https://b.example/shut.svg anonymous',
   ]);
 });
 

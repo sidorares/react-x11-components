@@ -13384,7 +13384,10 @@ and a redirect from the page's origin to another is another origin's, as for
 a `<use>` above. **What resolves an id in the copy knows the ids the
 copy brings in** (`readReferences`' `find` asks `fromData` first): a rule's
 `fill:url(…);` ends in a `;`, which sends it there, and a gradient brought in
-came to its fallback. And **the images a rule masks a drawing's elements by
+came to its fallback. **Each such document is kept under a CORS key**
+(`corsKeyed`, in `urlDocuments` and `filterDocument`), so what asks for one,
+notes it and finds it uses that key and never the URL as written; a `<use>`'s
+is its `href` as it is. And **the images a rule masks a drawing's elements by
 are asked for as the drawing is painted** (`shapeMaskImages`), whatever its
 elements draw: one filled with a paint server that is not there draws
 nothing, and its mask was asked for by nothing. **What an element's own

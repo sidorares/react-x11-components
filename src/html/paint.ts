@@ -345,7 +345,9 @@ import {
   svgImagePlace,
   blendsUnder,
   textInherited,
+  urlFrom,
 } from './svg.js';
+import { corsKeyed } from './url.js';
 import type {
   DrawingCut,
   ForeignBox,
@@ -8312,7 +8314,7 @@ function pushOwnClips(
   const style = box.style;
   // nothing is shown while the document its `<clipPath>` is in is on its way
   const url = style.clipPath?.url;
-  const doc = url?.id ? url.doc : undefined;
+  const doc = url?.id && url.doc ? corsKeyed(url.doc, 'anonymous') : undefined;
   if (
     doc &&
     pathClips(box) &&
@@ -15590,14 +15592,16 @@ export function drawnClipOf(box: Box): ClipSource | null {
 function externalClipOf(box: Box, options: PaintOptions): ClipSource | null {
   const url = box.style.clipPath?.url;
   if (!url?.doc || !url.id) return null;
-  const loaded = options.backgroundImageFor?.(url.doc, box);
+  // by CORS, as what a drawing names of another document (`urlDocuments`)
+  const doc = corsKeyed(url.doc, 'anonymous');
+  const loaded = options.backgroundImageFor?.(doc, box);
   if (!(loaded?.image instanceof SvgDrawing)) {
-    if (!loaded && !options.imageFailed?.(url.doc)) {
-      options.askImage?.(url.doc, box, true);
+    if (!loaded && !options.imageFailed?.(doc)) {
+      options.askImage?.(doc, box, true);
     }
     return null;
   }
-  if (!options.imageReadable?.(url.doc)) return null;
+  if (!options.imageReadable?.(doc)) return null;
   const ids = loaded.image.ids();
   const clip = ids.get(url.id);
   return clip?.name.toLowerCase() === 'clippath' ? { clip, ids } : null;
@@ -24986,7 +24990,10 @@ function paintMaskStack(
 function drawingImagePainter(box: Box, options: PaintOptions): PicturePainter {
   return (picture, on, object) => {
     const ctx = on as unknown as PaintContext;
-    const url = imageUrlOf(picture.element);
+    // one in another document names its image from there
+    const { element, from } = picture;
+    const href = element.attribs.href ?? element.attribs['xlink:href'] ?? '';
+    const url = from ? urlFrom(from, href.trim()) : imageUrlOf(element);
     if (!url) return;
     const loaded = options.backgroundImageFor?.(url, box);
     if (!loaded) {
