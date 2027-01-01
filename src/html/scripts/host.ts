@@ -23458,11 +23458,17 @@ export class DomHost {
   private _focusResetOwed(parent: AnyNode, removed: readonly AnyNode[]): void {
     const doc = this._ownerOf(parent);
     if (shadowIncludingRoot(parent) !== doc) return;
-    const handle = this._drawing(parent);
-    const focused =
-      this._frameToFocus(doc) ??
-      (doc === this.document ? this._focusing : null) ??
-      (handle?.activeElement as Element | null | undefined);
+    const waiting = this._focusing;
+    const active =
+      waiting && this._ownerOf(waiting) === doc
+        ? waiting
+        : (this._drawing(parent)?.activeElement as Element | null | undefined);
+    // the frame the focus is in, which is in no document by now
+    const inFrame =
+      this._s.focused !== doc && this._s.focused
+        ? this._s.frameOf.get(this._s.focused)
+        : undefined;
+    const focused = active ?? inFrame;
     if (!focused || focused === this._focusFixedUp) return;
     const out = new Set<AnyNode>(removed);
     let at = focused as AnyNode | null;
