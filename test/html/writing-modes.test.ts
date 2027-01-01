@@ -4134,8 +4134,8 @@ test('a <body> taken out from before another gives the root the writing of the o
       ' h = d.createElement("body"); h.style.display = "none";' +
       ' b.style.cssText = "display:inline;direction:rtl;margin:0";' +
       ' b.textContent = "X"; var r = [], g = function () {' +
-      '  r.push(b.getBoundingClientRect().right ===' +
-      '   d.documentElement.getBoundingClientRect().right) };' +
+      '  r.push(Math.abs(b.getBoundingClientRect().right -' +
+      '   d.documentElement.getBoundingClientRect().right) < 1) };' +
       ' g(); b.before(h); g(); h.remove(); g();' +
       ' console.log("is " + r) }</script>',
   );

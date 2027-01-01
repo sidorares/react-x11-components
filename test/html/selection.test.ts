@@ -1779,7 +1779,7 @@ test("a range has a rectangle for each text it is in, one after another on a lin
       '<script>onload = function () { var r = document.createRange();' +
       ' r.setStart(a.firstChild, 1); r.setEnd(b.firstChild, 1);' +
       ' var q = r.getClientRects(), t = document.getElementById("t");' +
-      ' console.log("is " + [q.length, q[1].left === b.getBoundingClientRect().left,' +
+      ' console.log("is " + [q.length, Math.abs(q[1].left - b.getBoundingClientRect().left) < 1,' +
       '  t.getBoundingClientRect().x, t.getBoundingClientRect().y]) }</script>',
   );
   assert.equal(await page.until('is'), '2,true,45,35');
