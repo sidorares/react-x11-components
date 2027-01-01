@@ -15151,6 +15151,23 @@ test('an animation that displays an element runs on it, and what runs out as the
   );
 });
 
+test("a dialog's backdrop that fades as the dialog closes ends its transition with it, and is not cancelled", async () => {
+  const doc = await hosted(
+    '<style>dialog, dialog::backdrop { opacity: 0; transition: display 60ms allow-discrete, overlay 60ms allow-discrete, opacity 60ms } dialog[open], dialog[open]::backdrop { opacity: 1 }</style>' +
+      '<dialog id="d">d</dialog><p id="out"></p><script>' +
+      'const heard = [], raf = () => new Promise((r) => requestAnimationFrame(r));' +
+      'for (const t of ["end", "cancel"]) d.addEventListener("transition" + t, (e) => heard.push(e.pseudoElement + e.propertyName + ":" + t));' +
+      '(async () => { d.showModal(); await raf(); await raf(); d.close();' +
+      'const runs = d.getAnimations({ subtree: true });' +
+      'await Promise.all(runs.map((r) => r.finished)); await raf(); await raf(); await raf();' +
+      'out.textContent = heard.sort().join(" ") + " " + getComputedStyle(d).display })()</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '::backdropopacity:end display:end opacity:end overlay:end none',
+  );
+});
+
 test('color-mix() mixes any number of colours, opacity: auto is 1, and a path() reads in its commands', async () => {
   // WPT's css/css-color/color-mix-variadic-* and parsing/opacity-auto-*
   const doc = await hosted(
