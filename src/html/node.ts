@@ -15297,7 +15297,9 @@ export class HtmlViewNode extends Node {
       if (!found) return null;
       out.push({ x: found.x, y: found.y, width: 0, height: found.height });
     } else {
-      collectBands(tree.root, from, to, 0, 0, out, true, shift);
+      // as tall as the text's own font, whatever a fallback face drew, as
+      // every engine measures it: the highlight alone covers taller glyphs
+      collectBands(tree.root, from, to, 0, 0, out, false, shift);
     }
     return out.map((r) => ({
       x: r.x / s,
