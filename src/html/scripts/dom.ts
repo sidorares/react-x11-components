@@ -39542,9 +39542,12 @@ export function installDom(
 
   class HTMLStyleElement extends HTMLElement {
     get sheet(): Any {
-      // one its document's policies refuse makes no sheet
+      // one its document's policies refuse makes no sheet, nor one of a type
+      // that is no CSS (HTML 4.2.6, "update a style block")
+      const type = attrValue(this, 'type');
       if (
         !this.isConnected ||
+        (type && type.toLowerCase() !== 'text/css') ||
         (cspOf?.policed && call('csp', 'style', this._id) !== true)
       ) {
         return null;
