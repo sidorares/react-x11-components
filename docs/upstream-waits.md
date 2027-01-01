@@ -242,6 +242,10 @@ listed here so this page is the one index.
   And it says nothing of what was unsent as the server closed, which
   `runtimeSocket` notes for itself (`cut`, in `network.ts`): take that out
   if undici comes to say a close was not clean.
+  A connection that goes after the page's own close and before the server's
+  close frame is an `error` as well as a close, in 41 of 60 tries against a
+  server that closes at the same time, where no connection was failed:
+  `runtimeSocket` tells it as a close of 1006 alone (`closed && opened`).
 - **typescript-eslint**: no release supports TypeScript 7, so eslint covers
   the JavaScript alone. Add it back when one does. See "Linting".
 - **werift**: `recycleAnyKind`, `dataFirst` and `restartsWithIceChars` reach
