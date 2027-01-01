@@ -126,6 +126,9 @@ const MOCKS: Record<string, string> = {
           const id = 'fake' + next++;
           const fake = { id, onclose: null, disconnect() {
             setTimeout(() => say({ usb: 'remove', id }), 0);
+          }, failNextOperation(call) { say({ usb: 'next', id, call, to: 'fail' });
+          }, stallNextOperation(call) { say({ usb: 'next', id, call, to: 'stall' });
+          }, setNextTransferStatus(to) { say({ usb: 'next', id, call: 'transfer', to });
           } };
           fakes.set(id, fake);
           setTimeout(() => say({ usb: 'add', id, init }), 0);
@@ -175,6 +178,23 @@ const FONTS: [platform: RegExp, name: string, full: string, family: string][] =
     [/Linux/, 'Ahem', 'Ahem', 'Ahem'],
   ];
 
+/** What a transfer that ends so is told its page as. */
+const TRANSFER_ERRORS: Record<string, string> = {
+  'transfer-error': 'NetworkError',
+  'permission-denied': 'SecurityError',
+  timeout: 'TimeoutError',
+  cancelled: 'AbortError',
+  disconnect: 'NotFoundError',
+};
+const TRANSFERS = [
+  'controlTransferIn',
+  'controlTransferOut',
+  'transferIn',
+  'transferOut',
+  'isochronousTransferIn',
+  'isochronousTransferOut',
+];
+
 /** WPT's fake USB devices, and the chooser the page's test answers. */
 class RunnerUsb extends FakeUsb {
   private readonly _ids = new Set<string>();
@@ -221,8 +241,10 @@ class RunnerUsb extends FakeUsb {
   }
 
   async said(said: {
-    usb: 'add' | 'remove' | 'reset' | 'chose';
+    usb: 'add' | 'remove' | 'reset' | 'chose' | 'next';
     id?: string | null;
+    call?: string;
+    to?: string;
     choose?: number;
     init?: Record<string, unknown>;
   }): Promise<void> {
@@ -246,6 +268,34 @@ class RunnerUsb extends FakeUsb {
         for (const id of this._ids) this.detach(id);
         this._ids.clear();
         return;
+      case 'next': {
+        const { id, call, to } = said as {
+          id: string;
+          call: string;
+          to: string;
+        };
+        const failed = (name: string) => () =>
+          Promise.reject(Object.assign(new Error(to), { name }));
+        if (call !== 'transfer') {
+          this.next.set(
+            `${id} ${call}`,
+            to === 'stall'
+              ? () => new Promise(() => {})
+              : failed(call === 'open' ? 'SecurityError' : 'NetworkError'),
+          );
+          return;
+        }
+        const error = TRANSFER_ERRORS[to];
+        // the next transfer, whichever it is
+        const end = (): Promise<unknown> => {
+          for (const kind of TRANSFERS) this.next.delete(`${id} ${kind}`);
+          return error
+            ? failed(error)()
+            : Promise.resolve({ status: to, bytesWritten: 0 });
+        };
+        for (const kind of TRANSFERS) this.next.set(`${id} ${kind}`, end);
+        return;
+      }
       case 'chose': {
         const chosen = (await this._devicesNow()).find((d) => d.id === said.id);
         this._choosing.get(said.choose!)?.(chosen ?? null);
@@ -282,7 +332,7 @@ export class FakeDevices {
   /** A line of a mock's, once it is known for one. */
   heard(text: string): void {
     const said = JSON.parse(text.slice(FAKE.length)) as {
-      usb?: 'add' | 'remove' | 'reset' | 'chose';
+      usb?: 'add' | 'remove' | 'reset' | 'chose' | 'next';
       battery?: HtmlBatteryStatus | null;
       idle?: 'mocked' | number;
       state?: HtmlIdleState;

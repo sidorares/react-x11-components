@@ -694,7 +694,13 @@ function ariaName(el: Element, seams: AccessibilitySeams): string {
     const targets = labelledBy(el);
     if (targets.length) {
       const text = labelledByText(
-        { seams, root: el, visited: new Set([el]), replaced: new WeakSet() },
+        {
+          seams,
+          root: el,
+          visited: new Set([el]),
+          replaced: new WeakSet(),
+          actions: null,
+        },
         el,
         targets,
         false,
@@ -1058,6 +1064,9 @@ interface Walk {
    *  what they hold — a reference, an attribute, a value — which stand
    *  apart from the text around them, as a word of their own. */
   replaced: WeakSet<Element>;
+  /** What the named element's `aria-actions` names: its actions', and no
+   *  part of its name, wherever what is read for it holds them. */
+  actions: Set<Element> | null;
 }
 
 /** How a node is being read. */
@@ -1154,6 +1163,7 @@ export function accessibleName(el: Element, seams: AccessibilitySeams): string {
     root: el,
     visited: new Set([el]),
     replaced: new WeakSet(),
+    actions: actionsOf(el),
   };
   return tidy(
     textAlternative(walk, el, {
@@ -1359,14 +1369,11 @@ function contentOf(walk: Walk, el: Element, step: Step): string {
     }
     text += seams.generated(el, 'before') ?? '';
   }
-  // what an element's `aria-actions` names is its actions', and no part of
-  // its name
-  const actions = actionsOf(el);
   for (const child of flatChildrenOf(el)) {
     if (isElement(child)) {
       const owner = ownerOf(child, seams);
       if (owner && owner !== el) continue;
-      if (actions?.has(child)) continue;
+      if (walk.actions?.has(child)) continue;
     }
     text += childText(walk, child, inner);
   }

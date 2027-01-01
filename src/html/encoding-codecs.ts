@@ -547,7 +547,8 @@ function handlerFor(name: string): Handler | null {
 /** A decoder of one encoding, which keeps what a chunk left unfinished. */
 export interface LegacyDecoder {
   /** The text of what has arrived, or null at the first error where `fatal`
-   *  asks for that. `stream` says more is coming. */
+   *  asks for that, and it is no use after. `stream` says more is
+   *  coming. */
   decode(bytes: Uint8Array, stream: boolean, fatal: boolean): string | null;
 }
 
@@ -582,11 +583,7 @@ export function decoderFor(name: string): LegacyDecoder | null {
         if (result === FINISHED) break;
         if (result === CONTINUE) continue;
         if (result === ERROR) {
-          if (fatal) {
-            // what was not read stays in the queue for a stream's next call
-            for (let k = bytes.length - 1; k >= i; k--) restored.push(bytes[k]);
-            return null;
-          }
+          if (fatal) return null;
           put(0xfffd);
           continue;
         }

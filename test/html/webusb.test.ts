@@ -529,3 +529,26 @@ nodeTest('the usb package loads and lists what is attached', async () => {
   const devices = await nodeUsb().devices();
   assert.ok(Array.isArray(devices));
 });
+
+test('a device that goes while it is being opened fails the open, and what opens late is closed', async () => {
+  // WPT's webusb/usbDevice "disconnect rejects open requests in progress"
+  const usb = new FakeUsb();
+  usb.attach('a');
+  usb.managed = true;
+  let late: () => void = () => {};
+  usb.next.set('a open', () => new Promise<void>((go) => (late = go)));
+  const shown = await page(
+    `navigator.usb.getDevices().then(async ([device]) => {
+      const opening = device.open();
+      console.log('opening', 1);
+      console.log('open', await opening.then(() => 'ok', (e) => e.name), device.opened);
+    });`,
+    usb,
+  );
+  await shown.until('opening');
+  await act(async () => usb.detach('a'));
+  assert.equal(await shown.until('open'), 'NotFoundError false');
+  await act(async () => late());
+  await shown.settle();
+  assert.equal(usb.openConnections, 0);
+});
