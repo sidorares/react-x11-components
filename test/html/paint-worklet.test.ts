@@ -188,7 +188,7 @@ test('a painter draws through a CanvasFilter, one it made before it drew as well
   const p = await scriptedPage(
     page(
       '<div style="background: paint(filtered)"></div>',
-      `const redAsGreen = new CanvasFilter({ filter: 'colorMatrix', values: [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0] });
+      `const redAsGreen = new CanvasFilter({ name: 'colorMatrix', values: [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0] });
        registerPaint('filtered', class { paint(ctx) {
          ctx.filter = redAsGreen; ctx.fillStyle = '#800000'; ctx.fillRect(0, 0, 40, 20); } });`,
     ),
