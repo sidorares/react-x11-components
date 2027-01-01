@@ -7322,6 +7322,38 @@ test('a shadow whose colour is no legacy colour runs in Oklab, and is drawn as t
   assert.equal(mixed[0].color, '#2e2e2e');
 });
 
+test('a var() takes its name from another substitution, and a name or a fallback in a {} block', async () => {
+  const { validVars } = await import('../../src/html/css/vars.js');
+  // WPT's css-variables/variable-reference-name-substitution and
+  // var-fallback-braces (CSS Variables 2, 3.1; CSS Values 5, 3.1)
+  const props = new Map([
+    ['--other', '10px'],
+    ['--my', '--other'],
+    ['--indirect', '--my'],
+    ['--two', '--other --other'],
+    ['--dashes', '--'],
+  ]);
+  const sub = (v: string) =>
+    validVars(v) ? substitute(v, (name) => props.get(name)) : 'invalid';
+  assert.equal(sub('var(var(--my))'), '10px');
+  assert.equal(sub('var(var(var(--indirect)))'), '10px');
+  assert.equal(sub('var( var(--my) )'), '10px');
+  assert.equal(sub('var(var(--none), 30px)'), '30px');
+  assert.equal(sub('var(var(--two), 50px)'), '50px');
+  assert.equal(sub('var(var(--other), 60px)'), '60px');
+  assert.equal(sub('var(var(--my), 20px) 1px'), '10px 1px');
+  assert.equal(sub('var({--other})'), '10px');
+  assert.equal(sub('var( { var(--my) }, 1px)'), '10px');
+  assert.equal(sub('var({--none}, 90px)'), '90px');
+  assert.equal(sub('var(--none, {a, b})'), 'a, b');
+  assert.equal(sub('var(--none, { rgb(1, 2, 3) } )'), 'rgb(1, 2, 3)');
+  assert.equal(sub('var(--none, {a} b)'), 'invalid');
+  assert.equal(sub('var(--none, {a}, b)'), 'invalid');
+  assert.equal(sub('var({--other} 1)'), 'invalid');
+  assert.equal(sub('var({})'), 'invalid');
+  assert.equal(sub('var(1px)'), 'invalid');
+});
+
 test('an env() is taken as it is parsed whatever it names, but for nothing or a {} block, and a bracket its fallback leaves open refuses it', async () => {
   // CSS Environment Variables 1, 3 (WPT's css-env/syntax): what it names
   // is judged as it is substituted, as a var()'s value is

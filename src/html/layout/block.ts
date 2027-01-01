@@ -18470,7 +18470,9 @@ export function relativeOffset(box: Box): [number, number] {
  * where it moves 10.
  */
 export function relativeWidthBase(box: Box): number {
-  const parent = box.parent;
+  let parent = box.parent;
+  // an inline box is no containing block of what is in it (CSS 2.1 10.1)
+  while (parent?.kind === 'inline') parent = parent.parent;
   if (!parent) return 0;
   if (parent.style.grid || parent.style.gridLanes) {
     const area = GRID_AREA_WIDTH.get(box);
@@ -18529,13 +18531,8 @@ export function resolvedInsets(
       sides[3] = lent.left;
     }
     const across = relativeWidthBase(box);
-    // a percentage on an inline box stays as it was written, as Chrome
-    // answers it, and leaves the side opposite nothing to negate
-    const written = (len: Len) => box.kind === 'inline' && isPct(len);
     const set = sides.map((len, i) =>
-      written(len)
-        ? null
-        : resolveOrNull(len, i % 2 ? across : relativeHeightBase(box)),
+      resolveOrNull(len, i % 2 ? across : relativeHeightBase(box)),
     );
     if (position === 'sticky') {
       // a sticky box's percentages are of its scroll container's content
@@ -18548,16 +18545,13 @@ export function resolvedInsets(
       return sides.map((len, i) =>
         len === AUTO
           ? 'auto'
-          : written(len)
-            ? null
-            : resolveOrNull(len, i % 2 ? portWidth : portHeight),
+          : resolveOrNull(len, i % 2 ? portWidth : portHeight),
       );
     }
     return set.map((v, i) => {
       if (v !== null) return v;
       // a percentage of an indefinite height is the computed value
       if (sides[i] !== AUTO) return null;
-      if (written(sides[(i + 2) % 4])) return 'auto';
       const opposite = set[(i + 2) % 4];
       return opposite === null ? 0 : -opposite;
     });

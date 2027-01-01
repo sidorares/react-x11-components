@@ -161,6 +161,7 @@ import type { InvalidateReason } from '../internal/invalidate.js';
 import {
   attr,
   choosesSource,
+  editedImport,
   editedLinkSheet,
   flatChildrenOf,
   flatParentOf,
@@ -7690,7 +7691,10 @@ export class HtmlViewNode extends Node {
       const scopes =
         step.scope === null ? within : [...(within ?? []), step.scope];
       this._resources.request({ url, kind: 'stylesheet', element });
-      const fetched = this._resources.stylesheet(url, [encoding]);
+      const came = this._resources.stylesheet(url, [encoding]);
+      const edited = came && editedImport(element, corsOfKey(url).url);
+      const fetched =
+        came && typeof edited === 'string' ? { ...came, text: edited } : came;
       const base = this._resources.sheetBase(url);
       if (fetched?.text) this._noteSheet(fetched.text, base, url, false);
       seen.push({ url, text: fetched?.text ?? null, base });
@@ -39758,7 +39762,7 @@ const CASCADE_TAGS = new Set(['style', 'link', 'meta', 'base']);
  * (`DocumentSource.facts`, `metaColorScheme`, `pragmaLanguage`) — a
  * `<style>`'s `media` and `type`, a sheet's `<link>`'s `href` and `media` and any
  * `<link>`'s `rel`, a sheet a script disabled (`-rx-sheet-disabled`) or a
- * `<link>`'s a script edited (`-rx-sheet-edited`), a
+ * sheet a script edited (`-rx-sheet-edited`), a
  * pragma `<meta>`'s, before or after (`pragmaMeta`), a
  * `<base>`'s `href`. Any other is an attribute as any element's is: a
  * bundler marks the `<link>` it is loading (rspack's
@@ -39816,6 +39820,7 @@ function changesCascade(
         (name === 'media' ||
           name === 'type' ||
           name === 'title' ||
+          name === '-rx-sheet-edited' ||
           name === '-rx-sheet-disabled') &&
         isStyleOrScript(el)
       );

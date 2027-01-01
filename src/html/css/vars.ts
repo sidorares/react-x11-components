@@ -868,7 +868,16 @@ export function validVars(value: string): boolean {
       continue;
     }
     const comma = topLevelComma(inner);
-    const name = (comma < 0 ? inner : inner.slice(0, comma)).trim();
+    let name = (comma < 0 ? inner : inner.slice(0, comma)).trim();
+    if (kind === 'var' && !NAME.test(name)) {
+      // a `{}` block that is the whole of it is what it holds, and a name a
+      // substitution gives is read once it has (CSS Values 5, "component
+      // function commas"; CSS Variables 2, 3.1)
+      const held = bracedArgument(name);
+      if (held === null) return false;
+      name = held;
+    }
+    const given = kind === 'var' && hasVar(name) && validArguments(name);
     // an `inherit()` may name a property, or nothing: the one declared;
     // an `env()` names a variable, and its indices if it is an array
     // what an `env()` names is judged as it is substituted, as a `var()`'s
@@ -881,14 +890,22 @@ export function validVars(value: string): boolean {
         : kind === 'env' && name !== '' && !/[{}]/.test(name);
     // and a `var()`'s name may be an `ident()`, read as it is substituted
     const made = kind === 'var' && /^ident\(/i.test(name) && name.endsWith(')');
-    if (!named && !made && !NAME.test(name)) return false;
+    if (!named && !made && !given && !NAME.test(name)) return false;
     if (comma >= 0) {
       const fallback = inner.slice(comma + 1);
       if (topLevel(fallback, ';') >= 0 || topLevel(fallback, '!') >= 0) {
         return false;
       }
-      // a bracket in it that nothing closes is no value at all
+      // a bracket in it that nothing closes is no value at all, nor is a
+      // `var()`'s with a `{}` block beside anything else
       if (unbalanced(fallback)) return false;
+      if (
+        kind === 'var' &&
+        fallback.includes('{') &&
+        bracedArgument(fallback) === null
+      ) {
+        return false;
+      }
       if (hasVar(fallback) && !validVars(fallback)) return false;
     }
     i = close + 1;
@@ -998,7 +1015,10 @@ export function substitute(
       if (replacement === null) return null;
     } else {
       const comma = topLevelComma(inner);
-      const name = (comma < 0 ? inner : inner.slice(0, comma)).trim();
+      let name = (comma < 0 ? inner : inner.slice(0, comma)).trim();
+      if (kind === 'var' && !NAME.test(name)) {
+        name = bracedArgument(name) ?? name;
+      }
       if (kind === 'inherit') {
         // the parent's value of what it names, a custom property's or a
         // property's, or of the property declared where it names none
@@ -1014,10 +1034,11 @@ export function substitute(
         replacement =
           env?.environment?.(unescapeName(ident), at) ??
           environmentValue(unescapeName(ident), at);
-      } else if (/^ident\(/i.test(name)) {
-        // a name an `ident()` makes, its own `var()`s first: one that is no
-        // custom property's, or none at all, is a lookup of nothing, which
-        // falls back (CSS Values 5, 6.2; WPT's var-ident-function)
+      } else if (/^ident\(/i.test(name) || hasVar(name)) {
+        // a name an `ident()` or a substitution makes, its own `var()`s
+        // first: one that is no custom property's, or none at all, is a
+        // lookup of nothing, which falls back (CSS Values 5, 6.2; WPT's
+        // var-ident-function and variable-reference-name-substitution)
         const inside = hasVar(name) ? substitute(name, get, env, calls) : name;
         const made =
           inside === null
@@ -1033,7 +1054,11 @@ export function substitute(
       }
       if (replacement === undefined) {
         if (comma < 0) return null;
-        const fallback = inner.slice(comma + 1);
+        let fallback = inner.slice(comma + 1);
+        // one in a `{}` block is what the block holds
+        if (kind === 'var' && fallback.includes('{')) {
+          fallback = bracedArgument(fallback) ?? fallback;
+        }
         const resolved = hasVar(fallback)
           ? substitute(fallback, get, env, calls)
           : fallback;

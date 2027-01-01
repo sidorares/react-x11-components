@@ -200,3 +200,66 @@ test('an event’s isTrusted, a media query list’s members and addPath() check
     ],
   );
 });
+
+test('a rule put in an imported sheet, or in one that imports, styles the page', async () => {
+  // cssom/CSSImportRule-styleSheet-insertRule-computed
+  const one = 'https://sheets.test/one.css';
+  const two = 'https://sheets.test/two.css';
+  const page = await scriptedPage(
+    `<style id="s">@import url("${one}");</style>` +
+      `<style id="n">@import url("${two}");</style>` +
+      '<div id="t"></div><script>onload = () => {' +
+      'const color = () => getComputedStyle(t).color;' +
+      'const out = [color()];' +
+      'const one = s.sheet.cssRules[0].styleSheet;' +
+      'n.sheet.disabled = true;' +
+      'one.insertRule("#t { color: green }", 1); out.push(color());' +
+      'one.cssRules[1].style.color = "blue"; out.push(color());' +
+      'one.deleteRule(1); out.push(color());' +
+      'n.sheet.disabled = false;' +
+      'n.sheet.cssRules[0].styleSheet.cssRules[0].styleSheet' +
+      '.insertRule("#t { color: green }", 1); out.push(color());' +
+      'console.log("out " + JSON.stringify(out)); };</script>',
+    5000,
+    {},
+    1,
+    undefined,
+    { [one]: '#t { color: red }', [two]: '@import "one.css";' },
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    'rgb(255, 0, 0)',
+    'rgb(0, 128, 0)',
+    'rgb(0, 0, 255)',
+    'rgb(255, 0, 0)',
+    'rgb(0, 128, 0)',
+  ]);
+});
+
+test('a @keyframes name written as a string reads as the identifier it is', async () => {
+  // cssom/CSSKeyframesRule
+  const text = (i: number) =>
+    `s.sheet.cssRules[${i}].cssText.replace(/\\s/g, '')`;
+  assert.deepEqual(
+    await inPage(
+      '<style id="s">@keyframes "abcd" {} @keyframes "initial" {} @keyframes "a b" {}</style>',
+      [text(0), text(1), text(2)],
+    ),
+    ['@keyframesabcd{}', '@keyframes"initial"{}', '@keyframes"ab"{}'],
+  );
+});
+
+test('a relative inline box’s percentage insets read as the lengths they come to', async () => {
+  // cssom/getComputedStyle-insets-relpos-inline-002
+  const read = (id: string) =>
+    `(() => { const c = getComputedStyle(${id}); return [c.top, c.right, c.bottom, c.left]; })()`;
+  assert.deepEqual(
+    await inPage(
+      '<div style="width: 100px; height: 100px"><span id="a" style="position: relative; top: 50%; left: 75%">X' +
+        '<b id="b" style="position: relative; left: 10%">Y</b></span></div>',
+      [read('a'), read('b')],
+    ),
+    ['50px,-75px,-50px,75px', '0px,-10px,0px,10px'],
+  );
+});

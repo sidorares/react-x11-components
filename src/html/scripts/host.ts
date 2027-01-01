@@ -268,6 +268,7 @@ import {
   tagOf,
   typeNameOf,
   enableLink,
+  setEditedImport,
   setEditedLinkSheet,
   setSheetDisabled,
   setStyleGate,
@@ -14808,6 +14809,15 @@ export class DomHost {
         return null;
       },
     ],
+    // the rules a page left in a sheet an `@import` of an element's brought
+    [
+      'importEdited',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        if (setEditedImport(el, text(b), text(c))) this._tellSheetEdited(el);
+        return null;
+      },
+    ],
     [
       'sheetDelete',
       function (op, a, b, c, d) {
@@ -15999,7 +16009,7 @@ export class DomHost {
         }
         sheet.text = text(b);
         for (const root of sheet.roots) this._tellAdopted(root);
-        for (const link of sheet.links ?? []) this._tellLinkSheet(link);
+        for (const link of sheet.links ?? []) this._tellSheetEdited(link);
         return null;
       },
     ],
@@ -25021,11 +25031,7 @@ export class DomHost {
       // sheet, a `<link>`'s, had its days as wide as their labels.
       if (tagOf(el) === 'link') {
         if (setEditedLinkSheet(el, state.rules.join('\n'))) {
-          this._tell(el, {
-            type: 'attributes',
-            target: el,
-            attributeName: '-rx-sheet-edited',
-          });
+          this._tellSheetEdited(el);
         }
         continue;
       }
@@ -29133,11 +29139,11 @@ export class DomHost {
   /** A module link's sheet is the one of a number, or none. */
   private _linkSheet(el: Element, id: number): void {
     if (setModuleSheet(el, this._adoptedSheets.get(id) ?? null)) {
-      this._tellLinkSheet(el);
+      this._tellSheetEdited(el);
     }
   }
 
-  private _tellLinkSheet(el: Element): void {
+  private _tellSheetEdited(el: Element): void {
     this._tell(el, {
       type: 'attributes',
       target: el,

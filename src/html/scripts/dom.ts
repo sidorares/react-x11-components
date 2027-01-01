@@ -36207,6 +36207,17 @@ export function installDom(
         `${at ?? '@keyframes'} ${written} {${blockOf(this._text)}}`,
       );
     }
+    // a name written as a string is the identifier it holds, where it may
+    // be one (CSSOM 6.4.2)
+    override get cssText(): string {
+      const raw = conditionOf(this._text);
+      if (!/^["']/.test(raw)) return this._text;
+      const name = raw.slice(1, -1);
+      if (!keyframesNameValid(name) || /^["']/.test(name)) return this._text;
+      const at = this._text.indexOf(raw);
+      return this._text.slice(0, at) + name + this._text.slice(at + raw.length);
+    }
+    override set cssText(_v: Any) {}
     _childList: Any = null;
     _childText: string | null = null;
     get cssRules(): Any {
@@ -38328,7 +38339,7 @@ export function installDom(
           if (this._owner) this._owner.setAttribute('media', text);
           else {
             this._media = text;
-            if (this._constructed) readopt(this);
+            rulesMoved(this);
           }
         },
       ));
@@ -38405,7 +38416,7 @@ export function installDom(
         // a list held from before the insert lists the new rule
         // (`sheet.cssRules[sheet.insertRule(…)]` reads the list first)
         if (this._list) void this.cssRules;
-        if (this._constructed) readopt(this);
+        rulesMoved(this);
         return at;
       }
       // a rule the host would keep and CSS drops (`droppedRule`)
@@ -38482,7 +38493,7 @@ export function installDom(
           this._listOf = this._rules;
           detachRule(gone);
         }
-        if (this._constructed) readopt(this);
+        rulesMoved(this);
         return;
       }
       const map = this._hostMap();
@@ -39046,6 +39057,21 @@ export function installDom(
   const readopt = (sheet: Any): void => {
     if (adoptedSheets.includes(sheet)) adopt();
     if (sheet._adopted) tellSheet(sheet);
+  };
+  /** The rules a sheet keeps for itself changed: a constructed one's, or an
+   *  imported one's, which the host reads in place of what was fetched for
+   *  the element whose sheet, or a sheet it imports, imports it. */
+  const rulesMoved = (sheet: Any): void => {
+    if (sheet._constructed) {
+      readopt(sheet);
+      return;
+    }
+    let top = sheet;
+    // none, where the rule was taken out of its sheet
+    while (top?._ownerRule) top = top._ownerRule.parentStyleSheet;
+    if (top?._owner) {
+      call('importEdited', top._owner._id, sheet.href, sheet._rules.join('\n'));
+    }
   };
 
   class HTMLStyleElement extends HTMLElement {
