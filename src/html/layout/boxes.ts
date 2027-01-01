@@ -7797,6 +7797,7 @@ class Builder {
     const box = new Box('inline', null, style);
     box.pseudo = 'before';
     into.append(box);
+    INSIDE_MARKERS.add(box);
     this._textNode(text, box, style, el);
   }
 
@@ -9996,6 +9997,9 @@ function markerFor(
     flush: !spaced,
   };
 }
+
+/** The boxes of markers that are in their items' lines. */
+export const INSIDE_MARKERS = new WeakSet<Box>();
 
 /** The marker styles that are one symbol whatever an item's number,
  *  which no `@counter-style` may define again (CSS Counter Styles 3, 3). */

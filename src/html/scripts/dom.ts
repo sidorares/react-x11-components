@@ -3571,7 +3571,16 @@ export function installDom(
       target === userPseudo.target &&
       PSEUDO_TOLD.has(event._type)
     ) {
-      PSEUDO_TARGETS.set(event, target.pseudo(userPseudo.type));
+      PSEUDO_TARGETS.set(event, pseudoOfName(target, userPseudo.type));
+      // the event's own only while it is dispatched: one a page keeps, and
+      // dispatches again, has none
+      try {
+        return TIMED_EVENTS.has(event._type)
+          ? timedDispatch(target, event)
+          : dispatchNow(target, event);
+      } finally {
+        PSEUDO_TARGETS.delete(event);
+      }
     }
     // a user's event of a kind Event Timing times is timed as it runs
     if (event._trusted && TIMED_EVENTS.has(event._type)) {
@@ -75588,7 +75597,30 @@ export function installDom(
   const pseudoNamed = (
     raw: Any,
   ): { type: string; selectorText: string; which: string } | null => {
-    const t = str(raw).replace(/[A-Z]/g, (c) => c.toLowerCase());
+    const given = str(raw);
+    // a view transition's, its name an identifier and its case its own
+    const vt =
+      /^::view-transition(?:-(group|image-pair|old|new|group-children)\(((?:\\[0-9a-f]{1,6}\s?|\\[^\n]|[^()\s\\])+)\))?$/i.exec(
+        given,
+      );
+    if (vt) {
+      if (!vt[1]) {
+        const type = '::view-transition';
+        return { type, selectorText: type, which: type.slice(2) };
+      }
+      const part = `view-transition-${vt[1].toLowerCase()}`;
+      const name = vt[2].replace(
+        /\\(?:([0-9a-f]{1,6})\s?|(.))/gi,
+        (_m: string, hex: string, char: string) =>
+          hex ? String.fromCodePoint(parseInt(hex, 16) || 0xfffd) : char,
+      );
+      return {
+        type: `::${part}`,
+        selectorText: `::${part}(${cssEscape(name)})`,
+        which: `${part}(${name})`,
+      };
+    }
+    const t = given.replace(/[A-Z]/g, (c) => c.toLowerCase());
     if (!t.startsWith('::')) return null;
     const name = t.slice(2);
     if (PSEUDO_NAMES.has(name)) {
@@ -75625,6 +75657,54 @@ export function installDom(
     PSEUDO_STATE.set(made, { ...named, element, parent, kids: new Map() });
     return made;
   };
+  /** What each part of a view transition's tree is in (CSS View Transitions
+   *  1, 3.3). */
+  const TRANSITION_PARENTS: Record<string, string | null> = {
+    '::view-transition': null,
+    '::view-transition-group': '::view-transition',
+    '::view-transition-image-pair': '::view-transition-group',
+    '::view-transition-group-children': '::view-transition-group',
+    '::view-transition-old': '::view-transition-image-pair',
+    '::view-transition-new': '::view-transition-image-pair',
+  };
+  /** An element's pseudo-element, one object for each, whose parent is its
+   *  element but for a part of a view transition's tree. */
+  const pseudoOf = (
+    element: Any,
+    named: { type: string; selectorText: string; which: string },
+  ): Any => {
+    let of = PSEUDOS_OF.get(element);
+    if (!of) PSEUDOS_OF.set(element, (of = new Map()));
+    let made = of.get(named.selectorText);
+    if (!made) {
+      const around = TRANSITION_PARENTS[named.type];
+      const args = /\(.*$/.exec(named.selectorText)?.[0] ?? '';
+      const parent = around
+        ? pseudoOf(
+            element,
+            pseudoNamed(
+              around === '::view-transition' ? around : around + args,
+            )!,
+          )
+        : element;
+      made = makePseudo(named, element, parent);
+      of.set(named.selectorText, made);
+    }
+    return made;
+  };
+  /** An element's pseudo-element as the host names it, `before::marker`. */
+  const pseudoOfName = (element: Any, name: string): Any => {
+    const sub = /^(before|after)::marker$/.exec(name);
+    const named = pseudoNamed(
+      `::${(sub ? sub[1] : name).replace(
+        /^(view-transition-[a-z-]+)\((.*)\)$/,
+        (_m: string, part: string, n: string) => `${part}(${cssEscape(n)})`,
+      )}`,
+    );
+    const made = named && pseudoOf(element, named);
+    return sub ? made.pseudo('::marker') : made;
+  };
+
   class CSSPseudoElement {
     constructor() {
       if (!makingPseudo) throw new TypeError('Illegal constructor');
@@ -75651,6 +75731,12 @@ export function installDom(
       }
       const state = pseudoState(this);
       const named = pseudoNamed(type);
+      // a part of a view transition's tree has those in it, of its name
+      if (named && named.type in TRANSITION_PARENTS) {
+        if (TRANSITION_PARENTS[named.type] !== state.type) return null;
+        const made = pseudoOf(state.element, named);
+        return pseudoState(made).parent === this ? made : null;
+      }
       if (
         !named ||
         named.which !== 'marker' ||
@@ -75672,22 +75758,39 @@ export function installDom(
     /** Its boxes, the one `box` names (CSSOM View's GeometryUtils): one
      *  quad, or none where it is not generated or is `display: none`. */
     getBoxQuads(options: Any = undefined): Any[] {
-      const state = pseudoState(this);
-      const box = options?.box === undefined ? 'border' : str(options.box);
-      const flat = String(
-        call('pseudoRect', state.element._id, state.which, box) ?? '',
-      );
-      if (!flat) return [];
-      const [x, y, width, height] = flat.split(',').map(Number);
-      const v = viewport();
-      return [
-        geom().DOMQuad.fromRect({
-          x: x - v.scrollX,
-          y: y - v.scrollY,
-          width,
-          height,
-        }),
-      ];
+      pseudoState(this);
+      return boxQuads().quads(this, options);
+    }
+    convertQuadFromNode(quad: Any, from: Any, options: Any = undefined): Any {
+      pseudoState(this);
+      return boxQuads().convert(this, 'Quad', quad, from, options);
+    }
+    convertRectFromNode(rect: Any, from: Any, options: Any = undefined): Any {
+      pseudoState(this);
+      return boxQuads().convert(this, 'Rect', rect, from, options);
+    }
+    convertPointFromNode(point: Any, from: Any, options: Any = undefined): Any {
+      pseudoState(this);
+      return boxQuads().convert(this, 'Point', point, from, options);
+    }
+    /** Its boxes from its border box's corner, which is where it is drawn. */
+    _boxSpace(): Any {
+      const { element, which } = pseudoState(this);
+      const boxes: Record<string, number[]> = {};
+      let corner = [0, 0];
+      for (const edge of ['border', 'margin', 'padding', 'content']) {
+        const flat = String(call('pseudoRect', element._id, which, edge) ?? '');
+        if (!flat) return null;
+        const [x, y, width, height] = flat.split(',').map(Number);
+        if (edge === 'border') corner = [x, y];
+        boxes[edge] = [x - corner[0], y - corner[1], width, height];
+      }
+      const v = viewportOf(element);
+      const at = [corner[0] - v.scrollX, corner[1] - v.scrollY];
+      return { map: [1, 0, at[0], 0, 1, at[1], 0, 0, 1], boxes };
+    }
+    _documentOf(): Any {
+      return pseudoState(this).element.ownerDocument;
     }
   }
   // --- the HTML insertion and streaming methods (HTML 8.5.2, 8.5.4) -----
@@ -75915,6 +76018,13 @@ export function installDom(
       );
     }
   }
+  idlAttributes(CSSPseudoElement);
+  idlOperations(CSSPseudoElement, {
+    pseudo: 1,
+    convertQuadFromNode: 2,
+    convertRectFromNode: 2,
+    convertPointFromNode: 2,
+  });
   Object.defineProperty(CSSPseudoElement.prototype, Symbol.toStringTag, {
     value: 'CSSPseudoElement',
     configurable: true,
@@ -75928,15 +76038,7 @@ export function installDom(
       }
       if (!(this instanceof Element)) throw new TypeError('Illegal invocation');
       const named = pseudoNamed(type);
-      if (!named) return null;
-      let of = PSEUDOS_OF.get(this);
-      if (!of) PSEUDOS_OF.set(this, (of = new Map()));
-      let made = of.get(named.selectorText);
-      if (!made) {
-        made = makePseudo(named, this, this);
-        of.set(named.selectorText, made);
-      }
-      return made;
+      return named && pseudoOf(this, named);
     },
     writable: true,
     enumerable: true,
@@ -75947,7 +76049,10 @@ export function installDom(
   // boundary event, a wheel and what a script made
   Object.defineProperty(UIEvent.prototype, 'pseudoTarget', {
     get(this: Any) {
-      return PSEUDO_TARGETS.get(this) ?? null;
+      // none past the shadow tree its element is in, where the target is
+      // the host
+      const at = PSEUDO_TARGETS.get(this);
+      return at && pseudoState(at).element === this.target ? at : null;
     },
     enumerable: true,
     configurable: true,
@@ -82042,7 +82147,7 @@ export function installDom(
     }
     let target = wrap(e.target);
     if (!target) return true;
-    userPseudo = e.pseudo ? { target, type: `::${e.pseudo}` } : null;
+    userPseudo = e.pseudo ? { target, type: e.pseudo } : null;
     const mods = {
       shiftKey: !!e.shiftKey,
       ctrlKey: !!e.ctrlKey,
