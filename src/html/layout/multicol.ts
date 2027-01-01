@@ -5577,26 +5577,34 @@ function clippedWithin(box: Box, container: Box): boolean {
   return false;
 }
 
-/** The columns as what overflows a box that ends in column `c` goes on in
- *  them: from the foot of each to the next one's head, where the flow after
- *  the box may start that lower, past a margin the break dropped (WPT's
- *  css-break/margin-at-break-005). */
-function runningOn(geometry: ColumnGeometry, c: number): ColumnGeometry {
-  const { tops, ends, height } = geometry;
-  const endOf = (k: number): number => ends?.[k] ?? tops[k] + height;
-  const on = tops.slice();
-  for (let k = c + 1; k < tops.length; k += 1) {
-    on[k] = on[k - 1] + endOf(k - 1) - tops[k - 1];
+/** The columns as what overflows a box that ends in column `c` of `to` goes
+ *  on in them: from the foot of each to the next one's head, where the flow
+ *  after the box may start that lower, past a margin the break dropped (WPT's
+ *  css-break/margin-at-break-005), and a lane of a row starts each where its
+ *  own part of it does. */
+function runningOn(to: Placing, c: number): ColumnGeometry {
+  const { geometry } = to;
+  const { tops, height } = geometry;
+  const on = to.tops.slice();
+  for (let k = c + 1; k < on.length; k += 1) {
+    on[k] = on[k - 1] + to.room(k - 1) - to.tops[k - 1];
   }
-  if (on.every((top, k) => Math.abs(top - tops[k]) <= EPS)) return geometry;
+  if (
+    on.length === tops.length &&
+    on.every((top, k) => Math.abs(top - tops[k]) <= EPS)
+  ) {
+    return geometry;
+  }
+  const extended = (at: number[], k: number): number =>
+    k < at.length ? at[k] : at[at.length - 1] + (k - at.length + 1) * height;
   return {
     ...geometry,
     tops: on,
-    ends: ends && on.map((top, k) => top + endOf(k) - tops[k]),
-    dy: (k) => {
-      const last = Math.min(k, tops.length - 1);
-      return geometry.dy(k) + tops[last] - on[last];
-    },
+    ends: on.map((top, k) => top + to.room(k) - to.tops[k]),
+    dy: (k) =>
+      (k < to.tops.length
+        ? to.dy(k) + to.tops[k]
+        : geometry.dy(k) + extended(tops, k)) - extended(on, k),
   };
 }
 
@@ -6421,10 +6429,9 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
     constrained(box) &&
     !to.holds?.size &&
     box.y + box.height <= to.room(first) + EPS &&
-    flowReach(box) > to.room(first) + EPS &&
-    Math.abs((to.tops[first] ?? NaN) - to.geometry.tops[first]) <= EPS
+    flowReach(box) > to.room(first) + EPS
   ) {
-    cutIntoColumns(box, to.geometry, (b, dx, dy) =>
+    cutIntoColumns(box, runningOn(to, first), (b, dx, dy) =>
       moveTo(b, b.x + dx, b.y + dy),
     );
     return;
@@ -6478,7 +6485,7 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       below > to.room(first) + EPS &&
       !to.holds?.size
     ) {
-      cutIntoColumns(box, runningOn(to.geometry, first), (b, dx, dy) =>
+      cutIntoColumns(box, runningOn(to, first), (b, dx, dy) =>
         moveTo(b, b.x + dx, b.y + dy),
       );
       return;
