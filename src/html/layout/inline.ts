@@ -2606,7 +2606,6 @@ function layLinesOf(
     lastAlign !== 'justify' &&
     cutOf(style, options.clamp, options.width, over) === null &&
     (breaksOwnWay(items) || wordsCutApart(style, items)) &&
-    !hasControls(items) &&
     !fitsWhole(
       items as Extract<Item, { kind: 'text' }>[],
       base,
