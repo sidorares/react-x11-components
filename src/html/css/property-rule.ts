@@ -7,7 +7,13 @@
 
 import { readString } from './grammars.js';
 import { serializeIdent, unescapeIdent } from './specified.js';
-import { matchesSyntax, RELATIVE_LENGTH, validSyntax } from './syntax.js';
+import {
+  matchesSyntax,
+  PROPERTY_STATEMENT,
+  propertyStatement,
+  RELATIVE_LENGTH,
+  validSyntax,
+} from './syntax.js';
 import { hasVar } from './vars.js';
 
 /** What a CSSPropertyRule reads. */
@@ -47,15 +53,21 @@ function descriptors(text: string): string[] {
 /** An `@property` rule's text as CSSOM reads it, or null where it is no
  *  rule. */
 export function readPropertyRule(text: string): PropertyRuleText | null {
-  const at = /^@property(?![\w-])([^{]*)\{([\s\S]*)\}\s*$/i.exec(text.trim());
-  if (!at) return null;
-  const written = at[1].trim();
-  if (!NAME.test(written)) return null;
-  const name = unescapeIdent(written);
-  let syntax = '*';
+  const rule = text.trim();
+  // a block's rule, or a statement: the name and what comes after it
+  const block = PROPERTY_STATEMENT.test(rule)
+    ? null
+    : /^@property(?![\w-])([^{]*)\{([\s\S]*)\}$/i.exec(rule);
+  const at = block
+    ? [block[0], block[1].trim(), '']
+    : /^@property\s+((?:[^\s:;\\{]|\\[\s\S])+)([\s\S]*?);?$/i.exec(rule);
+  if (!at || !NAME.test(at[1])) return null;
+  const said = propertyStatement(at[2]);
+  if (!said) return null;
+  const name = unescapeIdent(at[1]);
+  let { syntax, initial: initialValue } = said;
   let inherits = true;
-  let initialValue: string | null = null;
-  for (const part of descriptors(at[2])) {
+  for (const part of descriptors(block?.[2] ?? '')) {
     const colon = part.indexOf(':');
     if (colon < 0) continue;
     const descriptor = part.slice(0, colon).trim().toLowerCase();

@@ -436,6 +436,7 @@ import { SVG_PROPERTIES } from '../css/svg-properties.js';
 import type { SvgMeasure } from './svg-geometry.js';
 import {
   matchesSyntax,
+  PROPERTY_STATEMENT,
   RELATIVE_LENGTH,
   syntaxMatch,
   validSyntax,
@@ -4799,7 +4800,14 @@ export function cssRulesOf(
       // prelude is none, and `} b {}` drops `b`
       if (open[open.length - 1] !== ch) continue;
       open.pop();
-      if (!open.length && ch === '}') end(i + 1, false);
+      if (
+        !open.length &&
+        ch === '}' &&
+        // whose value may hold a block, to its `;`
+        !PROPERTY_STATEMENT.test(css.slice(start, i))
+      ) {
+        end(i + 1, false);
+      }
     } else if (ch === ';' && !open.length) {
       end(i + 1, true);
     }

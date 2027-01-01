@@ -21,6 +21,29 @@ import type { UnitContext } from './values.js';
 import { LIGHT_DARK, SYSTEM_COLOR, lightDark } from './color.js';
 import { parseMathNumberWith } from './calc.js';
 
+/** An `@property` statement as far as its `{`, where its value holds one: it
+ *  has a colon, which no `@property` with a block has in its prelude. */
+export const PROPERTY_STATEMENT = /^\s*@property(?![\w-])[^{]*:/i;
+
+/**
+ * An `@property` with no block (CSS Properties and Values 2): what its
+ * prelude says after the name, `<length>: 10px` — one type or a `type(…)`,
+ * the universal syntax with neither, then a colon and the initial value. Its
+ * property inherits. Null where it is none.
+ */
+export function propertyStatement(
+  rest: string,
+): { syntax: string; initial: string | null } | null {
+  const m =
+    /^\s*(?:(<[a-z-]+>[+#]?)|type\(([^()]*)\))?\s*(?::([\s\S]*))?$/i.exec(rest);
+  if (!m) return null;
+  const syntax = (m[1] ?? m[2] ?? '*').trim();
+  const initial = m[3]?.trim() ?? null;
+  if (!validSyntax(syntax)) return null;
+  if (initial !== null && /!\s*[a-z]+$/i.test(initial)) return null;
+  return { syntax, initial };
+}
+
 /** One component of a syntax: a type or an ident, and its multiplier. */
 export interface Component {
   /** A data type's name without its brackets — `length` — or an ident. */

@@ -1365,7 +1365,8 @@ function basicShapeText(
         ? pathShapeText(basic.shape, scale, false)
         : shapeText(basic.shape, scale);
     case 'path':
-      return `path(${basic.rule === 'evenodd' ? 'evenodd, ' : ''}${JSON.stringify(basic.d)})`;
+      // its commands as they are written, in Chromium's spacing
+      return `path(${basic.rule === 'evenodd' ? 'evenodd, ' : ''}"${pathText(pathSegments(basic.d) ?? [], false)}")`;
     case 'circle':
       return `circle(${radius(basic.r)} at ${at(basic.at)})`;
     case 'ellipse':

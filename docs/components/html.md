@@ -3764,7 +3764,9 @@ again where the page plays it. It tells `animationstart`,
 `AnimationEvent` on the clock's timeline and on a scroll's alike — on a
 scroll's, its elapsed time is of a timeline a hundred seconds long, as in
 Blink, and the end of its scroller's scroll is in the active phase of one
-that ends there. What a style does to one the page holds is its own at once, where the
+that ends there.
+An element that is `display: none` runs the animations that set `display`, which may show it, and no others; and an animation or a transition whose time is up as its element stops being displayed has ended, and is not cancelled.
+What a style does to one the page holds is its own at once, where the
 page asks it anything (CSS Animations 2, 4.2): new, it is play-pending
 until the paint that first shows it, with no start time; an
 `animation-play-state` that pauses it or plays it again makes it
@@ -13013,6 +13015,8 @@ it, it is its `initial-value`, which `initial` gives it too; one with
 `inherits: false` starts again at its initial value on every element that sets
 it to nothing of its own; and one a `var()` makes invalid where it is computed
 is as though `unset`.
+A statement registers one too, `@property --gap <length>: 10px;` or
+`@property --kind type(a | b);`, which inherits and reads back as a block.
 One under an `@media` block registers only where the block holds, and a
 resize that turns the block over registers again.
 Each descriptor may be left out: `syntax` is then `*`, as it is where it is
@@ -13316,6 +13320,7 @@ range of an end.
 `color-mix()` mixes in any of the spaces above, premultiplied, so a colour
 mixed with `transparent` keeps its hue: Tailwind 4's `bg-blue-500/50` is
 written that way; with no space named it mixes in `oklab`.
+It takes any number of colours (CSS Color 5, 3.1): `color-mix(in srgb, red, lime, blue)` is a third of each, and one alone is that colour in the space.
 A percentage may be a math function that comes to one, clamped to 0% to 100%:
 `calc(var(--focus) * 100%)`.
 Two weights that come to nothing mix the colours evenly, seen through whole:
@@ -13983,8 +13988,9 @@ border, background and outline, the colour and font it is drawn in — as any
 block holds them, a shorthand as its longhands.
 `page-orientation` is a descriptor and no property: an element's style and a
 style rule take no value of it but a keyword every property takes.
-A page-margin rule, `@top-left` and its kin, is in no list of rules, in an
-`@page` or anywhere else, and `insertRule` refuses one.
+A page-margin rule, `@top-left` and its kin, is a `CSSMarginRule` in its `@page`'s
+`cssRules`, with a `style` of its own, and `insertRule` refuses one anywhere
+else and anything else there. No page is laid out, so it is drawn nowhere.
 
 `@import` goes through the resource seam, its media queries kept as the
 conditions of what it imports, and a `<link>`'s or a `<style>`'s `media`

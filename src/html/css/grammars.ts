@@ -396,6 +396,7 @@ function display(word: string): string | null | undefined {
 /** `opacity` (CSS Color 4, 6.2): a number, or a percentage, which is the
  *  number it stands for; a calculation is the cascade's. */
 function opacity(word: string): string | null | undefined {
+  if (/^auto$/i.test(word)) return 'auto';
   if (MATH.test(word)) return undefined;
   if (NUMBER.test(word)) return numberText(word);
   const pct = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)%$/i.exec(word);
