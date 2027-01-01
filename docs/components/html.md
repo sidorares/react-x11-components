@@ -11526,6 +11526,7 @@ from its `viewBox`, which is fitted to its box as `preserveAspectRatio` says.
 An SVG image with no `viewBox` is laid out at its own size and stretched to
 its box, along each axis it has a size on, as a raster image is and as Chrome
 draws one.
+A percentage is of the box, and a size of 0 either way has it drawn unscaled.
 An ellipse's `rx` or `ry` that is `auto`, missing or negative is its other
 radius, and so is a rectangle's (SVG 2, 10.3 and 10.4), and a geometry property
 in an element's `style`, `style="rx: 40px"`, is drawn over its attribute and a
@@ -11539,7 +11540,13 @@ A pattern with no tile, one with no `width` or `height`, a `viewBox` of no
 area or nothing in it, paints what a paint server that is not there does.
 A gradient's stop may be `currentcolor`, its stops are mixed in linear light
 under `color-interpolation: linearRGB`, and a radial one's start at its `fr`.
-A shape is painted in its `paint-order`, where a text's is not read yet.
+A shape and a text are painted in their `paint-order`.
+A text's stroke is drawn along its glyphs' outlines, so a label's halo is under
+it where `paint-order: stroke` says so; CoreText and DirectWrite hand over no
+outlines, so on macOS and Windows a text has no stroke yet.
+A text casts its `text-shadow`, its own, a rule's or what it inherits from the
+page, from what it paints first, as in Chrome; a blurred one is read back as a
+filter's result is, and comes a paint later.
 A `fill` or a `stroke` whose `url()` names no paint server is its fallback,
 `url(#x) green`, or `none` where it has none (SVG 2, 13.2), and a `url()`'s
 fragment is percent-decoded before the element it names is looked up.
