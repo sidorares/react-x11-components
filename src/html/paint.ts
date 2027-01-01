@@ -8166,7 +8166,11 @@ function pushOwnClips(
     doc &&
     pathClips(box) &&
     !externalClipOf(box, options) &&
-    options.imageWaits?.(doc)
+    // asked for just now, or before
+    options.askImage &&
+    options.imageFailed &&
+    !options.imageFailed(doc) &&
+    !options.backgroundImageFor?.(doc, box)
   ) {
     return -1;
   }
