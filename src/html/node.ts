@@ -512,6 +512,7 @@ import {
   TEXT_SHIFTS,
   TRANSITION_IMAGES,
   SCOPE_TREES,
+  INSIDE_MARKERS,
   TRANSITION_KEYS,
   UNDRAWN_MARKERS,
   TRANSITION_STYLES,
@@ -15998,9 +15999,8 @@ export class HtmlViewNode extends Node {
    * box. `which` is what the page named, lower-cased and its `::` taken
    * off: `before`, `after`, `backdrop`, `scroll-marker`,
    * `scroll-marker-group`, `scroll-button(<direction>)`, and `marker`,
-   * the element's or its `::before`'s or `::after`'s (`before::marker`).
-   * A list marker on the item's line holds no box of its own, and has
-   * none here.
+   * the element's or its `::before`'s or `::after`'s (`before::marker`),
+   * and a part of a view transition's tree, `view-transition-new(name)`.
    */
   pseudoElementRect(
     element: Element,
@@ -16017,6 +16017,11 @@ export class HtmlViewNode extends Node {
           ? this._pseudoBoxOf(tree, element, first)
           : this._ownBoxOf(tree, element);
       const marker = holder?.marker;
+      const inline = holder?.children.find((b) => INSIDE_MARKERS.has(b));
+      if (inline) {
+        const drawn = this._drawnRect(tree, inline, false);
+        return drawn && this._moveToViewport(inline, drawn);
+      }
       if (!holder || !marker) return null;
       const width = marker.image?.width ?? marker.layout?.width ?? 0;
       const height = marker.image?.height ?? marker.layout?.height ?? 0;
@@ -16072,6 +16077,19 @@ export class HtmlViewNode extends Node {
       return this._pseudoBoxOf(tree, element, which);
     }
     if (which === 'backdrop') return this._backdropOf(tree, element);
+    if (which.startsWith('view-transition')) {
+      const run = this._runOfElement(element);
+      const top = run && this._transitionTop(tree, run);
+      const find = (box: Box): Box | null => {
+        if (TRANSITION_KEYS.get(box) === which) return box;
+        for (const child of box.children) {
+          const found = find(child);
+          if (found) return found;
+        }
+        return null;
+      };
+      return top ? find(top) : null;
+    }
     if (which === 'scroll-marker' || which === 'scroll-marker-group') {
       for (const group of scrollMarkerGroupBoxes(tree.root)) {
         if (which === 'scroll-marker-group') {
@@ -16190,6 +16208,13 @@ export class HtmlViewNode extends Node {
 
   /** The box of what is drawn at a logical window point, or null. */
   private _boxAtPoint(x: number, y: number): Box | null {
+    return this._hitAtPoint(x, y)?.box ?? null;
+  }
+
+  private _hitAtPoint(
+    x: number,
+    y: number,
+  ): { box: Box | null; marker: Box | null } | null {
     this._prepare(this._width);
     const tree = this._tree;
     if (!tree || this._suppressed()) return null;
@@ -16207,29 +16232,47 @@ export class HtmlViewNode extends Node {
       undefined,
       this._fonts(),
     );
-    return (
-      hit.box ?? (hit.run >= 0 ? textBoxAt(tree.textBoxes, hit.run) : null)
-    );
+    return {
+      box:
+        hit.box ?? (hit.run >= 0 ? textBoxAt(tree.textBoxes, hit.run) : null),
+      marker: hit.marker,
+    };
   }
 
   /**
    * The pseudo-element a logical window point is on, as `pseudoElementRect`
    * names it, with the element it is of: a `::before`, an `::after`, a
-   * `::scroll-marker`, a `::scroll-button()` or a customizable select's
-   * `::picker(select)`, the innermost around what
-   * is drawn there. Null where the point is on none.
+   * `::marker`, a `::backdrop`, a `::scroll-marker`, a `::scroll-button()`,
+   * a part of a view transition's tree or a customizable select's
+   * `::picker(select)`, the innermost around what is drawn there. Null
+   * where the point is on none.
    */
   pseudoAtPoint(
     x: number,
     y: number,
   ): { element: Element; which: string } | null {
-    for (let box = this._boxAtPoint(x, y); box; box = box.parent) {
+    const hit = this._hitAtPoint(x, y);
+    const markerOf = (item: Box | null) => {
+      if (!item) return null;
+      if (item.el) return { element: item.el, which: 'marker' };
+      const element = GENERATED_FROM.get(item);
+      return element ? { element, which: `${item.pseudo}::marker` } : null;
+    };
+    if (hit?.marker) return markerOf(hit.marker);
+    for (let box = hit?.box ?? null; box; box = box.parent) {
+      if (INSIDE_MARKERS.has(box)) return markerOf(box.parent);
       // a text names the element it is of, and is no box of its own
       if (box.el && box.kind !== 'text') return null;
       const pseudo = box.pseudo;
+      const part = TRANSITION_KEYS.get(box);
+      if (part) {
+        const element = GENERATED_FROM.get(box);
+        return element ? { element, which: part } : null;
+      }
       if (
         pseudo !== 'before' &&
         pseudo !== 'after' &&
+        pseudo !== 'backdrop' &&
         pseudo !== 'scroll-marker' &&
         pseudo !== 'scroll-button' &&
         pseudo !== 'picker' &&
@@ -29609,7 +29652,11 @@ export class HtmlViewNode extends Node {
       this.activateScrollButton(el, direction);
       return buttonStandIn(el, direction) ?? true;
     }
-    const group = box.parent;
+    // past the block the text of a marker that makes no box is wrapped in
+    let group = box.parent;
+    while (group && group.pseudo !== 'scroll-marker-group') {
+      group = group.parent;
+    }
     const scroller = group ? GENERATED_FROM.get(group) : undefined;
     if (!scroller) return true;
     const origin = markerOrigin(box) ?? el;
@@ -38120,6 +38167,8 @@ interface SelectionHit {
    *  units: a run's text is all of one box. */
   run: number;
   box: Box | null;
+  /** The list item whose outside marker the point is on. */
+  marker: Box | null;
   x: number;
   y: number;
   atViewport: boolean;
@@ -38127,7 +38176,14 @@ interface SelectionHit {
 
 /** A hit for the selection to be told of, at a document point. */
 function selectionHit(at: { x: number; y: number }): SelectionHit {
-  return { text: null, run: -1, box: null, ...at, atViewport: false };
+  return {
+    text: null,
+    run: -1,
+    box: null,
+    marker: null,
+    ...at,
+    atViewport: false,
+  };
 }
 
 /** Whether a box holds any text, its own or in a box in it. */
@@ -39323,7 +39379,8 @@ function markerInert(
   hit: Box | null,
   inert: (el: Element) => boolean,
 ): boolean | undefined {
-  let box = hit;
+  // a generated text says the element it is of, where its box says none
+  let box = hit?.kind === 'text' ? hit.parent : hit;
   while (box && !box.el && box.pseudo !== 'scroll-marker') box = box.parent;
   if (!box || box.el) return undefined;
   const own = box.style.passive.interactivity;
@@ -39393,6 +39450,7 @@ function deepestAt(
   // pointer is on), which what is in it cannot undo but for the modal
   // dialog that makes it so: outside that dialog, a point is the root's.
   const inert = inertTest();
+  const controls = mayHoldScrollControls(tree) || null;
   const take = (
     el: Element,
     style: ComputedStyle,
@@ -39405,11 +39463,16 @@ function deepestAt(
     run = -1,
     /** The box whose plane the point is on, where it is no `hitBox`. */
     on: Box | null = hitBox,
+    /** Whether it is on the outside marker of `hitBox`. */
+    marker = false,
   ) => {
     if (style.visibility !== 'visible' || style.pointerEvents === 'none') {
       return;
     }
-    if (markerInert(hitBox, inert) ?? inert(el)) return;
+    // a marker's own text is in no box of its own here but the text's
+    const marked =
+      controls && (hitBox ?? (run >= 0 ? textBoxAt(tree.textBoxes, run) : on));
+    if ((marked && markerInert(marked, inert)) ?? inert(el)) return;
     if (inCanvas && undrawnContent(el)) return;
     // a table's rows, row groups and columns are no target of their own: a
     // point in a row is its cell's, and one between cells the table's, as
@@ -39442,6 +39505,7 @@ function deepestAt(
       select.text = line;
       select.run = run;
       select.box = hitBox;
+      select.marker = marker ? hitBox : null;
       select.x = x;
       select.y = y;
       select.atViewport = atViewport;
@@ -39783,7 +39847,7 @@ function deepestAt(
       // to the pointer as what it holds is (CSS Pseudo 4, 3.2; WPT's
       // css-pseudo/marker-hit-testing)
       const key = [...context, ground ? HIT_CONTEXT : HIT_BLOCK];
-      take(named, style, key, false, null, child);
+      take(named, style, key, false, null, child, -1, child, true);
     }
     if (contentCut && own) {
       if (!holdsAbsolute(child)) return;

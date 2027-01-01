@@ -3864,6 +3864,30 @@ metric(
 );
 
 metric(
+  "text-overflow's ellipsis on a ::first-line is in the block's font",
+  async () => {
+    // WPT's css-overflow/text-overflow-ellipsis-first-line
+    const { node } = await render(
+      '<style>body{margin:0} div{width:120px;overflow:hidden;' +
+        'text-overflow:ellipsis;white-space:nowrap;font-size:16px}' +
+        '#a::first-line{font-size:32px}</style>' +
+        '<div id="a">abcdefghijklmnop</div>',
+    );
+    const [line] = linesOf(view(node), 'a');
+    const sizes = line.texts.flatMap((text) => {
+      const layout = text.layout as unknown as {
+        lines: { runs: { span?: { text: string; size?: number } }[] }[];
+      };
+      return layout.lines[text.layoutLine].runs.map(
+        ({ span }) => `${span?.text === '\u2026'}:${span?.size}`,
+      );
+    });
+    assert.deepStrictEqual([...new Set(sizes)], ['false:32', 'true:16']);
+    assert.ok(line.width <= 120, `within the box: ${line.width}`);
+  },
+);
+
+metric(
   'the ellipsis text-overflow ends each line in is drawn on each of them',
   async () => {
     // the engine hands back one layout for the same runs, so the ellipsis

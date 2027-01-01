@@ -7350,12 +7350,17 @@ class Builder {
     this._noteControl(group);
     const mark = (
       of: Element,
-      markerStyle: ComputedStyle | null,
+      given: ComputedStyle | null,
       column: Element | null = null,
     ): void => {
       // an item of a flex or grid group is blockified, as a child's is
-      if (markerStyle && holdsItems(groupStyle)) blockify(markerStyle, true);
-      if (!markerStyle || markerStyle.display === 'none') return;
+      if (given && holdsItems(groupStyle)) blockify(given, true);
+      if (!given || given.display === 'none') return;
+      // and one that makes no box is its text in the group's lines
+      const markerStyle =
+        given.display === 'contents'
+          ? contentsStyle(given, cascade.initial)
+          : given;
       this._scopes.open();
       this._counterChanges(markerStyle, null);
       const marker = new Box(
@@ -7911,6 +7916,7 @@ class Builder {
     const box = new Box('inline', null, style);
     box.pseudo = 'before';
     into.append(box);
+    INSIDE_MARKERS.add(box);
     this._textNode(text, box, style, el);
   }
 
@@ -10119,6 +10125,9 @@ function markerFor(
     flush: !spaced,
   };
 }
+
+/** The boxes of markers that are in their items' lines. */
+export const INSIDE_MARKERS = new WeakSet<Box>();
 
 /**
  * A highlight's styler: an element's look over its parent's, each worked

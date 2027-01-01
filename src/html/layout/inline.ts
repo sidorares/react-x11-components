@@ -1613,10 +1613,13 @@ function cutApart(
   over: ComputedStyle,
   width: number,
   items: readonly Item[],
+  /** Whether a `::first-line` puts the first line in a look of its own. */
+  restyled: boolean,
 ): boolean {
   return (
     linesCut(over, width) &&
-    (wraps(style) ||
+    (restyled ||
+      wraps(style) ||
       over.textOverflowMark !== '\u2026' ||
       markLooksApart(style, items) ||
       mayTurn(style, items))
@@ -2560,7 +2563,7 @@ function layLinesOf(
   // lines `text-overflow` cuts where no one layout can (`cutApart`)
   const cutsApart =
     !options.clamp &&
-    (cutApart(style, over, options.width, items) ||
+    (cutApart(style, over, options.width, items, restyled) ||
       (cutScroll !== 0 && linesCut(over, options.width)));
   // and lines `text-fit` scales each by its own factor, whose struts differ
   const fitted = options.fit?.factors;
@@ -14620,7 +14623,7 @@ function ellipsizeLines(
     if (cuts && past) {
       ellipsizeLine(
         line,
-        // the first line's ellipsis is in its `::first-line` style
+        // the first line's ellipsis is in its `::first-line` colour
         line === lines[0] ? firstLineMarkStyle(style, options) : style,
         over.textOverflowMark,
         end,
@@ -14694,14 +14697,17 @@ function detachLines(
   }
 }
 
-/** The style the first line's ellipsis is drawn in: its `::first-line`
- *  style, or the block's in the `::first-line` colour, where the block's
- *  is its text's (`firstLineColour`). */
+/** The style the first line's ellipsis is drawn in: the block's, whose font
+ *  it has whatever the line is set in (CSS Overflow 3, 5.1; WPT's
+ *  text-overflow-ellipsis-first-line), in the `::first-line` colour, where
+ *  the block's is its text's (`firstLineColour`), as Chrome draws it. */
 function firstLineMarkStyle(
   style: ComputedStyle,
   options: InlineOptions,
 ): ComputedStyle {
-  if (options.firstLineStyle) return options.firstLineStyle.style;
+  if (options.firstLineStyle) {
+    return { ...style, color: options.firstLineStyle.style.color };
+  }
   const colour = options.firstLine;
   if (!colour || colour.from !== style.color) return style;
   return { ...style, color: colour.color };

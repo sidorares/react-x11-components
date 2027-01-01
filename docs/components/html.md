@@ -5084,18 +5084,21 @@ It names:
 - `::before`, `::after`, `::marker`, `::backdrop`, `::scroll-marker` and `::scroll-marker-group`.
 - `::scroll-button()` with one direction, logical or physical, its `type` `::scroll-button` and its `selectorText` the direction as written, in lower case.
 - On a `::before` or an `::after`, its `::marker`, whose `parent` is that pseudo-element.
+- The parts of a view transition's tree, `::view-transition-new(name)` among them, from the element or from the part each is in, whose `parent` is that part.
 
 Anything else, `::scroll-button(*)` and a name with no `::` among it, is null, as in Chrome.
 `type`, `element`, `parent` and `selectorText` are read as WPT has them, and the constructor throws.
-`getBoxQuads({ box })` is the box `box` names, `border` where it says none, `margin`, `padding` or `content` otherwise, as one `DOMQuad` in the viewport's coordinates; none where the pseudo-element has no box.
+`getBoxQuads({ box })` is the box `box` names, `border` where it says none, `margin`, `padding` or `content` otherwise, as one `DOMQuad` in the viewport's coordinates, or `relativeTo`'s; none where the pseudo-element has no box.
+`convertPointFromNode()`, `convertRectFromNode()` and `convertQuadFromNode()` are an element's, to and from a pseudo-element too, and null where one has no box.
+A pseudo-element's own transform is its bounds here.
 A physical scroll button is the logical one it comes to in its scroller's writing mode and direction as the quads are asked for: `left` is `inline-end` from right to left, and `block-end` in `vertical-rl`.
-A list marker on its item's line holds no box of its own here, and has no quad.
 
-A user's press, release, click, double click and context menu on a `::before`, an `::after`, a `::scroll-marker` or a `::scroll-button()` carry it as their `pseudoTarget`, with the element it is of as their target.
+A user's press, release, click, double click and context menu on a `::before`, an `::after`, a `::marker`, a `::backdrop`, a `::scroll-marker`, a `::scroll-button()` or a part of a view transition carry it as their `pseudoTarget`, with the element it is of as their target.
+It is null outside the shadow tree the element is in, where the target is the host, and once the event has been dispatched.
 A click carries it where the press and the release were on the same one.
 A boundary event, `mouseover` and its kin, and a wheel carry null, and so does any event a script makes.
 An `AnimationEvent`'s and a `TransitionEvent`'s `pseudoTarget` is its target's pseudo-element its `pseudoElement` names.
-A focus on a `::scroll-marker` carries none yet, and a click on a list marker none either.
+A focus on a `::scroll-marker` carries none yet.
 
 ### Windows
 
@@ -12320,6 +12323,7 @@ has its header row at the left with the rows under it.
   the box's end — or a float's, beside it — cut there, inside a word if need
   be but never inside a grapheme cluster, with an ellipsis, as a browser cuts
   it, the ellipsis in the block's font and colour whatever text it ends, and
+  in the `::first-line`'s colour and the block's font on a first line it styles, and
   drawn on every line it ends; a word too long for a line that wraps is cut
   the same way, and so are the lines a clamp leaves.
   Under `text-align: justify` a clamp's last line fills its box with its

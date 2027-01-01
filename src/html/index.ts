@@ -3943,16 +3943,14 @@ function useDocumentEvents(
         forms.pointedClick(target, mouse(ev));
         return true;
       }
-      // on a pseudo-element where the press and the release were on the
-      // same one
+      // on the pseudo-element both the press and the release were in: a
+      // `::before`'s marker is in it
       const downPseudo = pressedPseudo.current.get(ev.button);
       const init = {
         ...mouse(ev),
         pseudo:
-          down === target &&
-          up === target &&
-          downPseudo === releasedPseudo.current
-            ? downPseudo
+          down === target && up === target
+            ? pseudoAround(downPseudo, releasedPseudo.current)
             : undefined,
         ...(view.current?.scrollControlAt(ev.x, ev.y) && { scrolls: true }),
       };
@@ -3961,6 +3959,13 @@ function useDocumentEvents(
       return go;
     },
   };
+}
+
+/** The pseudo-element of an element that two of its are in, as the host
+ *  names them: the same one, or the one the other's marker is in. */
+function pseudoAround(a?: string, b?: string): string | undefined {
+  if (a === b || a === `${b}::marker`) return b;
+  return b === `${a}::marker` ? a : undefined;
 }
 
 /** Whether core says a pointer event is a finger's: the backend tags what
