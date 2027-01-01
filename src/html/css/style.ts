@@ -1887,6 +1887,7 @@ export interface ComputedStyle {
    *  tree (`Cascade._noteTree`). */
   viewTransitionNameTree: object | null;
   viewTransitionClassTree: object | null;
+  viewTransitionGroupTree: object | null;
   /** `view-transition-scope` (CSS View Transitions 2, 4): `all` keeps the
    *  names in the element out of a transition started outside it; an
    *  element a transition is started on has it for the transition's
@@ -2905,6 +2906,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     viewTransitionName: 'none',
     viewTransitionNameTree: null,
     viewTransitionClassTree: null,
+    viewTransitionGroupTree: null,
     viewTransitionClass: 'none',
     viewTransitionScope: 'none',
     viewTransitionGroup: '',

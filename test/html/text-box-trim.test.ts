@@ -14,6 +14,7 @@ import {
   withFileMetrics,
   fillsOf,
   findById,
+  linesOf,
   metric,
   render,
   view,
@@ -551,3 +552,49 @@ metric(
     );
   },
 );
+
+test('an initial letter in vertical text stands in the middle of the lines it is as tall as', async () => {
+  // CSS Inline 3, 7.3: a vertical line's letters stand about its middle, and
+  // so does the letter over its three lines. Stood on the alphabetic
+  // baseline, it was some pixels aside (WPT's initial-letter-drop-initial-vrl)
+  for (const mode of ['vertical-rl', 'vertical-lr']) {
+    const { node } = await render(
+      '<style>body{margin:0;font-size:20px;line-height:24px}' +
+        `#b{writing-mode:${mode};height:200px;width:120px}` +
+        '#b::first-letter{initial-letter:3}</style>' +
+        '<div id="b">Abc<br>def<br>ghi<br>jkl</div>',
+    );
+    type B = {
+      pseudo?: string | null;
+      y: number;
+      lines: { y: number; height: number }[] | null;
+      children: B[];
+    };
+    const find = (b: B): B | null =>
+      b.pseudo === 'first-letter'
+        ? b
+        : (b.children.map(find).find(Boolean) ?? null);
+    const block = boxOf(view(node), 'b') as unknown as B;
+    const [line] = find(block)!.lines!;
+    // down the frame, whose lines run across the page, from the end its
+    // lines start at: three of 24
+    const down = line.y + line.height / 2;
+    const middle = mode === 'vertical-lr' ? 120 - down : down;
+    assert.ok(Math.abs(middle - 36) < 0.5, `${mode}: ${middle}`);
+  }
+});
+
+test('an auto line-clamp counts a line its text-box-trim ends short as what it is trimmed to', async () => {
+  // WPT's text-box-trim-line-clamp-auto-001: three lines of 40 are 120,
+  // past the limit, and trimmed they are in it
+  const height = async (trim: string) => {
+    const { node } = await render(
+      '<style>body{margin:0}#b{font-size:20px;line-height:40px;' +
+        `line-clamp:auto;max-height:117px;text-box-edge:text;${trim}}</style>` +
+        '<div id="b">a<br>b<br>c<br>d</div>',
+    );
+    return linesOf(view(node), 'b').length;
+  };
+  assert.strictEqual(await height(''), 2);
+  assert.strictEqual(await height('text-box-trim:trim-end'), 3);
+});

@@ -2331,6 +2331,9 @@ function isSelector(s: string, supports = false): boolean {
                 endedBy === 'after' ||
                 endedBy === 'details-content') &&
                 followsElement(endedBy, readIdent(s, i + 2).value)) ||
+              // a column's scroll marker (CSS Overflow 5, 5.1)
+              (endedBy === 'column' &&
+                /^scroll-marker$/i.test(readIdent(s, i + 2).value)) ||
               // what is in a customizable select's picker, and a picker's
               // own (CSS Forms 1, the ::picker() pseudo-element)
               (endedBy === 'picker' &&
@@ -2403,7 +2406,13 @@ function isSelector(s: string, supports = false): boolean {
           return false;
         }
         if (element || LEGACY_PSEUDO_ELEMENTS.test(lower)) {
-          endedBy = ended && endedBy !== 'picker' ? endedBy : lower;
+          endedBy =
+            ended &&
+            lower !== 'column' &&
+            endedBy !== 'picker' &&
+            endedBy !== 'column'
+              ? endedBy
+              : lower;
           // a pseudo-element of a part or a slotted element is the last
           shadowed =
             element && !ended && (lower === 'part' || lower === 'slotted')
@@ -2903,11 +2912,13 @@ const HIGHLIGHTS =
   /^(?:selection|target-text|spelling-error|grammar-error|highlight|search-text)$/i;
 
 /** What `selector()` lets follow a pseudo-element: a `::marker` of a
- *  `::before` or an `::after`, and what is in the box of a
+ *  `::before` or an `::after`, its `::column`s, and what is in the box of a
  *  `::details-content` (CSS Pseudo 4, 4.2). */
 function followsElement(by: string, next: string): boolean {
   const name = asciiLower(next);
-  if (by === 'before' || by === 'after') return name === 'marker';
+  if (by === 'before' || by === 'after') {
+    return name === 'marker' || name === 'column';
+  }
   if (by === 'details-content') {
     return /^(?:before|after|marker|first-line|first-letter|placeholder|selection)$/.test(
       name,

@@ -4,7 +4,59 @@
 // host, which a worker's thread loads, read it without loading layout and
 // paint.
 
-import type { Element } from 'domhandler';
+import { Element } from 'domhandler';
+
+/** A multicol container's columns, each an element of its own, by index. */
+const COLUMNS = new WeakMap<Element, Element[]>();
+const IS_COLUMN = new WeakSet<Element>();
+
+/**
+ * What stands in for a column of a multicol container where a scroll marker
+ * goes by element (CSS Overflow 5, 5.1): a `::column::scroll-marker`'s
+ * state, its place in its group and what a press scrolls to are its
+ * column's, which is no element. In no list of children, its `parent` is
+ * the container, and nothing of a page's ever sees one.
+ */
+export function columnElement(container: Element, index: number): Element {
+  let of = COLUMNS.get(container);
+  if (!of) COLUMNS.set(container, (of = []));
+  let el = of[index];
+  if (!el) {
+    el = of[index] = new Element('-rx-column', {});
+    IS_COLUMN.add(el);
+  }
+  el.parent = container;
+  return el;
+}
+
+/** The container and the index of a column's stand-in, or null for any
+ *  other element. */
+export function columnOf(
+  el: Element,
+): { container: Element; index: number } | null {
+  if (!IS_COLUMN.has(el)) return null;
+  const container = el.parent as Element;
+  return { container, index: COLUMNS.get(container)!.indexOf(el) };
+}
+
+/** The element a marker's rules are matched against: a column's container. */
+export function markerSubject(el: Element): Element {
+  return IS_COLUMN.has(el) ? (el.parent as Element) : el;
+}
+
+/** The column a `::column::scroll-marker` is being styled for, whose state
+ *  its rules read where they ask the container (`stylingColumn`). */
+let styled: Element | null = null;
+
+export function stylingColumn<T>(column: Element | null, style: () => T): T {
+  const was = styled;
+  styled = column;
+  try {
+    return style();
+  } finally {
+    styled = was;
+  }
+}
 
 /** Where a scroll marker is in its group: the active one, or before or
  *  after it in the group's order. */
@@ -35,7 +87,7 @@ const PSEUDO_STATES = new WeakMap<Element, ScrollMarkerState>();
 
 /** What `::scroll-marker:target-current` and its kin read. */
 export function scrollMarkerPseudoState(el: Element): ScrollMarkerState | null {
-  return PSEUDO_STATES.get(el) ?? null;
+  return PSEUDO_STATES.get(styled ?? el) ?? null;
 }
 
 /** Set a `::scroll-marker`'s state; whether that changed anything. */
@@ -56,7 +108,7 @@ const MARKER_FOCUS = new WeakMap<Element, boolean>();
 /** What `::scroll-marker:focus` reads: null where the marker has no
  *  focus, and else whether it shows. */
 export function scrollMarkerFocus(el: Element): boolean | null {
-  return MARKER_FOCUS.get(el) ?? null;
+  return MARKER_FOCUS.get(styled ?? el) ?? null;
 }
 
 /** Give an element's `::scroll-marker` the focus, or take it; whether that
@@ -100,7 +152,8 @@ export function scrollPartPointed(
   part: string,
   state: 'hover' | 'active',
 ): boolean {
-  return POINTED.get(el)?.has(`${state} ${part}`) ?? false;
+  const of = part === 'scroll-marker' ? (styled ?? el) : el;
+  return POINTED.get(of)?.has(`${state} ${part}`) ?? false;
 }
 
 /** Say whether the pointer is over a scroll control, or holds it. */
