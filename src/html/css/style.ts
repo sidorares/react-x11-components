@@ -1422,8 +1422,8 @@ export interface ComputedStyle {
   /** `word-break` (CSS Text 3, 5.2): `break-all` and `break-word` cut a
    *  word too long for its line whatever `overflow-wrap` says, which is
    *  as near as the engines come to breaking between any two letters.
-   *  `auto-phrase` breaks as `normal` does but in Japanese, which no engine
-   *  here sets by phrases. */
+   *  `auto-phrase` breaks as `normal` does but in Japanese, whose phrases it
+   *  keeps whole (`phraseStarts`), and holds back a soft hyphen. */
   wordBreak: 'normal' | 'break-all' | 'keep-all' | 'break-word' | 'auto-phrase';
   /** `line-break: anywhere` (CSS Text 3, 5.3) breaks between any two
    *  letters, which the engines come nearest to by cutting a word where
@@ -1479,7 +1479,15 @@ export interface ComputedStyle {
    *  element whose own is `none`, `all` in one whose own is `all`, and
    *  `none` on a `::before` or an `::after` (`Cascade.pseudoStyleFor`),
    *  whose text no browser selects. Not inherited. */
-  userSelect: 'auto' | 'text' | 'none' | 'contain' | 'all';
+  userSelect:
+    | 'auto'
+    | 'text'
+    | 'none'
+    | 'contain'
+    | 'all'
+    // an `auto` its parent's value makes that
+    | 'auto none'
+    | 'auto all';
   /** `fill` and `stroke`, what an `<svg>` in the document is painted with
    *  (SVG 2, 13.2): a colour, `currentColor`, `none`, or a `url()` of a
    *  paint server in the drawing — and null where nothing has set one,
@@ -2690,12 +2698,23 @@ export function settleOutline(
     style.outlineWidth = look.focusRingWidth ?? FOCUS_RING.width * scale;
     // the text's own colour where it was asked for by name
     if (style.outlineColorSource === 'auto') {
-      style.outlineColor = look.focusRing ?? FOCUS_RING.color;
+      // the element's accent colour, where it has one (CSS UI 4, 5.3)
+      const accent = style.passiveInherited['accent-color'];
+      style.outlineColor =
+        (accent && accent !== 'auto' ? parseColor(accent) : null) ??
+        look.focusRing ??
+        FOCUS_RING.color;
     }
   }
   // `inset` brings the outline's outer edge to the border box's
   if (inset) style.outlineOffset = -style.outlineWidth;
   else style.outlineOffset += look.focusRingOffset ?? FOCUS_RING.offset * scale;
+}
+
+/** Whether what is in an element is kept out of a selection, by its own
+ *  `user-select` or its parent's (CSS UI 4, 6.1). */
+export function selectsNone(style: ComputedStyle): boolean {
+  return style.userSelect === 'none' || style.userSelect === 'auto none';
 }
 
 /** `outline-offset: inset` (CSS UI 4, 5.4), which is no length until the

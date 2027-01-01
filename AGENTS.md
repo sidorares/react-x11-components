@@ -3663,6 +3663,15 @@ TodoMVC's labels, `word-break: break-all`, had their places to break worked
 out at every layout of the list. `break-spaces` is not one, whose spaces
 take room the engine's width may leave out.
 
+**A place to break that a line takes only where it has no other is marked**
+(`BreakAt.within`): one inside a phrase (`word-break: auto-phrase`,
+`phraseStarts`), and one `overflow-wrap` cuts where it cuts some of a
+paragraph's words and not the rest (`wordsCutApart`), which the engine, having
+one answer a paragraph, cannot. Each says which it is, since a min-content
+width counts `anywhere`'s and neither of the others (`layoutOwnBreaks`'
+`cutsWhole`). **So anything new that reads `breakOpportunities` passes over
+those marked**, or a phrase breaks anywhere.
+
 **An overline is the decorating box's, on its face's ascent** (`overlineOn`
 in `collect`, `paintOverlines` in `richtext/runs.ts`, CSS Text Decoration 3,
 2.1). It is drawn with the underline, under the glyphs, its bottom on that
@@ -3735,7 +3744,8 @@ So are the joiners at an inline box's edge (`joinedAtEdges`), which keep
 Arabic letters joined where no edge parts them and a line that turns lays each
 side out apart. A right-to-left mark is on the outside of each: a joiner at
 the end of a left-to-right line is at that line's level without one, and joins
-nothing.
+nothing. They go in wherever the two sides are in two faces or at two sizes
+as well (`oneFace`), which no engine shapes as one.
 
 **What `text-overflow` cut is as long as it was to all but its drawing**
 (`uncutLine`): anything new that measures a line — how far a scroll container
@@ -5729,9 +5739,10 @@ new told to Yoga that moves an item along a line or sizes one is read from the
 node there, as a baseline's margin is. An inline box keeps no rectangle, and an
 offset moves what is placed in it and not the lines it could be worked out from
 again, so `positionedIn` notes where a box stands in one (`PLACED_IN_INLINE`).
-**An inline box reads as it computes** (`UsedBox.inline`,
-`resolvedInsets`), a percentage as a percentage, as Chrome answers for a box
-with no rectangle of its own. **What takes the computed value asks a box for
+**An inline box reads as it computes** (`UsedBox.inline`), a percentage as a
+percentage, as Chrome answers for a box with no rectangle of its own — but for
+its insets, which are the lengths it is moved by (`resolvedInsets`; WPT's
+getComputedStyle-insets-relpos-inline-002). **What takes the computed value asks a box for
 its edges at most**: the frame `getKeyframes()` makes up reads margins and
 padding as Chrome does in either read of them, a length as the style under the
 animation has it and anything else off the box as the animation has moved it
@@ -16073,6 +16084,11 @@ rules' with it. **Anything new that changes a sheet's rules goes through
 `syncRules`**, never `_list = null`, or a page holding the list reads the
 old rules, and a rule it holds of the old ones still says it is the
 sheet's. `replaceSync` makes every rule new, as CSSOM has it (`fresh`).
+An imported sheet's edits are kept by the element whose sheet imports it and
+its URL (`editedImport`), so **anything new that reads what an import brought
+reads `_importedSheet`**, never the store's own text, or the edit is not seen
+or a cascade is kept over it. And a `<style>` a page put rules in while it held
+nothing holds them as text here and has no child to the page (`SheetState.written`).
 
 **A block CSS Nesting reads is a rule's own declarations, then its rules and
 the runs of declarations after them** (`blockPartsOf`, over the parser's

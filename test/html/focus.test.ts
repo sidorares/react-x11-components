@@ -2350,6 +2350,63 @@ metric(
 );
 
 (SCRIPTS_CONTAINED ? test : test.skip)(
+  'interactivity: inert keeps the focus and the pointer from an element and what it holds, but for what says auto, under the inert attribute and a modal dialog',
+  async () => {
+    // WPT's css-ui/interactivity-inert-*
+    const page = await scriptedPage(
+      `<div id="i" style="interactivity: inert; width: 50px; height: 20px"></div>
+       <input id="out"><div style="interactivity: inert"><input id="in"><div style="interactivity: auto"><input id="auto"></div></div>
+       <div inert id="a"><b id="b">b</b><b id="c" style="interactivity: auto">c</b><dialog id="d">d</dialog></div>
+       <script>
+       var out = [], of = function (id) { return getComputedStyle(document.getElementById(id)).interactivity; };
+       var active = function () { return document.activeElement.id; };
+       document.getElementById('out').focus();
+       document.getElementById('in').focus(); out.push(active());
+       document.getElementById('auto').focus(); out.push(active());
+       var i = document.getElementById('i'), r = i.getBoundingClientRect();
+       var at = function () { return document.elementFromPoint(r.left + 9, r.top + 9) === i; };
+       out.push(at()); i.style.interactivity = 'auto'; out.push(at());
+       out.push(of('a'), of('b'), of('c'), of('d'));
+       document.getElementById('d').showModal(); out.push(of('d'));
+       console.log('out ' + out.join(' '));
+       </script>`,
+    );
+    assert.strictEqual(
+      await page.until('out'),
+      'out auto false true inert inert auto inert auto',
+    );
+    page.result.unmount();
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'a document hears focusreset in the observers’ microtask after its focused element is taken out, unless something is focused first',
+  async () => {
+    // WPT's focus/focusreset
+    const page = await scriptedPage(
+      `<button id="a">a</button><button id="b">b</button><button id="c">c</button><div id="to"></div><script>
+       var out = [], el = function (id) { return document.getElementById(id); };
+       document.onfocusreset = function (e) { out.push('reset:' + e.isTrusted + e.bubbles); };
+       var step = function (s) { return new Promise(function (r) { setTimeout(r, 0); }).then(function () { out.push(s); }); };
+       (async function () {
+         el('a').focus(); el('to').moveBefore(el('a'), null); await step('moved');
+         new MutationObserver(function (l, o) { out.push('seen'); o.disconnect(); }).observe(el('to'), { childList: true });
+         el('a').remove(); out.push('sync'); await step('removed');
+         el('b').focus(); el('b').remove(); el('c').focus(); await step('focused');
+         el('c').blur(); el('c').remove(); await step('blurred');
+         console.log('out ' + out.join(' '));
+       })();
+       </script>`,
+    );
+    assert.strictEqual(
+      await page.until('out'),
+      'moved sync seen reset:truefalse removed focused blurred',
+    );
+    page.result.unmount();
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
   'a page reads focusGroup as a token list over the attribute, and focusGroupStart as a flag, on HTML, SVG and MathML elements',
   async () => {
     // WPT's focusgroup/tentative/idl-reflection

@@ -550,6 +550,22 @@ metric(
   },
 );
 
+test('an outline of auto is in the accent colour of its element, which one of its own overrides', async () => {
+  // WPT's css-ui/outline-color-002..004
+  const { result, node } = await render(
+    `<div id="a" style="margin:10px;height:20px;width:40px;outline:auto;accent-color:rgb(0,128,0)"></div>
+     <div id="b" style="margin:10px;height:20px;width:40px;outline:auto red;accent-color:rgb(0,128,0)"></div>`,
+  );
+  const ring = async (id: string) => {
+    const box = boxOf(view(node), id);
+    const at = { x: box.x + 20, y: box.y - 2, width: 1, height: 1 };
+    return (await pixelsIn(result.ctx, at)).slice(0, 3).join();
+  };
+  assert.strictEqual(await ring('a'), '0,128,0');
+  assert.strictEqual(await ring('b'), '255,0,0');
+  result.unmount();
+});
+
 test("an inline box's outline is drawn over its text", async () => {
   // an outline is drawn over its box's content (CSS UI 4, 5.1): a negative
   // offset brings an inline box's over its fragments, and so over their
