@@ -8227,6 +8227,13 @@ export function settleOverflow(style: ComputedStyle): void {
  *  computes to `hidden` beside one that scrolls (`settleOverflow`). */
 const CLIPPED_AXIS = new WeakMap<ComputedStyle, 'x' | 'y'>();
 
+/** Note the axis a style clips on for its copy turned a quarter, whose
+ *  axes are the other way round. */
+export function turnClippedAxis(from: ComputedStyle, to: ComputedStyle): void {
+  const axis = CLIPPED_AXIS.get(from);
+  if (axis) CLIPPED_AXIS.set(to, axis === 'x' ? 'y' : 'x');
+}
+
 /**
  * Whether a scroll container scrolls along an axis for an anonymous scroll
  * or view timeline looking for its source (CSS Scroll-driven Animations 1,

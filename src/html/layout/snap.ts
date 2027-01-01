@@ -46,6 +46,9 @@ export interface SnapArea {
   /** The one axis it is the container's area on, where a single-axis
    *  scroll container between them holds it on the other. */
   only?: Axis;
+  /** That scroll container's style, whose block and inline axes the area's
+   *  alignment is then of. */
+  flow?: ComputedStyle;
 }
 
 /** What a snap came to: where on each axis, and the area each axis lined
@@ -126,10 +129,11 @@ export function snapsOn(style: ComputedStyle, axis: Axis): boolean {
  *  Snap 1, 6.2): the first value is the container's block axis's, the
  *  second its inline axis's, and `start` the end its flow starts at — as
  *  `start` and `end` of the axis's low end here, the left or the top. */
-function alignOn(c: SnapContainer, box: Box, axis: Axis): SnapAlign {
+function alignOn(c: SnapContainer, area: SnapArea, axis: Axis): SnapAlign {
+  const flow = area.flow ?? c.style;
   const align =
-    box.style.scrollSnapAlign[axis === blockAxisOf(c.style) ? 0 : 1];
-  if (!startsHigh(c.style, axis)) return align;
+    area.box.style.scrollSnapAlign[axis === blockAxisOf(flow) ? 0 : 1];
+  if (!startsHigh(flow, axis)) return align;
   return align === 'start' ? 'end' : align === 'end' ? 'start' : align;
 }
 
@@ -252,7 +256,7 @@ function placeOf(
   c: SnapContainer,
   area: SnapArea,
   axis: Axis,
-  align: SnapAlign = alignOn(c, area.box, axis),
+  align: SnapAlign = alignOn(c, area, axis),
 ): { at: number; to: number } | null {
   if (align === 'none' || (area.only && area.only !== axis)) return null;
   const st = area.box.style;
@@ -295,7 +299,7 @@ export function initialPlace(
   area: SnapArea,
 ): { x: number; y: number } {
   const on = (axis: Axis): number => {
-    let align = alignOn(c, area.box, axis);
+    let align = alignOn(c, area, axis);
     if (align === 'none') {
       align = startsHigh(c.style, axis) ? 'end' : 'start';
     }

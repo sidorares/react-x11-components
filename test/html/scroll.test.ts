@@ -1326,6 +1326,33 @@ test('a scroll container that scrolls on one axis alone holds its areas on that 
   assert.equal(node.scrollStateOf(outer)?.y, 100, 'and the outer one down');
 });
 
+test("an area two single-axis scrollers share is lined up by the inner one's writing mode, in a vertical flow too, and so is a column", async () => {
+  // WPT's css-scroll-snap/single-axis-003, -004 and -008
+  const { el: node } = await renderScrolled(
+    '<style>.o { width: 200px; height: 200px; overflow: auto; scroll-snap-type: both mandatory; scrollbar-width: none }' +
+      '.i { width: 200px; height: 400px; overflow: auto clip; scroll-snap-type: x mandatory; scrollbar-width: none }' +
+      '.v { writing-mode: vertical-lr } .w { width: 400px; height: 400px }' +
+      '.t { position: relative; left: 150px; top: 150px; width: 100px; height: 100px; scroll-snap-align: start center }' +
+      '#c { width: 420px; height: 100px; columns: 3; column-fill: auto; gap: 0; position: relative; top: 150px }' +
+      '#c::column { scroll-snap-align: center start } #c div { height: 250px }</style>' +
+      '<div class="o" id="o1"><div class="i v" id="i1"><div class="w"><div class="t"></div></div></div></div>' +
+      '<div class="o v" id="o2"><div class="i" id="i2"><div class="w"><div class="t"></div></div></div></div>' +
+      '<div class="o" id="o3"><div class="i" id="c"><div></div></div><div style="width: 1000px; height: 1000px"></div></div>',
+    600,
+    800,
+  );
+  const at = (id: string) => {
+    const now = node.scrollStateOf(el(node, id))!;
+    return [now.x, now.y];
+  };
+  // the inner one's block axis runs across: its start there, centred down
+  assert.deepEqual(at('i1'), [150, 0]);
+  assert.deepEqual(at('o1'), [0, 100]);
+  assert.deepEqual(at('i2'), [150, 0], 'in a vertical flow');
+  assert.deepEqual(at('o2'), [0, 100]);
+  assert.deepEqual(at('o3'), [0, 100], 'the column');
+});
+
 test('in an area larger than the snapport a snap rests where it covers the snapport, but not where another area intrudes at its start', async () => {
   // CSS Scroll Snap 1, "snapping boxes that overflow the scrollport": a
   // long area holds small ones, and a scroll across one of them lines it
