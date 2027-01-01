@@ -4908,6 +4908,10 @@ with the rest, a neutral keyframe starting from what the element inherits.
 Its CSS animations are listed by `getAnimations()`, paused, sought and heard
 as a box's are, and each `<use>` runs its own in its copy, which no page
 lists.
+Its CSS transitions run the same way, an icon's `fill` on hover or a part of it
+that moves, from what it was last drawn as: of a colour, a number, a length, a
+path of the same commands, a dash pattern, a clip shape and a transform.
+No `transitionend` is told of one, and `getAnimations()` lists none.
 A text's characters are laid out as SVG 2's text
 layout has them (`placedChars`), white space collapsed, each at the `x`
 and `y` its element's lists give it or where the one before ended, moved by

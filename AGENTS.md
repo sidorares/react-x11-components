@@ -13030,6 +13030,16 @@ transform going before the individual transforms and the list, as a box's
 does. **`motionFrom` in `style.ts` is the one reader of the offset
 properties**, a box's and a drawing element's.
 
+**And its CSS transitions, by what each property came to as it was last asked**
+(`ShapeAnimations._transits`, `ShapeChange`): a drawing has no style the
+document keeps to start one from, so it goes by the last ask, kept by the
+element, or by its copy's stand-in.
+They are under the animations, and told to no page.
+A property a rule comes to set for the first time starts from what it is with
+no rule (`ruleless`), so **anything new that gives a drawing's element a
+property outside `own` is counted there**, or its transition starts from the
+initial value.
+
 **A `transform` attribute is the cascade's where `SvgView` would draw it
 otherwise** (`presentedMotion`, `underAttributes`). SvgView reads no
 `transform-origin`, and reads the numbers out of a list that is none of
