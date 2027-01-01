@@ -10543,8 +10543,9 @@ function expandStops(
       );
       if (missing && grid.length > steps) {
         if (i === 1) out.length = 0;
-        push(0, grid[0]);
-        last = grid[steps];
+        // each as a stop written so is drawn
+        push(0, parseColor(grid[0]) ?? grid[0]);
+        last = parseColor(grid[steps]) ?? grid[steps];
       }
       for (let k = 1; k < grid.length; k += 1) {
         const t0 = (k - 1) / steps;
