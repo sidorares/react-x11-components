@@ -263,7 +263,7 @@ export function lastItem(items: Item[]): Box | null {
  * part, and nor does one whose `last baseline` aligns it to the end, or
  * whose height turns on its rows (`cyclic`).
  */
-function alignBaselines(
+export function alignBaselines(
   items: Item[],
   style: ComputedStyle,
   cyclic: (item: Item) => boolean,

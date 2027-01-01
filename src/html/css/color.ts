@@ -163,6 +163,21 @@ export function rgbaIn(
   return [clamp01(rgb[0]), clamp01(rgb[1]), clamp01(rgb[2]), clamp01(read.a)];
 }
 
+/** The same with nothing clipped or mapped, as a `float16` canvas stores a
+ *  colour past its gamut (HTML 4.12.5.1.1). */
+export function rgbaExactIn(
+  value: string,
+  space: string,
+): [number, number, number, number] | null {
+  const read = readRgba(value);
+  if (!read) return null;
+  const rgb =
+    space === 'srgb'
+      ? read.rgb
+      : (toSpace(space, read.rgb) ?? toPredefined(space, read.rgb) ?? read.rgb);
+  return [rgb[0], rgb[1], rgb[2], clamp01(read.a)];
+}
+
 /** A colour's gamma-encoded sRGB and alpha with nothing clipped: what an
  *  addition of colours runs over (`addField`), whose sum may be past the
  *  gamut until it is interpolated. */
