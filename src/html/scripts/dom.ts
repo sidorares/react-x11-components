@@ -5877,7 +5877,8 @@ export function installDom(
   };
   /** The properties whose computed value is a value a side, or an axis,
    *  however few it is written with, which Typed OM 1 has no class for. */
-  const COMPUTED_SIDES = /^border-image-(?:outset|repeat|slice|width)$/;
+  const COMPUTED_SIDES =
+    /^(?:border-image|mask-border)-(?:outset|repeat|slice|width)$/;
   /** A value's top-level comma-separated parts. */
   const commaParts = (text: string): string[] => {
     const out: string[] = [];
@@ -16699,12 +16700,18 @@ export function installDom(
       const moved = (r: number[] | null): number[] | null => {
         if (r && part) {
           const cs = getComputedStyle(this);
+          const fit = String(call('frameFit', this._id) ?? '').split(',');
           r = [
             r[0] +
               this.clientLeft +
               (parseFloat(cs.paddingLeft) || 0) +
+              (Number(fit[0]) || 0) +
               part[0],
-            r[1] + this.clientTop + (parseFloat(cs.paddingTop) || 0) + part[1],
+            r[1] +
+              this.clientTop +
+              (parseFloat(cs.paddingTop) || 0) +
+              (Number(fit[1]) || 0) +
+              part[1],
             part[2],
             part[3],
           ];
@@ -26689,6 +26696,18 @@ export function installDom(
     colourOf,
     (value) => colourIn(value, 'srgb', true),
     (rgb, to) => convertColour(rgb, 'srgb', to),
+    (stops, space, hue, steps, into, exact) => {
+      const answer = call(
+        'gradientMix',
+        JSON.stringify(stops),
+        space,
+        hue,
+        `${steps},${into},${exact}`,
+      );
+      return typeof answer === 'string' && answer
+        ? answer.split(',').map(Number)
+        : null;
+    },
   );
   const IDENTITY = [1, 0, 0, 1, 0, 0];
 
@@ -26701,6 +26720,20 @@ export function installDom(
    *  is an `OffscreenCanvas` (4.12.5.1.6). */
   const canvasColours = new Map<string, string | null>();
   const CURRENT_COLOR = /currentcolor/i;
+  const LIGHT_DARK_COLOR = /light-dark\(/i;
+  /** Whether a canvas's used colour scheme is dark (CSS Color Adjust 1,
+   *  2.2): light for one in no document, and for an `OffscreenCanvas`. */
+  const darkScheme = (canvas: Any): boolean => {
+    if (!(canvas instanceof HTMLCanvasElement) || !canvas.isConnected) {
+      return false;
+    }
+    const names = str(getComputedStyle(canvas).colorScheme).split(/\s+/);
+    return (
+      names.includes('dark') &&
+      (!names.includes('light') ||
+        !!G.matchMedia('(prefers-color-scheme: dark)').matches)
+    );
+  };
   const canvasColour = (value: string, canvas?: Any): string | null => {
     if (CURRENT_COLOR.test(value)) {
       const current =
@@ -26709,11 +26742,15 @@ export function installDom(
           : 'rgb(0, 0, 0)';
       value = value.replace(/currentcolor/gi, current);
     }
-    let text = canvasColours.get(value);
+    // a `light-dark()` is picked by the canvas's own scheme, as it is set
+    const scheme =
+      LIGHT_DARK_COLOR.test(value) && darkScheme(canvas) ? 'dark' : 'light';
+    const key = scheme === 'dark' ? `dark ${value}` : value;
+    let text = canvasColours.get(key);
     if (text === undefined) {
-      text = str(call('canvasColor', value) ?? '') || null;
+      text = str(call('canvasColor', value, scheme) ?? '') || null;
       if (canvasColours.size > 4096) canvasColours.clear();
-      canvasColours.set(value, text);
+      canvasColours.set(key, text);
     }
     return text;
   };
@@ -34559,10 +34596,24 @@ export function installDom(
       outputDefaults.set(this, null);
     }
   }
+  /** The drawings in an `<object>` or an `<embed>` the page has reached,
+   *  which the host shows as documents from then on (`frameReached`). */
+  const drawingsReached = new WeakSet<object>();
+  const reachedDrawing = (doc: Any): Any => {
+    if (
+      doc &&
+      !drawingsReached.has(doc) &&
+      doc.contentType === 'image/svg+xml'
+    ) {
+      drawingsReached.add(doc);
+      call('frameReached', doc._id);
+    }
+    return doc;
+  };
   class HTMLObjectElement extends HTMLElement {
     get contentDocument(): Any {
       return this.hasAttribute('data') && this.isConnected
-        ? heldDocumentOf(this)
+        ? reachedDrawing(heldDocumentOf(this))
         : null;
     }
     getSVGDocument(): Any {
@@ -34651,7 +34702,9 @@ export function installDom(
     getSVGDocument(): Any {
       if (!this.hasAttribute('src') || !this.isConnected) return null;
       const held = heldDocumentOf(this);
-      return held?.contentType === 'image/svg+xml' ? held : null;
+      return held?.contentType === 'image/svg+xml'
+        ? reachedDrawing(held)
+        : null;
     }
   }
   class HTMLSlotElement extends HTMLElement {
@@ -46716,6 +46769,7 @@ export function installDom(
       const line = lines[i] ?? '';
       if (line === v.media) return;
       v.media = line;
+      if (v === ownViewport) NAV_APIS.preferencesMoved();
       for (const list of v.lists.slice()) {
         const matches = holdsIn(v, list._media);
         if (matches === list._matched) continue;

@@ -2685,6 +2685,37 @@ test('a module imported as CSS is a constructed sheet a page adopts', async () =
   assert.equal(color(), 'rgb(1, 2, 3)');
 });
 
+test('a <style type=module> declares a CSS module under its specifier, the first of two, and styles nothing itself', async () => {
+  const doc = await hosted(
+    '<!doctype html><html id="root"><head><script>' +
+      ROOT_NOTE +
+      '</script>' +
+      '<style>p { color: rgb(0, 0, 0) }</style>' +
+      '<style id="s" type="module" specifier="theme">#p { color: rgb(1, 2, 3) }</style>' +
+      '<style type="module" specifier="theme">#p { color: red }</style>' +
+      '</head><body><p id="p">p</p><script type="module">' +
+      'const s = document.getElementById("s"), p = document.getElementById("p");' +
+      'const color = () => getComputedStyle(p).color.replace(/ /g, "");' +
+      "note('before:' + color());" +
+      "const { default: made } = await import('theme', { with: { type: 'css' } });" +
+      'document.adoptedStyleSheets = [made];' +
+      "note('adopted:' + color()); document.adoptedStyleSheets = [];" +
+      's.removeAttribute("type"); s.remove(); document.head.append(s);' +
+      "note('untyped:' + color());" +
+      "note('script:' + (await import('theme').catch((e) => e.name)));" +
+      "note('end');</script></body></html>",
+    { scripts: {} },
+  );
+  const log = await rootLog(doc, (t) => t.includes('end'));
+  assert.deepEqual(log.split(' '), [
+    'before:rgb(0,0,0)',
+    'adopted:rgb(1,2,3)',
+    'untyped:rgb(0,0,0)',
+    'script:TypeError',
+    'end',
+  ]);
+});
+
 test('a link with an import is a CSS module’s: one sheet for every link of it, in its place among the sheets, off and on by the link', async () => {
   // the CSS module links proposal; WPT's the-link-element/tentative
   let asked = 0;

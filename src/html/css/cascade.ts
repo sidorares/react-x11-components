@@ -165,7 +165,12 @@ import {
   startsIdent,
   supportsCondition,
 } from './parse.js';
-import type { MediaCondition, PropertyRule, SheetSource } from './parse.js';
+import type {
+  MediaCondition,
+  PropertyRule,
+  ReaderPreferences,
+  SheetSource,
+} from './parse.js';
 import {
   displayKey,
   displayShape,
@@ -790,6 +795,10 @@ function mediaText(media: readonly (readonly MediaCondition[])[]): string {
       parts.push(`(max-device-height: ${c.maxDeviceHeight}px)`);
     if (c.scheme) parts.push(`(prefers-color-scheme: ${c.scheme})`);
     if (c.motion) parts.push(`(prefers-reduced-motion: ${c.motion})`);
+    for (const [name, values] of Object.entries(c.reader ?? {})) {
+      const feature = name.replace(/[A-Z]/g, (l) => `-${l.toLowerCase()}`);
+      parts.push(values.map((v) => `(prefers-${feature}: ${v})`).join(' or '));
+    }
     if (c.scripting) parts.push(`(scripting: ${c.scripting})`);
     return parts.join(' and ') || '(…)';
   };
@@ -6741,7 +6750,7 @@ export class Cascade {
    *  `prefers-reduced-motion` is answered from: set before a restyle, as
    *  the viewport is, so a change of it restyles over the sheets as they
    *  were parsed. */
-  reducedMotion = false;
+  reader: boolean | ReaderPreferences = false;
   /** Whether the host runs the document's scripts: what a `scripting`
    *  media query is answered from (`<Html scripting>`). */
   scripting = false;
@@ -7149,7 +7158,7 @@ export class Cascade {
         this.preferredScheme,
         this.viewportHeight / this.scale,
         this.scale,
-        this.reducedMotion,
+        this.reader,
         this.scripting,
         this.screen,
         this.display,
@@ -7691,7 +7700,7 @@ export class Cascade {
       this.preferredScheme,
       this.viewportHeight / this.scale,
       this.scale,
-      this.reducedMotion,
+      this.reader,
       this.scripting,
       this.screen,
       this.display,
@@ -9037,7 +9046,7 @@ export class Cascade {
             this.preferredScheme,
             height,
             this.scale,
-            this.reducedMotion,
+            this.reader,
             this.scripting,
             this.screen,
             this.display,
@@ -9130,7 +9139,7 @@ export class Cascade {
         this.preferredScheme,
         height / this.scale,
         this.scale,
-        this.reducedMotion,
+        this.reader,
         this.scripting,
         this.screen,
         this.display,
@@ -9293,7 +9302,7 @@ export class Cascade {
         this.preferredScheme,
         height / this.scale,
         this.scale,
-        this.reducedMotion,
+        this.reader,
         this.scripting,
         this.screen,
         display,
@@ -9366,7 +9375,7 @@ export class Cascade {
           this.preferredScheme,
           height,
           this.scale,
-          this.reducedMotion,
+          this.reader,
           this.scripting,
           this.screen,
           this.display,
@@ -9422,7 +9431,7 @@ export class Cascade {
             this.preferredScheme,
             this.viewportHeight / this.scale,
             this.scale,
-            this.reducedMotion,
+            this.reader,
             this.scripting,
             this.screen,
             this.display,
@@ -10232,7 +10241,7 @@ export class Cascade {
         this.preferredScheme,
         this.viewportHeight / this.scale,
         this.scale,
-        this.reducedMotion,
+        this.reader,
         this.scripting,
         this.screen,
         this.display,
@@ -12596,7 +12605,7 @@ export class Cascade {
             this.preferredScheme,
             height,
             this.scale,
-            this.reducedMotion,
+            this.reader,
             this.scripting,
             this.screen,
             this.display,
@@ -16994,7 +17003,7 @@ export class Cascade {
             this.preferredScheme,
             height,
             this.scale,
-            this.reducedMotion,
+            this.reader,
             this.scripting,
             this.screen,
             this.display,

@@ -124,7 +124,7 @@ function inOrder(words: readonly string[], order: readonly string[]): string {
 
 /** `object-fit` (CSS Images 3, 5.5; 4, 5.5): one keyword, or `contain` or
  *  `cover` with `scale-down`, which with `contain` is `scale-down`. */
-function objectFit(word: string): string | null {
+export function objectFit(word: string): string | null {
   const words = keywordsOf(
     word,
     new Set(['fill', 'contain', 'cover', 'none', 'scale-down']),
