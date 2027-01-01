@@ -2370,10 +2370,7 @@ test('text-fit scales each line’s text to fill it, by one factor or a line’s
   near(end(grow.spans[1]), 200, 'grow fills its line');
   const f = grow.spans[0].width / base.spans[0].width;
   assert.ok(f > 4, `scaled by ${f}`);
-  const large = await measure(
-    `font-size:${16 * f}px;white-space:nowrap`,
-    short,
-  );
+  const large = await measure(`font-size:${f}em;white-space:nowrap`, short);
   near(grow.spans[0].width, large.spans[0].width, 'the size it is set in');
   near(grow.spans[0].height, large.spans[0].height, 'a span’s height');
   // and no more than its percentage
