@@ -1582,7 +1582,10 @@ export interface HandleInternals {
   /** What `svg-geometry.ts` asks of the document. */
   svgMeasure(): SvgMeasure | null;
   /** SVG's properties of an element as `getComputedStyle` reads them. */
-  svgComputed(element: Element): Record<string, string> | null;
+  svgComputed(
+    element: Element,
+    computed?: boolean,
+  ): Record<string, string> | null;
   /** Whether a visited link would have one of `props` set otherwise for an
    *  element in it: what was drawn with it is no page's to read. */
   visitedSets?(element: Element, props: readonly string[]): boolean;
@@ -1773,6 +1776,8 @@ export interface HandleInternals {
   /** Where a `<link>`'s stylesheet came from (`HtmlViewNode.sheetResponse`),
    *  which a page reads its rules by. */
   sheetResponse?(element: Element): ImageResponse | null;
+  /** Whether its stylesheet came to nothing. */
+  sheetFailed?(element: Element): boolean;
   /** Whether it has yet to come (`HtmlViewNode.sheetPending`). */
   sheetPending?(element: Element): boolean;
   /** What the document's media queries are answered from, as a key that
@@ -3829,10 +3834,11 @@ function declarationsIn(
         return longhands.map(([prop, v]) => ({ ...d, prop, value: v }));
       }
     }
-    // a colour is kept in its canonical form, a hex as the `rgb()` it is,
+    // a colour and a family's name are kept in their canonical form, a hex
+    // as the `rgb()` it is, a name in quotes that needs none without them,
     // as `el.style` keeps one it is set to (`specifiedValue`), so a rule
     // and a `style` attribute read back as Chrome and WebKit have them
-    if (!d.custom && /(?:^|-)color$/.test(d.prop)) {
+    if (!d.custom && /(?:^|-)color$|^font-family$/.test(d.prop)) {
       const specified = specifiedValue(d.prop, value);
       if (specified === null) return [];
       if (typeof specified === 'string' && specified !== value) {
@@ -14954,7 +14960,11 @@ export class DomHost {
       function (op, a, b, c, d) {
         const el = this._element(a);
         const response = this._imageDrawn(el)?.sheetResponse?.(el);
-        if (!response) return null;
+        // one that failed is no page's to read (CSSOM 6.2)
+        if (!response) {
+          const view = this._imageDrawn(el);
+          return view?.sheetFailed?.(el) ? false : null;
+        }
         if (response.type) return response.type !== 'opaque';
         // every address of the way, since a sheet that went through another
         // origin is opaque, home again or not
@@ -18035,7 +18045,13 @@ export class DomHost {
           const values = (
             this._seams.handle as Partial<HandleInternals>
           ).computedValues?.(el, part);
-          return values ? JSON.stringify(values) : '';
+          const svg =
+            !part &&
+            this._inDocument(el) &&
+            (
+              this._drawing(el) as Partial<HandleInternals> | null
+            )?.svgComputed?.(el, true);
+          return values ? JSON.stringify({ ...svg, ...values }) : '';
         }
         // SVG's properties, asked for apart as a page reads one
         // (`svg-properties.ts`)

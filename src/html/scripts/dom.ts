@@ -4575,6 +4575,7 @@ export function installDom(
     if (css) {
       const key = (x: Any): string => {
         const y = x instanceof Other ? x._of : x;
+        if (!isSum && y !== x) return '\u0002';
         if (!(y instanceof CSSUnitValue)) return isSum ? '￿' : '\u0001';
         const [kind, factor] = UNITS[y._unitName];
         const unit =
@@ -5979,7 +5980,7 @@ export function installDom(
         // a unit Typed OM has no name for
       }
     }
-    if (/^-?[a-z_][\w-]*$/i.test(v)) return new CSSKeywordValue(v);
+    if (/^(?:--|-?[a-z_])[\w-]*$/i.test(v)) return new CSSKeywordValue(v);
     return styleValueOf(v);
   };
   /** A property's computed value reified: a shorthand's as written, a
@@ -6086,8 +6087,13 @@ export function installDom(
       // the computed value, where `getComputedStyle` has the resolved one:
       // an inset of `auto` on a positioned box is `auto` here
       const values = computedValuesOf(this._el);
+      const sides = /^(?:margin|padding|inset)-(?:block|inline)$/.test(name)
+        ? [values?.[`${name}-start`], values?.[`${name}-end`]]
+        : [];
       const text =
-        values?.[name] ?? getComputedStyle(this._el).getPropertyValue(name);
+        values?.[name] ??
+        (sides[0] && sides[1] && [...new Set(sides)].join(' ')) ??
+        getComputedStyle(this._el).getPropertyValue(name);
       // an element in no document has no computed style
       if (!values && text === '') return undefined;
       return reifyComputedOf(name, text);
@@ -6282,7 +6288,7 @@ export function installDom(
   /** The shorthands, whose value Typed OM reifies as a value as written
    *  (5.5). */
   const SHORTHAND =
-    /^(?:margin|padding|inset|inset-(?:block|inline)|border(?:-(?:top|right|bottom|left|block|inline|block-start|block-end|inline-start|inline-end))?|border-(?:color|style|width|radius|image)|border-(?:block|inline)-(?:color|style|width)|background|background-position|font|font-variant|font-synthesis|flex|flex-flow|grid|grid-template|grid-area|grid-row|grid-column|gap|grid-gap|place-(?:content|items|self)|transition|animation|list-style|outline|overflow|text-decoration|text-emphasis|text-wrap|white-space|columns|column-rule|mask|mask-border|offset|marker|container|contain-intrinsic-size|overscroll-behavior|scroll-(?:margin|padding)(?:-(?:block|inline))?|scroll-timeline|view-timeline|position-try|text-box)$/;
+    /^(?:margin|padding|inset|border(?:-(?:top|right|bottom|left|block|inline|block-start|block-end|inline-start|inline-end))?|border-(?:color|style|width|radius|image)|border-(?:block|inline)-(?:color|style|width)|background|background-position|font|font-variant|font-synthesis|flex|flex-flow|grid|grid-template|grid-area|grid-row|grid-column|gap|grid-gap|place-(?:content|items|self)|transition|animation|list-style|outline|overflow|text-decoration|text-emphasis|text-wrap|white-space|columns|column-rule|mask|mask-border|offset|marker|container|contain-intrinsic-size|overscroll-behavior|scroll-(?:margin|padding)(?:-(?:block|inline))?|scroll-timeline|view-timeline|position-try|text-box)$/;
   /** A declared or specified value of a property as Typed OM reifies it:
    *  one value, or each of a list-valued property's. */
   const reifyDeclared = (name: string, text: string): Any[] => {
@@ -6519,7 +6525,9 @@ export function installDom(
         )
       ) {
         const kept = str(this._decl.getPropertyValue(name));
-        if (kept !== texts.join(', ')) {
+        // and one a property's own value has no class for is the one it was
+        // set to
+        if (kept !== texts.join(', ') || UNREIFIED.test(name)) {
           this._held.set(name, { kept, texts, sums: values.map(sumOf) });
         }
       }
@@ -14196,6 +14204,9 @@ export function installDom(
     /** DocumentOrShadowRoot's: the sheets of the tree's `<style>` and
      *  `<link>` elements, as a document's are. */
     get styleSheets(): Any {
+      if (!(this instanceof ShadowRoot)) {
+        throw new TypeError('Illegal invocation');
+      }
       return heldList(this, 'styleSheets', () =>
         listMade(
           StyleSheetList,
@@ -14289,9 +14300,15 @@ export function installDom(
      *  after its own, as CSSOM orders them: the document's array, read by
      *  the tree rather than handed to `<Html>` (`rootSheets`). */
     get adoptedStyleSheets(): Any {
+      if (!(this instanceof ShadowRoot)) {
+        throw new TypeError('Illegal invocation');
+      }
       return rootSheets(this).array;
     }
     set adoptedStyleSheets(sheets: Any) {
+      if (!(this instanceof ShadowRoot)) {
+        throw new TypeError('Illegal invocation');
+      }
       const held = rootSheets(this);
       held.settle();
       setAdopted(held.sheets, sheets, 'ShadowRoot', this, held.changed);
@@ -14790,7 +14807,14 @@ export function installDom(
     constructor() {
       super();
     }
+    get cssFloat(): string {
+      return this.getPropertyValue('float');
+    }
+    set cssFloat(v: Any) {
+      this.setProperty('float', v === null ? '' : String(v));
+    }
   }
+  idlAttributes(CSSStyleProperties);
   const blockProperty = (key: string): string =>
     key === 'cssFloat' ? 'float' : cssName(kebab(key));
   /** The names of the properties a style has, once a page looks for one. */
@@ -35628,7 +35652,8 @@ export function installDom(
     _parentSheet: Any;
     _parent: Any = null;
     // made by a sheet alone (Web IDL: no constructor)
-    constructor(text: string, sheet: Any) {
+    constructor(...args: Any[]) {
+      const [text, sheet] = args;
       if (typeof text !== 'string') throw new TypeError('Illegal constructor');
       this._text = text;
       this._parentSheet = sheet;
@@ -36775,7 +36800,9 @@ export function installDom(
           );
           if (typeof next === 'string') {
             this._replace(
-              `${preludeOf(this._text)} { ${next ? `${next} ` : ''}}`,
+              keyframeOnly(
+                `${preludeOf(this._text)} { ${next ? `${next} ` : ''}}`,
+              ),
             );
           }
         },
@@ -36786,7 +36813,9 @@ export function installDom(
         text: () => String(call('blockText', blockOf(this._text)) ?? ''),
         setText: (text) =>
           this._replace(
-            `${preludeOf(this._text)} { ${String(call('blockText', text) ?? '')} }`,
+            keyframeOnly(
+              `${preludeOf(this._text)} { ${String(call('blockText', text) ?? '')} }`,
+            ),
           ),
         rule: this,
       }));
@@ -39106,13 +39135,16 @@ export function installDom(
         ? CSSOM_REQUIRED[key]
         : 0;
       const op = function (this: Any, ...args: Any[]): Any {
-        if (!(this instanceof Interface)) {
-          throw new TypeError('Illegal invocation');
-        }
-        if (args.length < required) {
-          throw new TypeError(
-            `Failed to execute '${key}': ${required} argument${required === 1 ? '' : 's'} required, but only ${args.length} present.`,
-          );
+        const wrong = !(this instanceof Interface)
+          ? 'Illegal invocation'
+          : args.length < required
+            ? `Failed to execute '${key}': ${required} argument${required === 1 ? '' : 's'} required, but only ${args.length} present.`
+            : '';
+        if (wrong) {
+          const error = new TypeError(wrong);
+          // what returns a promise rejects it (Web IDL 3.7.6)
+          if (key === 'replace') return Promise.reject(error);
+          throw error;
         }
         return fn.apply(this, args);
       };
@@ -39588,17 +39620,36 @@ export function installDom(
       Object.getOwnPropertyDescriptor(HTMLStyleElement.prototype, key)!,
     );
   }
-  Object.defineProperty(HTMLLinkElement.prototype, 'sheet', {
-    get(this: Any): Any {
-      if (linkDisabled(this)) return null;
-      return this.isConnected &&
-        /(?:^|[\t\n\f\r ])stylesheet(?:[\t\n\f\r ]|$)/i.test(
-          this.getAttribute('rel') ?? '',
-        )
-        ? sheetOf(this)
-        : null;
-    },
-    configurable: true,
+  /** `LinkStyle`'s `sheet` as Web IDL has it, on each interface. */
+  const linkStyle = (Interface: Any, sheet: (el: Any) => Any): void => {
+    const get = function (this: Any): Any {
+      if (!(this instanceof Interface)) {
+        throw new TypeError('Illegal invocation');
+      }
+      return sheet(this);
+    };
+    Object.defineProperty(get, 'name', { value: 'get sheet' });
+    Object.defineProperty(Interface.prototype, 'sheet', {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
+  };
+  const ownSheet = Object.getOwnPropertyDescriptor(
+    HTMLStyleElement.prototype,
+    'sheet',
+  )!.get!;
+  for (const Interface of [HTMLStyleElement, SVGStyleElement]) {
+    linkStyle(Interface, (el) => ownSheet.call(el));
+  }
+  linkStyle(HTMLLinkElement, (link) => {
+    if (linkDisabled(link)) return null;
+    return link.isConnected &&
+      /(?:^|[\t\n\f\r ])stylesheet(?:[\t\n\f\r ]|$)/i.test(
+        link.getAttribute('rel') ?? '',
+      )
+      ? sheetOf(link)
+      : null;
   });
   class HTMLMetaElement extends HTMLElement {}
   // the interfaces of elements that do no more than reflect what they
@@ -41048,9 +41099,15 @@ export function installDom(
      *  after the document's own, as CSSOM orders them: an array a page
      *  may set whole or edit in place, as Chrome's is. */
     get adoptedStyleSheets(): Any {
+      if (!(this instanceof Document)) {
+        throw new TypeError('Illegal invocation');
+      }
       return this === document ? adopted : rootSheets(this, 'Document').array;
     }
     set adoptedStyleSheets(sheets: Any) {
+      if (!(this instanceof Document)) {
+        throw new TypeError('Illegal invocation');
+      }
       if (this === document) {
         setAdopted(adoptedSheets, sheets, 'Document', this, adopt);
         return;
@@ -41059,6 +41116,9 @@ export function installDom(
       setAdopted(held.sheets, sheets, 'Document', this, held.changed);
     }
     get styleSheets(): Any {
+      if (!(this instanceof Document)) {
+        throw new TypeError('Illegal invocation');
+      }
       return heldList(this, 'styleSheets', () =>
         listMade(StyleSheetList, [], () => sheetsIn(this), true, null),
       );
@@ -62397,7 +62457,8 @@ export function installDom(
    *  that may have changed it — a style set, a class, an element moved —
    *  or in a later task, it is asked for again (`opEpoch`, `taskEpoch`).
    *  A page that keeps one and changes the element read the old values. */
-  const getComputedStyle = (el: Any, pseudo?: Any): Any => {
+  const getComputedStyle = (el: Any, ...rest: Any[]): Any => {
+    const pseudo = rest[0];
     const which = computedPseudo(pseudo);
     const id = idOf(el, 'element');
     let json = '';
