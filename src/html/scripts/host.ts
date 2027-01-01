@@ -8424,6 +8424,11 @@ export class DomHost {
     },
     scriptMade: (el) => this._forceAsync.has(el),
     connected: (el) => documentHolding(el) === this.document,
+    // a frame's document has its parse kept by it, and a page's its view
+    open: (el) =>
+      parseOf(this.document)?.isOpen(el) ??
+      this._handle.parserOpen?.(el) ??
+      false,
   });
 
   /** What an element fetches settled, or the script ran: it holds the
