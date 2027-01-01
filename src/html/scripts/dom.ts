@@ -38772,9 +38772,8 @@ export function installDom(
         /(?:^|[\t\n\f\r ])stylesheet(?:[\t\n\f\r ]|$)/i.test(
           this.getAttribute('rel') ?? '',
         ) &&
-        // none until the first it names is in; the last one it had stays
-        // while the next is on its way
-        (loadedFrom.has(this) || !call('sheetPending', this._id))
+        // none until the first it names is in
+        !call('sheetPending', this._id)
         ? sheetOf(this)
         : null;
     },

@@ -3943,7 +3943,8 @@ test("what a page reads back of an anchored box: position-visibility by its name
       'var f = document.getElementById("f"); r.push(f.offsetLeft);' +
       'document.getElementById("tries").sheet.disabled = true; r.push(f.offsetLeft);' +
       'var root = document.getElementById("host").attachShadow({ mode: "open" });' +
-      'root.innerHTML = "<style>p{}</style><link rel=stylesheet href=x.css>";' +
+      // the link's is no sheet until it is in
+      'root.innerHTML = "<style>p{}</style><style>b{}</style><link rel=stylesheet href=x.css>";' +
       'r.push(root.styleSheets.length, root.styleSheets[0].ownerNode === root.firstChild);' +
       'document.getElementById("out").textContent = JSON.stringify(r);</script>',
   );

@@ -6138,15 +6138,17 @@ export class HtmlViewNode extends Node {
   /** Whether a `<link>`'s sheet is still to come, asked for or about to be:
    *  until it is in, a page finds no sheet on it (HTML 4.6.7.12). */
   sheetPending(el: Element): boolean {
-    const href = this._urls.resolve(attr(el, 'href') ?? '');
+    // as the scan has it, which what was read is kept by
+    const href = attr(el, 'href');
     if (!href || linkApplies(el, relTokens(attr(el, 'rel'))) === 'no') {
       return false;
     }
-    // by the element, since another's of the same address may be in
+    // by the element, since another's of the same address may be in; and one
+    // that had a sheet keeps it until the next its `href` names is in
     return (
       this._resources.state(href) !== 'failed' &&
-      this._sheetsInForce.get(el)?.href !== href &&
-      this._sheetTold.get(el) !== href
+      !this._sheetsInForce.has(el) &&
+      !this._sheetTold.has(el)
     );
   }
 
