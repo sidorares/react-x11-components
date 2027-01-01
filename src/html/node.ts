@@ -586,7 +586,7 @@ import {
   stripSize,
 } from './layout/multicol.js';
 import { subgridAxisOf } from './layout/css-grid.js';
-import { columnPartArea, columnPartPieces } from './layout/grid.js';
+import { columnPartArea, columnPartPieces, tableGrid } from './layout/grid.js';
 import type { PlacedTransition } from './layout/block.js';
 import { setShapeImages } from './layout/float-shape.js';
 import {
@@ -858,6 +858,7 @@ import {
   paintCover,
   recolouredRuns,
   imageObjectPainter,
+  paintCrossFade,
   drawsPaint,
   paintDocument,
   rootScheme,
@@ -880,6 +881,7 @@ import {
   glyphRunOf,
 } from './paint.js';
 import { cornersOf as boxCorners } from './paint.js';
+import { cutByCorner } from './css/corner-shape.js';
 import type {
   MarginLength,
   PaintContext,
@@ -935,7 +937,7 @@ import {
 } from './marker-stand-ins.js';
 import type { MarkerPlace } from './marker-stand-ins.js';
 import { noteFocusGroupFocus } from './focusgroup.js';
-import type { FlowOf } from './focusgroup.js';
+import type { FlowOf, GridCell } from './focusgroup.js';
 import type { FocusPlace, FocusStop } from './focus.js';
 import { inReadingOrder } from './reading.js';
 import type {
@@ -3137,6 +3139,7 @@ export class HtmlViewNode extends Node {
       this._lifecycle();
     };
     this._resources.imageDocument = (svg) => this._imageDocument(svg);
+    this._resources.fadePainter = paintCrossFade;
 
     this._resources.takesPreload = (url, request) =>
       this._props().takesPreload?.({ ...request, url }) ?? true;
@@ -28750,8 +28753,19 @@ export class HtmlViewNode extends Node {
     return axes.x || axes.y ? axes : null;
   }
 
+  /** A table's cells, each where it is in the grid its layout makes, for
+   *  the arrow keys of a focusgroup of it. */
+  gridCellsOf(element: Element): GridCell[] {
+    this._prepare(this._width);
+    const box = this._tree && this._boxOf(this._tree, element);
+    if (box?.kind !== 'table') return [];
+    return tableGrid(box).cells.flatMap((cell) =>
+      cell.box.el ? [{ ...cell, element: cell.box.el }] : [],
+    );
+  }
+
   /** An element's writing mode and direction, which say what axis an arrow
-   *  key goes along in a focusgroup it owns. */
+   *  key goes along in a focusgroup it is an item of. */
   flowOf(element: Element): FlowOf {
     const style = this._styleOf(element);
     const mode = style?.writingMode ?? 'horizontal-tb';
@@ -38694,7 +38708,7 @@ const HAIR = 1e-6;
 
 /** Whether a point in a box's border box is in a corner its radii round
  *  off (CSS Backgrounds 3, 5.3): no point of the box's own, which is what
- *  hit testing asks. A corner of another shape is taken as round. */
+ *  hit testing asks. */
 function outsideCorners(
   style: ComputedStyle,
   rect: Rect,
@@ -38711,19 +38725,23 @@ function outsideCorners(
   const w = rect.width;
   const h = rect.height;
   // each corner's centre and radii, from the top left round
-  const out = (rx: number, ry: number, cx: number, cy: number): boolean => {
+  const out = (i: number, cx: number, cy: number): boolean => {
+    const rx = corners.x[i];
+    const ry = corners.y[i];
     if (rx <= 0 || ry <= 0) return false;
     const dx = (lx - cx) / rx;
     const dy = (ly - cy) / ry;
-    return dx * dx + dy * dy > 1;
+    return corners.shape
+      ? cutByCorner(corners.shape[i], 1 - Math.abs(dx), 1 - Math.abs(dy))
+      : dx * dx + dy * dy > 1;
   };
   const [x0, x1, x2, x3] = corners.x;
   const [y0, y1, y2, y3] = corners.y;
   if (ends && !(lx < w / 2 ? ends.left : ends.right)) return false;
-  if (lx < x0 && ly < y0) return out(x0, y0, x0, y0);
-  if (lx > w - x1 && ly < y1) return out(x1, y1, w - x1, y1);
-  if (lx > w - x2 && ly > h - y2) return out(x2, y2, w - x2, h - y2);
-  if (lx < x3 && ly > h - y3) return out(x3, y3, x3, h - y3);
+  if (lx < x0 && ly < y0) return out(0, x0, y0);
+  if (lx > w - x1 && ly < y1) return out(1, w - x1, y1);
+  if (lx > w - x2 && ly > h - y2) return out(2, w - x2, h - y2);
+  if (lx < x3 && ly > h - y3) return out(3, x3, h - y3);
   return false;
 }
 

@@ -13,6 +13,7 @@
 // reads.
 
 import { parseMath, parseMathNumber } from './calc.js';
+import { mixSpecified } from './math.js';
 
 /** A calculation's node. */
 type Node =
@@ -66,6 +67,7 @@ export function serializeMath(
   value: string,
   other: (text: string) => string = (text) => text,
 ): string | null {
+  if (/^\s*calc-mix\(/i.test(value)) return mixSpecified(value);
   const parser = new Parser(value.trim(), other);
   const node = parser.math();
   if (!node || !parser.done()) return null;

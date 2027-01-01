@@ -42,6 +42,22 @@ export interface FocusGroup {
   wrap: boolean;
   /** Whether Tab comes back to the item that last had the focus. */
   memory: boolean;
+  /** A grid's edges: what a step past a row's end and a column's does. */
+  edges?: { inline: GridEdge; block: GridEdge };
+}
+
+/** What a step past the last cell of a row, or a column, goes to: nothing,
+ *  the first of the same one, or the first of the next one. */
+export type GridEdge = 'hard' | 'wrap' | 'flow';
+
+/** Which elements with the attribute are laid out as tables, as the box
+ *  builder finds them: a grid's rows and columns are a table's. */
+const TABLES = new WeakSet<Element>();
+
+/** Note whether an element with a `focusgroup` is laid out as a table. */
+export function noteFocusGroupTable(el: Element, table: boolean): void {
+  if (table) TABLES.add(el);
+  else TABLES.delete(el);
 }
 
 /** Each behavior's axes and wrapping, with no modifier. */
@@ -128,8 +144,8 @@ export function optsOut(el: Element): boolean {
  * behavior or says `none`. The first token that is a behavior is the
  * behavior, wherever it stands; the modifiers say the axes — `inline`,
  * `block`, both, or the behavior's where neither is given — and `wrap`,
- * `nowrap` and `nomemory` the rest. A grid's navigation is in two
- * dimensions, which this does not do yet, so a grid owns no focusgroup.
+ * `nowrap` and `nomemory` the rest. A grid is a table's alone, whose arrow
+ * keys go along its rows and its columns (`gridStep`).
  */
 export function focusGroupOf(el: Element): FocusGroup | null {
   const tokens = tokensOf(el);
@@ -137,7 +153,21 @@ export function focusGroupOf(el: Element): FocusGroup | null {
   const behavior = tokens.find((t): t is FocusGroupBehavior =>
     Object.prototype.hasOwnProperty.call(DEFAULTS, t),
   );
-  if (!behavior || behavior === 'grid') return null;
+  if (!behavior) return null;
+  if (behavior === 'grid') {
+    if (!TABLES.has(el)) return null;
+    return {
+      behavior,
+      inline: true,
+      block: true,
+      wrap: false,
+      memory: !tokens.includes('nomemory'),
+      edges: {
+        inline: gridEdge(tokens, 'row'),
+        block: gridEdge(tokens, 'col'),
+      },
+    };
+  }
   const base = DEFAULTS[behavior];
   const inline = tokens.includes('inline');
   const block = tokens.includes('block');
@@ -160,6 +190,74 @@ export function focusGroupOf(el: Element): FocusGroup | null {
   };
 }
 
+/** What a grid's modifiers make of a row's end or a column's: `wrap` and
+ *  `flow` of both, `rowwrap` and its kin of one. Two that disagree leave
+ *  it hard. */
+function gridEdge(tokens: readonly string[], line: 'row' | 'col'): GridEdge {
+  const has = (word: string) =>
+    tokens.includes(word) || tokens.includes(line + word);
+  const said = [has('wrap'), has('flow'), tokens.includes('nowrap')];
+  if (said.filter(Boolean).length !== 1) return 'hard';
+  return said[0] ? 'wrap' : said[1] ? 'flow' : 'hard';
+}
+
+/** A cell of a grid: where it is in the table, and how far it spans. */
+export interface GridCell {
+  element: Element;
+  row: number;
+  column: number;
+  rowSpan: number;
+  colSpan: number;
+}
+
+/**
+ * The item an arrow key moves the focus to in a grid: the next cell along
+ * the row, or down the column, `from` starts in that has an item, over the
+ * places with no cell and the cells with none. Past the end it goes by the
+ * grid's edge. `itemIn` is a cell's item, or null.
+ */
+export function gridStep(
+  cells: readonly GridCell[],
+  from: GridCell,
+  axis: 'inline' | 'block',
+  forward: boolean,
+  edge: GridEdge,
+  itemIn: (cell: GridCell) => Element | null,
+): Element | null {
+  const along = axis === 'inline';
+  const places = new Map<string, GridCell>();
+  let rows = 0;
+  let columns = 0;
+  for (const cell of cells) {
+    rows = Math.max(rows, cell.row + cell.rowSpan);
+    columns = Math.max(columns, cell.column + cell.colSpan);
+    for (let r = 0; r < cell.rowSpan; r += 1) {
+      for (let c = 0; c < cell.colSpan; c += 1) {
+        places.set(`${cell.row + r},${cell.column + c}`, cell);
+      }
+    }
+  }
+  const length = along ? columns : rows;
+  const lines = along ? rows : columns;
+  let line = along ? from.row : from.column;
+  let at = along ? from.column : from.row;
+  if (forward) at += along ? from.colSpan : from.rowSpan;
+  else at -= 1;
+  for (let left = length * (lines + 1); left > 0; left -= 1) {
+    if (at < 0 || at >= length) {
+      if (edge === 'hard') return null;
+      if (edge === 'flow') line = (line + (forward ? 1 : lines - 1)) % lines;
+      at = forward ? 0 : length - 1;
+    }
+    const cell = places.get(along ? `${line},${at}` : `${at},${line}`);
+    if (cell === from && edge === 'wrap') return null;
+    const item = cell && cell !== from ? itemIn(cell) : null;
+    if (item) return item;
+    at += forward ? 1 : -1;
+  }
+  return null;
+}
+
 /**
  * The owner whose item an element is, or null: the nearest element around
  * it in the flat tree that owns a focusgroup, unless one between, or the
@@ -170,7 +268,7 @@ export function focusGroupOwnerOf(
   el: Element,
   memo?: Map<Element, Element | null>,
 ): Element | null {
-  if (optsOut(el)) return null;
+  if (optsOut(el) || inTopLayer(el)) return null;
   const walked: Element[] = [];
   let found: Element | null = null;
   for (let at = flatParentOf(el); at; at = flatParentOf(at)) {
@@ -268,9 +366,8 @@ export function takesArrows(
   return false;
 }
 
-/** Whether an item takes the arrow keys of every axis whatever its scroll,
- *  which makes it a segment of its own. */
-function cutsSegments(el: Element): boolean {
+/** Whether an item takes the arrow keys of an axis whatever its scroll. */
+function ownsArrows(el: Element): boolean {
   return takesArrows(el, 'left', null) || takesArrows(el, 'up', null);
 }
 
@@ -324,7 +421,6 @@ export function focusGroupsOf(
     const out: Element[] = [];
     for (let at = flatParentOf(stop.element); at; at = flatParentOf(at)) {
       if (focusGroupOf(at)) out.push(at);
-      if (inTopLayer(at)) break;
     }
     return out;
   };
@@ -345,7 +441,15 @@ export function focusGroupsOf(
       (s) => attr(s.element, 'focusgroupstart') !== undefined && reachable(s),
     );
     entry ??= segment.find(reachable);
-    for (const s of segment) if (s !== entry) passed.add(s);
+    // from an item that takes the arrow keys itself, Tab goes to the items
+    // beside it, which those keys cannot reach from there
+    const beside = new Set<FocusStop | undefined>([entry]);
+    if (entry && entry.element === from && ownsArrows(entry.element)) {
+      const items = segment.filter((s) => s === entry || reachable(s));
+      const at = items.indexOf(entry);
+      beside.add(items[at - 1]).add(items[at + 1]);
+    }
+    for (const s of segment) if (!beside.has(s)) passed.add(s);
   };
   for (const stop of stops) {
     const owner = owners.get(stop);
@@ -353,11 +457,6 @@ export function focusGroupsOf(
       if (outer !== owner) close(outer);
     }
     if (!owner) continue;
-    if (cutsSegments(stop.element)) {
-      // a field is a segment of its own, its own stop
-      close(owner);
-      continue;
-    }
     let segment = open.get(owner);
     if (!segment) open.set(owner, (segment = []));
     segment.push(stop);

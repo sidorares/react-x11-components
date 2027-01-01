@@ -134,7 +134,7 @@ const LENGTH_UNITS = new Set([
   'pt',
   'pc',
 ]);
-const MATH = /^(?:calc|min|max|clamp)\(/i;
+const MATH = /^(?:calc(?:-mix)?|min|max|clamp)\(/i;
 /** What a length is checked against where its value does not matter. */
 const CHECK: UnitContext = { em: 16, rem: 16, vw: 1, vh: 1, scale: 1 };
 

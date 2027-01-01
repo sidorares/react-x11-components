@@ -14846,11 +14846,17 @@ export class Cascade {
       ch: () => this._chIn(style, face),
       ic: () => this._icIn(style, face),
       lh: () => this._lineHeightOf(line ?? style),
+      // and an `rlh` from its own line
+      ...(root && { rlh: () => this._lineHeightOf(line ?? style) }),
     };
     // an `lh` in `line-height` is the parent's line height, as an `em` in
     // `font-size` is its size (CSS Values 4, 6.1.1): read as the element's,
     // `line-height: 2lh` doubled itself in each pass that set it
-    const ctxLine: UnitContext = { ...ctx, lh: ctxParent.lh };
+    const ctxLine: UnitContext = {
+      ...ctx,
+      lh: ctxParent.lh,
+      rlh: ctxParent.rlh,
+    };
     // and a font-relative length in what picks the face, a weight, a slant,
     // a width, an adjustment or a feature's value, is the parent's, or its
     // face would be measured in itself (CSS Properties and Values 1, 6.1,
@@ -14862,6 +14868,7 @@ export class Cascade {
       cap: ctxParent.cap,
       ch: ctxParent.ch,
       ic: ctxParent.ic,
+      rlh: ctxParent.rlh,
     };
     // the line height, which an `lh` in any other declaration reads, ahead
     // of them — a `font` sets one too — and read as it is then, for the

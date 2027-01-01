@@ -2164,7 +2164,7 @@ test('a focusgroup attribute: its behavior wherever it stands, the axes and wrap
 
 test('Tab reaches one item of each focusgroup segment: the focused one, the one it last left, the focusgroupstart, else the first', () => {
   // the scoped focusgroup explainer, and WPT's sequential-navigation tests:
-  // what opts out, a nested focusgroup's items and a field cut segments
+  // what opts out and a nested focusgroup's items cut segments
   const { byId, stops, id } = stopsIn(
     '<button id="before">b</button>' +
       '<div focusgroup="toolbar">' +
@@ -2193,8 +2193,6 @@ test('Tab reaches one item of each focusgroup segment: the focused one, the one 
     'a2',
     'out',
     'a3',
-    'field',
-    'a4',
     'i2',
     'a5',
     'after',
@@ -2203,8 +2201,6 @@ test('Tab reaches one item of each focusgroup segment: the focused one, the one 
   assert.deepStrictEqual(walk('after', true), [
     'a5',
     'i2',
-    'a4',
-    'field',
     'a3',
     'out',
     'a2',
@@ -2215,7 +2211,10 @@ test('Tab reaches one item of each focusgroup segment: the focused one, the one 
   assert.strictEqual(step('a1', true), 'before');
   // and so it does from one a negative tabindex keeps from Tab
   assert.strictEqual(step('neg'), 'i2');
-  assert.strictEqual(step('neg', true), 'field');
+  assert.strictEqual(step('neg', true), 'out');
+  // a field keeps the arrow keys, so Tab goes to the items beside it
+  assert.strictEqual(step('field'), 'a4');
+  assert.strictEqual(step('field', true), 'a3');
   // an owner with memory comes back to the item that last had the focus;
   // one without, to its focusgroupstart
   noteFocusGroupFocus(byId.get('a1')!);
@@ -2278,6 +2277,46 @@ metric(
     assert.strictEqual(focused(), 'r1');
     assert.strictEqual(await key(XK_LEFT), 'r2');
     assert.strictEqual(await key(XK_LEFT), 'r1');
+  },
+);
+
+metric(
+  'the arrow keys go along the rows and columns of a grid focusgroup, over spans and gaps, and past its edges by its modifiers',
+  async () => {
+    // WPT's focusgroup/tentative/grid-navigation
+    const grid = (id: string, words: string) =>
+      `<table id="${id}" focusgroup="grid ${words}"><tr><td id="${id}1" tabindex="0">1</td>` +
+      `<td id="${id}2" tabindex="0" rowspan="2">2</td><td id="${id}3">3</td>` +
+      `<td id="${id}4" tabindex="0">4</td></tr>` +
+      `<tr><td id="${id}5"><button id="${id}6">6</button></td>` +
+      `<td id="${id}7" tabindex="0" colspan="2">7</td></tr></table>`;
+    const { focused, el } = await renderBetween(
+      grid('h', '') +
+        grid('f', 'flow') +
+        grid('w', 'wrap nowrap colwrap') +
+        '<div id="no" focusgroup="grid"><button id="n1">1</button>' +
+        '<button id="n2">2</button></div>',
+    );
+    const from = async (id: string, keysym: number) => {
+      await act(async () => {
+        el.interactive!.focus(findById(el.document, id)!);
+      });
+      await act(async () => {
+        await userEvent.key(keysym);
+      });
+      await act();
+      return focused();
+    };
+    assert.strictEqual(await from('h1', XK_RIGHT), 'h2');
+    assert.strictEqual(await from('h2', XK_RIGHT), 'h4', 'past no item');
+    assert.strictEqual(await from('h4', XK_DOWN), 'h7', 'into a span');
+    assert.strictEqual(await from('h7', XK_LEFT), 'h2', 'a span back');
+    assert.strictEqual(await from('h1', XK_DOWN), 'h6', "a cell's button");
+    assert.strictEqual(await from('h4', XK_RIGHT), 'h4', 'a hard edge');
+    assert.strictEqual(await from('f4', XK_RIGHT), 'f6', 'the next row');
+    assert.strictEqual(await from('f6', XK_DOWN), 'f2', 'the next column');
+    assert.strictEqual(await from('w4', XK_RIGHT), 'w4', 'two that disagree');
+    assert.strictEqual(await from('n1', XK_RIGHT), 'n1', 'no table, no grid');
   },
 );
 

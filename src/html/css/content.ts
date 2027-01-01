@@ -206,7 +206,8 @@ export function languageQuotes(lang: string): readonly string[] {
 export type Token =
   | { kind: 'string'; text: string }
   | { kind: 'url'; url: string }
-  /** An `image-set()`, as written, for the caller to choose from. */
+  /** An `image-set()`, as written, for the caller to choose from, or a
+   *  `cross-fade()`. */
   | { kind: 'image-set'; text: string }
   /** A gradient function, as written, for the caller to read. */
   | { kind: 'gradient'; text: string }
@@ -637,7 +638,7 @@ export function tokenize(
           i = end + 1;
           continue;
         }
-        if (/^(?:-webkit-)?image-set$/i.test(name)) {
+        if (/^(?:(?:-webkit-)?image-set|cross-fade)$/i.test(name)) {
           // whole, to its parenthesis, for the caller to read as a
           // background's is
           const end = closingParen(value, i + 1);

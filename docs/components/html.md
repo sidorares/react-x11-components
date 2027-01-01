@@ -7762,18 +7762,21 @@ a step past the end wraps:
 - `listbox`: the block axis, no wrap.
 - `menu`: the block axis, wrapping.
 - `feed`: the block axis, never wrapping.
+- `grid`, on a table alone, by its `display`: along its rows and its columns.
 
 `inline` and `block` set the axes instead, `wrap` and `nowrap` the wrapping, and `nomemory` stops Tab coming back to the item that last had the focus.
 An attribute with no behavior, or with `none` anywhere in it, owns nothing; `none` opts what its element holds out of the focusgroup around it.
 A focusable element is an item of the nearest owner around it in the flat tree, never of one outside the top layer it is in; a nested owner that takes the focus itself is an item of the outer one, and what it holds is its own.
-Tab reaches one item of each segment, a run of an owner's items with nothing focusable between them that is not one of its items: what opts out, a nested group's items, and an item that takes the arrow keys itself cut the runs.
-The item Tab enters a segment at is the one that last had the focus, else the first with `focusgroupstart`, else the first, and from any item of a segment, a `tabindex="-1"` one too, Tab leaves the segment.
-The arrow keys go through all of an owner's items in the markup's order, past those `tabindex="-1"` keeps from Tab, by the owner's writing mode and direction: in a right-to-left owner Left is forward, and in a vertical one Down is.
+Tab reaches one item of each segment, a run of an owner's items with nothing focusable between them that is not one of its items: what opts out, and a nested group's items or a popover's cut the runs.
+The item Tab enters a segment at is the one that last had the focus, else the first with `focusgroupstart`, else the first, and from any item of a segment, a `tabindex="-1"` one too, Tab leaves the segment; but from one that takes the arrow keys itself it goes to the item beside it.
+An item in the shadow tree of a `tabindex="-1"` host inside the group is reached as any is.
+The arrow keys go through all of an owner's items in the markup's order, past those `tabindex="-1"` keeps from Tab, by the focused item's writing mode and direction: in a right-to-left one Left is forward, and in a vertical one Down is.
+In a grid they go to the next cell with an item, over the places with no cell, a cell that spans standing in each row and column it covers.
+Past its edge `wrap` goes round the same row or column and `flow` on to the next; `rowwrap`, `colwrap`, `rowflow` and `colflow` are of one axis, and two that disagree on an axis leave its edge hard.
 Home and End go to the first and the last.
 A field, a text area, a drop-down, a radio button, what can be edited, and a scroller along an axis it scrolls keep their arrow keys, as they do in Chrome.
 An owner with no role of its own takes its behavior's, and an item with a generic one, or a button, the one that goes in it — `tab`, `radio`, `option`, `menuitem`, a feed's `article` — where the owner's role is the behavior's.
-`focusGroup` is a token list over the attribute and `focusGroupStart` a flag, on HTML, SVG and MathML elements.
-`grid`, whose navigation is in two dimensions, owns no focusgroup yet.
+`focusGroup` is a token list over the attribute and `focusGroupStart` a flag, on HTML, SVG and MathML elements; `focusGroupRow` is a flag on HTML's, and says nothing yet.
 
 An inline `<svg>`'s links and its elements with a `tabindex` are stops too, in
 the markup's order and where they are drawn.
@@ -10075,9 +10078,11 @@ their spread, the outline, and what `overflow` clips.
 A shape animates by where its curve crosses the corner's diagonal, as the
 specification has it, so a corner runs from a bevel to round through the
 curves between.
-Not done: radii reduced where two opposite concave corners would meet, which
-the specification asks for and a box of `scoop` corners near half its size
-shows; a box with shaped corners is not lifted onto a layer, and a video, a
+Where two opposite corners would meet, one of them curving in, every radius is
+reduced until they touch, as round ones are along a side.
+A press or a hover on what a corner cuts off is not on the box, and an
+`offset-path` along the box goes round its corners as they are shaped.
+Not done: a box with shaped corners is not lifted onto a layer, and a video, a
 frame or an embed with shaped corners is not mounted — a video keeps its
 poster — since a layer's clip and a mount's corners are circles; and a dotted,
 dashed or double side on one is drawn straight, as on a rounded box.
@@ -10093,7 +10098,8 @@ first of the block-start, inline-start, block-end and inline-end sides whose
 style is not `none`, the inline sides following `direction`.
 Two shapes are the area between them, filled in that colour, the first on the
 border box and the second on the padding box unless named.
-The background is cut to the shape, or to the inner one of two, or, under
+The background is cut to the border's outer edge, or under a `background-clip`
+of `padding-box` or `content-box` to its inner one, or, under
 `border-area`, to the border's own area, the stroke's band or the area between
 the two shapes, past the border box where they reach; outer shadows are cast from
 the outer edge, grown by their spread and by half a stroke, or moved in by a
@@ -10114,10 +10120,12 @@ The stroke's corners are mitred out to ten halves of its width, and bevelled
 past that.
 `getComputedStyle` reads each shape and leaves out a box that is its default,
 and two values with their shapes in the same boxes run shape by shape.
-Not done: a stroke's style, which is always solid, and an outline's style
-round any other shape but `dashed`, `dotted` and `double`, which is solid; and
-a box with a shaped border is not cut by a layer's clip, so what animates inside one
-that clips is not lifted.
+A single shape's stroke takes its side's style: dashed and dotted along it, two
+lines for `double`, and, with no top or bottom for the light to fall on, one
+shade all round for `inset` and `outset` and two for `groove` and `ridge`.
+Its outline takes all of them too.
+Not done: a box with a shaped border is not cut by a layer's clip, so what
+animates inside one that clips is not lifted.
 
 Two solid sides of different colours share their corner on its diagonal, from
 its outer point to its inner one (CSS Backgrounds 3, 4.4), so each is a
@@ -11810,6 +11818,20 @@ whole element when an application grows it past the document — so an email's
 Its image is sized by the root element and repeated over the rest, so a
 gradient on a page shorter than the window repeats below it, in the stripes a
 browser shows.
+A stop's place is a calculation of percentages, or of angles with them, as
+much as either alone.
+In any gradient a component a stop leaves out is its neighbour's (CSS Color 4,
+12.2), which is two colours at the one place where both neighbours have one.
+
+A `cross-fade()` (CSS Images 4, 2.6) is its images added together at their
+percentages, each a url's, a gradient, a colour or a `cross-fade()` again, in
+a background, a mask, a border image, `content` and a list's marker.
+What the percentages leave of 100 is shared by the images that say none, and
+percentages that come to less than 100 leave the image that much see-through.
+It is as large as its images with a size of their own average by their
+percentages, and draws nothing until each has come or failed.
+`-webkit-cross-fade()`, whose percentage comes last, is read and draws
+nothing.
 
 A large linear gradient that runs straight down or straight across is shaded
 once a strip and copied: its colours do not change along the other axis, so a
@@ -12826,6 +12848,13 @@ One with a percentage in it that layout has yet to work out reads back from
 computed: how far A is from B to C, three values of one type with no more than
 one dimension, held from 0 to 1 but where `no-clamp` before A says, and 0
 where B is C, or with `no-clamp` an infinity the way A lies.
+`calc-mix(A 25%, B 25%, C)` (CSS Values 5, 6.3) is a weighted sum of values of
+one type: a weight left out is an even share of what the others leave of 100%,
+weights past 100% in all are brought down to it, and less stays less.
+A weight is a percentage from 0 to 100, and one that is a calculation is held
+to that.
+NaN goes through `pow()`, `hypot()` and `log()`, and a logarithm to the base 1
+is NaN.
 A zero below nought keeps its sign in any unit, `-0em` as much as `-0`, so
 `sign(-0em)` is -0 and `1 / sign(-0em)` an infinity below nought.
 
