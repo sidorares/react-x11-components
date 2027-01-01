@@ -1981,6 +1981,9 @@ export interface HandleInternals {
   effectiveZoom?(element: Element): number;
   /** The room an element's classic scrollbars take inside its border, top
    *  first, in CSS pixels (`HtmlViewNode.barRoomOf`), or null for none. */
+  /** Where `object-fit` has a drawing's document in its element's content
+   *  box (`HtmlViewNode.frameFitOf`), null where it fills it. */
+  frameFit?(element: Element): Rect | null;
   barRoom?(element: Element): readonly [number, number, number, number] | null;
   /** Whether the page waits to hear of its viewport, given how long its
    *  tasks have taken so far (`HtmlViewNode.viewportHeld`). */
@@ -9867,11 +9870,17 @@ export class DomHost {
             px('padding-bottom'),
         ),
       };
+      // a drawing's document where `object-fit` has it, which its element's
+      // content box cuts as it does any other
+      const fit = parentView.frameFit?.(frame);
+      const corner = fit
+        ? { x: content.x + fit.x, y: content.y + fit.y }
+        : content;
       if (shown) {
         shown = {
           ...shown,
-          x: shown.x + content.x,
-          y: shown.y + content.y,
+          x: shown.x + corner.x,
+          y: shown.y + corner.y,
         };
         if (at.inside !== undefined) {
           shown = at.inside && meet(shown, at.inside);
@@ -9880,8 +9889,8 @@ export class DomHost {
             at.shown && !flat ? meet(meet(shown, content), at.shown) : null;
         }
       }
-      ox += content.x;
-      oy += content.y;
+      ox += corner.x;
+      oy += corner.y;
       if (top) {
         const head = `F${rect(box)},${ox},${oy}`;
         return shown ? `${head},${rect(shown)}` : head;
@@ -16260,6 +16269,27 @@ export class DomHost {
           ]);
         }
         return JSON.stringify(out);
+      },
+    ],
+    // a page that reaches an `<object>`'s or an `<embed>`'s drawing may
+    // change it and hear events in it: a document from then on
+    [
+      'frameReached',
+      function (op, a, b, c, d) {
+        const doc = this._node(a);
+        if (doc instanceof Document && this._xml.has(doc)) this._goLive(doc);
+        return null;
+      },
+    ],
+    // where `object-fit` has a frame's document in its content box
+    [
+      'frameFit',
+      function (op, a, b, c, d) {
+        const frame = this._element(a);
+        this.flush();
+        const view = this._drawing(frame) as Partial<HandleInternals> | null;
+        const fit = view?.frameFit?.(frame);
+        return fit ? `${fit.x},${fit.y}` : '';
       },
     ],
     [
@@ -30127,6 +30157,8 @@ export class DomHost {
     const style = view.computedStyle(frame, null);
     if (!style) return FRAME_SIZE;
     if (!rect) return { width: 0, height: 0 };
+    const fit = (view as Partial<HandleInternals>).frameFit?.(frame);
+    if (fit) return { width: fit.width, height: fit.height };
     const px = (...names: string[]): number =>
       names.reduce(
         (sum, name) => sum + (parseFloat(style[name] ?? '') || 0),

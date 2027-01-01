@@ -2482,6 +2482,8 @@ export function makeHtmlHandle(
     contentKey: () => nodeRef.current?.contentKey() ?? '',
     layoutPending: () => nodeRef.current?.layoutPending() ?? false,
     barRoom: (element: Element) => nodeRef.current?.barRoomOf(element) ?? null,
+    frameFit: (element: Element) =>
+      nodeRef.current?.frameFitOf(element) ?? null,
     effectiveZoom: (element: Element) =>
       nodeRef.current?.effectiveZoomOf(element) ?? 1,
     pointerElement: () => nodeRef.current?.pointerElement() ?? null,

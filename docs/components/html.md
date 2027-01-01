@@ -7555,11 +7555,14 @@ address does nothing, and tells nothing.
 the image's natural size and `object-fit` reaches it, and it is drawn in its
 place in the paint order, as an `<img>` is. A drawing with a script in it, or
 one a page's script has written into, is mounted over its box as a frame is,
-at that same size, from then on: a picture cannot show what either did. The
-difference shows in a drawing with no script that animates or has links,
-which stays still and takes no press, and `object-fit` does not reach one
-that is mounted. And no view lays a picture's document out, so what a page
-reads of its layout, a `getBoundingClientRect` in it, comes to nothing.
+at that same size, from then on: a picture cannot show what either did.
+So is one whose document a page has asked for, by `contentDocument` or
+`getSVGDocument()`, since it may listen in it or measure it.
+`object-fit` and `object-position` place the document as they place the
+picture: the rectangle they come to is its viewport, `innerWidth` and all, and
+the element's content box cuts it, where `overflow: visible` does not.
+The difference shows in a drawing with no script that animates or has links,
+which stays still and takes no press.
 
 **A frame's document has a viewport of its own: its frame's content box.**
 Its window's `innerWidth` and `innerHeight`, `matchMedia`, `visualViewport`
@@ -10353,7 +10356,8 @@ squashed (10.4).
 `object-fit` fits the image to its box — stretched, the default, or at its own
 ratio, within it, over the whole of it (`object-cover`, an avatar's), at its
 own size, or the smaller of those, an SVG with only a `viewBox` sized from its
-ratio — and `object-position` places it on the pixel grid, in the middle
+ratio, `cover scale-down` as `cover` but no larger than the image — and
+`object-position` places it on the pixel grid, in the middle
 unless it says otherwise, and by its lengths even when it is stretched; what
 falls past the box is cut.
 `object-view-box` (CSS Images 5, 6.6) takes a rectangle out of an image, a
@@ -11922,11 +11926,16 @@ An image is asked for by CORS, as every browser asks for a mask's, so another
 origin's that does not let the page have it masks the element away.
 A layer whose image has not arrived is transparent, so an icon is not drawn at
 all until its image is, rather than as a solid square.
-A mask is an image's alpha: `mask-mode: luminance` is read and not honoured,
-and a compositing operator the context has no blend for adds its layer, as all
-of them used to.
-A `url(#id)` naming an SVG `<mask>` element in the document draws the element
-unmasked.
+`mask-border` and its longhands (CSS Masking 1, 8) cut the box by an image
+sliced as a `border-image` is, over the same area with its `mask-border-outset`,
+added to what its mask layers show; `mask-border-mode` says whether it is the
+image's alpha or its luminance.
+`-webkit-mask-box-image` is the same property, and with no slices it is the
+whole image over the whole box, as in WebKit and Chrome.
+`mask` sets it back to `none`.
+A mask is an image's alpha, or its luminance under `mask-mode: luminance`, and
+a compositing operator the context has no blend for adds its layer.
+A `url(#id)` is the SVG `<mask>` element it names in the document.
 Where the backend has no offscreen surface, the element is drawn unmasked.
 A `@supports` test of a mask property answers that it is supported, so the
 background image a page keeps under `not` for an engine without masks is not

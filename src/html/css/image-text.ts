@@ -599,6 +599,9 @@ function imageSpecified(text: string): string {
   if (KIND.test(name)) return gradientText(name, args, SPECIFIED) ?? text;
   if (name === 'cross-fade')
     return `cross-fade(${args.map(fadeText).join(', ')})`;
+  if (name === 'image' && args.length === 1) {
+    return `image(${colourSpecified(args[0]) ?? args[0]})`;
+  }
   // and a `paint()` its painter's name and what it is handed
   if (name === 'paint') return `paint(${args.join(', ')})`;
   return text;

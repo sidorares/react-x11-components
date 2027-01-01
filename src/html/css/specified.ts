@@ -521,6 +521,16 @@ export function specifiedValue(
     return contentSpecified(value.trim(), specifiedValue, declarationTaken);
   }
   const name = prop.toLowerCase();
+  // a mask's border image is written as a border's
+  const masked = /^mask-border-(source|slice|width|outset|repeat)$/.exec(name);
+  if (masked) return specifiedValue(`border-image-${masked[1]}`, value);
+  if (name === 'mask-border-mode') {
+    const word = value.trim().toLowerCase();
+    if (word === 'alpha' || word === 'luminance') return word;
+    return CSS_WIDE.test(word) || /\b(?:var|env|attr|if)\(/.test(word)
+      ? undefined
+      : null;
+  }
   // `page-orientation` is an `@page` descriptor and no property (CSS Paged
   // Media 3, 8.2): an element's style and a style rule take none of its
   // values, only a keyword every property takes (WPT's css-page/parsing/
@@ -562,6 +572,9 @@ export function specifiedValue(
     !ALIGN_SPECIFIED.has(name) &&
     !PLAIN_COLOR.test(name)
   ) {
+    if (name === 'background-image' && /^-webkit-image-set\(/i.test(value)) {
+      return backgroundImageSpecified(value);
+    }
     return specifiedMath(name, value);
   }
   // `cursor`, its images and its hot spots (`cursor.ts`)

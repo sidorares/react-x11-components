@@ -11761,7 +11761,11 @@ not before. Three things are load-bearing:
   not the fetched image's; and the root fills it whatever it says
   (`BuildOptions.rootFills`), as Blink has an SVG document in either. Three
   things are load-bearing. **`live` is no `realms`**: a service worker's client
-  has a realm and no script, and mounted it would lose `object-fit`. **Only a
+  has a realm and no script, and is drawn as well by its picture. **A drawing's
+  document is where `object-fit` has it, and that is its viewport**
+  (`framedDrawingRect`, `DRAWING_FRAMES`): anything new that reads where a
+  frame's document is, or its size, asks it and not the content box, which
+  only cuts it (`framePort`), and in a realm asks `frameFit`. **Only a
   box that is a `'frame'` is in `tree.embedded`**, so a host is never handed an
   element the document draws an image in. And **an `<embed>` holds a document
   only where it is answered one** (`_loadFrame`), and lists no blank one in
