@@ -487,6 +487,26 @@ test('a line height and a tab size run as one longhand each: from a number to a 
   assert.deepStrictEqual(read('b'), [14, true, 14, true], 'over');
 });
 
+test('column-wrap and column-height run where a transition names them alone', async (t) => {
+  // a page reads their fields, which the `columns` shorthand runs as well
+  // (WPT's css-multicol/animation/discrete-no-interpolation)
+  const doc = await holding(
+    t,
+    '<style>#w{padding:10px}#a{column-wrap:wrap;column-height:10px;' +
+      'transition:column-wrap 160ms linear allow-discrete,column-height 160ms linear}' +
+      '#w:hover #a{column-wrap:nowrap;column-height:30px}</style>' +
+      '<div id="w"><div id="a">a</div></div>',
+  );
+  const after = async (ms: number) => doc.at(animationClock.now() + ms);
+  doc.hover('w');
+  await after(48);
+  assert.strictEqual(doc.style('a').columnWrap, 'wrap');
+  const height = doc.style('a').columnHeight ?? 0;
+  assert.ok(height > 10 && height < 30, `${height}`);
+  await after(64);
+  assert.strictEqual(doc.style('a').columnWrap, 'nowrap');
+});
+
 test('a gap runs as one longhand: from normal to a length nothing runs, and under allow-discrete it goes over whole half way', async (t) => {
   // a gap is a length and whether it is `normal`, and its length ran from
   // nothing while `normal` went over at once (WPT's css-align
