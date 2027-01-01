@@ -4888,8 +4888,9 @@ path is drawn and measured up to the command before it.
 A path of a move alone has no length, and is a point where it moves to.
 An `<svg>`'s `getIntersectionList`, `getEnclosureList`, `checkIntersection` and
 `checkEnclosure` go by the boxes of what a pointer could hit, cut by the clip
-paths around each, a `<use>`'s the box of what it draws; a shape's stroke and
-outline are not read, so a path whose box a rectangle meets is listed.
+paths around each, a `<use>`'s the box of what it draws.
+A shape with no fill is met by its outline, as wide as its stroke; a filled one
+by its box, which reaches past the shape.
 Each outermost `<svg>`, an SVG document's root and one in a `<foreignObject>`
 among them, hears its own `load` after the window's, as Chromium dispatches
 it; an inner one hears none.

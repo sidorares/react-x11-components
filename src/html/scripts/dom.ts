@@ -17806,12 +17806,40 @@ export function installDom(
     const b = svgNumbers(el, 'hit');
     if (!b) return false;
     const [x, y, right, bottom] = [b[0], b[1], b[0] + b[2], b[1] + b[3]];
+    // one with no fill is met by its outline alone
+    const crosses = (): boolean => {
+      if (b.length <= 4) return true;
+      const reach = b[4];
+      const low = [drawn[0] - reach, drawn[1] - reach];
+      const high = [drawn[2] + reach, drawn[3] + reach];
+      for (let i = 5; i + 3 < b.length; i += 4) {
+        let [from, to] = [0, 1];
+        for (const k of [0, 1]) {
+          const at = b[i + k];
+          const by = b[i + k + 2] - at;
+          if (by === 0) {
+            if (at < low[k] || at > high[k]) to = -1;
+            continue;
+          }
+          const near = (low[k] - at) / by;
+          const far = (high[k] - at) / by;
+          from = Math.max(from, Math.min(near, far));
+          to = Math.min(to, Math.max(near, far));
+        }
+        if (from <= to) return true;
+      }
+      return false;
+    };
     return whole
       ? x >= drawn[0] &&
           y >= drawn[1] &&
           right <= drawn[2] &&
           bottom <= drawn[3]
-      : x < drawn[2] && right > drawn[0] && y < drawn[3] && bottom > drawn[1];
+      : x < drawn[2] &&
+          right > drawn[0] &&
+          y < drawn[3] &&
+          bottom > drawn[1] &&
+          crosses();
   };
   const svgHits = (
     svg: Any,

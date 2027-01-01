@@ -2975,6 +2975,39 @@ export function hitBox(el: Element, measure: SvgMeasure): Box | null {
   return box;
 }
 
+/** The outline a shape is hit by where it has no fill to be: each piece of
+ *  it, in the document's CSS pixels, `x1, y1, x2, y2`, one after another,
+ *  behind how far its stroke reaches from it. None for a shape that is filled, or hit inside all the same. */
+function hitLines(el: Element, measure: SvgMeasure): number[] {
+  if (!SHAPES.test(tag(el))) return [];
+  const events = (
+    inheritedProperty(el, 'pointer-events') ?? 'visiblepainted'
+  ).toLowerCase();
+  if (!/^(?:visible)?(?:painted|stroke)$|^auto$/.test(events)) return [];
+  const styles = measure.shape && ((at: Element) => measure.shape!(at));
+  const fill = styledProperty(el, 'fill', styles)?.trim();
+  if (!/stroke$/.test(events) && fill !== 'none') return [];
+  const ctm = screenCtmOf(el, measure);
+  if (!ctm) return [];
+  // half of how wide it is, which reaches that far either side
+  const width = parseFloat(styledProperty(el, 'stroke-width', styles) ?? '1');
+  const out: number[] = [
+    ((width >= 0 ? width : 1) / 2) *
+      Math.sqrt(Math.abs(ctm[0] * ctm[3] - ctm[1] * ctm[2])),
+  ];
+  for (const line of shapeLines(el, measure)) {
+    for (let i = 2; i + 1 < line.length; i += 2) {
+      for (const k of [i - 2, i]) {
+        out.push(
+          ctm[0] * line[k] + ctm[2] * line[k + 1] + ctm[4],
+          ctm[1] * line[k] + ctm[3] * line[k + 1] + ctm[5],
+        );
+      }
+    }
+  }
+  return out;
+}
+
 /** A property an element sets itself, in its `style` or as an attribute,
  *  and does not inherit: a `clip-path`. */
 function ownProperty(el: Element, name: string): string | undefined {
@@ -3336,8 +3369,12 @@ export function svgAnswer(
     // View, `getClientRects`)
     case 'drawn':
       return unrendered(el, measure) ? null : box(drawnBox(el, measure));
-    case 'hit':
-      return box(hitBox(el, measure));
+    case 'hit': {
+      const hit = hitBox(el, measure);
+      return (
+        hit && [hit.x, hit.y, hit.width, hit.height, ...hitLines(el, measure)]
+      );
+    }
     case 'ctm':
       return ctmOf(el, measure);
     case 'screenCtm':
