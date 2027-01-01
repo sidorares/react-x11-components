@@ -12858,6 +12858,7 @@ in `selectionColor`.
 Selected text keeps its own shadows, under the band, and its own lines, in the
 selection's colour where it has one; a `text-shadow` of the `::selection`'s own
 is cast over the band.
+In a drawing's text it is cast under the text's own shadows, as in Chrome.
 `currentColor` in it is the colour the text has under it, a custom highlight's
 where one lights the text there (3.6.3), and a `color-mix()` of it is worked
 out again for each element that inherits it.

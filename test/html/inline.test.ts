@@ -2883,3 +2883,22 @@ metric(
     assert.ok(Math.abs(rect.x + rect.width - 300) <= 1, `${rect.x}`);
   },
 );
+
+metric('a thin space and the ! after it stay on one line', async () => {
+  // WPT's line-breaking-028: the separator hangs as a space does, and a line
+  // may break after a space whatever comes next, but not after this
+  const { node } = await render(
+    '<style>p{margin:0;width:1ch;font:20px/30px monospace}</style>' +
+      '<p id="thin">X\u2009!</p><p id="math">X\u205f!</p>' +
+      '<p id="box">X\u2009<b>!</b></p><p id="word">X\u2009a</p>',
+  );
+  const el = view(node);
+  for (const [id, lines] of [
+    ['thin', 1],
+    ['math', 1],
+    ['box', 1],
+    ['word', 2],
+  ] as const) {
+    assert.equal(linesOf(el, id).length, lines, id);
+  }
+});

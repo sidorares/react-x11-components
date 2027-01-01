@@ -147,6 +147,7 @@ import {
   LOOSE_CJK,
   SMALL_KANA,
   breakOpportunities,
+  engineBreaks,
   movesBreaks,
 } from './word-break.js';
 import { WRAP_INSIDE } from './wrap-inside.js';
@@ -10098,6 +10099,7 @@ function hangIdeographic(
       const other = OTHER_SEPARATOR.test(m[0]);
       if (other && !endsLineAt(items, i, end)) {
         if (justified || NO_BREAK_SEPARATOR.test(m[0])) continue;
+        if (!breaksAfterSeparator(items, i, start, end)) continue;
       }
       if (start > from)
         push({ ...run, text: text.slice(from, start) }, from, start);
@@ -10169,6 +10171,30 @@ function endsLineAt(items: readonly Item[], i: number, at: number): boolean {
     );
     // a `<wbr>` is a place to break as well
     if (next) return next[0] === '\n' || next[0] === '\u200b';
+  }
+  return true;
+}
+
+/** Whether a line may break after the separators at a place in an item's
+ *  text, which are BA to UAX #14 and not spaces: none does before a `!`
+ *  (WPT's line-breaking-028), where one may after a space. */
+function breaksAfterSeparator(
+  items: readonly Item[],
+  i: number,
+  start: number,
+  end: number,
+): boolean {
+  let from = end;
+  for (let k = i; items[k]; k += 1, from = 0) {
+    const item = items[k];
+    if (item.kind === 'atomic') return true;
+    if (item.kind !== 'text' || item.control) continue;
+    const next = item.run.text.slice(from, from + 2);
+    if (!next) continue;
+    const before = (items[i] as TextItem).run.text.slice(start, end);
+    return engineBreaks(`x${before}${next}`).some(
+      ({ at }) => at === 1 + before.length,
+    );
   }
   return true;
 }

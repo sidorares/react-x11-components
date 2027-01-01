@@ -6791,7 +6791,8 @@ the text say nothing of it: the view keeps the DOM points the page set
 (`_pageRange`), and an SVG text content element all of whose text is inside
 them is drawn with its `::selection`'s `fill`, `stroke` and `stroke-width`,
 its `color` as the fill where it sets none, as Chrome paints it, laid over
-the drawing's shape styles and in the key a raster is kept by. Only while
+the drawing's shape styles and in the key a raster is kept by. Its
+`text-shadow` is cast under the text's own (`SELECTION_SHADOW`). Only while
 core's range is what it was then (`_pageRangeKey`), so the reader's own
 selection takes it away. Part of a text is not drawn selected yet.
 

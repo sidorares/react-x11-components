@@ -353,6 +353,7 @@ import {
 } from './vars.js';
 import type { IfEnvironment, Registration } from './vars.js';
 import {
+  SELECTION_SHADOW,
   GEOMETRY_OF,
   GEOMETRY_TAGS,
   ROOT_BOX_PROPS,
@@ -1808,6 +1809,7 @@ const SVG_SELECTION_PROPS = new Set([
   'stroke',
   'stroke-width',
   'color',
+  'text-shadow',
 ]);
 
 function highlightSets(candidates: readonly Candidate[]): {
@@ -13100,8 +13102,9 @@ export class Cascade {
    * What a `::selection` gives an SVG text content element's glyphs: its
    * `fill`, `stroke` and `stroke-width`, and its `color` as the fill where
    * it sets none, as Chrome paints selected SVG text (WPT's css-pseudo/
-   * svg-text-selection-002, -fill-only and textpath-selection-011). Each
-   * from the nearest element up the chain whose rules set it, as a
+   * svg-text-selection-002, -fill-only and textpath-selection-011). Its
+   * `text-shadow` goes under the text's own, and so by a name of its own
+   * (`SELECTION_SHADOW`; svg-text-selection-shadow). Each from the nearest element up the chain whose rules set it, as a
    * highlight inherits (CSS Pseudo 4, 3.5). Null where none is set.
    */
   svgSelectionPaint(el: Element): Record<string, string> | null {
@@ -13128,6 +13131,10 @@ export class Cascade {
     }
     if (!out.fill && out.color) out.fill = out.color;
     delete out.color;
+    if (out['text-shadow']) {
+      out[SELECTION_SHADOW] = out['text-shadow'];
+      delete out['text-shadow'];
+    }
     return Object.keys(out).length ? out : null;
   }
 
