@@ -8926,8 +8926,73 @@ export function installDom(
    * Each moves a step a frame, eased, from where it was to where it goes,
    * and a scroll of the same thing that is not one of its steps ends it.
    */
-  const smoothRuns = new Map<Any, { token: number; to: [number, number] }>();
+  const smoothRuns = new Map<
+    Any,
+    {
+      token: number;
+      to: [number, number];
+      /** What waits for it: told whether another scroll ended it. */
+      done: ((interrupted: boolean) => void)[];
+    }
+  >();
   let smoothSeq = 0;
+  const endSmooth = (key: Any, interrupted: boolean): void => {
+    const run = smoothRuns.get(key);
+    if (!run) return;
+    smoothRuns.delete(key);
+    for (const tell of run.done) tell(interrupted);
+  };
+  /** The smooth scrolls the call under way waits for, or null outside one. */
+  let awaited: ((tell: (interrupted: boolean) => void) => void)[] | null = null;
+  /** What a scroll method answers (CSSOM View 4, "scroll completion"): a
+   *  promise of whether another scroll interrupted it, settled once every
+   *  scroll it started is over, and at once where each was. */
+  const scrollDone = (scroll: () => void): Promise<Any> => {
+    const around = awaited;
+    const own = (awaited = [] as NonNullable<typeof awaited>);
+    try {
+      scroll();
+    } catch (error) {
+      return Promise.reject(error);
+    } finally {
+      awaited = around;
+    }
+    return new Promise((settle) => {
+      let left = own.length;
+      let interrupted = false;
+      if (!left) settle({ interrupted });
+      for (const wait of own) {
+        wait((cut) => {
+          interrupted ||= cut;
+          if (!--left) settle({ interrupted });
+        });
+      }
+    });
+  };
+  /** A scroll method's arguments, as Web IDL's overloads take them: two
+   *  numbers, or none or one dictionary. */
+  const scrollArguments = (
+    args: readonly Any[],
+    where: string,
+  ): { left?: Any; top?: Any; behavior?: Any } => {
+    if (args.length > 1) return { left: args[0], top: args[1] };
+    const options = args[0] ?? {};
+    if (typeof options !== 'object' && typeof options !== 'function') {
+      throw new TypeError(
+        `${where}: The provided value is not of type 'ScrollToOptions'.`,
+      );
+    }
+    const { behavior, left, top } = options;
+    return { left, top, behavior: scrollBehaviorOf(behavior, where) };
+  };
+  const scrollBehaviorOf = (behavior: Any, where: string): Any => {
+    if (behavior === undefined) return undefined;
+    const word = str(behavior);
+    if (word === 'auto' || word === 'instant' || word === 'smooth') return word;
+    throw new TypeError(
+      `${where}: The provided value '${word}' is not a valid enum value of type ScrollBehavior.`,
+    );
+  };
   /** Whether a scroll asked with `behavior` is smooth: as it says, or, for
    *  `auto`, as the scroller's `scroll-behavior` says. One that snaps goes
    *  at once, since each step would snap. */
@@ -8948,6 +9013,29 @@ export function installDom(
       str(style.getPropertyValue?.('scroll-behavior') ?? 'auto') === 'smooth'
     );
   };
+  /** `scroll()`, `scrollTo()` and `scrollBy()` of an element. */
+  const elementScroll = (
+    el: Any,
+    args: Any[],
+    name: string,
+    by: boolean,
+  ): Promise<Any> =>
+    scrollDone(() => {
+      const to = scrollArguments(
+        args,
+        `Failed to execute '${name}' on 'Element'`,
+      );
+      if (el._quirksRoot()) return;
+      const at = (v: Any, from: number): number | undefined => {
+        if (!by) return v === undefined ? undefined : Number(v);
+        const moved = Number(v ?? 0);
+        return from + (Number.isFinite(moved) ? moved : 0);
+      };
+      const left = at(to.left, by ? el.scrollLeft : 0);
+      const top = at(to.top, by ? el.scrollTop : 0);
+      if (left === undefined && top === undefined) return;
+      el._scrollTo(left, top, by, to.behavior);
+    });
   /** The scrollers whose `scrollend` a smooth scroll held back, which they
    *  are owed once it is over. */
   const scrollendOwed = new Set<Any>();
@@ -8977,9 +9065,15 @@ export function installDom(
     // one going there already goes on: a page that asks again at every
     // turn of a timer would otherwise start it again for good
     const going = smoothRuns.get(key);
-    if (going && going.to[0] === to[0] && going.to[1] === to[1]) return;
+    if (going && going.to[0] === to[0] && going.to[1] === to[1]) {
+      awaited?.push((tell) => going.done.push(tell));
+      return;
+    }
+    endSmooth(key, true);
     const token = ++smoothSeq;
-    smoothRuns.set(key, { token, to });
+    const done: ((interrupted: boolean) => void)[] = [];
+    smoothRuns.set(key, { token, to, done });
+    awaited?.push((tell) => done.push(tell));
     const distance = Math.hypot(to[0] - from[0], to[1] - from[1]);
     // longer for a longer way, within what a browser takes
     const duration = Math.min(700, Math.max(250, distance / 4));
@@ -8990,6 +9084,7 @@ export function installDom(
       const t = Math.min(1, (now - start) / duration);
       const eased = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
       const last = t >= 1;
+      const ended = last ? smoothRuns.get(key) : null;
       if (last) {
         smoothRuns.delete(key);
         smoothEnded(key);
@@ -9002,6 +9097,7 @@ export function installDom(
         last,
       );
       if (!last) requestFrame(tick);
+      for (const tell of ended?.done ?? []) tell(false);
     };
     requestFrame(tick);
   };
@@ -9014,7 +9110,7 @@ export function installDom(
     const doc = target.nodeType === 9 ? target : target.ownerDocument;
     for (const key of [...smoothRuns.keys()]) {
       if (key !== doc?.documentElement && !key.contains?.(target)) continue;
-      smoothRuns.delete(key);
+      endSmooth(key, true);
       smoothEnded(key);
     }
   };
@@ -16189,7 +16285,7 @@ export function installDom(
       const ok = (v: number | undefined) =>
         v !== undefined && Number.isFinite(v);
       if (behavior !== 'step') {
-        if (!scrollsSmoothly(this, behavior)) smoothRuns.delete(this);
+        if (!scrollsSmoothly(this, behavior)) endSmooth(this, true);
         else {
           // a viewport's reach is the host's to clamp to, which a frame's
           // root does not read back, and where it is is the window's to
@@ -16215,7 +16311,7 @@ export function installDom(
             );
           } else {
             // where it is already: one under way elsewhere stops
-            smoothRuns.delete(this);
+            endSmooth(this, true);
           }
           return;
         }
@@ -16252,32 +16348,14 @@ export function installDom(
         relative,
       );
     }
-    scroll(a?: Any, b?: Any): void {
-      this.scrollTo(a, b);
+    scroll(...args: Any[]): Promise<Any> {
+      return elementScroll(this, args, 'scroll', false);
     }
-    scrollTo(a?: Any, b?: Any): void {
-      if (this._quirksRoot()) return;
-      if (a && typeof a === 'object') {
-        this._scrollTo(
-          a.left === undefined ? undefined : Number(a.left),
-          a.top === undefined ? undefined : Number(a.top),
-          false,
-          a.behavior,
-        );
-      } else if (a !== undefined) this._scrollTo(Number(a), Number(b));
+    scrollTo(...args: Any[]): Promise<Any> {
+      return elementScroll(this, args, 'scrollTo', false);
     }
-    scrollBy(a?: Any, b?: Any): void {
-      if (this._quirksRoot()) return;
-      const by =
-        a && typeof a === 'object'
-          ? { x: Number(a.left ?? 0), y: Number(a.top ?? 0) }
-          : { x: Number(a ?? 0), y: Number(b ?? 0) };
-      this._scrollTo(
-        this.scrollLeft + (Number.isFinite(by.x) ? by.x : 0),
-        this.scrollTop + (Number.isFinite(by.y) ? by.y : 0),
-        true,
-        a && typeof a === 'object' ? a.behavior : undefined,
-      );
+    scrollBy(...args: Any[]): Promise<Any> {
+      return elementScroll(this, args, 'scrollBy', true);
     }
     /** Brought into view through every scroll container around it whose
      *  scroll moves it, the innermost first, and then the viewport (CSSOM
@@ -16296,7 +16374,17 @@ export function installDom(
      *  up as its `scroll-snap-align` says where it is one of its areas
      *  (CSS Scroll Snap 1, "choosing snap positions"), and a container
      *  that does not snap too. */
-    scrollIntoView(arg?: Any): void {
+    scrollIntoView(arg?: Any): Promise<Any> {
+      return scrollDone(() => this._scrollIntoView(arg));
+    }
+    _scrollIntoView(arg?: Any): void {
+      const behavior =
+        arg && typeof arg === 'object'
+          ? scrollBehaviorOf(
+              arg.behavior,
+              "Failed to execute 'scrollIntoView' on 'Element'",
+            )
+          : undefined;
       const block =
         arg && typeof arg === 'object'
           ? str(arg.block ?? 'start')
@@ -16311,7 +16399,7 @@ export function installDom(
         block,
         inline,
         false,
-        arg && typeof arg === 'object' ? arg.behavior : undefined,
+        behavior,
         // an alignment the page names is the one it is brought in with,
         // its `scroll-snap-align` aside (CSS Scroll Snap 1, 6.2)
         !!(
@@ -16323,6 +16411,35 @@ export function installDom(
         !!(arg && typeof arg === 'object') &&
           str(arg.container ?? 'all') === 'nearest',
       );
+    }
+    /** The scroll container that scrolls this (CSSOM View 7.1): the nearest
+     *  on its containing blocks that it can see, past one in a shadow tree
+     *  it is not in; else what scrolls the viewport, but for what is fixed
+     *  to it. */
+    scrollParent(): Any {
+      const own = this.ownerDocument;
+      const page = own?.scrollingElement ?? null;
+      if (
+        this === own?.documentElement ||
+        (this === own?.body && this === page) ||
+        !docRect(this)
+      ) {
+        return null;
+      }
+      const seen = new Set<Any>();
+      for (
+        let root = this.getRootNode();
+        root;
+        root = root.host?.getRootNode()
+      ) {
+        seen.add(root);
+      }
+      for (let at = flatParentNode(this); at; at = flatParentNode(at)) {
+        if (!(at instanceof Element) || at === own.documentElement) continue;
+        if (!seen.has(at.getRootNode()) || !scrollStateOf(at)) continue;
+        if (call('scrollMoves', at._id, this._id) === true) return at;
+      }
+      return call('atViewport', this._id) === '' ? null : page;
     }
     /** WebKit's, which Chrome and Firefox have and pages call: nothing
      *  where the element shows in each container around it already, and
@@ -16564,7 +16681,7 @@ export function installDom(
           if (nearest) return;
           continue;
         }
-        smoothRuns.delete(at);
+        endSmooth(at, true);
         call(
           'scrollElement',
           at._id,
@@ -16640,7 +16757,7 @@ export function installDom(
         // lined up where the glide is going
         return onward(v.scrollX + byX, v.scrollY + byY);
       }
-      if (page) smoothRuns.delete(page);
+      if (page) endSmooth(page, true);
       if (own !== document) {
         call(
           'viewScrollTo',
@@ -76988,26 +77105,28 @@ export function installDom(
   define('Audio', Audio);
   // the root's scroll, which is the viewport's, smooth where it is asked
   // to be or the root's `scroll-behavior` says (`_scrollTo`)
-  define('scrollTo', (x: Any, y?: Any) => {
-    const to = typeof x === 'object' && x ? x : { left: x, top: y };
-    const v = viewport();
-    const left = Number(to.left ?? pageScrollX(v)) || 0;
-    const top = Number(to.top ?? pageScrollY(v)) || 0;
-    const root = document.documentElement;
-    if (root) root._scrollTo(left, top, false, to.behavior);
-    else call('scrollTo', left, top);
-  });
-  define('scroll', G.scrollTo);
-  define('scrollBy', (x: Any, y?: Any) => {
-    const by = typeof x === 'object' && x ? x : { left: x, top: y };
-    const v = viewport();
-    const left = pageScrollX(v) + (Number(by.left) || 0);
-    const top = pageScrollY(v) + (Number(by.top) || 0);
-    const root = document.documentElement;
-    // a relative scroll, which a snapping root snaps the way it went
-    if (root) root._scrollTo(left, top, true, by.behavior);
-    else call('scrollTo', left, top, undefined, true);
-  });
+  const windowScroll = (args: Any[], name: string): Promise<Any> =>
+    scrollDone(() => {
+      const to = scrollArguments(
+        args,
+        `Failed to execute '${name}' on 'Window'`,
+      );
+      const v = viewport();
+      const by = name === 'scrollBy';
+      const left = by
+        ? pageScrollX(v) + (Number(to.left) || 0)
+        : Number(to.left ?? pageScrollX(v)) || 0;
+      const top = by
+        ? pageScrollY(v) + (Number(to.top) || 0)
+        : Number(to.top ?? pageScrollY(v)) || 0;
+      const root = document.documentElement;
+      // a relative scroll, which a snapping root snaps the way it went
+      if (root) root._scrollTo(left, top, by, to.behavior);
+      else call('scrollTo', left, top, undefined, by || undefined);
+    });
+  define('scrollTo', (...args: Any[]) => windowScroll(args, 'scrollTo'));
+  define('scroll', (...args: Any[]) => windowScroll(args, 'scroll'));
+  define('scrollBy', (...args: Any[]) => windowScroll(args, 'scrollBy'));
   // a string handed to one is compiled as script, which a policy without
   // `'unsafe-eval'` refuses: the timer is then never set, and its handle is
   // 0, with nothing reported but the violation (HTML 8.6, the timer

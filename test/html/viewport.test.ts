@@ -2361,6 +2361,26 @@ test('a sticky header in a single-axis scroll container holds to the viewport do
   assert.deepStrictEqual(at(), [50, 100], 'and let go');
 });
 
+test('a sticky box with a scroller on each axis holds to neither of them from the viewport', async () => {
+  // WPT's css-position/sticky/position-sticky-single-axis-basic
+  const { el } = await renderScrolled(
+    '<style>body{margin:8px}#o{overflow:clip scroll;width:100px;height:100px}' +
+      '#i{overflow:scroll clip;width:100px;height:200px}' +
+      '#s{position:sticky;top:10px;left:20px;width:10px;height:10px}</style>' +
+      '<div id="o"><div id="i"><div id="s"></div>' +
+      '<div style="width:400px;height:400px"></div></div></div>' +
+      '<div style="height:2000px"></div>',
+    600,
+  );
+  const of = (id: string) => findById(el.document, id)!;
+  await act(async () => {
+    el.scrollElementTo(of('i'), { x: 50 });
+    el.scrollElementTo(of('o'), { y: 60 });
+  });
+  const r = el.elementRect(of('s'))!;
+  assert.deepStrictEqual([r.x, r.y], [28, 18]);
+});
+
 test("a marker's vw follows the width of the viewport, where its item's style reads none", async () => {
   // css-pseudo/marker-content-014: `::marker { font-size: 3vw }` read the
   // viewport and its item did not, so a restyle in place of the item came

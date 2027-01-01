@@ -252,6 +252,57 @@ export function scrollInFrame(box: Box, at: ScrollOffset): ScrollOffset {
   return { x, y };
 }
 
+/** A scroll container's scroll as the page has it, from the low end of each
+ *  of the page's axes, with how far each goes and its scrollport's size:
+ *  what scrolls it is in the axes of its frames (`scrollStateOf`). */
+export interface PageScroll extends ScrollOffset {
+  maxX: number;
+  maxY: number;
+  width: number;
+  height: number;
+}
+
+export function pageScrollOf(box: Box, state: ScrollState): PageScroll {
+  const out: PageScroll = {
+    x: state.x,
+    y: state.y,
+    maxX: maxScroll(state, 'x'),
+    maxY: maxScroll(state, 'y'),
+    width: state.clientWidth,
+    height: state.clientHeight,
+  };
+  for (let frame = frameOf(box); frame; frame = frameOf(frame)) {
+    const { x, y, maxX, maxY, width, height } = out;
+    const up = turnsUp(frameTurn(frame));
+    out.x = up ? y : maxY - y;
+    out.y = up ? maxX - x : x;
+    out.maxX = maxY;
+    out.maxY = maxX;
+    out.width = height;
+    out.height = width;
+  }
+  return out;
+}
+
+/** A place `pageScrollOf` counts as it does, in the axes of the frames. */
+export function pageScrollInFrame(
+  box: Box,
+  state: ScrollState,
+  at: ScrollOffset,
+): ScrollOffset {
+  let { x, y } = at;
+  let maxX = maxScroll(state, 'x');
+  let maxY = maxScroll(state, 'y');
+  const turns = [...turnsAround(box)];
+  // the limits at each frame, the outermost's first, as `x` and `y` are
+  if (turns.length % 2) [maxX, maxY] = [maxY, maxX];
+  for (const up of turns) {
+    [x, y] = up ? [maxY - y, x] : [y, maxX - x];
+    [maxX, maxY] = [maxY, maxX];
+  }
+  return { x, y };
+}
+
 /** Whether a box is laid out in a frame turned an odd number of times,
  *  whose width is the page's height. */
 export function turnedOnPage(box: Box): boolean {

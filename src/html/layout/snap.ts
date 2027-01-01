@@ -46,6 +46,9 @@ export interface SnapArea {
   /** The one axis it is the container's area on, where a single-axis
    *  scroll container between them holds it on the other. */
   only?: Axis;
+  /** That scroll container's style, whose writing mode then says which axis
+   *  is the area's block axis: where each starts is still the container's. */
+  flow?: ComputedStyle;
 }
 
 /** What a snap came to: where on each axis, and the area each axis lined
@@ -114,7 +117,7 @@ function startsHigh(style: ComputedStyle, axis: Axis): boolean {
 export function snapsOn(style: ComputedStyle, axis: Axis): boolean {
   const type = style.scrollSnapType;
   if (!type) return false;
-  if (type.axis === 'both') return true;
+  if (type.axis === 'both' || type.axis === 'pair') return true;
   if (type.axis === 'block' || type.axis === 'inline') {
     const block = blockAxisOf(style);
     return type.axis === 'block' ? axis === block : axis !== block;
@@ -126,11 +129,106 @@ export function snapsOn(style: ComputedStyle, axis: Axis): boolean {
  *  Snap 1, 6.2): the first value is the container's block axis's, the
  *  second its inline axis's, and `start` the end its flow starts at — as
  *  `start` and `end` of the axis's low end here, the left or the top. */
-function alignOn(c: SnapContainer, box: Box, axis: Axis): SnapAlign {
+function alignOn(c: SnapContainer, area: SnapArea, axis: Axis): SnapAlign {
+  const flow = area.flow ?? c.style;
   const align =
-    box.style.scrollSnapAlign[axis === blockAxisOf(c.style) ? 0 : 1];
+    area.box.style.scrollSnapAlign[axis === blockAxisOf(flow) ? 0 : 1];
   if (!startsHigh(c.style, axis)) return align;
   return align === 'start' ? 'end' : align === 'end' ? 'start' : align;
+}
+
+/** The areas a container may snap to, of those it holds: under `pair` only
+ *  the ones that line up on both axes, which it snaps to on both at once. */
+export function areasFor(
+  style: ComputedStyle,
+  areas: readonly SnapArea[],
+): readonly SnapArea[] {
+  if (style.scrollSnapType?.axis !== 'pair') return areas;
+  return areas.filter(
+    ({ box, only }) => !only && !box.style.scrollSnapAlign.includes('none'),
+  );
+}
+
+/**
+ * `snapTo` under `scroll-snap-type: pair` (CSS Scroll Snap 2): one area for
+ * both axes. A scroll to a place rests at the area nearest it. One with a
+ * direction takes the nearest ahead on each axis it moved along, among those
+ * the snapport would show, and of two the one most nearly the way it went,
+ * as Chromium has it.
+ */
+function snapPair(
+  c: SnapContainer,
+  x: number,
+  y: number,
+  scroll: SnapScroll,
+): Snapped {
+  const places = c.areas.map((area) => {
+    const px = placeOf(c, area, 'x')!;
+    const py = placeOf(c, area, 'y')!;
+    return {
+      area,
+      x: px.to > px.at ? nearestIn(x, px) : px.at,
+      y: py.to > py.at ? nearestIn(y, py) : py.at,
+    };
+  });
+  type Place = (typeof places)[number];
+  const nearest = (of: readonly Place[], far: (p: Place) => number) => {
+    let off = Infinity;
+    for (const p of of) off = Math.min(off, far(p));
+    const tied = of.filter((p) => far(p) <= off + 0.5);
+    const [box] = tied.length
+      ? preferred(
+          c,
+          tied.map((p) => p.area.box),
+        )
+      : [];
+    return tied.find((p) => p.area.box === box) ?? null;
+  };
+  const away = (p: Place) => Math.hypot(p.x - x, p.y - y);
+  let best: Place | null = null;
+  const from = scroll.from;
+  if (from) {
+    const gone = { x: x - from.x, y: y - from.y };
+    const ahead = AXES.flatMap((axis) => {
+      const dir = Math.abs(gone[axis]) < 0.5 ? 0 : Math.sign(gone[axis]);
+      if (!dir) return [];
+      const at = axis === 'x' ? y : x;
+      const list = places.filter(
+        (p) =>
+          dir * (p[axis] - from[axis]) > 0.5 &&
+          shownAcross(c, p.area, axis, at),
+      );
+      // it passes over none that stops it
+      const stops = list.filter(
+        (p) => p.area.box.style.scrollSnapStop === 'always',
+      );
+      const want = axis === 'x' ? x : y;
+      const stop = nearest(stops, (p) => dir * (p[axis] - from[axis]));
+      const to = stop && dir * (want - stop[axis]) > 0 ? stop[axis] : want;
+      const one = nearest(list, (p) => Math.abs(p[axis] - to));
+      return one ? [one] : [];
+    });
+    const along = (p: Place) =>
+      ((p.x - from.x) * gone.x + (p.y - from.y) * gone.y) /
+      Math.hypot(p.x - from.x, p.y - from.y);
+    for (const p of ahead) if (!best || along(p) > along(best)) best = p;
+  }
+  best ??= nearest(places, away);
+  const none = { x, y, targetX: null, targetY: null };
+  if (!best) return none;
+  const near =
+    Math.abs(best.x - x) <= c.width * PROXIMITY &&
+    Math.abs(best.y - y) <= c.height * PROXIMITY;
+  if (!c.style.scrollSnapType!.mandatory && !near) return none;
+  const box = best.area.box;
+  return {
+    x: best.x,
+    y: best.y,
+    targetX: box,
+    targetY: box,
+    alignedX: [box],
+    alignedY: [box],
+  };
 }
 
 /** A container's snapport on an axis — its scrollport less its
@@ -158,7 +256,7 @@ function placeOf(
   c: SnapContainer,
   area: SnapArea,
   axis: Axis,
-  align: SnapAlign = alignOn(c, area.box, axis),
+  align: SnapAlign = alignOn(c, area, axis),
 ): { at: number; to: number } | null {
   if (align === 'none' || (area.only && area.only !== axis)) return null;
   const st = area.box.style;
@@ -201,7 +299,7 @@ export function initialPlace(
   area: SnapArea,
 ): { x: number; y: number } {
   const on = (axis: Axis): number => {
-    let align = alignOn(c, area.box, axis);
+    let align = alignOn(c, area, axis);
     if (align === 'none') {
       align = startsHigh(c.style, axis) ? 'end' : 'start';
     }
@@ -297,6 +395,7 @@ export function snapTo(
   y: number,
   scroll: SnapScroll = {},
 ): Snapped {
+  if (c.style.scrollSnapType?.axis === 'pair') return snapPair(c, x, y, scroll);
   const out = snapEach(c, x, y, scroll);
   if (!out.targetX || !out.targetY || out.targetX === out.targetY) return out;
   // on both axes, only an area the snapport shows where the other axis
@@ -739,6 +838,8 @@ export function resnap(
     focusMoved?: boolean;
   },
 ): Snapped {
+  const pair = c.style.scrollSnapType?.axis === 'pair';
+  if (pair && targets.x) return lineUp(c, targets.x, x, y);
   const fresh = snapTo(c, x, y);
   const out: Snapped = { ...fresh };
   const kept: { x: SnapArea | null; y: SnapArea | null } = { x: null, y: null };

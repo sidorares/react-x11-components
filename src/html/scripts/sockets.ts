@@ -82,6 +82,12 @@ export class SendWatch {
     this._schedule(0);
   }
 
+  /** What has gone is told now, and what still waits goes on being
+   *  watched. */
+  now(): void {
+    if (this._queued > this._told) this._check();
+  }
+
   stop(): void {
     if (this._timer !== null) clearTimeout(this._timer);
     this._timer = null;
@@ -407,6 +413,9 @@ export class PageSockets {
           },
           message: (data) => {
             if (s.state !== 'open' && s.state !== 'closing') return;
+            // what the server answers had left before it: the page reads its
+            // `bufferedAmount` as it hears the message
+            s.watch?.now();
             if (typeof data === 'string') {
               this._tell('__wsMessage', [id, false, data]);
             } else if (data instanceof Uint8Array) {
