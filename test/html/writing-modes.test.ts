@@ -32,6 +32,7 @@ import {
   bytesApart,
   treeOf,
   view,
+  drawnApart,
 } from './harness.js';
 import { setModal } from '../../src/html/dom.js';
 import type { PaintOp, Region } from './harness.js';
@@ -4126,3 +4127,27 @@ test('a fixed popover in a vertical page in a scroll pane is seen, its anchor be
     pixelsIn(result.ctx, { x, y: 10, width: 1, height: 1 });
   assert.deepStrictEqual([...(await at(350))], [255, 0, 0, 255]);
 });
+
+metric(
+  'collapsible white space at either end of a combined text takes no room in its cell',
+  async () => {
+    // WPT's css-writing-modes/tcy-white-space-processing-001
+    const page = (a: string, b: string, c: string) =>
+      '<div style="writing-mode:vertical-rl;font:20px sans-serif;' +
+      `width:60px">あ<span>${a}</span>い<span>${b}</span>う` +
+      `<span>${c}</span></div>` +
+      '<style>span{text-combine-upright:all}</style>';
+    assert.strictEqual(
+      await drawnApart(page('  12', '34  ', '5   6'), page('12', '34', '5 6')),
+      0,
+    );
+    // and kept white space stays in it
+    const kept = '<div style="white-space:pre">';
+    assert.ok(
+      (await drawnApart(
+        kept + page('  1', '2', '3'),
+        kept + page('1', '2', '3'),
+      )) > 0,
+    );
+  },
+);

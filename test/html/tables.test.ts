@@ -3766,3 +3766,51 @@ test("a table's height past its rows' goes to its bodies, and not to a header or
     [10, 20, 60, 10, 40, 60, 40, 60, 50, 50],
   );
 });
+
+test('no collapsed border is drawn inside a cell another overlaps', async () => {
+  // a cell spanning three rows and one spanning two columns share a slot,
+  // and the rows' and the columns' own borders cross both of them (WPT's
+  // css-tables/tentative/border-collapse-spanning-cells-004)
+  const { node } = await render(
+    '<style>body{margin:0}table{border-collapse:collapse}' +
+      'tr,col{border:4px solid #ff0000}' +
+      'td{padding:0;width:20px;height:20px;border:4px solid #008000}' +
+      'td[rowspan],td[colspan]{border:none}</style>' +
+      '<table><col><col><tr><td></td><td rowspan="2"></td></tr>' +
+      '<tr><td colspan="2" id="a"></td></tr></table>',
+  );
+  const el = view(node);
+  const a = boxOf(el, 'a');
+  const red = (await fillsOf(el)).filter(
+    (f) =>
+      f.style === parseColor('#ff0000') &&
+      f.x + f.w > a.x + 4 &&
+      f.x < a.x + a.width - 4 &&
+      f.y + f.h > a.y + 4 &&
+      f.y < a.y + a.height - 4,
+  );
+  assert.deepStrictEqual(red, []);
+});
+
+test('a collapsed border wider than its rows is drawn past the table', async () => {
+  // WPT's css-tables/collapsed-border-overflow-005, across the page: the
+  // table is a layer of its own, which was drawn no larger than its box
+  const { result, node } = await render(
+    '<style>body{margin:0}.t{display:table;table-layout:fixed;' +
+      'margin-left:40px;width:20px;border-collapse:collapse;' +
+      'will-change:transform}.r{display:table-row}' +
+      '.c{display:table-cell;height:20px}.w{border-right:60px solid #008000}' +
+      '</style><div class="t"><div class="r"><div class="c w"></div>' +
+      '<div class="c"></div></div></div>',
+  );
+  const el = view(node);
+  const table = findById(el.document, 'none');
+  assert.strictEqual(table, null);
+  const green = (await fillsOf(el)).filter(
+    (f) => f.style === parseColor('#008000'),
+  );
+  const left = Math.min(...green.map((f) => f.x));
+  const { abs } = el;
+  await expectPixel(result.ctx, abs.x + left + 2, abs.y + 10, '#008000');
+  await expectPixel(result.ctx, abs.x + left + 57, abs.y + 10, '#008000');
+});

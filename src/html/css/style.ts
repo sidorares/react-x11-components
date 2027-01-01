@@ -115,7 +115,7 @@ import {
   parseTransform,
   webkitLengths,
 } from './transform.js';
-import { pathSubpaths } from './motion.js';
+import { notePathUrl, pathSubpaths } from './motion.js';
 import type { CoordBox, Motion, MotionPath, RaySize } from './motion.js';
 import type { TransformFunction, Turn } from './transform.js';
 import { colourFilter, parseFilter } from './filter.js';
@@ -14759,6 +14759,7 @@ export function motionFrom(
     else if (name === 'url') {
       const id = /^["']?#([^"')]*)["']?$/.exec(inner)?.[1];
       path = id ? { kind: 'url', id } : null;
+      if (id) notePathUrl();
     } else if (name === 'path') {
       const d = /(["'])([\s\S]*)\1\s*$/.exec(inner)?.[2];
       const segments = d === undefined ? null : pathSubpaths(d, units.scale);

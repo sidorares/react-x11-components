@@ -4994,3 +4994,47 @@ test('-webkit-text-stroke draws the outlines of the glyphs, over the fill or und
   assert.ok(under.red >= 5, `and the half outside it, ${under.red}`);
   assert.ok(hollow.red >= 2 && hollow.blue === 0, 'an outline alone');
 });
+
+metric(
+  'the spaces an underline leaves out are left out with the text selected, and so is the spacing after the last letter',
+  async () => {
+    // WPT's css-text-decor/text-decoration-skip-spaces-005, -008 and -009.
+    // A selection asks a layout for its offsets, which took the place of its
+    // text, and the spaces could no longer be found
+    const { node } = await render(
+      '<style>body{margin:0;font:20px sans-serif}div{white-space:pre;' +
+        'text-decoration:underline;color:#ff0000}::selection{' +
+        'background:transparent;color:#ff0000}</style>' +
+        '<div>   AB   </div>',
+      300,
+    );
+    const el = view(node);
+    await act();
+    const rules = async () =>
+      (await fillsOf(el))
+        .filter((f) => f.style === parseColor('#ff0000') && f.h <= 2)
+        .map((f) => [f.x, f.x + f.w]);
+    const before = await rules();
+    assert.ok(before.length > 0 && before.every(([x]) => x > 5));
+    await act(() => void el.selectAll());
+    const after = await rules();
+    assert.ok(after.length > 0 && after.every(([x]) => x > 5), `${after}`);
+
+    const spaced = (rule: string) =>
+      '<div style="font:20px sans-serif;letter-spacing:30px;' +
+      `text-decoration:underline;text-decoration-skip-spaces:${rule}">`;
+    const of = async (rule: string) => {
+      const { node } = await render(
+        `<style>body{margin:0;color:#ff0000}</style>${spaced(rule)}AB</div>`,
+        300,
+      );
+      await act();
+      return Math.max(
+        ...(await fillsOf(view(node)))
+          .filter((f) => f.style === parseColor('#ff0000') && f.h <= 2)
+          .map((f) => f.x + f.w),
+      );
+    };
+    assert.strictEqual(Math.round((await of('none')) - (await of('all'))), 30);
+  },
+);
