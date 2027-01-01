@@ -3892,12 +3892,13 @@ to the property's through a `calc()` of it, which is also what keeps one out
 of the property's range — and append only to a list-valued property.
 What was set is what the map reads back, `opacity`'s `50%` and `step-start` as
 they were, where the block writes `0.5` and `steps(1, start)`.
+`append()` takes `filter` and `backdrop-filter` too, whose list has no commas.
 What numbers a property takes as all of its value, and which of them its
 range holds below nought, is a table of the properties Typed OM 1 knows
 (`typed-om-numbers.ts`): a number of a kind a property does not take is a
 TypeError, as a time on `backdrop-filter` is. A CSS-wide keyword reads as a
 keyword whatever the property, a colour's name as a `CSSStyleValue` where
-`currentcolor` is a keyword, and a family's names, a counter, a grid line or a
+`currentcolor` is a keyword, in a computed value too where `getComputedStyle` has the colour it is used as, and a family's names, a counter, a grid line or a
 `vertical-align` as a `CSSStyleValue`, which Typed OM 1 has no class for. The colour classes are there as well, `CSSRGB` to `CSSOKLCH` and `CSSColor`,
 each holding a channel to what its function takes — a bare number the fraction
 a percentage is, or the number or the degrees it is, by the channel, and

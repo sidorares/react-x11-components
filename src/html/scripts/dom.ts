@@ -5846,6 +5846,10 @@ export function installDom(
         // a unit, or a function, Typed OM has no numeric value for
       }
     }
+    // `anchor-scope: --a` is one name, a keyword as `all` is
+    if (name === 'anchor-scope' && /^--[\w-]+$/.test(v)) {
+      return new CSSKeywordValue(v);
+    }
     if (/^-?[a-z_][\w-]*$/i.test(v)) {
       // a colour's name is a colour, which Typed OM 1 has no class for,
       // where `currentcolor` is a keyword
@@ -5863,7 +5867,7 @@ export function installDom(
    *  `CSSStyleValue` (5.5): their lists and lines and numbers are no
    *  class's, nor are a family's names. */
   const UNREIFIED =
-    /^(?:font-family|transition-property|counter-(?:increment|reset|set)|grid-(?:row|column)-(?:start|end)|vertical-align|column-rule-width|will-change)$/;
+    /^(?:font-family|transition-property|counter-(?:increment|reset|set)|grid-(?:row|column)-(?:start|end)|vertical-align|will-change)$/;
   /** Of those, the ones whose one keyword is a keyword all the same. */
   const LONE_KEYWORD: Record<string, string> = {
     'counter-increment': 'none',
@@ -5874,11 +5878,12 @@ export function installDom(
     'grid-column-start': 'auto',
     'grid-column-end': 'auto',
     'will-change': 'auto',
+    'transition-property': 'none',
   };
   /** The properties whose computed value is a value a side, or an axis,
    *  however few it is written with, which Typed OM 1 has no class for. */
   const COMPUTED_SIDES =
-    /^(?:border-image|mask-border)-(?:outset|repeat|slice|width)$/;
+    /^(?:(?:border-image|mask-border)-(?:outset|repeat|slice|width)|border-(?:top|bottom)-(?:left|right)-radius|column-rule-(?:style|width))$/;
   /** A value's top-level comma-separated parts. */
   const commaParts = (text: string): string[] => {
     const out: string[] = [];
@@ -5984,7 +5989,12 @@ export function installDom(
     ) {
       return reifyDeclared(name, text);
     }
-    return [ofProperty(name, reifyComputed(text))];
+    return [
+      ofProperty(
+        name,
+        name === 'anchor-scope' ? reifyValue(name, text) : reifyComputed(text),
+      ),
+    ];
   };
   /** An element's computed values from the host, by kebab-case name, or
    *  null where it answers none — an element in no document. */
@@ -6513,7 +6523,9 @@ export function installDom(
           `Failed to execute 'append' on 'StylePropertyMap': ${why}`,
         );
       };
-      if (name.startsWith('--') || !LIST_VALUED.test(name)) {
+      // a list of filters is one with no commas in it
+      const spaced = name === 'filter' || name === 'backdrop-filter';
+      if (name.startsWith('--') || (!spaced && !LIST_VALUED.test(name))) {
         fail(`The property ${name} is not list-valued.`);
       }
       if (!values.length) return;
@@ -6529,13 +6541,29 @@ export function installDom(
         }
       }
       const current = str(this._decl.getPropertyValue(name)).trim();
-      if (wide.test(current) || /var\(/i.test(current)) {
+      // a shorthand's `var()` is its longhands' too
+      const whole = /^(?:transition|animation|background|mask)(?=-)/.exec(name);
+      if (
+        wide.test(current) ||
+        /var\(/i.test(current) ||
+        (whole && /var\(/i.test(str(this._decl.getPropertyValue(whole[0]))))
+      ) {
         fail('There is no list to append to.');
       }
-      const texts = this._texts('append', name, values);
+      const none = /^none$/i;
+      if (
+        spaced &&
+        (none.test(current) || values.some((v) => none.test(String(v).trim())))
+      ) {
+        fail('`none` is no list of filters.');
+      }
+      const texts = spaced
+        ? values.flatMap((v) => this._texts('append', name, [v]))
+        : this._texts('append', name, values);
+      const between = spaced ? ' ' : ', ';
       this._decl.setProperty(
         name,
-        current ? `${current}, ${texts.join(', ')}` : texts.join(', '),
+        [...(current ? [current] : []), ...texts].join(between),
       );
     }
     delete(property: Any): void {

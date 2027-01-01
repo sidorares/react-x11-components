@@ -14836,7 +14836,8 @@ function columnRows(style: ComputedStyle, ctx: UnitContext | null): void {
   if (height === undefined || height === 'auto') style.columnHeight = null;
   else if (ctx) {
     const len = parseLength(height, ctx);
-    style.columnHeight = typeof len === 'number' && len >= 0 ? len : null;
+    // a calculation under nought is held at it, and nothing else is one
+    style.columnHeight = typeof len === 'number' ? Math.max(0, len) : null;
   }
   const wrap = style.passive['column-wrap'];
   style.columnWrap = wrap === 'nowrap' || wrap === 'wrap' ? wrap : 'auto';

@@ -107,6 +107,7 @@ import {
   splitCommas,
   splitValue,
   stretchKeyword,
+  STRETCHES,
 } from './css/values.js';
 import { colorFormText, rgbaOf } from './css/color.js';
 import {
@@ -1719,6 +1720,48 @@ export function computedOver(
   out['border-right-width'] = px(style.borderRightWidth, at);
   out['border-bottom-width'] = px(style.borderBottomWidth, at);
   out['border-left-width'] = px(style.borderLeftWidth, at);
+  // some are read through what the record inherits, and composes
+  const set = (name: string, value: string): void => {
+    Object.defineProperty(out, name, {
+      value,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  };
+  // a colour that is `currentcolor` computes to the keyword (CSS Color 4,
+  // 14.4), and a `caret-color` of `auto` to that, where `getComputedStyle`
+  // answers the colour each is used as
+  const colors: [string, string | null][] = [
+    ['background-color', style.backgroundColor],
+    ['border-top-color', style.borderTopColor],
+    ['border-right-color', style.borderRightColor],
+    ['border-bottom-color', style.borderBottomColor],
+    ['border-left-color', style.borderLeftColor],
+    ['outline-color', style.outlineColor],
+    ['column-rule-color', style.columnRule.color],
+    ['text-decoration-color', style.textDecorationColor ?? 'currentColor'],
+    ['caret-color', style.caretTextColor === null ? style.caretColor : ''],
+    ['accent-color', passiveValue(style.passiveInherited, 'accent-color')],
+    [
+      'text-emphasis-color',
+      passiveValue(style.passiveInherited, 'text-emphasis-color'),
+    ],
+  ];
+  for (const [name, color] of colors) {
+    if (color && /^currentcolor$/i.test(color)) set(name, 'currentcolor');
+  }
+  if (style.caretColor === null && style.caretTextColor === null) {
+    set('caret-color', 'auto');
+  }
+  set(
+    'column-height',
+    style.columnHeight === null ? 'auto' : px(style.columnHeight, at),
+  );
+  const stretch = Object.keys(STRETCHES).find(
+    (name) => STRETCHES[name] === style.fontStretch,
+  );
+  if (stretch) set('font-stretch', stretch);
   logicalProperties(out, style);
   out['animation-duration'] = style.animations.durations
     .map((d) => (d === 'auto' ? 'auto' : secondsText(d)))
