@@ -1139,3 +1139,28 @@ both(
     );
   },
 );
+
+scripted(
+  'a cookie whose maxAge is past what a date holds lasts as long as one can, and one of no time is gone',
+  async () => {
+    // WPT's cookiestore/cookieStore_set_arguments
+    const jar = new CookieJar();
+    const [page] = await pages({
+      url: `${ORIGIN}/app/`,
+      scripts: { cookies: jar },
+      source:
+        '<p id="out"></p><script>var r = [];' +
+        "var set = function (maxAge) { return cookieStore.set({ name: 'a', value: '1', maxAge: maxAge })" +
+        "  .then(function () { return cookieStore.get('a'); })" +
+        "  .then(function (c) { r.push(c ? 'kept' : 'gone'); }, function (e) { r.push(e.name); }); };" +
+        'set(Number.MAX_SAFE_INTEGER).then(function () { return set(0); })' +
+        '.then(function () { return set(60); }).then(function () { return set(-(2 ** 63)); })' +
+        ".then(function () { document.getElementById('out').textContent = r.join(' '); });" +
+        '</script>',
+    });
+    assert.equal(
+      await until(page, 'out', (t) => t.length > 0),
+      'kept gone kept gone',
+    );
+  },
+);

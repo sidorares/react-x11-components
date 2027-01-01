@@ -234,7 +234,7 @@ test('the screen is kept on for no page that may not have it, beside one that ma
     permissions: permissions({ 'screen-wake-lock': 'granted' }),
     hidden: () => true,
   });
-  assert.equal(await hidden.until('hidden'), 'refused NotAllowedError');
+  assert.equal(await hidden.until('hidden'), 'refused InvalidStateError');
   cleanup();
 
   // a page made the interfaces itself: nothing to construct
@@ -476,4 +476,29 @@ test('the host lets the screen go as the page is hidden, whatever its realm does
   assert.equal(lock.taken, 2);
   assert.equal(lock.given, 2);
   host.dispose();
+});
+
+test('a page not shown, or a document no longer active, is refused with an InvalidStateError', async () => {
+  // Screen Wake Lock 1, 5.1.1 (WPT's wakelock-document-hidden and
+  // wakelock-onrelease of November 2026): it was a NotAllowedError
+  const shown = await page(
+    `<script>
+    const gone = document.createElement('iframe');
+    document.documentElement.append(gone);
+    const lock = gone.contentWindow.navigator.wakeLock;
+    gone.remove();
+    Promise.all([navigator.wakeLock.request('screen'), lock.request('screen')]
+      .map((p) => p.then(() => 'held', (e) => e.name)))
+      .then((r) => console.log('refused', r.join(' ')));
+  </script>`,
+    {
+      wakeLock: screenLock(),
+      permissions: permissions({ 'screen-wake-lock': 'granted' }),
+      hidden: () => true,
+    },
+  );
+  assert.equal(
+    await shown.until('refused'),
+    'InvalidStateError InvalidStateError',
+  );
 });

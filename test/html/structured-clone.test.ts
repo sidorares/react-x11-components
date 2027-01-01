@@ -507,3 +507,32 @@ test("a clone tag is one kind's alone: the reader of what crosses a thread has n
   const twice = cases.filter((c, i) => cases.indexOf(c) !== i);
   assert.deepEqual(twice, []);
 });
+
+test("a FileList goes to a worker, and a body's blob() is of its MIME type in the case it was sent in, cloned or posted, where a page's own is in lower case", async () => {
+  // WPT's structured-clone/shared.html and mimesniff/mime-types/parsing
+  const logs = await page(
+    '<input type="file" id="f"><script>' +
+      '(async function () {' +
+      'var of = function (t) { return new Response("x", { headers: { "content-type": t } }).blob(); };' +
+      'var odd = await of("Text/HTML;Charset=GBK;x");' +
+      'console.log([odd.type, structuredClone(odd).type, (await of("text/plain;a=b(")).type, (await of("nope")).type].join("|"));' +
+      'console.log([new Blob([], { type: "Nope" }).type, odd.slice(0, 1, "Te(xt").type].join("|"));' +
+      'var d = new DataTransfer(); d.items.add(new File(["hey"], "a.txt", { type: "text/plain" }));' +
+      'document.getElementById("f").files = d.files;' +
+      'var w = new Worker("worker.js");' +
+      'w.onmessage = function (e) { console.log("back " + e.data); console.log("done"); };' +
+      'w.postMessage([document.getElementById("f").files, odd]); })();' +
+      '</script>',
+    {
+      'worker.js':
+        'self.onmessage = function (e) { var l = e.data[0];' +
+        'l[0].text().then(function (t) { postMessage([l instanceof FileList, l.length, l[0].name, t, e.data[1].type].join(",")); }); };',
+    },
+  );
+  assert.deepEqual(logs, [
+    'text/html;charset=GBK|text/html;charset=GBK|text/plain;a="b("|',
+    'nope|te(xt',
+    'back true,1,a.txt,hey,text/html;charset=GBK',
+    'done',
+  ]);
+});

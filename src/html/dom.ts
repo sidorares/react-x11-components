@@ -1665,6 +1665,44 @@ export interface AdoptedSheet {
   /** The trees that hold it, which an edit is told of: shadow trees, and
    *  frames' documents of the realm's. */
   roots: Set<ShadowRoot | Document>;
+  /** The `<link import>`s of it, which an edit is told of as well. */
+  links?: Set<Element>;
+}
+
+/** The sheet each `<link rel=stylesheet import>` came to (the CSS module
+ *  links proposal): the module map's, one object for every link of its. */
+const MODULE_SHEETS = new WeakMap<Element, AdoptedSheet | null>();
+
+/** Whether a `<link>` is a CSS module's: a sheet's, with an `import`, its
+ *  specifier, over its `href`. Where no script runs there is no module map,
+ *  and it is its `href`'s, as in a browser without them. */
+export function isModuleLink(el: Element): boolean {
+  return (
+    el.attribs.import !== undefined &&
+    tagOf(el) === 'link' &&
+    !isForeign(el) &&
+    relTokens(attr(el, 'rel')).includes('stylesheet')
+  );
+}
+
+/** The sheet a module link has, or null while it has none. */
+export function moduleSheetOf(el: Element): AdoptedSheet | null {
+  return MODULE_SHEETS.get(el) ?? null;
+}
+
+/** Set it. Whether it was another. */
+export function setModuleSheet(
+  el: Element,
+  sheet: AdoptedSheet | null,
+): boolean {
+  const was = MODULE_SHEETS.get(el);
+  if (was === sheet) return false;
+  was?.links?.delete(el);
+  if (sheet) {
+    MODULE_SHEETS.set(el, sheet);
+    (sheet.links ??= new Set()).add(el);
+  } else MODULE_SHEETS.set(el, null);
+  return true;
 }
 
 /** What each frame's document of a page's realm adopted: the page's own
@@ -2759,6 +2797,53 @@ export function assignedSlot(node: ChildNode): Element | null {
   return shadow ? shadow.slotOf(node) : null;
 }
 
+/** Whether a slot of a shadow tree has anything assigned to it, after
+ *  flattening: a slot assigned to it counts by what it has, assigned or
+ *  its fallback (DOM 4.2.2.3, "find flattened slottables"). */
+export function hasSlotted(slot: Element, nested = false): boolean {
+  const root = shadowRootAround(slot);
+  // a `<slot>` outside a shadow tree is no slot, and assigned as it is
+  if (!root) return nested;
+  const assigned = root.assignedTo(slot);
+  const nodes = assigned.length || !nested ? assigned : slot.children;
+  for (const node of nodes) {
+    if (!isElement(node) || node.name !== 'slot') {
+      if (isElement(node) || node.type === 'text') return true;
+    } else if (hasSlotted(node, true)) return true;
+  }
+  return false;
+}
+
+/**
+ * The slots whose `:has-slotted` a change may have turned: every one of a
+ * shadow tree whose host's children, `slot` attributes or own slots moved, a
+ * slot whose fallback did, and each slot of a tree further in that one of
+ * them is assigned to, which counts what it has (`hasSlotted`).
+ */
+export function slotsReached(change: HtmlChange, into: Set<Element>): void {
+  const add = (slot: Element | null): void => {
+    for (let at = slot; at && !into.has(at); at = assignedSlot(at)) {
+      into.add(at);
+    }
+  };
+  const all = (root: ShadowRoot | null | undefined): void => {
+    if (root) for (const slot of root.assignment().keys()) add(slot);
+  };
+  const target = change.target as AnyNode;
+  const around =
+    target instanceof ShadowRoot ? target : shadowRootAround(target);
+  if (change.type === 'attributes') {
+    if (change.attributeName === 'name') all(around);
+    if (change.attributeName !== 'slot') return;
+    const host = target.parent;
+    if (isElement(host)) all(shadowRootOf(host));
+    return;
+  }
+  if (change.type !== 'childList' && change.type !== 'shadowRoot') return;
+  all(around);
+  if (isElement(target)) all(shadowRootOf(target));
+}
+
 /**
  * Whether `el` matches `:focus` with `focused` holding the focus: it is that
  * element, or a shadow host whose shadow tree holds it, however deep — a
@@ -3768,6 +3853,7 @@ export class HtmlSource {
     }
     const facts = freshFacts();
     facts.scanned = this.revision;
+    facts.scripting = this.scripting;
     // The document's tree, then each shadow tree as the walk meets its
     // host: a sheet is its own tree's, and a `<title>` or a `<base>` in a
     // shadow tree is not the document's, which a browser looks for in the
@@ -3979,7 +4065,8 @@ function sheetSetTitle(el: Element): string {
   if (!title || isForeign(el)) return '';
   const tag = tagOf(el);
   if (tag === 'style') return title;
-  if (tag !== 'link') return '';
+  // a module's has no title (CSS module links)
+  if (tag !== 'link' || isModuleLink(el)) return '';
   const rel = relTokens(attr(el, 'rel'));
   return rel.includes('stylesheet') && !rel.includes('alternate') ? title : '';
 }
@@ -4139,6 +4226,24 @@ function scanElements(
         if (!scanGate || scanGate.sheet(el, text)) {
           sheets.push({ kind: 'inline', text, element: el, media });
         } else facts.refusedSheets.push({ element: el, text });
+      }
+    } else if (
+      tag === 'link' &&
+      // or one a page's realm runs for a frame's document with no script
+      (facts.scripting || MODULE_SHEETS.has(el)) &&
+      isModuleLink(el)
+    ) {
+      // as a sheet the tree adopted, where the link is
+      const sheet = moduleSheetOf(el);
+      const media = sheetConditions(attr(el, 'media') ?? '');
+      if (sheet && media !== false) {
+        sheets.push({
+          kind: 'inline',
+          text: sheet.text,
+          element: el,
+          media,
+          constructed: true,
+        });
       }
     } else if (tag === 'link' && !isForeign(el)) {
       const rel = (attr(el, 'rel') ?? '').toLowerCase();
@@ -4383,6 +4488,9 @@ function pieceEnd(text: string, from: number, to: number, more: boolean) {
 interface ScannedFacts extends DocumentFacts {
   /** The revision `facts()` was computed for; -1 until it has been. */
   scanned: number;
+  /** Whether the document's scripts run, where a `<link import>` is a CSS
+   *  module's. */
+  scripting: boolean;
 }
 
 function freshFacts(): ScannedFacts {
@@ -4398,6 +4506,7 @@ function freshFacts(): ScannedFacts {
     base: null,
     drawings: [],
     scanned: -1,
+    scripting: false,
   };
 }
 

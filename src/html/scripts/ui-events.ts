@@ -861,11 +861,12 @@ export function installUIEvents(deps: UIEventDeps): UIEventInternals {
       this._inputType = String(d.inputType ?? '');
       this._isComposing = !!d.isComposing;
       this._dataTransfer = d.dataTransfer ?? null;
-      // a page's own, each kept live from here on, which throws for a point
-      // no node has (WPT's input-events-range-exceptions)
+      // a page's own, each kept live beside it from here on, which throws
+      // for a point no node has (WPT's input-events-range-exceptions)
       if (d.targetRanges !== undefined) {
-        this._given = Array.from(d.targetRanges as Iterable<Any>, (range) =>
-          targetRanges.live(range),
+        this._given = Array.from(
+          d.targetRanges as Iterable<Any>,
+          (range): [Any, Any] => [range, targetRanges.live(range)],
         );
       }
     }
@@ -886,7 +887,19 @@ export function installUIEvents(deps: UIEventDeps): UIEventInternals {
      *  that keeps the event reads nothing of it after. A listener outside
      *  the shadow tree they are in is told of none. */
     getTargetRanges(): Any[] {
-      if (this._given) return this._given.map(targetRanges.still);
+      // a page's own are the ranges it gave, until a change to the tree
+      // moves one
+      if (this._given) {
+        return this._given.map(([given, live]: [Any, Any]) => {
+          const now = targetRanges.still(live) as Any;
+          return now.startContainer === given.startContainer &&
+            now.startOffset === given.startOffset &&
+            now.endContainer === given.endContainer &&
+            now.endOffset === given.endOffset
+            ? given
+            : now;
+        });
+      }
       if (this._phase === 0) return [];
       const at = (this as Any).currentTarget;
       return (this._ranges ?? []).filter((r) => targetRanges.seen(r, at));

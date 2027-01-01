@@ -7493,7 +7493,9 @@ document's. So **a host that answers a stylesheet hands back its `headers`**,
 or every sheet is of the default policy, and **anything new that asks for
 what a sheet names goes through the node's `ask`**, which is the one place
 that looks the URL up. A URL is noted with its fragment and without, since a
-drawing asks for the document a `url(paint.svg#g)` names without it.
+drawing asks for the document a `url(paint.svg#g)` names without it. One of
+another origin that no CORS let through refers them by the address it was
+asked for at, never where its redirects led, which no page may learn.
 
 **The browser runs each tab's page in a `<Frame>`, and two things about a
 pane are worth knowing before the next example makes one.** A pane is a
@@ -15805,6 +15807,14 @@ differ in goes in `computedOver`**. And a value a calculation takes out of its
 property's range is held in it as it computes, a percentage alone as much as a
 length (`nonNegativeLen`, CSS Values 4, 10.12), so **anything new that parses a
 value with a range asks it, and never drops a calculation for its sign**.
+
+**A `<link import>`'s sheet is its module's, and belongs to no link**
+(`setModuleSheet` in `dom.ts`, `_moduleLink` in the host). The scan reads it
+as a sheet the tree adopted, where the link stands, so it is `constructed`:
+it has no title, tells no `load` of the element's own, and its edits reach it
+through `AdoptedSheet.links`. So **anything that reads a `<link>`'s `href` for
+a sheet asks `isModuleLink` first**, and a page's `link.sheet` goes through
+`sheetOf`, which answers a module's and, of an `href`'s yet to come, none.
 
 **A rule list is kept, and its rules with it** (`syncRules`, `detachRule`).
 Rules are their texts, made into objects as a page reads them, and a list
