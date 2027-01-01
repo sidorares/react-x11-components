@@ -583,3 +583,72 @@ test('an event before the document has loaded is after the one before it', async
   ]);
   page.result.unmount();
 });
+
+test('an animation of pathLength is read as the property it presents', async () => {
+  const out = await atLoad(
+    `<path id="p" d="M0,0 L100,0" pathLength="100"><animate attributeName="pathLength" from="100" to="200" dur="4s" fill="freeze"/></path>`,
+    `var out = [];
+     [0, 1, 4].forEach(function (t) { at(t); out.push(getComputedStyle($('p')).getPropertyValue('path-length')); });
+     return out;`,
+  );
+  assert.deepEqual(out, ['100px', '125px', '200px']);
+
+test('an animation is none the worse for its attributeType, a unit on its rotate or a sum for its by', async () => {
+  const out = await atLoad(
+    `<polygon id="p" points="1 0 2 0"><set attributeName="points" attributeType="CSS" to="3 0 4 0"/></polygon>
+     <rect id="m"><animateMotion from="0,0" to="200,0" rotate="45deg" fill="freeze" dur="4s"/></rect>
+     <rect id="b" width="10"><animate attributeName="width" by="calc(4% + 8px)" dur="4s"/></rect>
+     <rect id="c" width="9"><animateMotion path="M100,100c0,200 200,200 200,0" rotate="auto" dur="4s" fill="freeze"/></rect>`,
+    `var out = [];
+     at(2);
+     out.push($('p').animatedPoints.getItem(0).x, $('m').getCTM().a, $('b').width.animVal.value);
+     at(4);
+     var c = $('c').getCTM();
+     out.push(Math.round(c.a * 1000) / 1000 + 0, Math.round(c.b * 1000) / 1000);
+     return out;`,
+  );
+  assert.deepEqual(out, [3, 1, 18, 0, -1]);
+});
+
+test('a path animation runs to a path up to its error, and to what its parent computes', async () => {
+  const out = await atLoad(
+    `<path id="e" d="M 4 4 L 6 4"><animate attributeName="d" from="M 0 0 L 9 9" to="ERROR" dur="4s" fill="freeze"/></path>
+     <g style="d: path('M0,50h100')"><path id="i"><animate attributeName="d" values="M0,50h50; inherit" dur="4s" fill="freeze"/></path></g>
+     <svg id="v" viewBox="0 0 100 100"><animate attributeName="viewBox" from="0 0 100 100" to="50 50 50 50," dur="4s"/></svg>`,
+    `at(2);
+     return [getComputedStyle($('e')).d, getComputedStyle($('i')).d, $('v').viewBox.animVal.x];`,
+  );
+  assert.deepEqual(out, ['none', 'path("M 0 50 H 75")', 0]);
+});
+
+test('a seek to before an interval takes back what a script began, and accessKey() begins nothing', async () => {
+  const out = await atLoad(
+    `<rect id="r"><animate id="a" attributeName="x" from="30" to="90" dur="3s" begin="indefinite" fill="freeze"/>
+       <set id="k" attributeName="width" to="20" begin="accessKey(a)"/></rect>`,
+    `var a = $('a'), out = [];
+     at(1); a.beginElement(); out.push(a.getStartTime());
+     at(2); a.beginElement(); at(3); out.push(a.getStartTime());
+     at(2.5); out.push(a.getStartTime());
+     at(0); try { a.getStartTime(); } catch (e) { out.push(e.name); }
+     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
+     $('r').dispatchEvent(new Event('accessKey(a)'));
+     try { $('k').getStartTime(); } catch (e) { out.push(e.name); }
+     return out;`,
+  );
+  assert.deepEqual(out, [1, 2, 2, 'InvalidStateError', 'InvalidStateError']);
+});
+
+test('an animation put back while it repeats goes on telling its repeats', async () => {
+  const out = await atLoad(
+    `<animate id="a" attributeName="visibility" to="visible" begin="0s" dur="2s" repeatCount="4"/>
+     <rect id="r" fill="red"><set attributeName="fill" to="lime" begin="a.repeat(3)"/></rect>`,
+    `root.unpauseAnimations(); at(4.5);
+     var a = $('a'); a.remove(); a = root.appendChild(a.cloneNode());
+     var told = new Promise(function (go) { a.addEventListener('repeatEvent', function (e) { go(e.detail); }); });
+     at(5.999);
+     return told.then(function (n) {
+       return new Promise(requestAnimationFrame).then(function () { return [n, getComputedStyle($('r')).fill]; });
+     });`,
+  );
+  assert.deepEqual(out, [3, 'rgb(0, 255, 0)']);
+});

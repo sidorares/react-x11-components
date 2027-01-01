@@ -4837,6 +4837,11 @@ its attributes', a CSS transform's too, and a run of text is measured in the
 element's font.
 Each element has its interface, `createSVGMatrix` and `createSVGPoint` among
 what an `<svg>` makes.
+`getBBox()` takes `{ fill, stroke }`, the stroke's box being around its caps
+and joins as drawn; its `markers` and `clipped` are not read.
+A shape in a `<defs>` or under `display: none` has the box it would have if it
+were rendered, and a `<symbol>` itself, or a shape that is `display: none`, one
+of nothing.
 A negative width, height or radius is `auto`, so a shape with one has a box of
 nothing, an ellipse's `auto` radius is its other one, and an `<image>`'s `auto`
 or negative size is its image's natural size, or of its other side through its
@@ -4904,6 +4909,10 @@ and `y` its element's lists give it or where the one before ended, moved by
 `getEndPositionOfChar()`, `getExtentOfChar()`, `getRotationOfChar()` and
 `getCharNumAtPosition()` read them, down the line where `writing-mode` runs
 it down.
+A character's length has the `letter-spacing` and `word-spacing` after it, one
+that reads from right to left starts at its right, a point is looked for in
+each character's cell as it is turned, and `selectSubString()` selects.
+`caretPositionFromPoint()` finds the nearer side of the character at the point.
 What a `<textPath>` holds is on its path, its own `path`'s or that of the
 shape its `href` names, from its `startOffset`, on its `side`, and what falls
 past the path's end is not drawn.
@@ -4967,8 +4976,12 @@ worked out: it reads the value at rest.
 outermost `<svg>`'s clock, which starts at the document's `load` and which
 `pauseAnimations()`, `unpauseAnimations()` and `setCurrentTime()` drive
 (`src/html/scripts/smil.ts`). Their begin and end lists take offsets,
-syncbases, events, `repeat(n)`, `accessKey()` and `indefinite`, with `dur`,
-`repeatCount`, `repeatDur`, `min`, `max`, `restart` and `fill`. Values go by
+syncbases, events, `repeat(n)` and `indefinite`, with `dur`,
+`repeatCount`, `repeatDur`, `min`, `max`, `restart` and `fill`.
+As in every browser, `accessKey()` begins and ends nothing and `attributeType`
+is not read, and a seek back to before an interval began takes back the times a
+script or an event gave.
+Values go by
 `values`, `from`, `to` and `by`, every `calcMode` with `keyTimes` and
 `keySplines`, `additive` and `accumulate`, over numbers, lengths in any unit,
 colours, `currentColor` and `inherit`, lists, transforms, path data and a
@@ -11478,6 +11491,8 @@ rule's.
 A shape's `pathLength` scales its `stroke-dasharray` and
 `stroke-dashoffset`, in an attribute or a rule, by its outline's length over
 it, and a `pathLength` of 0 draws the stroke whole (SVG 2, 9.4.3).
+It presents the property `path-length`, `none` or a length, which a rule or a
+`style` sets over it.
 A pattern with no tile, one with no `width` or `height`, a `viewBox` of no
 area or nothing in it, paints what a paint server that is not there does.
 A gradient's stop may be `currentcolor`, its stops are mixed in linear light

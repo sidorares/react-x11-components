@@ -6626,6 +6626,13 @@ until its end, so a line that runs down gets it as well. And **the copy is
 made again by `TextPlacer.key`**, so anything else a placement comes to read
 of the document joins it.
 
+**What `getBBox()` is asked is not what the drawing is measured by**
+(`askedBox`, `unboxed` in `svg-geometry.ts`): a shape in a `<defs>` has a box
+to a page and none to the group around it, so anything new that measures a
+drawing asks `unrendered` and `bboxOf`, and only a page's question `unboxed`.
+**Whether an outline is closed is `closes`'s to say**, never whether its ends
+meet: an open path whose ends meet has two caps there.
+
 **What the page selects of a drawing's text is painted from its nodes**
 (`_svgSelected`, `svgSelectionPaint`, `withSelected` in `paintSvg`). A
 drawing's text is in no line of the document's, so the selection's places in
@@ -12505,6 +12512,9 @@ load-bearing.
   a `<label>` finds one, and `<math><input>` draws a widget where all three
   draw nothing. `<math><style>` stays `display: none`: Chromium and WebKit draw
   nothing of it, and Firefox its text.
+- **What is taken out of a drawing says so itself from then on** (`_childList`
+  in the host): it was SVG's by where it stood, so a copy made of it while it
+  was out was an unknown HTML element, and a cloned `<animate>` ran nothing.
 - **SVG has a `<style>` and a `<script>` of its own, so those are not foreign**
   (`isStyleOrScript`). The parser marks them in MathML alone: one in a drawing
   says nothing, is a sheet or runs, and is an SVG element to a page, as the

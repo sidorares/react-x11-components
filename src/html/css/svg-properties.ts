@@ -419,6 +419,7 @@ const lengthProperty = (
     return lengthPercentage(value, true, !!opts.positive);
   },
 });
+const pathLengths = lengthProperty('0px', false, { positive: true });
 const keywordProperty = (
   inherited: boolean,
   ...words: string[]
@@ -584,6 +585,21 @@ export const SVG_PROPERTIES: Readonly<Record<string, SvgProperty>> = {
   r: lengthProperty('0px', false, { positive: true }),
   rx: lengthProperty('auto', false, { positive: true, auto: true }),
   ry: lengthProperty('auto', false, { positive: true, auto: true }),
+  // how long a shape's outline is taken to be, which its dashes are of and
+  // what the `pathLength` attribute presents (svgwg#773, WPT's
+  // svg/path/parsing): `none` or a length, and no percentage
+  'path-length': {
+    ...pathLengths,
+    initial: 'none',
+    specified: (value) =>
+      /^none$/i.test(value.trim())
+        ? 'none'
+        : value.includes('%')
+          ? null
+          : pathLengths.specified(value),
+    computed: (said, units) =>
+      said === 'none' ? said : pathLengths.computed(said, units),
+  },
   // a path's geometry (SVG 2, 9.3.2): `path()` of the data, as Chromium
   // writes it, a command and each of its numbers apart by a space
   d: {
@@ -677,6 +693,17 @@ export function pathDataText(text: string, prefix: boolean): string | null {
   return out.join(' ');
 }
 
+/** The shapes a `pathLength` measures. */
+const PATHS = new Set([
+  'path',
+  'rect',
+  'circle',
+  'ellipse',
+  'line',
+  'polyline',
+  'polygon',
+]);
+
 /** Which of the geometry properties an element's attribute stands for
  *  (SVG 2, 9.4): `cx` on a circle or an ellipse, `x` on a rectangle, an
  *  image, a `<foreignObject>`, an `<svg>` or a `<use>`. */
@@ -689,7 +716,13 @@ const GEOMETRY_ON: Record<string, ReadonlySet<string>> = {
   x: new Set(['rect', 'image', 'foreignobject', 'svg', 'use', 'symbol']),
   y: new Set(['rect', 'image', 'foreignobject', 'svg', 'use', 'symbol']),
   d: new Set(['path']),
+  'path-length': PATHS,
 };
+
+/** Each of an element's attributes by the property it presents, where that
+ *  goes by another name. */
+export const presentedAs = (attribute: string): string =>
+  attribute === 'pathLength' ? 'path-length' : attribute;
 
 /** Whether an SVG element's attribute of a property's name is a
  *  declaration of it: every presentation attribute but the geometry
@@ -889,7 +922,7 @@ export function animateSvgValue(
     }
     case 'path': {
       // the same commands, each number run and an arc's flags as numbers,
-      // any but 0 being set (SVG 2, 9.3.2)
+      // one past 0 being set (SVG 2, 9.3.2)
       const xs = pathTokens(a);
       const ys = pathTokens(b);
       if (!xs || !ys || xs.length !== ys.length) return over();
@@ -909,7 +942,7 @@ export function animateSvgValue(
         const flag = cmd === 'A' && (arg % 7 === 3 || arg % 7 === 4);
         arg += 1;
         const at = x + (y - x) * q;
-        out.push(numberText(flag ? (at === 0 ? 0 : 1) : at));
+        out.push(numberText(flag ? (at > 0 ? 1 : 0) : at));
       }
       return `path("${out.join(' ')}")`;
     }
