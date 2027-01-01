@@ -1405,6 +1405,9 @@ export interface HandleInternals {
   /** What is selected in the document, as it is drawn: what a copy of it
    *  puts on the clipboard. */
   selectedText(): string;
+  /** Whether the document's parser has the element open: its end tag not
+   *  met yet. */
+  parserOpen?(element: Element): boolean;
   /** `document.write` from the script the parse waits at, into the input
    *  stream after it (`HtmlViewNode.parserWrite`): false where the parse
    *  waits at no such script. */
@@ -8405,6 +8408,11 @@ export class DomHost {
     },
     scriptMade: (el) => this._forceAsync.has(el),
     connected: (el) => documentHolding(el) === this.document,
+    // a frame's document has its parse kept by it, and a page's its view
+    open: (el) =>
+      parseOf(this.document)?.isOpen(el) ??
+      this._handle.parserOpen?.(el) ??
+      false,
   });
 
   /** What an element fetches settled, or the script ran: it holds the

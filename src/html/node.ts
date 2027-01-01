@@ -4632,6 +4632,11 @@ export class HtmlViewNode extends Node {
   /** The script `onParserBlocked` was last called with. */
   private _blockedSent: Element | null = null;
 
+  /** Whether the parser has an element open, its end tag not met yet. */
+  parserOpen(el: Element): boolean {
+    return this._source.isOpen(el);
+  }
+
   /**
    * `document.write` from the script the parse waits at (`HtmlSource.write`):
    * the markup parsed into the tree after the script, for the next restyle,
