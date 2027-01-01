@@ -16332,7 +16332,14 @@ export class DomHost {
       'linkSheet',
       function (op, a, b, c, d) {
         const el = this._element(a);
-        if (!isModuleLink(el)) return this._sheetPending(el) ? 0 : -1;
+        if (!isModuleLink(el)) {
+          // nor has one that is asked for by nobody, an alternate one of no
+          // title
+          return this._sheetPending(el) ||
+            linkApplies(el, relTokens(el.attribs.rel)) === 'no'
+            ? 0
+            : -1;
+        }
         return moduleSheetOf(el) ? (this._moduleAsks.get(el)?.sheet ?? 0) : 0;
       },
     ],
@@ -16496,9 +16503,9 @@ export class DomHost {
                   el.attribs.rel ?? '',
                 ) &&
                 // a disabled one has no sheet (HTML 4.6.7), and an
-                // alternate one has one that styles nothing; a module's has
-                // one once it is in
-                el.attribs.disabled === undefined &&
+                // alternate one has one that styles nothing, but none with
+                // no title; a module's has one once it is in
+                linkApplies(el, relTokens(el.attribs.rel)) !== 'no' &&
                 (!isModuleLink(el) || !!moduleSheetOf(el))),
             root.children,
           )

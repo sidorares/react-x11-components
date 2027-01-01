@@ -107,6 +107,14 @@ article, aside, footer, header, hgroup, main, nav, section, details,
 summary, dir, menu, center, dialog, search {
   display: block;
 }
+/* and each isolates what it holds from the text around it, where a page sets
+   it inline (HTML 15.3.3 to 15.3.8) */
+div, p, h1, h2, h3, h4, h5, h6, ol, ul, li, dl, dt, dd, blockquote, pre,
+table, form, figure, figcaption, address, article, aside, footer, header,
+hgroup, main, nav, section, summary, dir, menu, center, listing, plaintext,
+xmp, output, caption, colgroup, col, thead, tbody, tfoot, tr, td, th {
+  unicode-bidi: isolate;
+}
 /* HTML's rendering of a marquee: an inline block as wide as its line,
    whose content goes by inside it, cut to it whatever the page says
    (HTML 15.5.10), as Blink and WebKit draw it */
@@ -172,10 +180,7 @@ html|slot { display: contents; }
    \`autoDirected\`), and a <bdo> overrides, whatever its \`dir\` says. The
    \`dir\` attribute's isolation is a presentational hint (\`hints\`), where
    the attribute is read already, rather than a selector every element
-   tries. HTML 15.3.3 to 15.3.8 isolate the block-level elements too, which
-   waits for an isolated inline box's geometry: its contents are laid out
-   as a piece of their own, whose last white space hangs, so an \`li\` set
-   inline would start a space early, over the one before it */
+   tries */
 bdi { unicode-bidi: isolate; }
 bdo { unicode-bidi: isolate-override; }
 

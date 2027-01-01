@@ -17432,7 +17432,8 @@ test('a focus listener reads :focus and :focus-visible in the computed style of 
 test("focus()'s focusVisible shows the focus or not, as the page says, whatever the document would decide", async () => {
   // HTML 6.6.3, the focus() method steps: a field shows its focus however
   // it took it, and a button a script focuses after a press does not, but
-  // `focusVisible` decides for both (WPT's focusVisible)
+  // `focusVisible` decides for both (WPT's focusVisible). One that has the
+  // focus shows it as it did (focusVisible-already-focused)
   const doc = await hosted(
     `<button id="b">b</button><input id="i"><div id="d" tabindex="0">d</div>
      <p id="out"></p>
@@ -17453,7 +17454,10 @@ test("focus()'s focusVisible shows the focus or not, as the page says, whatever 
      </script>`,
   );
   await settle();
-  assert.equal(doc.text('out'), 'i:false d:false b:true i:true d:false d:true');
+  assert.equal(
+    doc.text('out'),
+    'i:false d:false b:true i:true d:false d:false',
+  );
 });
 
 test("an option is a select's however deep it stands, in a wrapper as much as in an optgroup", async () => {
@@ -41275,4 +41279,32 @@ test("a press on a scroller's ::scroll-button() follows no link around it, and o
     assert.equal(said(doc, 'location.hash'), hash, css);
     await cleanup();
   }
+});
+
+test('a submit event is composed and keeps its submitter, a cell of a ruled table takes its own colour, and an alternate sheet of no title is none', async () => {
+  // WPT's SubmitEvent, table-border-color-not-inherited and LinkStyle
+  const doc = await hosted(
+    `<link id="l" rel="alternate stylesheet" title="" href="data:text/css,">
+       <table rules="all" style="border-color:red"><tr><td id="c" style="color:rgb(0,0,255)">x</td></tr></table>
+       <style id="y" type="text/html">p{}</style>
+       <div id="h"></div><p id="out"></p><script>
+       const r = [];
+       const root = document.getElementById('h').attachShadow({ mode: 'open' });
+       const form = document.createElement('form');
+       const button = document.createElement('button');
+       form.append(button); root.append(form);
+       form.addEventListener('submit', (e) => {
+         e.preventDefault();
+         setTimeout(() => {
+           r.push(e.submitter === button, e.composed);
+           r.push(getComputedStyle(document.getElementById('c')).borderTopColor);
+           r.push(document.getElementById('l').sheet, document.getElementById('y').sheet);
+           document.getElementById('out').textContent = r.join(' ');
+         });
+       });
+       button.click();
+       </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'true true rgb(0, 0, 255)  ');
 });
