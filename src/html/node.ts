@@ -16920,8 +16920,8 @@ export class HtmlViewNode extends Node {
     get key() {
       return `${node._webFonts.generation} ${node._scale}`;
     },
-    place(text, outlines) {
-      const placed = placedText(text, node._svgMeasureNow(), outlines);
+    place(text, outlines, anyway) {
+      const placed = placedText(text, node._svgMeasureNow(), outlines, anyway);
       return (
         placed && {
           ...placed,

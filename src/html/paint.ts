@@ -24921,7 +24921,7 @@ function drawingFilterPainter(
     const made = (as: string, run: FilterStep[]) => {
       const kept = store.at(
         job.element,
-        `drawing filter${as}`,
+        `drawing filter${as}${job.shadow ?? ''}`,
         box,
         r.width,
         tall,
