@@ -10500,8 +10500,9 @@ writes them back as those two.
 - `frame-sizing` (CSS Sizing 4, 5.3) on an `<iframe>`: `content-width`,
   `content-height`, `content-block-size` and `content-inline-size`, the last
   two by the frame's own writing mode, take that dimension of the frame's
-  natural size from its document's scrolling area, where the document opted
-  in with `<meta name=responsive-embedded-sizing>` in its `<head>`; the other
+  natural size from what its document holds, smaller than the frame was or
+  larger, where the document opted in with
+  `<meta name=responsive-embedded-sizing>` in its `<head>`; the other
   dimension is HTML's 300 by 150, and a `width` or a `height` of the frame's
   own wins, as it does over any natural size.
   The size is taken at the document's first layout after its parse ends, at
@@ -10510,7 +10511,11 @@ writes them back as those two.
   `NotAllowedError` in a window in no `<iframe>`, or whose document did not
   opt in.
   The viewport the document first gave its size in is locked, as the
-  specification has it, so the size is never less than that.
+  specification has it, and the document is measured in that one: a `100vh`
+  in it is of the frame as it was, and not of the one it grew.
+  A `<meta>` the parser met says so for good, whatever a script does to it.
+  Not done: a frame that goes to another origin keeps the size it had until
+  the new document has said its own.
   The frame learns the size from the view drawing its document, which only
   `<Html scripts>`'s frames tell it: a host that mounts its own view over a
   frame gives it none.

@@ -1,0 +1,95 @@
+// Sizes held by more than one limit, and by a box turned on its side: a
+// ratio under two limits, a track's growth limit, percentage rows under a
+// `max-height`, and vertical items of a flex box. WPT's `css/css-sizing/
+// aspect-ratio/`, `css-grid/` and `css-flexbox/` hold the rest.
+import { afterEach } from 'node:test';
+import assert from 'node:assert';
+import { cleanup } from 'react-x11/test';
+import { boxOf, findById, metric, render, view } from './harness.js';
+
+afterEach(cleanup);
+
+metric(
+  'a border-box ratio is held to both limits of its border box, and a table to its least height through one',
+  async () => {
+    const canvas = (id: string, w: number, h: number, style: string) =>
+      `<canvas id="${id}" width="${w}" height="${h}" style="box-sizing:border-box;aspect-ratio:1;${style}"></canvas>`;
+    const { node } = await render(
+      canvas('a', 100, 50, 'max-width:50px;max-height:70px;padding-top:50px') +
+        canvas(
+          'b',
+          50,
+          100,
+          'max-width:70px;max-height:50px;padding-left:50px',
+        ) +
+        canvas(
+          'c',
+          50,
+          100,
+          'min-width:150px;min-height:175px;padding-left:50px',
+        ) +
+        '<table id="t" style="aspect-ratio:2;min-height:60px;border-spacing:0"><tr><td style="padding:0"><div style="width:9px;height:9px"></div></table>',
+    );
+    const el = view(node);
+    const size = (id: string) => [boxOf(el, id).width, boxOf(el, id).height];
+    assert.deepStrictEqual(size('a'), [50, 50]);
+    assert.deepStrictEqual(size('b'), [50, 50]);
+    assert.deepStrictEqual(size('c'), [175, 175]);
+    assert.deepStrictEqual(size('t'), [120, 60]);
+  },
+);
+
+metric(
+  'an auto track an item was held in keeps its growth limit, and rows of a percentage are of a height no greater than the grid is',
+  async () => {
+    const { node } = await render(
+      '<div id="a" style="display:grid;grid-template-columns:repeat(4,auto);width:350px">' +
+        '<div style="grid-column:1/3;width:100px"></div>' +
+        '<div id="b" style="grid-column:2/5;grid-row:2"><div style="width:300px"></div></div>' +
+        '<div id="c" style="grid-column:3;grid-row:1/3"></div></div>' +
+        '<div style="display:grid;max-height:50px;grid-auto-rows:50%"><div id="r"><div style="height:100px"></div></div></div>',
+    );
+    const el = view(node);
+    assert.strictEqual(boxOf(el, 'b').x - boxOf(el, 'a').x, 50);
+    assert.strictEqual(boxOf(el, 'r').height, 25);
+  },
+);
+
+metric(
+  "a vertical item takes a column's share for its lines, its basis by its content's name, and an empty editable one is a line wide",
+  async () => {
+    const two = '<i style="float:left;width:50px;height:50px"></i>'.repeat(2);
+    const item = (id: string, basis: string) =>
+      '<div style="display:flex;flex-flow:column;width:75px;height:75px">' +
+      `<div id="${id}" style="writing-mode:vertical-rl;flex:none;flex-basis:${basis};min-height:0">${two}</div></div>`;
+    const { node } = await render(
+      '<div style="height:100px"><div style="display:flex;flex-flow:column;min-height:100%">' +
+        '<div style="flex-grow:1;writing-mode:vertical-rl"><div id="s" style="height:100%"></div></div></div></div>' +
+        item('min', 'min-content') +
+        item('max', 'max-content') +
+        item('fit', 'fit-content') +
+        '<div id="e" contenteditable style="display:flex;writing-mode:vertical-rl;height:50px;font-size:20px;line-height:24px"></div>' +
+        '<div id="g" contenteditable style="display:flex;font-size:20px;line-height:24px"></div>',
+    );
+    const el = view(node);
+    // in the axes of its frame, whose lines run down the page
+    assert.strictEqual(boxOf(el, 's').width, 100);
+    const heights = ['min', 'max', 'fit'].map((id) => boxOf(el, id).height);
+    assert.deepStrictEqual(heights, [50, 100, 75]);
+    assert.strictEqual(boxOf(el, 'e').width, 24);
+    assert.strictEqual(boxOf(el, 'g').height, 24);
+  },
+);
+
+metric(
+  "an absolute box in a vertical scroller is held to the side its scroll starts at, in its frame's axes",
+  async () => {
+    const { node } = await render(
+      '<div id="c" style="position:relative;overflow:scroll;width:100px;height:100px;writing-mode:vertical-rl;direction:rtl">' +
+        '<div style="position:absolute;width:150px;height:150px;inset:50px;place-self:start"></div></div>',
+    );
+    const el = view(node);
+    const state = el.scrollStateOf(findById(el.document, 'c')!)!;
+    assert.deepStrictEqual([state.width, state.height], [200, 200]);
+  },
+);

@@ -7041,6 +7041,19 @@ export class Cascade {
     return ((VIEWPORT_SIDES.get(style) ?? 0) & sides) !== 0;
   }
 
+  /** That an element keeps the style it had, which the one just worked out
+   *  for it came to as well, whatever that one read: `height: 260px` made
+   *  `100vh` in a viewport 260 tall is the same style, and follows the
+   *  viewport from then on. */
+  keepsReads(style: ComputedStyle, made: ComputedStyle): void {
+    if (style === made) return;
+    for (const notes of [VIEWPORT_SIDES, ROOT_READS]) {
+      const read = notes.get(made);
+      if (read) notes.set(style, (notes.get(style) ?? 0) | read);
+    }
+    if (FACE_READS.has(made)) FACE_READS.add(style);
+  }
+
   /** Whether a pseudo-element's style holds a length of those sides of
    *  the viewport (`_pseudoSides`), which its element's restyle in place
    *  does not make again. */

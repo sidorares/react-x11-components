@@ -15788,6 +15788,15 @@ takes room along the line.
 `scrolls` says only that it scrolls at all. An automatic least size and a
 baseline ask the axis.
 
+**What a viewport unit was computed at is noted even while nothing reads one**
+(`_styledWidth`, `_styledHeight`): a document with no `vh` keeps its styles
+across a move of the viewport, and they stand for the new height from then on.
+Left at the old one, a `vh` a script set later was taken for the old height's.
+And **a frame's document is measured for its frame in the viewport it had
+first** (`LOCKED_VIEWPORTS`, by the document), by a layout of its own
+(`_tellFrameSize`), so anything new a frame takes from its document goes
+through that.
+
 **A `stretch()` is the length it comes to, in the size's own field**
 (`css/stretch.ts`): its argument less the edges between the margin box and the
 box the size is of, taken off once the style is whole (`settleStretch`), with

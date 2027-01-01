@@ -9589,6 +9589,15 @@ export class HtmlViewNode extends Node {
     const sides =
       (this._styledWidth !== target ? VIEWPORT_WIDTH : 0) |
       (this._styledHeight !== viewport ? VIEWPORT_HEIGHT : 0);
+    // where nothing reads a side, every style is as good as computed at it:
+    // kept at the size before, a `vh` a script sets after the viewport moved
+    // was taken for one of that size, and stayed as it was when it came back
+    if (!cascade.readsViewportWidth && !cascade.queriesViewportWidth) {
+      this._styledWidth = target;
+    }
+    if (!cascade.readsViewportHeight && !cascade.queriesViewportHeight) {
+      this._styledHeight = viewport;
+    }
     if (
       (sides & VIEWPORT_WIDTH && cascade.queriesViewportWidth) ||
       (sides & VIEWPORT_HEIGHT && cascade.queriesViewportHeight) ||
@@ -9700,6 +9709,11 @@ export class HtmlViewNode extends Node {
         // placed against: that layout is made again whole, and the
         // Guardian, whose ads are `max-width` in `vw`, paid for two a step.
         if (!laidWhole(tree)) crossing = true;
+      } else {
+        // and where no style holds one any more, each is as good as computed
+        // here
+        this._styledWidth = target;
+        this._styledHeight = viewport;
       }
     }
 
@@ -20751,7 +20765,7 @@ export class HtmlViewNode extends Node {
           if (diff.fade) fading.add(el);
           if (diff.lends) lending.add(el);
           if (diff.wills || diff.stacks) asked.set(el, diff);
-        }
+        } else cascade.keepsReads(kept.style, made);
       }
       fresh.set(el, style);
       return style;
@@ -27740,6 +27754,7 @@ export class HtmlViewNode extends Node {
         had.inFlex,
       );
       if (hoverChange(had.style, made) !== null) return true;
+      cascade.keepsReads(had.style, made);
       if (pseudoRules !== HOVER_PSEUDO_NONE && generates(el, made)) return true;
       same.add(el);
       return false;
