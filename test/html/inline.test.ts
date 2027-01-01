@@ -2806,3 +2806,38 @@ metric(
     assert.equal((await linesIn(10.1, '', boxes)).lines.length, 1);
   },
 );
+
+metric(
+  'wrap-inside: avoid keeps an inline box on one line while the line may break outside it',
+  async () => {
+    // WPT's css-text/wrap-inside/
+    let ch = 0;
+    const linesIn = async (chars: number, html: string) => {
+      const { node } = await render(
+        `<style>p{margin:0;font:20px monospace}b{font-weight:normal;wrap-inside:avoid}</style><p id="one">xxxxxxxxxx</p><p id="p" style="width:${chars * ch}px">${html}</p>`,
+        600,
+      );
+      const el = view(node);
+      ch ||= linesOf(el, 'one')[0].width / 10;
+      const all = el.textContent();
+      const lines = linesOf(el, 'p').map((l) =>
+        all.slice(l.textStart, l.textEnd).trim(),
+      );
+      cleanup();
+      return lines;
+    };
+    await linesIn(1, 'x');
+    for (const [chars, html, lines] of [
+      [5.5, 'aa <i>bb cc</i>', ['aa bb', 'cc']],
+      [5.5, 'aa <b>bb cc</b>', ['aa', 'bb cc']],
+      // and breaks in it where no line holds it, once before it
+      [4.5, 'a <b>bb cc</b>', ['a', 'bb', 'cc']],
+      // in the outer of two before the inner
+      [5.5, '<b>a <b>b <b>c d</b></b></b>', ['a', 'b c d']],
+      [5.5, '<b>a b<br>c</b>', ['a b', 'c']],
+      [0, '<b>aa bb</b>', ['aa', 'bb']],
+    ] as const) {
+      assert.deepEqual(await linesIn(chars, html), lines, html);
+    }
+  },
+);

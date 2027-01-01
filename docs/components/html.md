@@ -12106,9 +12106,11 @@ has its header row at the left with the rows under it.
   it: a closing one before a closing or a middle one, an opening one after an
   opening, a closing or a middle one, across inline boxes; a dot, a colon and
   a quote of the class its language's fonts put it in; nothing trimmed for a
-  pair a line breaks between; `space-all` trims nothing, and the trim at a
-  line's start and end, `trim-start`, `space-first`, `trim-both` and
-  `trim-all`, is not yet laid out)
+  pair a line breaks between; an opening one a line starts at with `trim-start`,
+  and with `space-first` but at a first line's start; a closing one a line ends
+  on where the line holds it so and not whole, in a face that has the half
+  width; `space-all` trims nothing, and what `trim-both` and `trim-all` trim at
+  every line's end, and `trim-all` everywhere, is not yet laid out)
 - `letter-spacing` and `word-spacing` (the first is the text engine's; the
   second is spacing added to each space and no-break space, so only text that
   asks for it is split into more runs), and a space that justification or
@@ -12256,6 +12258,10 @@ has its header row at the left with the rows under it.
   with edges the whole paragraph's words are cut; and text in a script written
   without spaces is cut regardless, as the engine finds no words in it —
   CoreText, on macOS, cuts a word too long whatever the style says)
+- `wrap-inside: avoid` on an inline box (CSS Text 4, 6.5), which a line breaks
+  inside only where it may break nowhere outside it, and in the outer of two
+  before the inner; not in a paragraph that holds an image, a float or a box
+  with edges
 - `word-break: auto-phrase`: a line of Japanese ends where a phrase does, a
   word with the particles and endings after it, and breaks inside one only
   where the line holds no phrase whole; in any language no word is hyphenated
