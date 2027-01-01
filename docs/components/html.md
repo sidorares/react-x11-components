@@ -12404,7 +12404,12 @@ a `<span>` in a `div::selection { background: red }` is selected in red, and a
 A rule that sets one of the two leaves the other at none, so
 `::selection { color: blue }` draws no band, and text no rule reaches is drawn
 in `selectionColor`.
-Selected text keeps its own decorations and shadows.
+Selected text keeps its own shadows, under the band, and its own lines, in the
+selection's colour where it has one; a `text-shadow` of the `::selection`'s own
+is cast over the band.
+`currentColor` in it is the colour the text has under it, a custom highlight's
+where one lights the text there (3.6.3).
+A visited link's is styled with `:visited` matching, as its text is.
 A selection over glyphs taller than their line covers them, and one over a
 tall line fills it.
 An image in the selection is lit in the same colour, an opaque one at half its
