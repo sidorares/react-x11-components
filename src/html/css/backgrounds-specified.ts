@@ -128,6 +128,8 @@ function sizeOf(words: string[]): string | null {
 
 const X_SIDES = new Set(['left', 'right']);
 const Y_SIDES = new Set(['top', 'bottom']);
+const X_LOGICAL_SIDES = new Set([...X_SIDES, 'x-start', 'x-end']);
+const Y_LOGICAL_SIDES = new Set([...Y_SIDES, 'y-start', 'y-end']);
 
 /** A layer's `background-position` (Backgrounds 3, 3.6): one to four
  *  values, as Chromium writes them back — across first, then down, a
@@ -145,17 +147,22 @@ function positionOf(words: string[]): string | null {
 export function positionSpecified(
   words: string[],
   threes = false,
+  /** Whether the sides the writing mode names are taken too (CSS Values 5,
+   *  4.1): `x-start`, `y-end` and the two others. */
+  logical = false,
 ): string | null {
+  const X = logical ? X_LOGICAL_SIDES : X_SIDES;
+  const Y = logical ? Y_LOGICAL_SIDES : Y_SIDES;
   const kw = (w: string): string | null => {
     const l = w.toLowerCase();
-    return l === 'center' || X_SIDES.has(l) || Y_SIDES.has(l) ? l : null;
+    return l === 'center' || X.has(l) || Y.has(l) ? l : null;
   };
   const len = (w: string): string | null =>
     kw(w) ? null : lengthPercentage(w);
   const n = words.length;
   if (n === 1) {
     const k = kw(words[0]);
-    if (k) return Y_SIDES.has(k) ? `center ${k}` : `${k} center`;
+    if (k) return Y.has(k) ? `center ${k}` : `${k} center`;
     const l = len(words[0]);
     return l && `${l} center`;
   }
@@ -170,18 +177,18 @@ export function positionSpecified(
     }
     if (ka && kb) {
       // either order, so long as each is on an axis of its own
-      const across = X_SIDES.has(ka) || (ka === 'center' && !X_SIDES.has(kb));
+      const across = X.has(ka) || (ka === 'center' && !X.has(kb));
       const [x, y] = across ? [ka, kb] : [kb, ka];
-      if (Y_SIDES.has(x) || X_SIDES.has(y)) return null;
+      if (Y.has(x) || X.has(y)) return null;
       return `${x} ${y}`;
     }
     // a keyword and a length: the keyword says its axis by where it is
     if (ka) {
-      if (Y_SIDES.has(ka)) return null;
+      if (Y.has(ka)) return null;
       const lb = len(b);
       return lb && `${ka} ${lb}`;
     }
-    if (X_SIDES.has(kb!)) return null;
+    if (X.has(kb!)) return null;
     const la = len(a);
     return la && `${la} ${kb}`;
   }
@@ -203,11 +210,11 @@ export function positionSpecified(
   if (parts.length !== 2 || !parts.some((p) => p.offset !== null)) return null;
   const [p, q] = parts;
   const xFirst =
-    X_SIDES.has(p.side) ||
-    Y_SIDES.has(q.side) ||
-    (p.side === 'center' && q.side !== 'center' && !X_SIDES.has(q.side));
+    X.has(p.side) ||
+    Y.has(q.side) ||
+    (p.side === 'center' && q.side !== 'center' && !X.has(q.side));
   const [x, y] = xFirst ? [p, q] : [q, p];
-  if (Y_SIDES.has(x.side) || X_SIDES.has(y.side)) return null;
+  if (Y.has(x.side) || X.has(y.side)) return null;
   if (x.side === 'center' && y.side === 'center') return null;
   const say = (s: { side: string; offset: string | null }): string =>
     s.offset === null ? s.side : `${s.side} ${s.offset}`;
@@ -229,8 +236,8 @@ function axisOf(sides: ReadonlySet<string>) {
     return l && `${k} ${l}`;
   };
 }
-const X_AXIS = axisOf(new Set(['left', 'right', 'x-start', 'x-end']));
-const Y_AXIS = axisOf(new Set(['top', 'bottom', 'y-start', 'y-end']));
+const X_AXIS = axisOf(X_LOGICAL_SIDES);
+const Y_AXIS = axisOf(Y_LOGICAL_SIDES);
 
 const READERS: Record<string, (words: string[]) => string | null> = {
   'background-attachment': oneOf(ATTACHMENTS),

@@ -176,7 +176,13 @@ import {
   listStyleShorthand,
   listStyleSpecified,
 } from './list-specified.js';
-import { closingParen, hasVar, validVars } from './vars.js';
+import {
+  closingParen,
+  hasIdentFunction,
+  hasVar,
+  validIdents,
+  validVars,
+} from './vars.js';
 import {
   canonicalRandoms,
   hasRandom,
@@ -358,6 +364,10 @@ export function declarationTaken(
   // makes its declaration invalid as it is parsed, so the one before it
   // stands, as a sheet's does (CSS Custom Properties 1, 3)
   if (hasVar(value) && !validVars(value)) return false;
+  // an `ident()`'s arguments may be anything until they are substituted,
+  // but nothing, a list or a `{}` block (CSS Values 5, 6.2)
+  if (hasIdentFunction(value) && !prop.startsWith('--') && !validIdents(value))
+    return false;
   // `all` takes a CSS-wide keyword and no other value (CSS Cascade 5, 3.2),
   // or one a substitution makes, which is known once it is made
   if (prop.toLowerCase() === 'all') {
@@ -1397,7 +1407,7 @@ function contrastColorsText(value: string): string {
 /** A `<custom-ident>` (CSS Values 4, 4.2): an identifier that is none of
  *  the CSS-wide keywords nor `default`. */
 const CUSTOM_IDENT =
-  /^(?:--|-?(?:[_a-zA-Z\u0080-\uffff]|\\.))(?:[\w\u0080-\uffff-]|\\.)*$/;
+  /^(?:--|-?(?:[_a-zA-Z\u0080-\uffff]|\\[0-9a-fA-F]{1,6}\s?|\\.))(?:[\w\u0080-\uffff-]|\\[0-9a-fA-F]{1,6}\s?|\\.)*$/;
 function customIdent(word: string): boolean {
   return (
     CUSTOM_IDENT.test(word) &&

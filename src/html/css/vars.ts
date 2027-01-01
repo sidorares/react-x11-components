@@ -313,6 +313,14 @@ export function customProperties(
       if (using?.randomItem && ITEM_CALL.test(raw)) {
         using = { ...using, property: name, randomItems: { n: 0 } };
       }
+      // what an `attr()` brings in is keyed by the property it is of too
+      // and what a `style()` compares with
+      if (
+        (using?.attribute && ATTR_CALL.test(raw)) ||
+        (using?.asker && STYLE_QUERY.test(raw))
+      ) {
+        using = { ...using, property: name, randomsEarly: { n: 0 } };
+      }
       let value = substitute(raw, visit, using);
       // and an `ident()` its substitution brought together, which a custom
       // property computes to the name it comes to, as any property does
@@ -645,6 +653,51 @@ export function resolveIdentFunctions(
   return out + value.slice(from);
 }
 
+/** Whether each `ident()` in a value is one as it is parsed (CSS Values 5,
+ *  6.2): something, and neither a list nor a `{}` block. What its arguments
+ *  are is known once they are substituted. */
+export function validIdents(value: string): boolean {
+  IDENT_CALL.lastIndex = 0;
+  for (let m = IDENT_CALL.exec(value); m; m = IDENT_CALL.exec(value)) {
+    const open = m.index + m[0].length;
+    const close = closingParen(value, open);
+    const args = value.slice(open, close < 0 ? undefined : close);
+    if (!args.trim() || braceAtTop(args) || topLevelComma(args) >= 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** `value` with each `random()` in an `ident()` keyed early, for `property`
+ *  (`earlyRandoms`): an `ident()` is a substitution function, so they are
+ *  worked out ahead of the value's own, and counted apart from them. */
+export function earlyIdents(
+  value: string,
+  property: string,
+  counter: { n: number },
+): string | null {
+  let out = '';
+  let from = 0;
+  IDENT_CALL.lastIndex = 0;
+  for (let m = IDENT_CALL.exec(value); m; m = IDENT_CALL.exec(value)) {
+    const open = m.index + m[0].length;
+    const close = closingParen(value, open);
+    if (close < 0) break;
+    const args = earlyRandoms(
+      value.slice(open, close),
+      property,
+      counter,
+      true,
+    );
+    if (args === null) return null;
+    out += value.slice(from, open) + args;
+    from = close;
+    IDENT_CALL.lastIndex = close;
+  }
+  return out + value.slice(from);
+}
+
 /** The name an `ident()`'s arguments come to, escaped as a name. */
 function identOf(
   args: string,
@@ -788,7 +841,7 @@ export interface IfEnvironment {
   asker?: StyleAsker & {
     /** A value compared with, its tree-counting functions and its
      *  `random()`s the element's. */
-    settle?(text: string): string | null;
+    settle?(text: string, env: IfEnvironment): string | null;
   };
   /** How many `random()`s the declaration's typed `attr()`s have brought
    *  in, each keyed early by its place (`earlyRandoms`): one count across
@@ -858,7 +911,16 @@ export function validVars(value: string): boolean {
       const comma = topLevelComma(inner);
       const head = comma < 0 ? inner : inner.slice(0, comma);
       // a name or a type a substitution gives is read once it has
-      if (hasVar(head) ? !validArguments(head) : !attrHead(head)) return false;
+      // one that is none falls back, as it is an arbitrary substitution's
+      // argument (CSS Values 5, 7.7): only what could be no value is refused
+      if (
+        !head.trim() ||
+        unbalanced(head) ||
+        braceAtTop(head) ||
+        !validArguments(head)
+      ) {
+        return false;
+      }
       if (comma >= 0) {
         const fallback = inner.slice(comma + 1);
         if (topLevel(fallback, ';') >= 0 || topLevel(fallback, '!') >= 0) {
@@ -895,6 +957,8 @@ export function validVars(value: string): boolean {
         ? !name || INHERIT_NAME.test(name)
         : kind === 'env' && name !== '' && !/[{}]/.test(name);
     // and a `var()`'s name may be an `ident()`, read as it is substituted
+    // an `inherit()` with a fallback names something
+    if (kind === 'inherit' && !name && comma >= 0) return false;
     const made = kind === 'var' && /^ident\(/i.test(name) && name.endsWith(')');
     if (!named && !made && !NAME.test(name)) return false;
     if (comma >= 0) {
@@ -905,6 +969,8 @@ export function validVars(value: string): boolean {
       // a bracket in it that nothing closes is no value at all
       if (unbalanced(fallback)) return false;
       if (hasVar(fallback) && !validVars(fallback)) return false;
+      // and an `inherit()`'s `{}` block is the whole of it, or nothing
+      if (kind === 'inherit' && bracedArgument(fallback) === null) return false;
     }
     i = close + 1;
   }
@@ -1048,7 +1114,11 @@ export function substitute(
       }
       if (replacement === undefined) {
         if (comma < 0) return null;
-        const fallback = inner.slice(comma + 1);
+        const fallback =
+          kind === 'inherit'
+            ? bracedArgument(inner.slice(comma + 1))
+            : inner.slice(comma + 1);
+        if (fallback === null) return null;
         const resolved = hasVar(fallback)
           ? substitute(fallback, get, env, calls)
           : fallback;
@@ -1490,7 +1560,7 @@ function chooseBranch(
     strict: true,
     value: (text) => {
       const out = fill(text);
-      return out !== null && settle ? settle(out) : out;
+      return out !== null && settle ? settle(out, env!) : out;
     },
   };
   for (const branch of topLevelSplit(inner, ';')) {
@@ -1604,7 +1674,12 @@ function chooseItem(
   const counter = (env.randomItems ??= { n: 0 });
   counter.n += 1;
   const index = counter.n;
-  const key = hasVar(args[0]) ? substitute(args[0], get, env, calls) : args[0];
+  // which a `{}` block may hold
+  const first = bracedArgument(args[0]);
+  const key =
+    first !== null && hasVar(first)
+      ? substitute(first, get, env, calls)
+      : first;
   if (key === null) return null;
   const base = env.randomItem!(key.trim(), env.property ?? '', index);
   if (base === null) return null;

@@ -271,12 +271,14 @@ function rewrite(
  * it keyed early (CSS Values 5, 7.7.1): one that shares by the property, or
  * by its place, as `ua-early-` and the property, its place counted across
  * the declaration's `attr()`s by `counter`; any other as it was written.
- * Null where a call is none.
+ * Null where a call is none. In an `ident()`, whose integers they are, each
+ * is in a `calc()` (`integer`), which rounds what it comes to.
  */
 export function earlyRandoms(
   value: string,
   property: string,
   counter: { n: number },
+  integer = false,
 ): string | null {
   const name = property.toLowerCase();
   return rewrite(
@@ -299,7 +301,8 @@ export function earlyRandoms(
         head = words.join(' ');
       }
       const step = call.step === null ? '' : `, ${call.step}`;
-      return `random(${head}, ${call.min}, ${call.max}${step})`;
+      const made = `random(${head}, ${call.min}, ${call.max}${step})`;
+      return integer ? `calc(${made})` : made;
     },
     counter,
   );

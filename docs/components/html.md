@@ -10351,6 +10351,8 @@ own size, or the smaller of those, an SVG with only a `viewBox` sized from its
 ratio — and `object-position` places it on the pixel grid, in the middle
 unless it says otherwise, and by its lengths even when it is stretched; what
 falls past the box is cut.
+`object-position` takes the sides a writing mode names, `x-start 10px y-end 0`,
+each the start or the end of whichever of the element's axes runs that way.
 `object-view-box` (CSS Images 5, 6.6) takes a rectangle out of an image, a
 canvas, a video's poster or a drawing in an `<object>` — `inset()`, `rect()`
 or `xywh()`, its percentages of the natural size — and that is then the
@@ -13130,6 +13132,9 @@ function of a length, `sign(100vh - 10px)`.
 
 **`attr()`** (CSS Values 5, 7.7) is replaced as a `var()` is, in any property,
 a custom property's included, by the element's attribute.
+In a `::part()` rule it is the host's, which the element is a part of, and there
+`sibling-index()` and `sibling-count()` are 1, since the rule's tree knows no
+siblings of it.
 With no type it is the attribute as a string; with a unit — `attr(data-w px)`,
 `attr(data-p %)` — a number becomes that dimension, and with `number` a
 number; with `type(<syntax>)` the attribute is read as a value, any `var()` in
@@ -13198,6 +13203,9 @@ element's units, `calc(2 * sign(1em - 16px))`, and a name that has to be
 escaped is: `ident(1 x)` is `\31 x`.
 An argument of another kind, math that comes to no number, and a name of
 nothing leave the property as though `unset`.
+One of no argument, a list or a `{}` block is refused as it is parsed.
+A `random()` in one is rounded, and is keyed `ua-early-` and the property, apart
+from the value's own.
 
 **`random()`** (CSS Values 5, 8.2) is a value from its minimum to its maximum,
 `random(1px, 300px)`, a multiple of a step from its minimum where it has one,
@@ -13249,13 +13257,21 @@ A condition is `style()`, `media()` or `supports()`, with `not`, `and` and
 `or` as `@media` has them.
 `style()` asks the element's own custom properties: `--name: value`, which
 compares the value as written but for white space at either end, so `1` is not
-`1.0`; `--name`, set at all; `--name: initial`, set by nothing; and a range,
-`--n > 2`, over numbers or dimensions in one unit.
+`1.0`; `--name`, set at all; and a range, `--n > 2`, over numbers or dimensions
+of one type, in the element's units.
+A registered property's values are compared as they compute, so `--c: green`
+holds of `#008000` and `--l: 2em` of `32px`.
+`--name: inherit`, `unset` and `initial` compare with what the keyword comes to:
+the parent's value, or the initial one.
+A value compared with may count siblings or be a `random()`, and one with a
+`var()` that comes to nothing matches no property, one nothing set included.
 `media()` is answered for the viewport, and a document that asks one is styled
 again when the viewport moves, as one with a `vw` in it is; `supports()` as a
 `@supports` block's condition is.
-A branch that is no condition, or has no `:`, makes the declaration none as it
-is parsed, and the one before it stands.
+A condition may be a `var()`, `else` among what it holds, and one that is no
+condition once it is substituted holds nowhere, so the next branch is asked.
+A branch with no `:`, or with a `!` in it, makes the declaration none as it is
+parsed, and the one before it stands.
 
 **`inherit()`** (CSS Values 5): the value the parent has, replaced when a
 `var()` is.
