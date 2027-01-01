@@ -5812,6 +5812,12 @@ values only where `sameValue` asks the map too, and a restyle that found
 them the same kept the style without the alternative. **Anything new kept
 beside a style's value, and not in it, is asked in `sameValue`.**
 
+**Which colour a `::first-line` has is asked of who set the element's, not of
+what it is** (`OWN_COLOR`, `setsColor`, CSS Pseudo 4, 2.1.2): a `<span>` whose
+rule says the block's own colour keeps it there. It is in no field of a style, so
+`sameStyle` and `hoverChange` ask it, and nothing is noted in a document with no
+`::first-line` rule.
+
 **A `::marker` reads as its own style, not its item's** (`_markerComputed`,
 `Cascade.markerComputedStyle`): its rules', or with none the style it would
 be made with, under the HTML sheet's `::marker` rule, a user agent's
@@ -5827,7 +5833,10 @@ targets of a script's effects (`ScriptPseudo`, the facade's `_hostEffect`):
 handed to nothing.
 **What a marker's rules and animations set is what applies to a marker**
 (`markerTakes`, Chromium's `valid_for_marker`): anything new a marker is drawn
-by joins `MARKER_TAKES`, or its rule is dropped. And **a marker's animations
+by joins `MARKER_TAKES`, or its rule is dropped. A `::first-line` and a
+`::first-letter` take a list of their own the same way (`TARGET_TAKES`, by what
+their animations are kept under), and are built with their block at each frame
+of one (`builtWithItsElement`). And **a marker's animations
 run on the `'marker'` target, and a frame builds its item again**
 (`_animationReach`'s `markers`): a marker is no box, so no restyle in place
 reaches it.
