@@ -9867,6 +9867,11 @@ the two lighting primitives, and `feImage` of an image, of a drawing and of an
 element; each in its `color-interpolation-filters` space, cut to its
 subregion and the filter region, a tenth of the border box past it each way
 where the filter says nothing.
+A region's lengths may be math functions, and its axes are the page's whatever
+the box's writing mode.
+Around a frame of another origin such a filter is run over what else the box
+holds, and the frame is shown as it is, over it, as browsers leave a filter that
+could read it off; what the box draws over the frame is not filtered there.
 A `url()` that names nothing has the whole list ignored, as a reference to a
 filter that is not there has (Filter Effects 1, 4), and a filter with no
 primitive, or a region of no area, draws nothing of the box.
@@ -13100,6 +13105,8 @@ its middle on the line's central baseline, as all three engines set it, so a
 (`text-orientation: sideways` and the `sideways-*` modes) the baseline is the
 alphabetic one, and it sits on it by its edge.
 
+`text-orientation: upright` sets every character left to right and lays its box out so, whatever its `direction` (CSS Writing Modes 4, 5.1), as Firefox does.
+White space that collapses is trimmed at either end of a combined text.
 Under `text-orientation: mixed` a vertical line sets Latin and the other
 horizontal scripts on their sides, turned a quarter clockwise, and keeps Han,
 kana, Hangul, the CJK punctuation and symbols, fullwidth forms and the

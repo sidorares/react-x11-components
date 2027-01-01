@@ -675,7 +675,7 @@ export function embeddedRectsOf(
     let veiled = false;
     if (!placed && filtered && box.replaced === 'frame' && filteredOnly(box)) {
       let how = filtered(box);
-      if (how === 'mount' && !ownReferenceFilters(box)) how = 'picture';
+      if (how === 'mount' && !referenceFilters(box)) how = 'picture';
       if (how) {
         over.length = 0;
         placed = placementOf(tree, box, scale, null, true, null, over, true);
@@ -1716,14 +1716,14 @@ function filteredOnly(box: Box): boolean {
   return !mountable(box) && mountable(box, false);
 }
 
-/** Of the filters a frame is under, whether all are its own and each names
- *  an SVG `<filter>`: what a browser leaves off a frame whose document is
- *  of another origin (`embeddedRectsOf`'s `filtered`). */
-function ownReferenceFilters(box: Box): boolean {
+/** Whether each filter a frame is under, its own or that of a box around
+ *  it, names an SVG `<filter>`: what a browser leaves off a frame whose
+ *  document is of another origin, while what else is in the box goes
+ *  through it (`embeddedRectsOf`'s `filtered`). */
+function referenceFilters(box: Box): boolean {
   for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
     const filter = at.style.filter;
-    if (filter === null) continue;
-    if (at !== box || !filter.some((step) => step.fn === 'url')) return false;
+    if (filter && !filter.some((step) => step.fn === 'url')) return false;
   }
   return true;
 }

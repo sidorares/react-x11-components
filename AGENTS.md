@@ -15166,7 +15166,8 @@ backdrop-filter-clip-rect-2).
 **A backdrop is read from the nearest backdrop root around the box**
 (`backdropRootOf`, Filter Effects 2, 3.1): an opacity under 1, a filter, a
 mask, a clip path, a backdrop filter, a blend, a view transition name, or
-a `will-change` naming one. Where there is one, only what it holds is
+a `will-change` naming one, as an animation in effect does (`WILL_BACKDROP`).
+Where there is one, only what it holds is
 painted (`paintBackdropRoot`), as its group has it and without its own
 effects, which apply to the backdrop with the rest; the whole document,
 canvas and all, is the root element's. So **anything new that makes a box
@@ -17182,7 +17183,8 @@ So is a frame that blends, or is in a box that blends (`mountable`): a
 `mix-blend-mode` is of the pixels the document draws too, and a mount over
 them was drawn unblended. A video that blends keeps its poster for the same
 reason.
-A filter naming an SVG `<filter>` on a frame of another origin, sandboxed
+A filter naming an SVG `<filter>` on a frame of another origin, or on a box
+around one (`referenceFilters`), sandboxed
 or holding a frame of another origin anywhere in it (`_frameForeign`), is
 left off it, as browsers leave it, and the frame is mounted as though it
 were not there. Four things are load-bearing. **A picture's view tells the
@@ -17775,6 +17777,12 @@ things are load-bearing.
   (`Cascade._rawDown`, over `downAdvanceOf` in `node.ts`): **anything new
   that decides an upright cell's length decides those units' with it**, or
   five `ch` and five upright "0"s come apart (WPT's ch-unit-017).
+- **Text set upright runs left to right whatever its `direction`**
+  (`setsUpright`, CSS Writing Modes 4, 5.1): a frame's styles are `ltr` for
+  it, its lines override its letters (`overridesUpright`), and a logical
+  property maps so. The computed `direction` stays the page's, so **anything
+  new that maps a logical side asks `runsRtl`**, never `direction`, or its
+  start is at the other end of the line from where the text starts.
 - **What `text-combine-upright` combines is one upright cell, drawn as
   an upright character is** (`combinedItem`, `combinedGlyph`): its text
   stays one run, spaced to an em along the line and held together
