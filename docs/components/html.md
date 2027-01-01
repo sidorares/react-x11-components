@@ -8471,6 +8471,7 @@ it, against the viewport's `top` and start side alone.
 A float, an inline-block and an absolute box of `width: auto` shrink to fit
 the room their margins leave, and an absolute box the room its offset or its
 static position leaves: at `left: 50%` it has half the width.
+One centred about its static position has twice the room there is to the nearer side of its containing block.
 None is narrower than its longest word.
 An absolute box with both offsets down and `height: auto` has the height they
 leave it as a definite one, so a percentage height in it is of that height, a
@@ -12347,6 +12348,7 @@ on its lines still takes the first's.
 the UA sheet's `<sup>` and `<sub>`, a length, a percentage of the line height,
 `text-top`, `text-bottom`, `middle`, and `top`, `center` and `bottom` against
 the line box, whose height each raised box adds its own line height to.
+An image or an inline block goes with the inline boxes it is in, and one in a `top` or `bottom` box counts in that box's height alone.
 `alignment-baseline` sets any other of a box's baselines on the same one of its
 parent's, `alphabetic`, `ideographic`, `central`, `mathematical` or `hanging`,
 each where the font's BASE table has it; a font that says nothing has them made
