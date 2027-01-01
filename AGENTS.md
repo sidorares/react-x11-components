@@ -13030,6 +13030,16 @@ transform going before the individual transforms and the list, as a box's
 does. **`motionFrom` in `style.ts` is the one reader of the offset
 properties**, a box's and a drawing element's.
 
+**And its CSS transitions, by what each property came to as it was last asked**
+(`ShapeAnimations._transits`, `ShapeChange`): a drawing has no style the
+document keeps to start one from, so it goes by the last ask, kept by the
+element, or by its copy's stand-in.
+They are under the animations, and told to no page.
+A property a rule comes to set for the first time starts from what it is with
+no rule (`ruleless`), so **anything new that gives a drawing's element a
+property outside `own` is counted there**, or its transition starts from the
+initial value.
+
 **A `transform` attribute is the cascade's where `SvgView` would draw it
 otherwise** (`presentedMotion`, `underAttributes`). SvgView reads no
 `transform-origin`, and reads the numbers out of a list that is none of
@@ -16882,7 +16892,11 @@ after placement keeps that record true. And **a box columns broke draws its
 rules a piece at a time** (`pieceRules`): a grid's from its tracks, which
 are the whole box's, a flex box's from its items put back through the piece
 each stands in, at its first piece's size, since a broken item's rect is a
-union across columns; a row gap a break falls in is drawn in no piece. An end
+union across columns; a row gap a break falls in is drawn in no piece. Grid
+lanes down the page are worked out again in each piece (`LanePart`), since a
+lane breaks on its own account and its items are in no one strip's places;
+lanes across it are the whole box's, whose own rect takes in every column, so
+what they read of a width goes through `LanePart` too. An end
 at a break is a cap, a grid's column rule goes on to the break through a gap
 the break cuts, and a flex box's stops where its line does. **A flex box's
 lines are noted as it is laid out, and only where it draws rules**

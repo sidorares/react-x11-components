@@ -993,9 +993,9 @@ export interface GridTracks {
   /** For grid lanes, the first item placed in each lane: the container's
    *  baseline is the highest of theirs (CSS Grid 3, 6.5). */
   firsts?: Box[];
-  /** And the items of each lane that holds any, from its end back: its last
-   *  baseline is the lowest of the lanes', each the first's with a line. */
-  lasts?: Box[][];
+  /** And the last in each, the lowest of whose last baselines is its
+   *  own. */
+  lasts?: Box[];
   /** How wide a grid with no limit on its width is at its narrowest, where
    *  that may be wider than these tracks (`layoutGrid`); else none. */
   atNarrowest: number;
