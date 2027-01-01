@@ -170,3 +170,45 @@ metric('without the package a word is broken nowhere', async (t) => {
   );
   assert.deepEqual(lineTextsOf(view(node), 't'), ['regulation']);
 });
+
+metric(
+  'no more lines in a row end in a hyphen than hyphenate-limit-lines says',
+  async () => {
+    // WPT's css-text/hyphens/hyphenate-limit-lines-001
+    const word = 'implementation';
+    const { node } = await render(
+      '<style>p{margin:0;font:20px/1 monospace;width:6ch;hyphens:auto;hyphenate-character:"-"}</style><div lang="en">' +
+        ['no-limit', '2', '1', '0']
+          .map(
+            (n, i) =>
+              `<p id="p${i}" style="hyphenate-limit-lines:${n}">${word}</p>`,
+          )
+          .join('') +
+        // an author's own count as much, and a line that ends in none starts
+        // the count again
+        '<p id="soft" style="hyphens:manual;hyphenate-limit-lines:1">im&shy;ple&shy;men&shy;ta</p>' +
+        `<p id="two" style="hyphenate-limit-lines:1">${word} ${word}</p></div>`,
+      600,
+    );
+    const el = view(node);
+    const all = drawnText(el);
+    const lines = (id: string) =>
+      linesOf(el, id).map((l) =>
+        all
+          .slice(l.textStart, l.textEnd)
+          .replace(/\u00ad/g, '')
+          .trim(),
+      );
+    assert.deepEqual(lines('p0'), ['imple', 'menta', 'tion']);
+    assert.deepEqual(lines('p1'), ['imple', 'menta', 'tion']);
+    assert.deepEqual(lines('p2'), ['imple', 'mentation']);
+    assert.deepEqual(lines('p3'), ['implementation']);
+    assert.deepEqual(lines('soft'), ['imple', 'menta']);
+    assert.deepEqual(lines('two'), [
+      'imple',
+      'mentation',
+      'imple',
+      'mentation',
+    ]);
+  },
+);
