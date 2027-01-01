@@ -4040,7 +4040,7 @@ test('a scroll container snaps again where its anchor would take it back, and an
   );
   const list = el(node, 's');
   assert.equal(node.scrollElementTo(list, { y: 50 })?.y, 50);
-  const set = async (at: Element, style: string): Promise<void> => {
+  const set = async (at: ReturnType<typeof el>, style: string): Promise<void> => {
     at.attribs.style = style;
     node.touchDocument([
       {
