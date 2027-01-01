@@ -1665,3 +1665,15 @@ scriptTest(
     page.result.unmount();
   },
 );
+
+test('a size-contained box a least height makes taller parts its last child’s margin from its bottom', async () => {
+  // it is as tall as nothing without it (WPT's css-contain/
+  // contain-size-min-height-margin-001)
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="contain:size;min-height:50px">' +
+      '<div style="height:60px;margin-bottom:100px"></div></div>' +
+      '<div id="a" style="height:10px"></div>',
+  );
+  assert.strictEqual(boxOf(view(node), 'a').y, 50);
+});

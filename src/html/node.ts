@@ -37,6 +37,7 @@
 // element: the `TextRun` vocabulary, the per-run decoration painter, and the
 // bidi-correct selection bands. See `src/richtext/runs.ts`.
 import { XK_DOWN, XK_LEFT, XK_RIGHT, XK_UP } from 'react-x11/keysyms';
+import { changesMotionPath } from './css/motion.js';
 import { multiply3 } from './css/transform3d.js';
 import {
   cornerCursor,
@@ -8501,9 +8502,13 @@ export class HtmlViewNode extends Node {
    * longer fits laid out again by its position options at once, as a
    * browser's forced layout places it, where a paint leaves it to the next
    * frame (CSS Anchor Positioning 1, 6.5): read in the animation frame
-   * after a scroll, it was where it no longer fit.
+   * after a scroll, it was where it no longer fit. And the frame a page's
+   * script owes an animation of its own is made first, once a change
+   * (`_prepareHit`): a rectangle read straight after a seek was where the
+   * animation had been (WPT's css/motion/offset-path-url-change).
    */
   private _settleRead(): void {
+    if (this._scriptsOwed) this._prepareHit();
     this._settle();
     this._reading = true;
     try {
@@ -11683,7 +11688,15 @@ export class HtmlViewNode extends Node {
     const s = this._scale;
     return this._images.chooseLaidOut(facts.pictures, (el) => {
       const box = this._firstBoxesOf(tree).get(el);
-      return box?.kind === 'replaced' ? box.contentWidth / s : null;
+      if (box?.kind !== 'replaced') return null;
+      const width = box.contentWidth / s;
+      const fit = box.style.objectFit;
+      if (fit === 'fill' || fit === 'none') return width;
+      return {
+        width,
+        height: box.contentHeight / s,
+        fit: fit === 'cover' ? 'cover' : 'contain',
+      };
     });
   }
 
@@ -26842,7 +26855,12 @@ export class HtmlViewNode extends Node {
     // no layout need follow
     this._tellSheets();
     this._highlightsChanged();
-    const scope = changes ? this._changeScope(changes) : null;
+    // a shape a motion path names is where what is on it goes, which no
+    // selector says
+    const scope =
+      changes && !changesMotionPath(changes)
+        ? this._changeScope(changes)
+        : null;
     if (!scope) {
       this._invalidate(Stale.Style);
       return;
@@ -28636,6 +28654,17 @@ export class HtmlViewNode extends Node {
         return false;
       }
       const row = was.rowOf(at);
+      // and a part of a table whose borders collapse draws none of its own:
+      // the table's grid has them, past the part and past the table
+      // (WPT's css-tables/collapsed-border-overflow-007)
+      if (at.kind !== 'table' && inCollapsingTable(at)) {
+        const old = row >= 0 ? row : was.rowOf(twins.get(at) ?? at);
+        if (old < 0 || bordersDiffer(was.styles[old], at.style)) {
+          let table = at.parent;
+          while (table && table.kind !== 'table') table = table.parent;
+          if (table && !claim(table)) return false;
+        }
+      }
       if (row >= 0) {
         const ink = drew(at, row);
         if (ink) inks.push(ink);
