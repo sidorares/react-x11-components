@@ -301,6 +301,7 @@ import {
   clipBoxOf,
   depthOf,
   fadeRun,
+  hungReach,
   inklessLayout,
   layoutOffsetOf,
   layoutOffsets,
@@ -1366,6 +1367,11 @@ function boundsOf(
         const natural = text.layout.lines[text.layoutLine];
         if (!natural) continue;
         const baseline = text.drawY + natural.baseline;
+        const hung = hungReach(text);
+        if (hung) {
+          x1 = Math.min(x1, hung.from);
+          x2 = Math.max(x2, hung.to);
+        }
         // its emphasis marks, which the line makes no room for
         const marks = annotated.any ? EMPHASIS_MARKS.get(text) : undefined;
         if (marks) {

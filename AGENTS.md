@@ -3359,6 +3359,18 @@ as Blink's `IsRestrictedBlockSizeTableCellChild` has it. Anything new that
 gives a cell's children a percentage base goes through `givePercentBase`,
 or that rule is skipped.
 
+**What `hanging-punctuation` hangs is on its line with its advance taken
+back** (`hungPunctuation`, CSS Text 3, 8.2), and not measured out of it
+afterwards, so the engine's breaks, alignment and justification leave it out
+with no reader knowing. The start's is a part of the first line's indent
+(`HUNG_FIRST`, in `blockIndents`). What has to see it all the same asks:
+`LineText.hung` for its box's background and rect, `hungReach` for what is
+drawn and scrolled to. In a line that ends at its left it is a no-break space
+after it that takes the room back, since a glyph of no advance there is drawn
+over the text before it. **Anything new that says how far a line reaches asks
+`hungReach`.** Which stops hang is a layout for each (`hangEnds`), kept only
+where the stop ends the line it was tried for.
+
 **A line `text-fit` scales is set as though its block's font were the scaled
 one** (`fittedStyle`, CSS Text 5, 2): its strut, what it raises, its boxes'
 room, its rules, its trim. Where every line is scaled alike the block's style
