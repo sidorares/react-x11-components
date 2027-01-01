@@ -10780,10 +10780,18 @@ Bun, so the handshake carries the opener's `Origin`, the network's
 is read only where undici publishes it (`undici:websocket:open`, Node 24
 and later), and stored before the page hears `open`. **Anything new the
 adapter tells waits behind `open`** (`held`), since the cookie is stored
-a microtask after the runtime's `open` event. **And an `error` is the
+a microtask after the runtime's `open` event. And `open` is told a task
+after it, once undici has read what came in the handshake's own packet: a
+close frame there is answered as the server's, where a page that closes as
+it hears `open` had sent a close of its own first. **What waits as the
+server closes is cut** (`cut`, read as the send watch asks
+`bufferedAmount()`): undici goes on writing it, and says the close was
+clean. **And an `error` is the
 socket's end**, told as `failed` there, whatever `close` comes after it:
 Node 22's undici fires none after a refused handshake, and a socket that
-waited for one hung in CONNECTING. **A `wss:` socket goes over the
+waited for one hung in CONNECTING. But one after the page has closed an
+open socket is a close of 1006 and no error: nothing failed, the connection
+went before the server's close frame, which undici errors for too. **A `wss:` socket goes over the
 `undici` peer's `WebSocket` where it is 8.11.2 or later**
 (`loadHttp2WebSocket`, `socketsVersion`): the runtime's offers HTTP/1.1
 alone, so a socket to a server that speaks only HTTP/2 never opened, which
@@ -17189,6 +17197,22 @@ no bar. So **anything new asked of a scroll container at every paint asks
 `wheelScrolls` before it asks `scrollStateOf`**, and leaves a selector
 (`scrollbarHidden`) for last, as `scrollBarsOf` does.
 
+**A snap container is the page's, and a scroll state its frames'**
+(`_snapContainerOf`, `pageScrollOf`, `pageScrollInFrame`). `scrollStateOf` is in
+the axes of the vertical frames around a scroll container, where a snap's areas,
+its `scroll-snap-type` and its `scroll-padding` are the page's, so a scroller in
+a vertical flow snapped nowhere. **Anything new that asks a snap container takes
+the scroll through `pageScrollOf` and what it answers back through
+`pageScrollInFrame`.** And the axis a style was written to `clip` on is noted
+beside the style (`CLIPPED_AXIS`), so **what copies a style carries it**, turned
+for a frame (`turnClippedAxis`), or a single-axis scroll container scrolls on
+both.
+
+**A scroll method answers what it started** (`scrollDone`, CSSOM View 4): each
+smooth scroll begun inside one is waited for, and told whether another scroll
+ended it. So **anything new that ends a smooth scroll calls `endSmooth`, never
+`smoothRuns.delete`**, or the page's promise never settles.
+
 **A scroll snaps by how it moved** (`layout/snap.ts`'s `SnapScroll`): an
 absolute one to the place nearest where it went, a relative one only ahead
 of where it began (`from`) and never past a `scroll-snap-stop: always`, a
@@ -17227,6 +17251,14 @@ groups themselves are kept until the tree, its nodes or its styles change
 scroll asks at every step, so chrome.dev's two walks were some 7 ms of each
 frame. **Anything new that changes which boxes are a group without a
 restyle or a build calls `_stylesMoved`.**
+What a page's or a marker's scroll brought into view is the scroller's aim
+(`_aims`, CSS Overflow 5, 3.1.6), which names the active one over where the
+scroll is for as long as the scroller stays where that left it: **anything new
+that scrolls for an element says so through `_aimAt`**, or a slide the scroller
+cannot bring to its start never lights its marker. And **a marker's text is
+its slide's element's in the box tree, ahead of the slide where the group is
+`before`**, so anything that finds an element's box by walking the tree passes
+over a `scroll-marker-group`, as `_firstBoxesOf` does.
 
 **`float` and `clear` of `inline-start` and `inline-end` keep the keyword
 for a page and the side for layout** (CSS Logical Properties 1, 2.1):

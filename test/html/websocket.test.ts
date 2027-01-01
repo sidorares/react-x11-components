@@ -4,6 +4,7 @@
 // over the runtime's own `WebSocket` against a server of RFC 6455's on this
 // machine (`../ws-server.ts`).
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import channels from 'node:diagnostics_channel';
 import { createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
@@ -218,6 +219,32 @@ test('an open socket sends and hears text and binary, as a Blob or an ArrayBuffe
   assert.equal(await p.until(`waiting|${looks + 1}|`), '15');
   conn.drain();
   assert.equal(await p.until('drained|'), '0');
+});
+
+test('a message finds bufferedAmount without what had left before it', async () => {
+  // WPT's bufferedAmount-getting, over wss:
+  const sockets = new FakeSockets();
+  const p = await page(
+    LOG +
+      'var ws = new WebSocket("wss://ws.test/");' +
+      'ws.onopen = function () { ws.send("one"); ws.send("four"); log("sent"); };' +
+      'ws.onmessage = function (e) { log(e.data, ws.bufferedAmount); };',
+    { webSocket: sockets },
+  );
+  await waitFor(() => sockets.connections.length > 0, 'a connection');
+  const c = sockets.connections[0]!;
+  await act(async () => c.open());
+  await p.until('sent');
+  await act(async () => {
+    c.buffered = 4;
+    c.events.message('first');
+  });
+  assert.equal(await p.until('first|'), '4');
+  await act(async () => {
+    c.drain();
+    c.events.message('second');
+  });
+  assert.equal(await p.until('second|'), '0');
 });
 
 test('close() checks its code and reason, and starts the closing handshake, whose answer is a clean close', async () => {
@@ -631,6 +658,170 @@ test("HtmlNetwork sends a URL's credentials as the handshake's Basic authorizati
   assert.equal(after.headers.authorization, undefined);
   assert.ok(!Kept.made.some((m) => m.url.includes('@')));
 });
+
+runtimeTest(
+  "a close frame in the handshake's own packet is the server's close, whatever the page does as it hears open",
+  async (t) => {
+    const frame = Buffer.from([0x88, 6, 0x03, 0xe9, ...Buffer.from('PASS')]);
+    let answer = Buffer.alloc(0);
+    const server = createServer((socket) => {
+      socket.on('error', () => {});
+      socket.once('data', (head) => {
+        const key = /sec-websocket-key: (.*)\r\n/i.exec(String(head))![1];
+        const accept = createHash('sha1')
+          .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+          .digest('base64');
+        socket.write(
+          Buffer.concat([
+            Buffer.from(
+              'HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\n' +
+                `Upgrade: websocket\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
+            ),
+            frame,
+          ]),
+        );
+        socket.on('data', (data: Buffer) => {
+          answer = Buffer.concat([answer, data]);
+          socket.end();
+        });
+      });
+    });
+    await new Promise<void>((go) => server.listen(0, '127.0.0.1', go));
+    t.after(() => server.close());
+    const url = `ws://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+    const told: string[] = [];
+    await new Promise<void>((go) => {
+      const socket = new HtmlNetwork().webSockets(url).connect(
+        { url, origin: 'http://a.test', protocols: [] },
+        {
+          open() {
+            told.push('open');
+            socket.close(null, '');
+          },
+          message() {},
+          failed(message) {
+            told.push(`failed ${message}`);
+            go();
+          },
+          closed(code, reason, clean) {
+            told.push(`closed ${code} ${reason} ${clean}`);
+            go();
+          },
+        },
+      );
+      t.signal.addEventListener('abort', () => go());
+    });
+    assert.deepEqual(told, ['open', 'closed 1001 PASS true']);
+    // the server's code sent back to it, and no close of the page's: a
+    // masked frame of two bytes
+    assert.deepEqual([...answer.subarray(0, 2)], [0x88, 0x82]);
+  },
+);
+
+test('a server that closes with bytes still waiting to go to it has not closed cleanly, and has none of them', async (t) => {
+  // WPT's stream/tentative/remote-close and write
+  class Closing {
+    static made: Closing[] = [];
+    binaryType = '';
+    protocol = '';
+    extensions = '';
+    readyState = 1;
+    bufferedAmount = 0;
+    onopen: (() => void) | null = null;
+    onerror: ((event: object) => void) | null = null;
+    onclose: ((event: object) => void) | null = null;
+    onmessage: ((event: object) => void) | null = null;
+    constructor() {
+      Closing.made.push(this);
+      queueMicrotask(() => this.onopen?.());
+    }
+    send(data: string): void {
+      // undici drops what is sent once the server has closed
+      if (this.readyState === 1) this.bufferedAmount += data.length;
+    }
+    close(): void {
+      this.readyState = 2;
+    }
+  }
+  const runtime = globalThis as { WebSocket?: unknown };
+  const before = runtime.WebSocket;
+  runtime.WebSocket = Closing;
+  t.after(() => {
+    runtime.WebSocket = before;
+  });
+  const url = 'ws://a.test/';
+  const run = async (
+    close: 'server' | 'page' | 'before',
+  ): Promise<unknown[]> => {
+    const told: unknown[] = [];
+    let opened!: () => void;
+    const open = new Promise<void>((go) => (opened = go));
+    const conn = new HtmlNetwork().webSockets('http://a.test/').connect(
+      { url, origin: 'http://a.test', protocols: [] },
+      {
+        open: opened,
+        message() {},
+        failed() {},
+        closed: (...args) => void told.push(...args),
+      },
+    );
+    await open;
+    const socket = Closing.made.at(-1)!;
+    if (close === 'before') socket.readyState = 2;
+    conn.send('12345');
+    if (close === 'page') conn.close(1000, '');
+    socket.readyState = 2;
+    told.push(conn.bufferedAmount());
+    // the runtime goes on writing what it has
+    socket.bufferedAmount = 0;
+    told.push(conn.bufferedAmount());
+    socket.onclose?.({ code: 1000, reason: '', wasClean: true });
+    return told;
+  };
+  assert.deepEqual(await run('server'), [5, 5, 1000, '', false]);
+  // nor is what is sent after its close, which the page has yet to hear of
+  assert.deepEqual(await run('before'), [5, 5, 1000, '', false]);
+  // what waits as the page closes goes before its close frame
+  assert.deepEqual(await run('page'), [5, 0, 1000, '', true]);
+});
+
+runtimeTest(
+  'a connection that drops once the page has closed it is a close that is not clean, and no error',
+  async () => {
+    // WPT's constructor/third-param-ignored, whose server may be gone before
+    // the page's close reaches it
+    const server = await wsServer({
+      closed: (socket) => socket.drop(),
+      text: (socket) => socket.drop(),
+    });
+    try {
+      const origin = `http://127.0.0.1:${server.port}`;
+      const run = (close: boolean): Promise<string> =>
+        new Promise((go) => {
+          const socket = new HtmlNetwork().webSockets(`${origin}/`).connect(
+            {
+              url: `ws://127.0.0.1:${server.port}/`,
+              protocols: [],
+              origin,
+            },
+            {
+              open() {
+                if (close) socket.close(1000, '');
+                else socket.send('go');
+              },
+              message() {},
+              failed: () => go('failed'),
+              closed: (...args) => go(args.join('|')),
+            },
+          );
+        });
+      assert.equal(await run(true), '1006||false');
+      assert.equal(await run(false), 'failed');
+    } finally {
+      await server.stop();
+    }
+  },
+);
 
 runtimeTest(
   'a socket of no origin carries no cookie that keeps to its site',

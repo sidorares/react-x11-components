@@ -15064,6 +15064,73 @@ test("a control's form attribute names a form in its own tree, only while it is 
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '|||true');
 });
 
+test('a page finds a slot by :has-slotted, and a change of what is assigned restyles what the slot has beside it, through a slot of a tree outside too', async () => {
+  // WPT's css/css-shadow/has-slotted-*
+  const inner =
+    '<template shadowrootmode="open"><style>p { color: rgb(0, 0, 255) } slot:has-slotted + p { color: rgb(0, 128, 0) }</style><slot></slot><p>p</p></template>';
+  const doc = await hosted(
+    `<div id="one">${inner}</div><div id="two"><template shadowrootmode="open"><div id="in">${inner}<slot name="n"></slot></div></template></div><p id="out"></p><script>` +
+      'const r = [], deep = two.shadowRoot.getElementById("in"), slot = one.shadowRoot.querySelector("slot");' +
+      'const of = (host) => getComputedStyle(host.shadowRoot.querySelector("p")).color === "rgb(0, 128, 0)" ? 1 : 0;' +
+      'const say = (host) => r.push(of(host), host.shadowRoot.querySelectorAll(":has-slotted").length, host.shadowRoot.querySelector("slot").matches(":has-slotted") ? 1 : 0);' +
+      'say(one); one.append(" "); say(one); one.replaceChildren(); say(one);' +
+      'say(deep); const b = document.createElement("b"); two.append(b); say(deep);' +
+      'b.slot = "n"; say(deep); b.remove(); say(deep);' +
+      'deep.firstElementChild.append("fallback"); say(deep);' +
+      'out.textContent = r.join("");</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.equal(
+    text,
+    '000' + '111' + '000' + '000' + '000' + '111' + '000' + '111',
+  );
+});
+
+test('a scroll method answers a promise of whether another scroll interrupted it, settled once its own is over', async () => {
+  // CSSOM View 4 (WPT's css/cssom-view/element-scroll-promise*,
+  // window-scroll-promises and scroll-arguments)
+  const doc = await hosted(
+    '<style>.s { overflow: scroll; width: 100px; height: 100px } .s div { height: 2000px }</style>' +
+      '<div class="s" id="s"><div></div><div id="t"></div></div><p id="out"></p><script>(async () => {' +
+      'const s = document.getElementById("s"), t = document.getElementById("t"), r = [];' +
+      'r.push((await s.scrollTo({ top: 50 })).interrupted, s.scrollTop);' +
+      'const a = s.scrollTo({ top: 900, behavior: "smooth" });' +
+      'const b = s.scrollBy({ top: 300, behavior: "smooth" });' +
+      'r.push((await a).interrupted, (await b).interrupted, s.scrollTop);' +
+      'const c = t.scrollIntoView({ behavior: "smooth" }); s.scrollTop = 10;' +
+      'r.push((await c).interrupted, s.scrollTop);' +
+      'const d = t.scrollIntoView({ behavior: "smooth" }); s.remove();' +
+      'r.push(typeof (await d).interrupted);' +
+      'for (const bad of [() => s.scrollTo(5), () => s.scrollBy({ behavior: "" }), () => t.scrollIntoView({ behavior: "x" }), () => window.scrollTo(5)])' +
+      '  r.push(await bad().then(() => "none", (e) => e.name));' +
+      'r.push((await window.scrollTo(0, 0)).interrupted);' +
+      'document.getElementById("out").textContent = r.join(" "); })()</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.equal(
+    text,
+    'false 50 true false 350 true 10 boolean TypeError TypeError TypeError TypeError false',
+  );
+});
+
+test('scrollParent is the scroll container on the containing blocks that the element can see, else what scrolls the page', async () => {
+  // CSSOM View 7.1 (WPT's css/cssom-view/scrollParent and its
+  // -shadow-tree)
+  const doc = await hosted(
+    '<!doctype html><style>.s { overflow: scroll; height: 100px } .r { position: relative } .f { transform: scale(1) }</style>' +
+      '<div id="plain"></div><div class="s" id="three"><p id="fixedRoot" style="position: fixed"></p>' +
+      '<div class="f"><div class="s" id="two"><div class="r"><div class="s" id="one">' +
+      '<p id="child"></p><p id="none" style="display: none"></p><p id="abs" style="position: absolute"></p>' +
+      '<p id="fixed" style="position: fixed"></p><div id="host"><b id="light"></b></div></div></div></div></div></div>' +
+      '<p id="out"></p><script>const root = host.attachShadow({ mode: "open" });' +
+      'root.innerHTML = "<div id=in style=\'overflow: scroll; height: 50px\'><i></i><slot></slot></div>";' +
+      'const name = (e) => { const p = e.scrollParent(); return p === document.scrollingElement ? "page" : p ? p.id : String(p); };' +
+      'out.textContent = [plain, child, none, abs, fixed, fixedRoot, light, root.querySelector("i"), document.body, document.documentElement].map(name).join(" ");</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.equal(text, 'page one null two three null one in page null');
+});
+
 test('scrollIntoView brings what an svg holds into view, where it is drawn', async () => {
   // CSSOM View 7.1 (WPT's css/cssom-view/scrollIntoView-svg-shape and
   // -svg-container): a shape has no box, and nothing scrolled for one
@@ -40624,4 +40691,157 @@ test("steps of a frame's history asked for together load only the document the l
     (t) => t !== '',
   );
   assert.match(said, /^\S*\/two\.html:0 \S*\/zero\.html:1$/, logs.join('\n'));
+});
+
+// --- a carousel's controls, as a page reads and presses them --------------
+
+/** A scroller 200px wide of three slides, in a window 400px wide, with a
+ *  marker for each in a group over it, and a button the way it starts. */
+const carouselPage = (group: string): string =>
+  '<!doctype html><html><head><style>body{margin:0}' +
+  '#c{width:200px;height:60px;overflow:hidden;display:flex;' +
+  `scroll-marker-group:${group}}#c>div{flex:0 0 100%}` +
+  '#c::scroll-marker-group{display:flex;height:20px;background-color:rgb(1,1,1)}' +
+  '#c::scroll-marker-group:hover{background-color:rgb(2,2,2)}' +
+  '#c>div::scroll-marker{content:counter(n);counter-increment:n;width:20px;' +
+  'height:20px;background-color:rgb(255,0,0)}' +
+  '#c>div::scroll-marker:target-current{background-color:rgb(0,128,0)}' +
+  '#c>div::scroll-marker:hover{opacity:.5}' +
+  '#c>div::scroll-marker:focus{outline:2px solid rgb(0,0,255)}' +
+  '#c::scroll-button(right){content:">";position:absolute;left:300px;top:0;' +
+  'width:20px;height:20px;color:rgb(3,3,3)}' +
+  '#c::scroll-button(right):is(:hover){color:rgb(4,4,4)}' +
+  '</style></head><body><div id="c"><div id="a"></div><div id="b"></div>' +
+  '<div id="d"></div></div></body></html>';
+
+/** Press and release at a point of the page. */
+async function pressAt(doc: Hosted, x: number, y: number): Promise<void> {
+  const node = doc.view as unknown as DrawnNode;
+  const at = { dx: x - node.abs.width / 2, dy: y - node.abs.height / 2 };
+  await act(async () => {
+    fireEvent.mouseDown(node, at);
+    fireEvent.mouseUp(node, at);
+  });
+  await settle();
+}
+
+const said = (doc: Hosted, code: string): string => {
+  const from = doc.logs.length;
+  doc.run(`console.log(String(${code}))`);
+  return doc.logs
+    .slice(from)
+    .join('')
+    .replace(/^log: /, '');
+};
+
+test('a press on a ::scroll-marker in tabs mode, and on a ::scroll-button(), leaves the focus on it, which the page reads as its scroller', async () => {
+  const doc = await hosted(carouselPage('before tabs'), { animate: false });
+  await settle();
+  const outline = (id: string) =>
+    `getComputedStyle(${id}, '::scroll-marker').outlineStyle`;
+  assert.equal(said(doc, 'document.activeElement.nodeName'), 'BODY');
+  await pressAt(doc, 30, 10);
+  assert.equal(said(doc, 'c.scrollLeft'), '200');
+  assert.equal(said(doc, 'document.activeElement.id'), 'c');
+  assert.equal(said(doc, outline('b')), 'solid');
+  await act(() => doc.run('document.activeElement.blur()'));
+  assert.equal(said(doc, outline('b')), 'none');
+  await pressAt(doc, 310, 10);
+  assert.equal(said(doc, 'c.scrollLeft'), '370');
+  assert.equal(said(doc, 'document.activeElement.id'), 'c');
+});
+
+test("a page reads the style of a carousel's controls: what their rules make of each, a button by the direction it comes to, and nothing for a marker of no group", async () => {
+  const doc = await hosted(
+    carouselPage('before').replace(
+      '</style>',
+      '#v{writing-mode:vertical-rl;overflow:auto;width:50px;height:50px}' +
+        '#v::scroll-button(inline-start){width:45px}' +
+        '#v::scroll-button(up){width:50px}' +
+        '#v::scroll-button(block-start){width:55px}' +
+        '#v::scroll-button(right){width:60px}' +
+        '#x::scroll-marker{content:"x";color:rgb(9,9,9)}</style>',
+    ) + '<div id="v"></div><div id="x"></div>',
+    { animate: false },
+  );
+  await settle();
+  const read = (id: string, pseudo: string, prop: string) =>
+    said(doc, `getComputedStyle(${id}, '::${pseudo}').${prop}`);
+  assert.equal(read('a', 'scroll-marker', 'width'), '20px');
+  assert.equal(read('a', 'scroll-marker', 'backgroundColor'), 'rgb(0, 128, 0)');
+  assert.equal(read('b', 'scroll-marker', 'backgroundColor'), 'rgb(255, 0, 0)');
+  assert.equal(read('c', 'scroll-marker-group', 'width'), '400px');
+  assert.equal(read('c', 'scroll-button(inline-end)', 'content'), '">"');
+  // from top to bottom and right to left, `up` is the start of the line and
+  // `right` of the block, whichever of the two names the rule has
+  for (const name of ['inline-start', 'up']) {
+    assert.equal(read('v', `scroll-button(${name})`, 'width'), '50px');
+  }
+  for (const name of ['block-start', 'right']) {
+    assert.equal(read('v', `scroll-button(${name})`, 'width'), '60px');
+  }
+  assert.equal(read('v', 'scroll-button(nowhere)', 'width'), '');
+  assert.equal(read('x', 'scroll-marker', 'color'), '');
+});
+
+test('the pointer over a ::scroll-marker, its group and a ::scroll-button() is :hover on each, and is not once it leaves', async () => {
+  const doc = await hosted(carouselPage('before'), { animate: false });
+  await settle();
+  const node = doc.view as unknown as DrawnNode;
+  const over = async (x: number, y: number) => {
+    await act(async () => {
+      fireEvent.mouseMove(node, {
+        dx: x - node.abs.width / 2,
+        dy: y - node.abs.height / 2,
+      });
+    });
+    return said(
+      doc,
+      "[getComputedStyle(b, '::scroll-marker').opacity, " +
+        "getComputedStyle(c, '::scroll-marker-group').backgroundColor, " +
+        "getComputedStyle(c, '::scroll-button(right)').color].join(' ')",
+    );
+  };
+  assert.equal(await over(30, 10), '0.5 rgb(2, 2, 2) rgb(3, 3, 3)');
+  assert.equal(await over(100, 10), '1 rgb(2, 2, 2) rgb(3, 3, 3)');
+  assert.equal(await over(310, 10), '1 rgb(1, 1, 1) rgb(4, 4, 4)');
+  assert.equal(await over(100, 50), '1 rgb(1, 1, 1) rgb(3, 3, 3)');
+});
+
+test("the root element's ::scroll-marker-group and ::scroll-button() are in its box, and a press on either scrolls the page", async () => {
+  const doc = await hosted(
+    '<!doctype html><html><head><style>body{margin:0}' +
+      'html{scroll-marker-group:before}' +
+      'html::scroll-marker-group{position:fixed;top:0;display:flex}' +
+      'html::scroll-button(down){content:"";position:fixed;left:100px;top:0;' +
+      'width:20px;height:20px}' +
+      'div{height:300px}div::scroll-marker{content:"";width:20px;height:20px}' +
+      '</style></head><body><div></div><div></div><div></div></body></html>',
+    { animate: false, pane: 200 },
+  );
+  await settle();
+  await pressAt(doc, 30, 10);
+  assert.equal(doc.pane!.scrollY, 300);
+  await pressAt(doc, 110, 10);
+  assert.equal(doc.pane!.scrollY, 470);
+  assert.equal(said(doc, 'scrollY'), '470');
+});
+
+test("a press on a scroller's ::scroll-button() follows no link around it, and one of what does not scroll does", async () => {
+  const page = (css: string) =>
+    '<!doctype html><html><head><style>body{margin:0}' +
+    `a,#s{display:block}#s{width:100px;height:50px;${css}}#s>i{display:block;width:500px}` +
+    '#s::scroll-button(right){content:"";position:absolute;left:200px;top:0;' +
+    'width:20px;height:20px}</style></head><body>' +
+    '<a href="#to"><span id="s"><i></i></span></a></body></html>';
+  for (const [css, hash] of [
+    ['overflow:auto', ''],
+    ['', '#to'],
+  ]) {
+    const doc = await hosted(page(css), { animate: false });
+    await settle();
+    await pressAt(doc, 210, 10);
+    assert.equal(said(doc, 'location.hash'), hash, css);
+    await cleanup();
+  }
 });

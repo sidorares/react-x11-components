@@ -33,6 +33,7 @@ import { scrollButtonEnabled, scrollButtonFocus } from '../scroll-buttons.js';
 import {
   scrollMarkerFocus,
   scrollMarkerGroupFocused,
+  scrollPartPointed,
   scrollMarkerPseudoState,
   scrollMarkerState,
 } from '../scroll-marker-state.js';
@@ -67,6 +68,7 @@ import {
   isInputButton,
   inActiveTransition,
   isModal,
+  hasSlotted,
   holdModalPlacement,
   leavingModal,
   leftTopLayer,
@@ -1088,6 +1090,9 @@ class RuleIndex {
    *  `:target-after`, for which the element view works a scroll marker
    *  group's active marker out (`noteScrollMarkers`). */
   markerSensitive = false;
+  /** …and whether one tests `:hover` or `:active` of a scroll button, a
+   *  scroll marker or their group (`Cascade.partsPointed`). */
+  partsPointed = false;
   /** The rules that test `:hover` or the focus, in buckets of their own:
    *  the ones whose answers a pointer move or a focus change can change,
    *  which is all that is asked to know whether an element's did
@@ -1231,6 +1236,7 @@ class RuleIndex {
     if (focus) this.focusSensitive = true;
     if (TARGET_PSEUDO.test(probe)) this.targetSensitive = true;
     if (MARKER_PSEUDO.test(probe)) this.markerSensitive = true;
+    if (PART_POINTED.test(probe)) this.partsPointed = true;
     if (rule.containers) this.containerSensitive = true;
     // and one under `@container`, whose answer is the container's an
     // element finds above it, which no sharing key says; and one in an
@@ -1369,7 +1375,7 @@ function highlightTarget(name: string): PseudoTarget {
  *  `::-webkit-slider-runnable-track` are a range's, which only Chrome's and
  *  Safari's names reach, and every page that draws one writes. */
 const PSEUDO_ELEMENT =
-  /::?(before|after|first-letter|first-line)$|::(marker|selection|placeholder|file-selector-button|backdrop|cue|details-content|checkmark|picker-icon|picker\(\s*select\s*\)|column|target-text|spelling-error|grammar-error|-webkit-input-placeholder|-webkit-file-upload-button|-webkit-scrollbar|-webkit-slider-thumb|-webkit-slider-runnable-track)$|::highlight\(\s*((?:\\[0-9a-fA-F]{1,6}[ \t\n\r\f]?|\\[^\n\r\f]|[^\s()\\])+)\s*\)$|::scroll-button\(\s*([a-zA-Z*-]+)\s*\)((?::(?:enabled|disabled|focus-visible|focus))*)$|::scroll-marker((?::(?:target-(?:current|before|after)|focus-visible|focus))*)$|::scroll-marker-group((?::focus-within)*)$/i;
+  /::?(before|after|first-letter|first-line)$|::(marker|selection|placeholder|file-selector-button|backdrop|cue|details-content|checkmark|picker-icon|picker\(\s*select\s*\)|column|target-text|spelling-error|grammar-error|-webkit-input-placeholder|-webkit-file-upload-button|-webkit-scrollbar|-webkit-slider-thumb|-webkit-slider-runnable-track)$|::highlight\(\s*((?:\\[0-9a-fA-F]{1,6}[ \t\n\r\f]?|\\[^\n\r\f]|[^\s()\\])+)\s*\)$|::scroll-button\(\s*([a-zA-Z*-]+)\s*\)((?::(?:enabled|disabled|focus-visible|focus|hover|active)|:(?:is|where|not)\(\s*:(?:enabled|disabled|focus-visible|focus|hover|active)\s*\))*)$|::scroll-marker((?::(?:target-(?:current|before|after)|focus-visible|focus-within|focus|hover|active)|:(?:is|where|not)\(\s*:(?:target-(?:current|before|after)|focus-visible|focus-within|focus|hover|active)\s*\))*)$|::scroll-marker-group((?::(?:focus-within|hover|active)|:(?:is|where|not)\(\s*:(?:focus-within|hover|active)\s*\))*)$/i;
 
 /**
  * The rules a `::scroll-button()` rule is filed as, by direction: its rule
@@ -1382,20 +1388,22 @@ const PSEUDO_ELEMENT =
 function scrollButtonRules(pseudo: {
   rule: StyleRule;
   buttons?: readonly ScrollButton[];
-  states?: readonly string[];
+  physical?: string;
+  states?: string;
 }): [ScrollButton, StyleRule][] {
   const out: [ScrollButton, StyleRule][] = [];
   for (const which of pseudo.buttons!) {
     const direction = which.slice('scroll-button-'.length);
-    const tests = (pseudo.states ?? [])
-      .map((state) => `:-rx-scroll-button(${direction} ${state})`)
-      .join('');
-    out.push([
-      which,
-      tests
+    const tests = partStates(
+      pseudo.states ?? '',
+      (state) => `:-rx-scroll-button(${direction} ${state})`,
+    );
+    const rule =
+      tests || pseudo.physical
         ? { ...pseudo.rule, selector: pseudo.rule.selector + tests }
-        : pseudo.rule,
-    ]);
+        : pseudo.rule;
+    if (pseudo.physical) PHYSICAL_BUTTONS.set(rule, pseudo.physical);
+    out.push([which, rule]);
   }
   return out;
 }
@@ -1415,20 +1423,60 @@ export const SCROLL_BUTTONS: readonly ScrollButton[] = [
 ];
 
 /** What a `::scroll-button()`'s argument names: `*` each of them, a
- *  physical direction the logical one it is in a horizontal flow from left
- *  to right. A writing mode that turns the physical ones is not followed
- *  yet. */
+ *  physical direction any of them, by its scroller's writing mode and
+ *  direction (`PHYSICAL_BUTTONS`). */
 const SCROLL_BUTTON_NAMES: Readonly<Record<string, readonly ScrollButton[]>> = {
   '*': SCROLL_BUTTONS,
   'block-start': ['scroll-button-block-start'],
   'inline-start': ['scroll-button-inline-start'],
   'inline-end': ['scroll-button-inline-end'],
   'block-end': ['scroll-button-block-end'],
-  up: ['scroll-button-block-start'],
-  left: ['scroll-button-inline-start'],
-  right: ['scroll-button-inline-end'],
-  down: ['scroll-button-block-end'],
+  up: SCROLL_BUTTONS,
+  left: SCROLL_BUTTONS,
+  right: SCROLL_BUTTONS,
+  down: SCROLL_BUTTONS,
 };
+
+/** The physical direction a filed `::scroll-button()` rule names, which is
+ *  the button's it is filed under only where the scroller's writing mode
+ *  and direction say so (`scrollButtonStyleFor`). */
+const PHYSICAL_BUTTONS = new WeakMap<StyleRule, string>();
+
+/** The logical direction a `::scroll-button()`'s argument comes to in its
+ *  scroller's writing mode and direction: `left` is `inline-start` from
+ *  left to right, `inline-end` from right to left, and `block-end` in
+ *  `vertical-rl`. */
+export function logicalScrollButton(
+  named: string,
+  mode: string,
+  direction: string,
+): string {
+  if (!/^(?:up|down|left|right)$/.test(named)) return named;
+  const rtl = direction === 'rtl';
+  if (mode === 'horizontal-tb') {
+    if (named === 'up') return 'block-start';
+    if (named === 'down') return 'block-end';
+    return (named === 'left') !== rtl ? 'inline-start' : 'inline-end';
+  }
+  // the lines of `sideways-lr` run up the page
+  const up = rtl !== (mode === 'sideways-lr');
+  if (named === 'up') return up ? 'inline-end' : 'inline-start';
+  if (named === 'down') return up ? 'inline-start' : 'inline-end';
+  const lr = mode === 'vertical-lr' || mode === 'sideways-lr';
+  return (named === 'left') === lr ? 'block-start' : 'block-end';
+}
+
+/** The states a rule tests after a `::scroll-button()`, a `::scroll-marker`
+ *  or a marker group, as `PSEUDO_ELEMENT` takes them, each asked of the
+ *  element as `ask` writes it: `:hover`, `:is(:hover)` and `:not(:hover)`. */
+function partStates(text: string, ask: (state: string) => string): string {
+  return text
+    .toLowerCase()
+    .replace(/:(is|where|not)\(\s*:([a-z-]+)\s*\)/g, (_m, fn, state) =>
+      fn === 'not' ? `:not(${ask(state)})` : ask(state),
+    )
+    .replace(/:([a-z-]+)(?=:|$)/g, (_m, state) => ask(state));
+}
 
 /** The pseudo-elements WebKit named, under what their rules are kept by. */
 const VENDOR_PSEUDO_ELEMENTS: Readonly<Record<string, PseudoElement>> = {
@@ -1903,8 +1951,10 @@ function splitPseudoElement(rule: StyleRule): {
   name?: string;
   /** A `::scroll-button()`'s, the directions it names. */
   buttons?: readonly ScrollButton[];
-  /** And the states after it, `enabled` or `disabled`, each. */
-  states?: readonly string[];
+  /** The physical direction it names, where that is what it names. */
+  physical?: string;
+  /** And the states after it, as written (`partStates`). */
+  states?: string;
 } | null {
   // `::cue(selector)` (WebVTT 8.2.1): its argument is what a cue's node
   // objects are matched against, whatever element it is of
@@ -1948,40 +1998,37 @@ function splitPseudoElement(rule: StyleRule): {
   // `:focus-within` after a `::scroll-marker-group` is where one of its
   // markers has the focus, asked of its scroller (`scrollMarkerGroupFocused`)
   if (m[7] !== undefined) {
-    const within = /focus-within/i.test(m[7]);
+    const tests = partStates(
+      m[7],
+      (state) => `:-rx-scroll-marker-group(${state})`,
+    );
     return {
       which: 'scroll-marker-group',
-      rule: {
-        ...rule,
-        selector: within ? `${selector}:-rx-scroll-marker-group` : selector,
-      },
+      rule: { ...rule, selector: selector + tests },
     };
   }
   if (m[6] !== undefined) {
-    const tests = (
-      m[6].toLowerCase().match(/current|before|after|focus-visible|focus/g) ??
-      []
-    )
-      .map((state) => `:-rx-scroll-marker(${state})`)
-      .join('');
+    const tests = partStates(
+      m[6],
+      (state) => `:-rx-scroll-marker(${state.replace('target-', '')})`,
+    );
     return {
       which: 'scroll-marker',
       rule: { ...rule, selector: selector + tests },
     };
   }
   if (m[4] !== undefined) {
-    const buttons = SCROLL_BUTTON_NAMES[m[4].toLowerCase()];
+    const named = m[4].toLowerCase();
+    const buttons = SCROLL_BUTTON_NAMES[named];
     if (!buttons) return null;
     // `:enabled` and `:disabled` after it are its state, asked of its
     // element by direction (`scrollButtonRules`)
-    const states = (m[5] ?? '')
-      .toLowerCase()
-      .match(/enabled|disabled|focus-visible|focus/g);
     return {
       which: 'scroll-button',
       rule: { ...rule, selector },
       buttons,
-      states: states ?? [],
+      physical: /-|\*/.test(named) ? undefined : named,
+      states: m[5],
     };
   }
   // a custom highlight's, by its name, which is case-sensitive and may be
@@ -2611,23 +2658,6 @@ function readPart(
 const PART_AT = /^::part\(/i;
 const PART_NAME = /^-?[_a-zA-Z\u0080-\uffff][-\w\u0080-\uffff]*$/;
 
-/** Whether a slot of a shadow tree has anything assigned to it, after
- *  flattening: a slot assigned to it counts by what it has, assigned or
- *  its fallback (DOM 4.2.2.3, "find flattened slottables"). */
-function hasSlotted(slot: Element, nested = false): boolean {
-  const root = shadowRootAround(slot);
-  // a `<slot>` outside a shadow tree is no slot, and assigned as it is
-  if (!root) return nested;
-  const assigned = root.assignedTo(slot);
-  const nodes = assigned.length || !nested ? assigned : slot.children;
-  for (const node of nodes) {
-    if (!isElement(node) || node.name !== 'slot') {
-      if (isElement(node) || node.type === 'text') return true;
-    } else if (hasSlotted(node, true)) return true;
-  }
-  return false;
-}
-
 /** The parent of an element in the shadow-including tree: the host for the
  *  top of a shadow tree. */
 function shadowIncludingParent(el: Element): Element | null {
@@ -2958,6 +2988,10 @@ const TARGET_PSEUDO = /:target(?![\w-])/i;
  *  selector: a scroll marker's state (CSS Overflow 5, 3.1.7). */
 const MARKER_PSEUDO =
   /:(?:target-(?:current|before|after)(?![\w-])|-rx-scroll-marker\()/i;
+
+/** `:hover` or `:active` of a scroll button, a scroll marker or a marker
+ *  group, as its rule is filed (`partStates`). */
+const PART_POINTED = /:-rx-scroll-[a-z-]+\([^)]*(?:hover|active)\)/;
 
 /** A selector whose matcher keeps answers (`cacheResults`): css-select
  *  keeps what a `:has()`, a `:contains()` or an `:icontains()` answered for
@@ -4928,7 +4962,8 @@ const PSEUDO_READS: Record<string, readonly string[]> = {
   // the document's mode, which nothing changes but a document made anew
   '-rx-quirks': [],
   '-rx-html-document': [],
-  'has-slotted': [],
+  // told of each slot a change of what is assigned reaches (`slotsReached`)
+  'has-slotted': ['a:-rx-slotted'],
   // what the URL's fragment names, which an `id` or a link's `name` is
   target: ['a:id', 'a:name'],
   checked: ['a:checked', 'a:selected', 'a:type'],
@@ -7885,6 +7920,16 @@ export class Cascade {
     );
   }
 
+  /** Whether a rule tests the pointer over a scroll button, a scroll marker
+   *  or a marker group, which are no elements (`setHover`). */
+  get partsPointed(): boolean {
+    return (
+      SCROLL_BUTTONS.some((which) => this._pseudo[which].partsPointed) ||
+      this._pseudo['scroll-marker'].partsPointed ||
+      this._pseudo['scroll-marker-group'].partsPointed
+    );
+  }
+
   /** Whether a pointer move can be restyled where it happened
    *  (`HtmlViewNode._hoverInPlace`): false where a selector tests the
    *  pointer inside a functional pseudo-class, which reaches elements no
@@ -8228,6 +8273,11 @@ export class Cascade {
    *  in a field restyles nothing. */
   get readsControls(): boolean {
     return this._reads('a:-rx-form');
+  }
+
+  /** Whether a rule reads what a slot has (`slotsReached`). */
+  get readsSlotted(): boolean {
+    return this._reads('a:-rx-slotted');
   }
 
   /** Whether a rule reads a direction a text can turn (`directionHolder`),
@@ -10360,6 +10410,22 @@ export class Cascade {
     );
   }
 
+  /** The scroll container whose marker group or buttons are being styled:
+   *  boxes beside it, which a size query looks for a container of around
+   *  it. Null for the root element's, which are in its box. */
+  private _beside: Element | null = null;
+  private _styledBeside(
+    el: Element,
+    style: () => ComputedStyle | null,
+  ): ComputedStyle | null {
+    this._beside = isRootElement(el) ? null : el;
+    try {
+      return style();
+    } finally {
+      this._beside = null;
+    }
+  }
+
   /** The container a query asks for `el`, and its style: the nearest
    *  ancestor in the flat tree — or `el`, for its pseudo-element — of the
    *  query's name, if it gives one, and that is a size container of the
@@ -10379,6 +10445,8 @@ export class Cascade {
     const stylesOf = this.stylesOf;
     if (!stylesOf) return null;
     for (let at = self ? el : flatParentOf(el); at; at = flatParentOf(at)) {
+      // a box beside its element is in no size of it
+      if (at === this._beside && (query.axes || units)) continue;
       const style = stylesOf(at);
       if (!style) {
         // an element of a drawing has no style of its own here, and one
@@ -11829,6 +11897,19 @@ export class Cascade {
     el: Element,
     which: 'scroll-marker' | 'scroll-marker-group',
     elementStyle: ComputedStyle,
+    /** Whether a page asks (`getComputedStyle`), which is answered of a
+     *  marker no `content` makes a box of too. */
+    read = false,
+  ): ComputedStyle | null {
+    const make = () => this._scrollMarkerStyle(el, which, elementStyle, read);
+    return which === 'scroll-marker' ? make() : this._styledBeside(el, make);
+  }
+
+  private _scrollMarkerStyle(
+    el: Element,
+    which: 'scroll-marker' | 'scroll-marker-group',
+    elementStyle: ComputedStyle,
+    read: boolean,
   ): ComputedStyle | null {
     const index = this._pseudo[which];
     const candidates: Candidate[] = [];
@@ -11841,7 +11922,7 @@ export class Cascade {
     // the group is made whether or not a rule styles it, of the initial
     // style, blockified (WPT's scroll-marker-group-015); a marker only where
     // a rule gives it a `content`
-    if (which === 'scroll-marker') {
+    if (which === 'scroll-marker' && !read) {
       if (!candidates.length || !candidates.some(setsContent)) return null;
     }
     candidates.sort(byCascade);
@@ -11854,10 +11935,22 @@ export class Cascade {
       null,
     );
     if (which === 'scroll-marker') {
+      if (read) return style;
       if (style.content === 'normal' || style.content === 'none') return null;
+      // text a stylesheet made up, as a `::before`'s (`_pseudoStyle`)
+      if (style.userSelect === 'auto') style.userSelect = 'none';
       return style;
     }
     blockify(style, true);
+    // whatever the page says, as Chrome computes it: layout contained, and
+    // so a stacking context over the flow, and in the flow size contained
+    // too, taking no room for its markers, so that the scroller's own size
+    // never turns on them (CSS Overflow 5, 3.1.1). Absolute or fixed, it is
+    // as large as they are (WPT's scroll-marker-group-016)
+    style.contain |= CONTAIN_LAYOUT;
+    if (style.position !== 'absolute' && style.position !== 'fixed') {
+      style.contain |= CONTAIN_SIZE;
+    }
     return style;
   }
 
@@ -11957,14 +12050,40 @@ export class Cascade {
     el: Element,
     which: ScrollButton,
     elementStyle: ComputedStyle,
+    /** Whether a page asks (`getComputedStyle`), which is answered of one
+     *  no `content` makes a box of too. */
+    read = false,
   ): ComputedStyle | null {
     const index = this._pseudo[which];
-    if (index.size === 0 || !index.declaresContent() || !index.reaches(el)) {
+    if (
+      !read &&
+      (index.size === 0 || !index.declaresContent() || !index.reaches(el))
+    ) {
       return null;
     }
+    return this._styledBeside(el, () =>
+      this._scrollButtonStyle(el, which, elementStyle, read),
+    );
+  }
+
+  private _scrollButtonStyle(
+    el: Element,
+    which: ScrollButton,
+    elementStyle: ComputedStyle,
+    read: boolean,
+  ): ComputedStyle | null {
+    const index = this._pseudo[which];
     const candidates: Candidate[] = [];
-    this._matchInto(index, el, candidates);
-    if (!candidates.some(setsContent)) return null;
+    const { writingMode, direction } = elementStyle;
+    this._matchInto(index, el, candidates, undefined, ({ rule }) => {
+      const named = PHYSICAL_BUTTONS.get(rule);
+      return (
+        !named ||
+        logicalScrollButton(named, writingMode, direction) ===
+          which.slice('scroll-button-'.length)
+      );
+    });
+    if (!read && !candidates.some(setsContent)) return null;
     candidates.sort(byCascade);
     // a button, with a button's look: the palette's, where the page leaves
     // its look alone, and the web's where it styles it, as for a `<button>`
@@ -11990,6 +12109,7 @@ export class Cascade {
       false,
       null,
     );
+    if (read) return style;
     if (style.content === 'normal' || style.content === 'none') return null;
     return style;
   }
@@ -17330,6 +17450,9 @@ const PSEUDOS = {
   // a `::scroll-button()`'s state, by direction (`scrollButtonRules`)
   '-rx-scroll-button': (el: Element, arg?: string | null): boolean => {
     const [direction, state] = (arg ?? '').split(' ');
+    if (state === 'hover' || state === 'active') {
+      return scrollPartPointed(el, `scroll-button ${direction}`, state);
+    }
     if (state === 'focus') return scrollButtonFocus(el, direction) !== null;
     if (state === 'focus-visible') {
       return scrollButtonFocus(el, direction) === true;
@@ -17337,15 +17460,21 @@ const PSEUDOS = {
     const enabled = scrollButtonEnabled(el, direction);
     return state === 'enabled' ? enabled : !enabled;
   },
-  // a `::scroll-marker-group` one of whose markers has the focus
-  '-rx-scroll-marker-group': (el: Element) => scrollMarkerGroupFocused(el),
+  // a `::scroll-marker-group` one of whose markers has the focus, or that
+  // the pointer is over
+  '-rx-scroll-marker-group': (el: Element, arg?: string | null): boolean =>
+    arg === 'hover' || arg === 'active'
+      ? scrollPartPointed(el, 'scroll-marker-group', arg)
+      : scrollMarkerGroupFocused(el),
   // a `::scroll-marker`'s state in its group (`splitPseudoElement`)
   '-rx-scroll-marker': (el: Element, arg?: string | null): boolean =>
-    arg === 'focus'
-      ? scrollMarkerFocus(el) !== null
-      : arg === 'focus-visible'
-        ? scrollMarkerFocus(el) === true
-        : scrollMarkerPseudoState(el) === arg,
+    arg === 'hover' || arg === 'active'
+      ? scrollPartPointed(el, 'scroll-marker', arg)
+      : arg === 'focus' || arg === 'focus-within'
+        ? scrollMarkerFocus(el) !== null
+        : arg === 'focus-visible'
+          ? scrollMarkerFocus(el) === true
+          : scrollMarkerPseudoState(el) === arg,
   // the host, which nothing in its tree is: a `:host` this reads in a
   // compound of its own is the host's (`readHost`), and one inside a
   // function's list, `:not(:host)`, is nothing's

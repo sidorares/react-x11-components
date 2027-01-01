@@ -113,6 +113,7 @@ import type { Rect } from 'react-x11';
 
 import type {
   HighlightPseudo,
+  ScrollPseudo,
   HtmlChange,
   HtmlDomEvent,
   HtmlHandle,
@@ -186,6 +187,7 @@ import {
   inActiveTransition,
   inTopLayer,
   isModal,
+  hasSlotted,
   setActiveTransition,
   isDropDown,
   anyPickerOpen,
@@ -287,6 +289,7 @@ import {
   imageUrlOf,
   unendedScript,
 } from '../dom.js';
+import { markerPlace } from '../marker-stand-ins.js';
 import { scrollMarkerState } from '../scroll-marker-state.js';
 import { PAGE_BREAKS, pageBreakLonghand } from '../css/passive-properties.js';
 import {
@@ -2450,6 +2453,7 @@ const BLANK_OR_SRCDOC = /^about:(?:blank|srcdoc)(?:[?#]|$)/i;
  *  (`highlightKey`). */
 type ComputedPseudo =
   | 'before'
+  | ScrollPseudo
   | 'after'
   | 'backdrop'
   | 'marker'
@@ -2475,9 +2479,14 @@ function computedPseudo(b: Primitive): ComputedPseudo {
     b === 'placeholder' ||
     b === 'picker(select)' ||
     b === 'checkmark' ||
-    b === 'picker-icon'
+    b === 'picker-icon' ||
+    b === 'scroll-marker' ||
+    b === 'scroll-marker-group'
   )
     return b;
+  if (typeof b === 'string' && b.startsWith('scroll-button(')) {
+    return b as `scroll-button(${string})`;
+  }
   return typeof b === 'string' && highlightKey(b) !== null
     ? (b as HighlightPseudo)
     : null;
@@ -6558,6 +6567,7 @@ export class DomHost {
       submitter: event.submitter ? this.idOf(event.submitter) : 0,
       relatedTarget: event.relatedTarget ? this.idOf(event.relatedTarget) : 0,
       pseudo: event.pseudo,
+      scrolls: event.scrolls,
       oldState: event.oldState,
       newState: event.newState,
       clipboard: event.clipboard && clipboardWire(event.clipboard, base64Of),
@@ -10777,6 +10787,7 @@ export class DomHost {
    * fixup asks of what has the focus already, and reveals nothing.
    */
   private _focusableArea(el: Element, reveal: boolean): number {
+    if (markerPlace(el)) return 1;
     if (isInert(el)) return 0;
     // a scrollable region, by script alone (HTML 6.6.2): focusable, and no
     // stop Tab reaches
@@ -12356,7 +12367,7 @@ export class DomHost {
       function (op, a, b, c, d) {
         const parent = this._parent(a);
         const node = b ? this._node(b) : null;
-        if (node) this._validInsert(parent, node, null, false);
+        if (node) this._validInsert(parent, node, null, false, true);
         this._replaceAll(
           parent,
           !node
@@ -22161,6 +22172,9 @@ export class DomHost {
     node: AnyNode,
     child: AnyNode | null,
     replacing: boolean,
+    /** In the place of all it holds, which says nothing of what may go in
+     *  (`replaceChildren`). */
+    all = false,
   ): void {
     // only a document, a fragment or an element holds anything (step 1)
     if (
@@ -22216,7 +22230,7 @@ export class DomHost {
       throw hierarchy('Only a document holds a doctype.');
     }
     if (!intoDocument) return;
-    const kids = parent.children;
+    const kids = all ? [] : parent.children;
     const at = child ? kids.indexOf(child as ChildNode) : kids.length;
     const others = replacing ? kids.filter((k) => k !== child) : kids;
     const hasElement = others.some((k) => k instanceof Element);
@@ -23489,6 +23503,7 @@ export class DomHost {
       // and the fullscreen element (Selectors 4, 9.5)
       modal: (el) => isModal(el) || isFullscreen(el),
       'popover-open': (el) => isPopoverOpen(el),
+      'has-slotted': (el) => el.name === 'slot' && hasSlotted(el),
       'interest-source': (el) => isInterestSource(el),
       'interest-target': (el) => isInterestTarget(el),
       // what started the navigation going on, as the cascade answers it
@@ -29552,6 +29567,10 @@ export class DomHost {
     let top: AnyNode = el;
     while (top.parent) top = top.parent;
     if (top instanceof ShadowRoot) {
+      return this._drawing(el)?.computedStyle(el, pseudo) ?? null;
+    }
+    // and a carousel's controls, which are its scroller's as it is drawn
+    if (pseudo?.startsWith('scroll-')) {
       return this._drawing(el)?.computedStyle(el, pseudo) ?? null;
     }
     const style = this._frameComputed(el, pseudo);
