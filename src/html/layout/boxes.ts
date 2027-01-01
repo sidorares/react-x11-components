@@ -63,7 +63,13 @@ import { XML_DOCUMENTS } from '../dom.js';
 import { noteFocusGroupTable } from '../focusgroup.js';
 import type { CueNode, ShownCue } from '../dom.js';
 import { MATH_ROLES, holdsMathBoxes, mathRoleOfTag } from './math-boxes.js';
-import { isMultiple, optionShown, selectOf, selectedOptions } from '../form.js';
+import {
+  isMultiple,
+  optionLabel,
+  optionShown,
+  selectOf,
+  selectedOptions,
+} from '../form.js';
 import {
   SCROLL_BUTTONS,
   ShapeCopies,
@@ -5636,7 +5642,10 @@ class Builder {
       if (mathOnly && (!isElement(child) || !isMathMLElement(child))) {
         continue;
       }
-      if (rowsOnly && !isElement(child)) continue;
+      // nor is an optgroup's `<legend>`, whose text is its label
+      if (rowsOnly && (!isElement(child) || tagOf(child) === 'legend')) {
+        continue;
+      }
       if (held) {
         if (summarised || !isElement(child) || tagOf(child) !== 'summary') {
           held.push(child);
@@ -5801,22 +5810,20 @@ class Builder {
     into: Box,
     groupStyle: ComputedStyle,
   ): void {
-    const label = attr(group, 'label');
-    if (!label?.trim()) return;
+    // its first `<legend>` is its label, ahead of the attribute
+    const legend = group.children.find(
+      (child) => isElement(child) && tagOf(child) === 'legend',
+    ) as Element | undefined;
     // one a list box holds in another element is a row of it as well
     const select = selectOf(group);
     const row =
       listed || (!!select && !isDropDown(select) && !BASE_SELECTS.has(select));
     if (!row) {
-      if (!baseSelectOf(group)) return;
-      if (
-        group.children.some(
-          (child) => isElement(child) && tagOf(child) === 'legend',
-        )
-      ) {
-        return;
-      }
+      if (!baseSelectOf(group) || legend) return;
     }
+    const label =
+      row && legend ? optionLabel(legend, true) : attr(group, 'label');
+    if (!label?.trim()) return;
     const style = inherit(groupStyle, this._options.cascade.initial);
     style.display = 'block';
     const pad = row

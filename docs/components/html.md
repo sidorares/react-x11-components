@@ -15344,6 +15344,9 @@ In a vertical writing mode the arrows are the left and right ones.
 Typing does not find an option.
 An `<optgroup>`'s label is a row over its options, unless a `<legend>` in it
 stands for it.
+An option shows an image in it by its `alt`.
+A drop-down goes on showing the option it shows as a script puts others in
+ahead of it, whether or not one was ever chosen.
 
 **A control at `appearance: base` has its base look** (CSS Forms 1, as
 experimental Chrome draws it): its parent's font and colour, no ground and a
