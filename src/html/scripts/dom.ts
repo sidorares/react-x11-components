@@ -604,6 +604,7 @@ export function installDom(
     'editingStyle',
     'colorText',
     'fontMedium',
+    'copiedBy',
     'eventPath',
     'pointerChain',
     'pointerOver',
@@ -3573,7 +3574,16 @@ export function installDom(
       target === userPseudo.target &&
       PSEUDO_TOLD.has(event._type)
     ) {
-      PSEUDO_TARGETS.set(event, target.pseudo(userPseudo.type));
+      PSEUDO_TARGETS.set(event, pseudoOfName(target, userPseudo.type));
+      // the event's own only while it is dispatched: one a page keeps, and
+      // dispatches again, has none
+      try {
+        return TIMED_EVENTS.has(event._type)
+          ? timedDispatch(target, event)
+          : dispatchNow(target, event);
+      } finally {
+        PSEUDO_TARGETS.delete(event);
+      }
     }
     // a user's event of a kind Event Timing times is timed as it runs
     if (event._trusted && TIMED_EVENTS.has(event._type)) {
@@ -7532,7 +7542,12 @@ export function installDom(
    * where the rule has no frame at either end — each property by the name
    * a script reads it by.
    */
-  const cssKeyframes = (effect: Any): Any[] => {
+  const cssKeyframes = (
+    effect: Any,
+    /** The rule's own alone, with none made for what it sets nowhere at
+     *  either end. */
+    own = false,
+  ): Any[] => {
     const target = effect._target;
     if (!(target instanceof Element)) return [];
     const raw = str(
@@ -7541,11 +7556,12 @@ export function installDom(
         target._id,
         effect._css.pseudo,
         effect._css.name,
-        effect._css.easing,
+        (effect._css.key ?? '') + ' ' + (effect._css.easing ?? ''),
       ),
     );
     if (!raw) return [];
-    return (JSON.parse(raw) as Any[]).map((frame) => {
+    const read = (JSON.parse(raw) as Any[]).filter((f) => !own || !f.made);
+    return read.map((frame) => {
       // a timeline offset as a `TimelineRangeOffset`, its percentage a
       // `CSSUnitValue`
       const out: Any = {
@@ -7754,7 +7770,12 @@ export function installDom(
     }
     /** The CSS animation it is of, where it is one's: its name and its
      *  pseudo-element's key, by which the host answers its keyframes. */
-    _css: { name: string; pseudo: string; easing?: string } | null = null;
+    _css: {
+      name: string;
+      pseudo: string;
+      key?: number;
+      easing?: string;
+    } | null = null;
     /** Whether a page set its keyframes (`setKeyframes()`), which stand
      *  over a CSS animation's `@keyframes` from then on. */
     _ownFrames = false;
@@ -10131,7 +10152,23 @@ export function installDom(
       if (effect?._animation && effect._animation !== this) {
         effect._animation.effect = null;
       }
-      if (this._effect) this._effect._animation = null;
+      const was = this._effect;
+      if (was) {
+        // a CSS animation's effect taken from it is its own from then on:
+        // the rule's frames as they are now, and no style's (Web Animations
+        // 1, 5.5; WPT's KeyframeEffect-getKeyframes-non-css-animation)
+        if (was._css) {
+          const frames = was._ownFrames ? null : cssKeyframes(was, true);
+          refreshCssTiming(was);
+          was._css = null;
+          if (frames) {
+            was._frames = keyframesOf(frames);
+            was._ownFrames = true;
+            was._framesJson = null;
+          }
+        }
+        was._animation = null;
+      }
       this._effect = effect;
       if (effect) effect._animation = this;
       this._updateFinished(false, false);
@@ -11807,6 +11844,7 @@ export function installDom(
         effect._css = {
           name: info.name,
           pseudo: String(info.pseudo || '').replace(/^:+/, ''),
+          key: info.key,
         };
         a = new CSSAnimation(effect, cssTimelineOf(info.timeline, el));
         a._on = el;
@@ -39455,7 +39493,6 @@ export function installDom(
     const initialValue = definition.initialValue;
     const nameValue = definition.name;
     const syntaxValue = definition.syntax;
-    if (inherits === undefined) required('inherits');
     if (nameValue === undefined) required('name');
     const name = str(nameValue);
     const syntax = syntaxValue === undefined ? '*' : str(syntaxValue);
@@ -39479,7 +39516,8 @@ export function installDom(
     registeredProperties.set(
       name,
       `@property ${cssEscape(name)} { syntax: ${JSON.stringify(syntax)}; ` +
-        `inherits: ${inherits ? 'true' : 'false'};` +
+        // a dictionary member that is `true` where it is left out
+        `inherits: ${inherits === undefined || inherits ? 'true' : 'false'};` +
         (initial === null ? '' : ` initial-value: ${initial};`) +
         ' }',
     );
@@ -44584,6 +44622,14 @@ export function installDom(
     if (vt._phase !== 'done') vt._phase = 'update-callback-called';
     let promise: Any;
     try {
+      // one of a document no longer fully active cannot be run (Web IDL
+      // 3.11), and the update fails for it, as in Chromium
+      if (vt._callback && !callbackRuns(vt._callback)) {
+        throw new DOMException(
+          "The update callback's document is not active",
+          'AbortError',
+        );
+      }
       // invoked with no `this` (Web IDL, "invoke a callback
       // function"), not as a method of the transition
       promise = Promise.resolve(
@@ -63141,10 +63187,19 @@ export function installDom(
         let n = part.split(',').filter(Boolean).map(Number);
         let ox = 0;
         let oy = 0;
-        if (framed && n.length >= 6) {
+        // and what a pixel of that viewport is in this one, by its `zoom`
+        let scale = 1;
+        if (framed && n.length >= 7) {
           ox = n[4] - sx;
           oy = n[5] - sy;
-          n = [n[0] + ox, n[1] + oy, n[2], n[3], ...n.slice(6)];
+          scale = n[6];
+          n = [
+            n[0] * scale + ox,
+            n[1] * scale + oy,
+            n[2] * scale,
+            n[3] * scale,
+            ...n.slice(7),
+          ];
         } else if (n.length >= 4) {
           n = [n[0] - sx, n[1] - sy, n[2], n[3], ...n.slice(4)];
         }
@@ -63164,7 +63219,12 @@ export function installDom(
         if (n.length >= 4) {
           rootBounds = noBounds ? null : rootRect;
           // in the target's own viewport: this one's, or its frame's
-          box = new DOMRectReadOnly(n[0] - ox, n[1] - oy, n[2], n[3]);
+          box = new DOMRectReadOnly(
+            (n[0] - ox) / scale,
+            (n[1] - oy) / scale,
+            n[2] / scale,
+            n[3] / scale,
+          );
           if (n.length >= 8) {
             // what the boxes around it leave to be seen, in the root's
             // rectangle, an edge that only meets it counting (3.2.8)
@@ -63174,10 +63234,15 @@ export function installDom(
             const y1 = Math.min(n[5] + n[7], cy + ch);
             if (x0 <= x1 && y0 <= y1) {
               isIntersecting = true;
-              shown = new DOMRectReadOnly(x0 - ox, y0 - oy, x1 - x0, y1 - y0);
+              shown = new DOMRectReadOnly(
+                (x0 - ox) / scale,
+                (y0 - oy) / scale,
+                (x1 - x0) / scale,
+                (y1 - y0) / scale,
+              );
             }
           }
-          const area = n[2] * n[3];
+          const area = (n[2] * n[3]) / (scale * scale);
           ratio =
             area > 0
               ? Math.min(1, (shown.width * shown.height) / area)
@@ -67981,6 +68046,8 @@ export function installDom(
     if (anchor.hasAttribute('download')) {
       const s = sessionOfElement(anchor);
       const href = address();
+      // as the link says before the page hears of it
+      const policy = linkReferrerPolicy({ sourceElement: anchor });
       const went = navigateTo(s, href, pushOrReplace(s, href, false), {
         userInitiated,
         sourceElement: anchor,
@@ -67989,7 +68056,7 @@ export function installDom(
       if (went === 'download') {
         // inform the navigation API about aborting, then save
         abortOngoing(s);
-        downloadLink(anchor);
+        downloadLink(anchor, policy);
       }
       return false;
     }
@@ -68140,7 +68207,7 @@ export function installDom(
    *  hyperlink"), where the host saves things: a `blob:`'s bytes are this
    *  realm's to hand over. Another origin's `download` says nothing, as a
    *  browser takes it, or a link could name any file it likes. */
-  const downloadLink = (anchor: Any): boolean => {
+  const downloadLink = (anchor: Any, policy: string): boolean => {
     // a sandboxed document saves nothing without `allow-downloads` (HTML
     // 4.6.5, "allowed to download"), whoever clicks its link
     const doc = anchor.ownerDocument;
@@ -68164,7 +68231,7 @@ export function installDom(
         href,
         str(anchor.getAttribute('download') ?? ''),
         blob instanceof Blob ? base64OfBytes(blob._bytes) : '',
-        blob instanceof Blob ? blob.type : '',
+        `${policy} ${blob instanceof Blob ? blob.type : ''}`,
       ) === true
     );
   };
@@ -75860,7 +75927,30 @@ export function installDom(
   const pseudoNamed = (
     raw: Any,
   ): { type: string; selectorText: string; which: string } | null => {
-    const t = str(raw).replace(/[A-Z]/g, (c) => c.toLowerCase());
+    const given = str(raw);
+    // a view transition's, its name an identifier and its case its own
+    const vt =
+      /^::view-transition(?:-(group|image-pair|old|new|group-children)\(((?:\\[0-9a-f]{1,6}\s?|\\[^\n]|[^()\s\\])+)\))?$/i.exec(
+        given,
+      );
+    if (vt) {
+      if (!vt[1]) {
+        const type = '::view-transition';
+        return { type, selectorText: type, which: type.slice(2) };
+      }
+      const part = `view-transition-${vt[1].toLowerCase()}`;
+      const name = vt[2].replace(
+        /\\(?:([0-9a-f]{1,6})\s?|(.))/gi,
+        (_m: string, hex: string, char: string) =>
+          hex ? String.fromCodePoint(parseInt(hex, 16) || 0xfffd) : char,
+      );
+      return {
+        type: `::${part}`,
+        selectorText: `::${part}(${cssEscape(name)})`,
+        which: `${part}(${name})`,
+      };
+    }
+    const t = given.replace(/[A-Z]/g, (c) => c.toLowerCase());
     if (!t.startsWith('::')) return null;
     const name = t.slice(2);
     if (PSEUDO_NAMES.has(name)) {
@@ -75897,6 +75987,54 @@ export function installDom(
     PSEUDO_STATE.set(made, { ...named, element, parent, kids: new Map() });
     return made;
   };
+  /** What each part of a view transition's tree is in (CSS View Transitions
+   *  1, 3.3). */
+  const TRANSITION_PARENTS: Record<string, string | null> = {
+    '::view-transition': null,
+    '::view-transition-group': '::view-transition',
+    '::view-transition-image-pair': '::view-transition-group',
+    '::view-transition-group-children': '::view-transition-group',
+    '::view-transition-old': '::view-transition-image-pair',
+    '::view-transition-new': '::view-transition-image-pair',
+  };
+  /** An element's pseudo-element, one object for each, whose parent is its
+   *  element but for a part of a view transition's tree. */
+  const pseudoOf = (
+    element: Any,
+    named: { type: string; selectorText: string; which: string },
+  ): Any => {
+    let of = PSEUDOS_OF.get(element);
+    if (!of) PSEUDOS_OF.set(element, (of = new Map()));
+    let made = of.get(named.selectorText);
+    if (!made) {
+      const around = TRANSITION_PARENTS[named.type];
+      const args = /\(.*$/.exec(named.selectorText)?.[0] ?? '';
+      const parent = around
+        ? pseudoOf(
+            element,
+            pseudoNamed(
+              around === '::view-transition' ? around : around + args,
+            )!,
+          )
+        : element;
+      made = makePseudo(named, element, parent);
+      of.set(named.selectorText, made);
+    }
+    return made;
+  };
+  /** An element's pseudo-element as the host names it, `before::marker`. */
+  const pseudoOfName = (element: Any, name: string): Any => {
+    const sub = /^(before|after)::marker$/.exec(name);
+    const named = pseudoNamed(
+      `::${(sub ? sub[1] : name).replace(
+        /^(view-transition-[a-z-]+)\((.*)\)$/,
+        (_m: string, part: string, n: string) => `${part}(${cssEscape(n)})`,
+      )}`,
+    );
+    const made = named && pseudoOf(element, named);
+    return sub ? made.pseudo('::marker') : made;
+  };
+
   class CSSPseudoElement {
     constructor() {
       if (!makingPseudo) throw new TypeError('Illegal constructor');
@@ -75923,6 +76061,12 @@ export function installDom(
       }
       const state = pseudoState(this);
       const named = pseudoNamed(type);
+      // a part of a view transition's tree has those in it, of its name
+      if (named && named.type in TRANSITION_PARENTS) {
+        if (TRANSITION_PARENTS[named.type] !== state.type) return null;
+        const made = pseudoOf(state.element, named);
+        return pseudoState(made).parent === this ? made : null;
+      }
       if (
         !named ||
         named.which !== 'marker' ||
@@ -75944,22 +76088,39 @@ export function installDom(
     /** Its boxes, the one `box` names (CSSOM View's GeometryUtils): one
      *  quad, or none where it is not generated or is `display: none`. */
     getBoxQuads(options: Any = undefined): Any[] {
-      const state = pseudoState(this);
-      const box = options?.box === undefined ? 'border' : str(options.box);
-      const flat = String(
-        call('pseudoRect', state.element._id, state.which, box) ?? '',
-      );
-      if (!flat) return [];
-      const [x, y, width, height] = flat.split(',').map(Number);
-      const v = viewport();
-      return [
-        geom().DOMQuad.fromRect({
-          x: x - v.scrollX,
-          y: y - v.scrollY,
-          width,
-          height,
-        }),
-      ];
+      pseudoState(this);
+      return boxQuads().quads(this, options);
+    }
+    convertQuadFromNode(quad: Any, from: Any, options: Any = undefined): Any {
+      pseudoState(this);
+      return boxQuads().convert(this, 'Quad', quad, from, options);
+    }
+    convertRectFromNode(rect: Any, from: Any, options: Any = undefined): Any {
+      pseudoState(this);
+      return boxQuads().convert(this, 'Rect', rect, from, options);
+    }
+    convertPointFromNode(point: Any, from: Any, options: Any = undefined): Any {
+      pseudoState(this);
+      return boxQuads().convert(this, 'Point', point, from, options);
+    }
+    /** Its boxes from its border box's corner, which is where it is drawn. */
+    _boxSpace(): Any {
+      const { element, which } = pseudoState(this);
+      const boxes: Record<string, number[]> = {};
+      let corner = [0, 0];
+      for (const edge of ['border', 'margin', 'padding', 'content']) {
+        const flat = String(call('pseudoRect', element._id, which, edge) ?? '');
+        if (!flat) return null;
+        const [x, y, width, height] = flat.split(',').map(Number);
+        if (edge === 'border') corner = [x, y];
+        boxes[edge] = [x - corner[0], y - corner[1], width, height];
+      }
+      const v = viewportOf(element);
+      const at = [corner[0] - v.scrollX, corner[1] - v.scrollY];
+      return { map: [1, 0, at[0], 0, 1, at[1], 0, 0, 1], boxes };
+    }
+    _documentOf(): Any {
+      return pseudoState(this).element.ownerDocument;
     }
   }
   // --- the HTML insertion and streaming methods (HTML 8.5.2, 8.5.4) -----
@@ -76187,6 +76348,13 @@ export function installDom(
       );
     }
   }
+  idlAttributes(CSSPseudoElement);
+  idlOperations(CSSPseudoElement, {
+    pseudo: 1,
+    convertQuadFromNode: 2,
+    convertRectFromNode: 2,
+    convertPointFromNode: 2,
+  });
   Object.defineProperty(CSSPseudoElement.prototype, Symbol.toStringTag, {
     value: 'CSSPseudoElement',
     configurable: true,
@@ -76200,15 +76368,7 @@ export function installDom(
       }
       if (!(this instanceof Element)) throw new TypeError('Illegal invocation');
       const named = pseudoNamed(type);
-      if (!named) return null;
-      let of = PSEUDOS_OF.get(this);
-      if (!of) PSEUDOS_OF.set(this, (of = new Map()));
-      let made = of.get(named.selectorText);
-      if (!made) {
-        made = makePseudo(named, this, this);
-        of.set(named.selectorText, made);
-      }
-      return made;
+      return named && pseudoOf(this, named);
     },
     writable: true,
     enumerable: true,
@@ -76219,7 +76379,10 @@ export function installDom(
   // boundary event, a wheel and what a script made
   Object.defineProperty(UIEvent.prototype, 'pseudoTarget', {
     get(this: Any) {
-      return PSEUDO_TARGETS.get(this) ?? null;
+      // none past the shadow tree its element is in, where the target is
+      // the host
+      const at = PSEUDO_TARGETS.get(this);
+      return at && pseudoState(at).element === this.target ? at : null;
     },
     enumerable: true,
     configurable: true,
@@ -82315,7 +82478,7 @@ export function installDom(
     }
     let target = wrap(e.target);
     if (!target) return true;
-    userPseudo = e.pseudo ? { target, type: `::${e.pseudo}` } : null;
+    userPseudo = e.pseudo ? { target, type: e.pseudo } : null;
     const mods = {
       shiftKey: !!e.shiftKey,
       ctrlKey: !!e.ctrlKey,
@@ -82355,8 +82518,12 @@ export function installDom(
             ? { pointerId: -1 }
             : { ...POINTERS.fields(0), persistentDeviceId: 0 };
         // what it activates is what was around it as it was dispatched
-        // (`activated`)
+        // (`activated`), and first what a `<use>` draws a copy of there
         const path = elementPath(target);
+        if (e.type === 'click' && target.localName === 'use') {
+          const copied = Number(call('copiedBy', target._id));
+          if (copied) path.unshift(wrap(copied));
+        }
         const go = dispatchTask(
           target,
           trusted(

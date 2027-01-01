@@ -173,7 +173,11 @@ scripted(
     </script>`,
     );
     const out = (await page.until('out')).split('|');
-    assert.equal(out[0], '<b>one</b><p id="m">m</p>', 'the last node waits');
+    assert.equal(
+      out[0],
+      '<b>one</b><p id="m">m</p>',
+      'an open last node waits',
+    );
     assert.equal(
       out[1],
       '<b>one</b><b>two</b><p id="m">m</p>,0',
@@ -247,6 +251,33 @@ scripted(
       await page.until('out'),
       ['2 "<p>x"', '2 "<p>x"', 'y', 'P'].join('|'),
     );
+    page.unmount();
+  },
+);
+
+scripted(
+  'a stream puts in a last node that is closed at once, and a template patches the marker a page moved or renamed meanwhile',
+  async () => {
+    // WPT's template-for-duplicate-scope-and-mutations
+    const page = await policed(
+      '',
+      `<div id="c"></div><script>
+      (async function () {
+        var out = [], c = document.getElementById('c');
+        var w = c.streamAppendHTMLUnsafe().getWriter();
+        await w.write('<i id="a"><?marker name="d"></i><i id="b"><?marker name="d"></i>');
+        out.push(c.childNodes.length);
+        var a = c.querySelector('#a'), b = c.querySelector('#b');
+        c.insertBefore(b, a);
+        await w.write('<template for="d">in</template>text');
+        out.push(c.childNodes.length);
+        await w.close();
+        out.push(b.textContent, a.textContent, c.lastChild.data);
+        console.log('out ' + out.join('|'));
+      })();
+    </script>`,
+    );
+    assert.equal(await page.until('out'), '2|2|in||text');
     page.unmount();
   },
 );

@@ -16480,6 +16480,8 @@ export function inlinify(style: ComputedStyle): void {
       style.flowRoot = false;
       return;
     case 'inline':
+    // and one with no box of its own, whose children are the ruby's
+    case 'contents':
       INLINIFYING.add(style);
       return;
     case 'table':
@@ -16769,9 +16771,12 @@ export function sameStyle(a: ComputedStyle, b: ComputedStyle): boolean {
   for (const key in y) {
     if (key !== 'custom' && !sameValue(x[key], y[key])) return false;
   }
+  // and what it holds is made inline-level or not by where it is, which no
+  // field says (`inlinify`)
   return (
     sameComputedOverflow(a, b) &&
     sameVisited(a, b) &&
+    INLINIFYING.has(a) === INLINIFYING.has(b) &&
     (!ownColors.any || OWN_COLOR.has(a) === OWN_COLOR.has(b))
   );
 }

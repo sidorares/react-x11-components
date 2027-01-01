@@ -1755,9 +1755,12 @@ export function containerBoxes(
   /** What a drag's layout set aside, which is the tree's for as long as it
    *  lives and in no walk down `children` (`asideOf`). */
   aside: ReadonlyMap<Box, Box[]> | null = null,
+  /** The HTML its drawings hold, whose boxes are in trees of their own. */
+  foreign: BoxTree['foreign'] = undefined,
 ): Map<Element, Box> {
   const out = new Map<Element, Box>();
   const stack: Box[] = [root];
+  if (foreign) for (const { tree } of foreign.values()) stack.push(tree.root);
   while (stack.length) {
     const box = stack.pop()!;
     if (
@@ -3241,7 +3244,9 @@ export function buildSubtrees(
   );
   const next: BoxTree = {
     ...tree,
-    ...(tree.containers && { containers: containerBoxes(tree.root) }),
+    ...(tree.containers && {
+      containers: containerBoxes(tree.root, null, tree.foreign),
+    }),
     ...stylers,
     text,
     textBoxes,
@@ -4958,7 +4963,17 @@ class Builder {
     // finds its container among: this build's as it goes, and the tree's
     // once it is the tree's
     const styles = this._styles;
-    cascade.stylesOf = (el) => styles.get(el)?.style;
+    // and in what its drawings hold, each a tree of its own, which a query
+    // asked again after a layout finds its container in
+    const foreignStyle = (el: Element): ComputedStyle | undefined => {
+      if (!this._foreign) return undefined;
+      for (const { tree } of this._foreign.values()) {
+        const found = tree.styles.get(el);
+        if (found) return found.style;
+      }
+      return undefined;
+    };
+    cascade.stylesOf = (el) => styles.get(el)?.style ?? foreignStyle(el);
     cascade.pageColorScheme = metaColorScheme(root);
     // what the HTML parser's documents have, written or implied: an XML
     // document's root element is whatever it says, with nothing around it
@@ -5426,7 +5441,9 @@ class Builder {
     assignSubtreeRanges(rootBox);
     const copies = this._copies!;
     return {
-      ...(cascade.readsContainers && { containers: containerBoxes(rootBox) }),
+      ...(cascade.readsContainers && {
+        containers: containerBoxes(rootBox, null, this._foreign ?? undefined),
+      }),
       ...(this._foreign && { foreign: this._foreign }),
       root: rootBox,
       anonymous,
@@ -7332,12 +7349,17 @@ class Builder {
     this._noteControl(group);
     const mark = (
       of: Element,
-      markerStyle: ComputedStyle | null,
+      given: ComputedStyle | null,
       column: Element | null = null,
     ): void => {
       // an item of a flex or grid group is blockified, as a child's is
-      if (markerStyle && holdsItems(groupStyle)) blockify(markerStyle, true);
-      if (!markerStyle || markerStyle.display === 'none') return;
+      if (given && holdsItems(groupStyle)) blockify(given, true);
+      if (!given || given.display === 'none') return;
+      // and one that makes no box is its text in the group's lines
+      const markerStyle =
+        given.display === 'contents'
+          ? contentsStyle(given, cascade.initial)
+          : given;
       this._scopes.open();
       this._counterChanges(markerStyle, null);
       const marker = new Box(
@@ -7893,6 +7915,7 @@ class Builder {
     const box = new Box('inline', null, style);
     box.pseudo = 'before';
     into.append(box);
+    INSIDE_MARKERS.add(box);
     this._textNode(text, box, style, el);
   }
 
@@ -10101,6 +10124,9 @@ function markerFor(
     flush: !spaced,
   };
 }
+
+/** The boxes of markers that are in their items' lines. */
+export const INSIDE_MARKERS = new WeakSet<Box>();
 
 /**
  * A highlight's styler: an element's look over its parent's, each worked

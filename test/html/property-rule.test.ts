@@ -161,3 +161,18 @@ nodeTest(
     );
   },
 );
+
+test('registerProperty inherits where it does not say, and takes no initial value under any syntax', async () => {
+  // csswg-drafts#9078 and WPT's register-property: with none, a value that
+  // is not of the syntax is the guaranteed-invalid one
+  const page = await scriptedPage(
+    '<div id="t" style="--i:10px;--n:red;width:var(--n, 12px)"><p id="c">' +
+      '</p></div><script>' +
+      'CSS.registerProperty({ name: "--i", syntax: "<length>" });' +
+      'CSS.registerProperty({ name: "--n", syntax: "<length>",' +
+      ' inherits: false });' +
+      'console.log("reg " + [getComputedStyle(c).getPropertyValue("--i"),' +
+      ' getComputedStyle(t).width].join(" "));</script>',
+  );
+  assert.equal(await page.until('reg'), '10px 12px');
+});

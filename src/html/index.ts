@@ -57,6 +57,7 @@ import { hx } from './hx.js';
 import {
   attr,
   flatParentOf,
+  instancedBy,
   isElement,
   isXmlType,
   shadowRootOf,
@@ -69,7 +70,11 @@ import {
   shadowIncludingInclusiveAncestor,
 } from './focus.js';
 import { TopLayer } from './top-layer.js';
-import { documentReferrerPolicy, referrerPolicyOf } from './referrer.js';
+import {
+  documentReferrerPolicy,
+  linkReferrerPolicy,
+  referrerPolicyOf,
+} from './referrer.js';
 import type { Document, Element, HtmlChange } from './dom.js';
 import { markerPlace } from './marker-stand-ins.js';
 import type { AnyNode } from 'domhandler';
@@ -1764,10 +1769,26 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
       }
       // nor does what it would save (HTML 4.6.5, "allowed to download")
       if (refuses & SB_DOWNLOADS) return;
-      if (onDownload) onDownload({ url: href, filename: name });
-      else onLink(href, ev);
+      if (onDownload) {
+        onDownload({
+          url: href,
+          filename: name,
+          referrer: baseUrl ?? null,
+          referrerPolicy:
+            linkReferrerPolicy(anchor) ||
+            documentReferrerPolicy(document, headers),
+        });
+      } else onLink(href, ev);
     };
-  }, [onLink, onDownload, props.scripts, props._linksAlone, baseUrl, sandbox]);
+  }, [
+    onLink,
+    onDownload,
+    props.scripts,
+    props._linksAlone,
+    baseUrl,
+    sandbox,
+    headers,
+  ]);
   const links = useLinkClicks(followed);
   const menu = useSelectionMenu(selectable);
 
@@ -2635,8 +2656,10 @@ export function makeHtmlHandle(
     timelineSource: (element, axis) =>
       nodeRef.current?.timelineSourceOf(element, axis),
     cancelCss: (kind, key) => nodeRef.current?.cancelCss(kind, key),
-    cssKeyframes: (element, pseudo, name, easing) =>
-      nodeRef.current?.cssKeyframesOf(element, pseudo, name, easing) ?? null,
+    cssKeyframes: (element, pseudo, name, easing, rule) =>
+      nodeRef.current?.cssKeyframesOf(element, pseudo, name, easing, rule) ??
+      null,
+    keyframesRule: (name) => nodeRef.current?.keyframesRule(name) ?? null,
     focusStartAt: (element) => nodeRef.current?.startAt(element),
     transitionCaptureOld: (scope, roots) =>
       nodeRef.current?.transitionCaptureOld(scope, roots) ?? '',
@@ -3940,16 +3963,14 @@ function useDocumentEvents(
         forms.pointedClick(target, mouse(ev));
         return true;
       }
-      // on a pseudo-element where the press and the release were on the
-      // same one
+      // on the pseudo-element both the press and the release were in: a
+      // `::before`'s marker is in it
       const downPseudo = pressedPseudo.current.get(ev.button);
       const init = {
         ...mouse(ev),
         pseudo:
-          down === target &&
-          up === target &&
-          downPseudo === releasedPseudo.current
-            ? downPseudo
+          down === target && up === target
+            ? pseudoAround(downPseudo, releasedPseudo.current)
             : undefined,
         ...(view.current?.scrollControlAt(ev.x, ev.y) && { scrolls: true }),
       };
@@ -3958,6 +3979,13 @@ function useDocumentEvents(
       return go;
     },
   };
+}
+
+/** The pseudo-element of an element that two of its are in, as the host
+ *  names them: the same one, or the one the other's marker is in. */
+function pseudoAround(a?: string, b?: string): string | undefined {
+  if (a === b || a === `${b}::marker`) return b;
+  return b === `${a}::marker` ? a : undefined;
 }
 
 /** Whether core says a pointer event is a finger's: the backend tags what
@@ -4005,6 +4033,9 @@ function ownFont(url: string, origin: DocumentOrigin): boolean {
 }
 
 function linkAround(el: Element | null | undefined): Element | null {
+  // one a `<use>` draws a copy of, before any around the `<use>`
+  const copied = el && instancedBy(el);
+  if (copied && tagOf(copied) === 'a') return copied;
   for (let at = el ?? null; at; at = flatParentOf(at)) {
     if (tagOf(at) === 'a' || tagOf(at) === 'area') return at;
   }

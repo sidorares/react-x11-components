@@ -978,3 +978,53 @@ test('a transition goes on in what content-visibility hides, and finishes once s
   );
   assert.equal(await page.until('out'), 'running,1,0,finished');
 });
+
+test('an effect taken from a CSS animation keeps the frames its rule gives, and none made of a style', async () => {
+  // WPT's KeyframeEffect-getKeyframes-non-css-animation
+  const page = await scriptedPage(
+    `<style>@keyframes w { to { opacity: 0.5 } }</style>
+     <div id="t" style="animation: w 100s"></div>
+     <div id="u" style="animation: w 100s"></div><script>
+     onload = function () {
+       var out = [];
+       var a = t.getAnimations()[0], effect = a.effect;
+       out.push(effect.getKeyframes().length);
+       var own = new Animation(effect);
+       out.push(a.effect === null, own.effect.getKeyframes().length,
+         effect.getTiming().duration);
+       var b = u.getAnimations()[0], kept = b.effect;
+       b.effect = null;
+       b.effect = kept;
+       out.push(kept.getKeyframes().length, kept.getKeyframes()[0].opacity);
+       var hidden = document.createElement('div');
+       hidden.style.animation = 'w 100s';
+       document.body.append(hidden);
+       var c = hidden.getAnimations()[0];
+       hidden.style.display = 'none';
+       out.push(c.effect.getKeyframes().length);
+       console.log('out ' + out);
+     };</script>`,
+  );
+  assert.equal(await page.until('out'), '2,true,1,100000,1,0.5,1');
+});
+
+test('a CSS animation given an element of another document has its own document’s frames there, and one in skipped content its implicit one', async () => {
+  // WPT's css-animations/KeyframeEffect-getKeyframes-cross-document
+  const page = await scriptedPage(
+    '<style>@keyframes k { to { background-color: currentcolor } }</style>' +
+      '<div id="o"><p id="p" style="color:rgb(0,0,255);animation:k 9s"></p></div>' +
+      '<iframe id="f" srcdoc="<p id=q style=color:rgb(1,2,3)></p>"></iframe>' +
+      '<script>onload = function () {' +
+      ' var e = p.getAnimations()[0].effect, r = [];' +
+      ' var g = function () { var k = e.getKeyframes();' +
+      '  r.push(k.length, k[k.length - 1].backgroundColor) };' +
+      ' o.style.contentVisibility = "hidden"; p.style.color = "rgb(4,5,6)"; g();' +
+      ' e.target = f.contentDocument.getElementById("q"); g();' +
+      ' e.target.style.color = "rgb(7,8,9)"; g();' +
+      ' console.log("got " + r.join("|")) }</script>',
+  );
+  assert.equal(
+    await page.until('got'),
+    '2|rgb(4, 5, 6)|2|rgb(1, 2, 3)|2|rgb(7, 8, 9)',
+  );
+});
