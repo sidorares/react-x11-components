@@ -5902,3 +5902,51 @@ metric(
     assert.ok(boxOf(el, 'a').y > was, 'the anchor moved down');
   },
 );
+
+test('a box centred about its static position shrinks to fit in twice the room there is to the nearer side', async () => {
+  // CSS Position 3, 4.1 (WPT's position-absolute-center-001 and -002)
+  const words =
+    '<i style="display:inline-block;inline-size:50px;block-size:10px"></i>';
+  const { node } = await render(
+    '<style>.c{position:relative;width:100px;height:100px}' +
+      '.f{display:flex;position:static}</style>' +
+      '<div class="c"><div class="f" style="width:40px;margin-left:10px;justify-content:center">' +
+      `<div id="a" style="position:absolute;top:0">${words} ${words}</div></div></div>` +
+      '<div class="c"><div class="f" style="width:40px;margin-left:10px;justify-content:flex-end">' +
+      `<div id="e" style="position:absolute;top:0">${words} ${words}</div></div></div>` +
+      '<div class="c"><div style="height:10px"></div><div class="f" style="height:40px;align-items:center">' +
+      `<div id="v" style="position:absolute;left:0;writing-mode:vertical-rl">${words} ${words}</div></div></div>`,
+    400,
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'a').width, 60);
+  assert.strictEqual(boxOf(el, 'e').width, 50);
+  assert.strictEqual(boxOf(el, 'v').height, 60);
+});
+
+test('insets that leave less than nothing leave no room for fit-content either', async () => {
+  // WPT's position-absolute-negative-sized-imcb-fit-content
+  const item = '<i style="display:inline-block;width:10px;height:10px"></i>';
+  const { node } = await render(
+    '<div style="position:relative;width:20px;height:20px"><div id="a" ' +
+      'style="position:absolute;inset:18px;margin:-10px;width:fit-content;' +
+      `font-size:0">${item} ${item} ${item}</div></div>`,
+    400,
+  );
+  assert.strictEqual(boxOf(view(node), 'a').width, 20);
+});
+
+test("a cell's relative offset down is a percentage of its row's own height", async () => {
+  // WPT's position-relative-013: not of what its cells made the row
+  const { node } = await render(
+    '<table style="border-spacing:0"><tr id="ra" style="height:10px"><td id="a" ' +
+      'style="position:relative;top:100%;padding:0"><div style="height:80px">' +
+      '</div></td></tr><tr id="rb"><td id="b" style="position:relative;top:100%;' +
+      'padding:0"><div style="height:30px"></div></td></tr></table>',
+    400,
+  );
+  const el = view(node);
+  const y = (id: string) => boxOf(el, id).y - boxOf(el, `r${id}`).y;
+  assert.strictEqual(y('a'), 10);
+  assert.strictEqual(y('b'), 0);
+});

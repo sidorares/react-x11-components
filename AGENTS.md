@@ -3713,6 +3713,15 @@ engine that would share it out otherwise: one with ideographs under
 of `text-justify: none` in it, or a preserved tab, after the last of which a
 line's room starts (`afterTabs`, CSS Text 3, 7.3).
 
+**An edge with room is a no-break space to the engine, which holds the two
+letters beside it together** (`layoutSpaced`, `spacerRun`). So a paragraph
+whose line may break there with no white space, between two ideographs or
+after a hyphen, is laid out a piece at a time (`breaksAtSpacer`), and that
+path asks `breaksAfterLine` of a text after a closing edge as well as of one
+before an opening one. **Anything new that puts a character of its own in a
+paragraph's layout says whether a line may break beside it**, or Japanese with
+padded code in it runs past its line.
+
 **The room `text-autospace` puts in is a space of the engine's own**
 (`autospaced`, `Item.room`): a control item with no text of the document's,
 letter spaced to the room it stands for, so that a line may break at it and
@@ -5904,6 +5913,10 @@ atomic, `Lifts` for an inline box), and one whose shift is `top`, `center` or
 `onBaseline`**, and a paragraph's one layout asks `offDominant` too: a font
 whose BASE table puts its alphabetic baseline off its glyphs' origin raises a
 box of another size that says nothing (`baselinesOf`).
+`atomicRaise` is from the box an atomic is in, and `finishLine` adds what that
+box and those around it are raised by (`Lifts.around`), or sets it with the
+`top` or `bottom` one: **anything new that reads an atomic's `raise` before the
+line is finished reads its own part alone**.
 Which baseline a box goes by is `alignmentOf`'s to say, its own or the
 `dominant-baseline` around it. And `vertical-align: middle` is kept as
 `box-middle`, which reads back as `middle`: every browser keeps CSS 2.1's
@@ -9013,6 +9026,10 @@ closes a way out a DOM binding opens by accident:
   gradient with a `colorInterpolationMethod` is mixed on the host
   (`gradientMix`) by what mixes the document's gradients (`mixedIn`), and a
   conic one's table is as fine as `conicTable`'s, so the two draw alike.
+  **A filter that is one `drop-shadow()` of no blur is drawn as the context's
+  own shadow** (`_shadowFilter`), with nothing sent to the host, where that is
+  the same picture: over what is there, under no clip and no shadow of the
+  context's. A blurred one is the filter's, which rounds apart from a shadow.
 - **A canvas draws an SVG `<img>` from a raster made before its `load`**
   (`_svgRasterFor`): a canvas reads an `<img>`'s pixels at once
   (`imagePixels`), and a drawing has none until it is drawn on a surface
@@ -15774,6 +15791,17 @@ A replaced box is laid out at what its `calc-size()` makes of its natural size
 (`sizeReplaced`), so **what reads one's width back from its layout applies no
 `SizeOf` to it again**, or a box that shrinks to fit an image is twice as wide.
 
+**A `stretch()` is the length it comes to, in the size's own field**
+(`css/stretch.ts`): its argument less the edges between the margin box and the
+box the size is of, taken off once the style is whole (`settleStretch`), with
+what it was written as beside it (`SizeOf.stretch`) for a page's read, a zoom
+and an animation. So layout reads a length and knows nothing of it. An edge
+that is a percentage is known only in a box, which then has a style of its own
+(`ownStretch`), its sizes set as its edges are (`resolveEdges`). **Anything
+new that is between a box's margin box and its content box joins `edgesOf`**,
+and **anything that compares a box's style with its element's allows for that
+one**, as it does for a turned or a visited one.
+
 **A clip goes inside a group that holds something it does not cut**
 (`escapedFrom`, `PaintOptions.within`). An opacity, a mask, a `clip-path` and a
 blend are of all an element holds, and an overflow clip only of what is in it
@@ -18052,7 +18080,10 @@ column's own — a float, a space that hangs — is taken out there. **An
 annotation leaves the builder's white space as its base did**, a space its
 base ends in counting and one between the two not (`annotates` in
 `_element`), or the space before the next base collapses into one that was
-dropped.
+dropped. **A space the line holds that is a base's is noted on its column**
+(`RubyColumn.lead`, `trail`), and its annotations are moved over it once the
+lines are made (`centreOverSpaces`), by how far they stand from there: put in
+the column it would not hang at a line's end.
 Three things are load-bearing. **The base is before its annotations in a
 column, and a column of one pair keeps the tree's text in the document's
 order**: a segment of several pairs does not, and is the one place it is
