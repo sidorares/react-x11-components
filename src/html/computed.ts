@@ -1769,7 +1769,10 @@ function cssomAt(
     cursor: cursorText(style.cursor),
     'pointer-events':
       style.passiveInherited['pointer-events'] ?? style.pointerEvents,
-    'user-select': style.userSelect,
+    // `auto` whatever its parent's makes it do
+    'user-select': style.userSelect.startsWith('auto')
+      ? 'auto'
+      : style.userSelect,
     isolation: style.isolation,
     'mix-blend-mode': style.mixBlendMode,
     'will-change': style.willChangeNames,

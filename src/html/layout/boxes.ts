@@ -124,6 +124,7 @@ import {
   onBaseline,
   urlOf,
   verticalMode,
+  selectsNone,
 } from '../css/style.js';
 import { AUTO, isTransparent } from '../css/values.js';
 import { passiveValue } from '../css/passive-properties.js';
@@ -8615,7 +8616,7 @@ class Builder {
     this._chunks.push(text);
     this._length += text.length;
     box.textEnd = this._length;
-    if (box.style.userSelect === 'none' && text) {
+    if (selectsNone(box.style) && text) {
       const ranges = this._unselectable;
       if (ranges[ranges.length - 1] === box.textStart) {
         ranges[ranges.length - 1] = box.textEnd;
@@ -9884,6 +9885,11 @@ function replacedKind(el: Element, tag: string): ReplacedKind {
     case 'embed':
     case 'canvas':
       return 'frame';
+    case 'frame':
+      // a frame of a frameset's, which no other element lays out
+      return el.parent && tagOf(el.parent as Element) === 'frameset'
+        ? 'frame'
+        : 'none';
     case 'textarea':
       return 'textarea';
     case 'audio':

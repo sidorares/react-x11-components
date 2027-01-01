@@ -694,7 +694,8 @@ export function embeddedRectsOf(
       ...at,
       ...(veiled && { veiled: true as const }),
       ...(over.length && { over: around(over.map((c) => c.rect)) }),
-      kind: tagOf(placed.element) as EmbeddedKind,
+      // a frameset's frame is an `<iframe>` to what mounts it
+      kind: tagOf(placed.element).replace(/^frame$/, 'iframe') as EmbeddedKind,
       preferredScheme: preferred(box.style),
       ...(passedOver(box, inert) && { passedOver: true as const }),
     };

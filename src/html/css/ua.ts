@@ -307,6 +307,25 @@ img:is([sizes="auto" i], [sizes^="auto," i]) {
   contain: size !important;
   contain-intrinsic-size: 300px 150px;
 }
+/* a frameset is the window divided among its frames (HTML 15.6) */
+frameset {
+  display: grid !important;
+  height: 100vh;
+  overflow: hidden !important;
+  gap: 6px;
+  grid-auto-rows: 0;
+  column-rule: 6px solid #d0d0d0;
+  row-rule: 6px solid #d0d0d0;
+}
+frameset > frameset { height: auto; min-width: 0; min-height: 0; }
+frameset > frame {
+  display: block !important;
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0;
+  min-height: 0;
+  overflow: clip;
+}
 /* never loaded: a box of its own size, framed as a browser frames one */
 iframe { border: 2px inset; }
 /* a poster is drawn within the video's box at its own ratio (HTML 15.4.1) */
