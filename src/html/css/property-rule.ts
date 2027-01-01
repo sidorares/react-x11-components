@@ -60,7 +60,7 @@ export function readPropertyRule(text: string): PropertyRuleText | null {
     : /^@property(?![\w-])([^{]*)\{([\s\S]*)\}$/i.exec(rule);
   const at = block
     ? [block[0], block[1].trim(), '']
-    : /^@property\s+((?:[^\s:\\{]|\\[\s\S])+)([\s\S]*?);?$/i.exec(rule);
+    : /^@property\s+((?:[^\s:;\\{]|\\[\s\S])+)([\s\S]*?);?$/i.exec(rule);
   if (!at || !NAME.test(at[1])) return null;
   const said = propertyStatement(at[2]);
   if (!said) return null;

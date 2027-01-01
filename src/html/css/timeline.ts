@@ -2177,6 +2177,12 @@ export class AnimationTimeline {
   private _cancelled(el: object, pseudo: string, run: Transit): void {
     const was = this._phases.get(run);
     if (was === undefined || was === 'after') return;
+    // one whose time was up is over and not cancelled, whatever found it so:
+    // a dialog's fade that kept it displayed takes its box at its end
+    if (!run.pending && this.now >= transitSpan(run)[1]) {
+      this._seenAt(el, pseudo, run, this.now);
+      return;
+    }
     this._phases.set(run, 'after');
     this._owe(
       el,
@@ -2340,7 +2346,8 @@ export class AnimationTimeline {
     this._cssEvents.push({
       el,
       pseudo,
-      type: 'animationcancel',
+      // one whose time was up is over, and not cancelled
+      type: time - was.delay >= was.active ? 'animationend' : 'animationcancel',
       name: run.name,
       key: runKey(run),
       at: this.now,

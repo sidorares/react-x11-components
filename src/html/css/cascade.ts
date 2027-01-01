@@ -13355,8 +13355,11 @@ export class Cascade {
     if (
       style.animations === NO_ANIMATIONS ||
       !this._anyKeyframes ||
-      // one not displayed runs none (CSS Animations 1, 3)
-      (timeline && style.display === 'none')
+      // one not displayed runs none (CSS Animations 1, 3), but what shows
+      // it itself
+      (timeline &&
+        style.display === 'none' &&
+        !animatesDisplay(style.animations, keyframesOf))
     ) {
       if (timeline && !timeline.empty) timeline.drop(el, target!);
     } else if (timeline) {
@@ -19576,6 +19579,21 @@ function firstBody(html: Element): Element | null {
     }
   }
   return null;
+}
+
+/** Whether one of the animations sets `display`, and so may show an element
+ *  that is otherwise `display: none`. */
+function animatesDisplay(
+  animations: ComputedStyle['animations'],
+  keyframesOf: (name: string) => KeyframesRule | null,
+): boolean {
+  return animations.names.some(
+    (name) =>
+      name !== null &&
+      keyframesOf(name)?.frames.some((frame) =>
+        frame.declarations.some((d) => d.prop === 'display'),
+      ),
+  );
 }
 
 /** What the animations that fill forwards make of an element at rest, as

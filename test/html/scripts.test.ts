@@ -15117,6 +15117,40 @@ test('an @property statement registers a property, and reads back as a block', a
   ]);
 });
 
+test('a media feature a desktop answers is known by each of its values, and a range that closes on nothing is not', async () => {
+  // WPT's css/mediaqueries: inverted-colors, resizable, test_media_queries
+  const doc = await hosted(
+    '<p id="out"></p><script>const is = (q) => matchMedia(q).matches ? "yes" : matchMedia("not " + q).matches ? "no" : "unknown";' +
+      'out.textContent = ["(inverted-colors)", "(inverted-colors: none)", "(inverted-colors: 1)", "(prefers-bold-text: bold)", "(navigation-controls)", "(display-state: normal)", "(resizable: false)", "(resizable: 1)", "(display-mode: unframed)", "(grid: 1)", "(grid: 2)", "(min-grid: 0)", "(0px < width < 90000px)", "(0px < width > 0px)", "(0px = width = 0px)"].map(is).join(" ")</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'no yes unknown no no yes no unknown no no unknown unknown yes unknown unknown',
+  );
+});
+
+test('an animation that displays an element runs on it, and what runs out as the element stops being displayed ended, and was not cancelled', async () => {
+  // WPT's css/css-animations/display-none-animation-finished and
+  // css/css-transitions/display-none-transition-finished
+  const doc = await hosted(
+    '<style>@keyframes f { from, to { display: block } } #a.x { display: none; animation: f 60ms }' +
+      '#b { transition: display 60ms allow-discrete, opacity 60ms } #b.x { display: none; opacity: 0 }' +
+      '#c { transition: opacity 60ms; } #c.x { opacity: 0 } #c.y { display: none }</style>' +
+      '<div id="a">a</div><div id="b">b</div><div id="c">c</div><p id="out"></p><script>' +
+      'const heard = [], raf = () => new Promise((r) => requestAnimationFrame(r));' +
+      'for (const t of ["animationend", "animationcancel", "transitionend", "transitioncancel"]) document.addEventListener(t, (e) => heard.push(e.target.id + ":" + (e.propertyName ?? e.animationName) + ":" + t.replace(/^[a-z]*(?=end|cancel)/, "")));' +
+      '(async () => { await raf(); await raf(); for (const el of [a, b, c]) el.classList.add("x");' +
+      'const runs = [a, b].flatMap((el) => el.getAnimations()); const shown = getComputedStyle(a).display;' +
+      'await raf(); await raf(); c.classList.add("y");' +
+      'await Promise.all(runs.map((r) => r.finished)); await raf(); await raf(); await raf();' +
+      'out.textContent = [shown, runs.length, runs.map((r) => r.playState).join(), getComputedStyle(a).display, getComputedStyle(b).display, heard.sort()].join(" ") })()</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'block 3 finished,finished,finished none none a:f:end,b:display:end,b:opacity:end,c:opacity:cancel',
+  );
+});
+
 test('color-mix() mixes any number of colours, opacity: auto is 1, and a path() reads in its commands', async () => {
   // WPT's css/css-color/color-mix-variadic-* and parsing/opacity-auto-*
   const doc = await hosted(

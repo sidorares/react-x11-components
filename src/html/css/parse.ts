@@ -3760,6 +3760,8 @@ function widthRange(
     return bound(flip[parts[1]], parts[0]) ? out : null;
   }
   if (parts.length === 5 && isWidth(parts[2])) {
+    // the two the same way round, and neither an `=`: any other is unknown
+    if (parts[1][0] !== parts[3][0] || parts[1] === '=') return null;
     return bound(flip[parts[1]], parts[0]) && bound(parts[3], parts[4])
       ? out
       : null;
@@ -6253,6 +6255,26 @@ function desktopFeature(key: string, value: string | null): boolean | null {
       return keyword({ 'no-preference': true, reduce: false }, false);
     case 'forced-colors':
       return keyword({ none: true, active: false }, false);
+    case 'inverted-colors':
+      return keyword({ none: true, inverted: false }, false);
+    case 'prefers-bold-text':
+      return keyword({ 'no-preference': true, bold: false }, false);
+    // no controls of the host's are laid over the document
+    case 'navigation-controls':
+      return keyword({ none: true, 'back-button': false }, false);
+    // the window's own state is the host's, and not told here
+    case 'display-state':
+      return keyword(
+        { normal: true, minimized: false, maximized: false, fullscreen: false },
+        true,
+      );
+    case 'resizable':
+      return keyword({ true: true, false: false }, true);
+    // 0 or 1, and no range
+    case 'grid':
+      return v !== null && isMathFunction(v)
+        ? numeric('grid', 0)
+        : keyword({ 0: true, 1: false }, false);
     case 'display-mode':
       return keyword(
         {
@@ -6262,6 +6284,8 @@ function desktopFeature(key: string, value: string | null): boolean | null {
           'minimal-ui': false,
           'picture-in-picture': false,
           'window-controls-overlay': false,
+          unframed: false,
+          application: false,
         },
         true,
       );
@@ -6280,8 +6304,7 @@ function desktopFeature(key: string, value: string | null): boolean | null {
     numeric('vertical-viewport-segments', 1) ??
     numeric('color', 8) ??
     numeric('monochrome', 0) ??
-    numeric('color-index', 0) ??
-    numeric('grid', 0)
+    numeric('color-index', 0)
   );
 }
 
