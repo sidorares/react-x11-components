@@ -1868,8 +1868,8 @@ test('what an attr() and an animation make stays marked through an animation, a 
       // an attribute picks no option, and may colour one
       `#d { background-image: image-set(${url('x')} attr(data-r type(<resolution>)), ${url('y')} 2x) }` +
       `#e { background-image: image-set(${url('x')} 1x type(attr(data-t)), ${url('y')} 2x) }` +
-      '#f { background-image: image-set(linear-gradient(attr(data-c type(<color>)), black) 1x,' +
-      ` ${url('y')} 2x) }` +
+      `#f { background-image: image-set(${url('x')} 1x,` +
+      ' linear-gradient(attr(data-c type(<color>)), black) 2x) }' +
       // and no animation is named by what one set
       '#g { animation: name 100s paused both } #h { --d: ident(var(--s)); animation-name: var(--d, none) }' +
       '#i { --d: foo; animation-name: var(--d, none) }</style>' +
@@ -1880,10 +1880,14 @@ test('what an attr() and an animation make stays marked through an animation, a 
   );
   const image = (id: string): boolean => !!doc.style(id).backgroundImage;
   assert.strictEqual(Number(doc.style('a').custom?.get('--n')), 42);
-  assert.deepStrictEqual(
-    [...'abcdef'].map(image),
-    [false, true, true, false, false, true],
-  );
+  assert.deepStrictEqual([...'abcdef'].map(image), [
+    false,
+    true,
+    true,
+    false,
+    false,
+    true,
+  ]);
   const el = findById(doc.el.document, 'c')!;
   el.attribs.class = 'on';
   doc.el.touchDocument([
@@ -1895,7 +1899,7 @@ test('what an attr() and an animation make stays marked through an animation, a 
   assert.strictEqual(doc.style('h').custom?.get('--d'), 'foo');
   assert.deepStrictEqual(
     ['h', 'i'].map((id) => doc.style(id).animations?.names),
-    [undefined, ['foo']],
+    [[null], ['foo']],
   );
 });
 
