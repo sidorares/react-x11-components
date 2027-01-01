@@ -10,8 +10,8 @@
 // draws again on a canvas of its own (`paint-images.ts`): so a gradient, a
 // filter and a shadow are the canvas's there is, and nothing of the page's
 // or the host's is reachable here. What a property reads back is what was
-// set, and what would need the drawing itself — `getTransform`,
-// `isPointInPath` and its kin — is not here.
+// set, the transform is kept beside the list, and what would need the drawing
+// itself — `isPointInPath` and its kin — is not here.
 
 export function paintScope(scope: {
   names: [string, unknown[]][];
@@ -111,7 +111,11 @@ export function paintScope(scope: {
         [name](this: Any, ...args: Any[]): Any {
           const target = Class ? -(count += 1) : (made.get(this) ?? 0);
           calls.push([target, name, ...args.map(said)]);
-          if (!Class) return undefined;
+          if (!Class) {
+            const m = this._set && moved(this._set.m ?? IDENTITY, name, args);
+            if (m) this._set.m = m;
+            return undefined;
+          }
           const object = Object.create(Class.prototype);
           made.set(object, count);
           return object;
@@ -125,6 +129,57 @@ export function paintScope(scope: {
       });
     }
   };
+  /** A 2d transform as `getTransform` answers it, which `setTransform`
+   *  takes back. */
+  class DOMMatrix {
+    a = 1;
+    b = 0;
+    c = 0;
+    d = 1;
+    e = 0;
+    f = 0;
+    constructor(six: Any = null) {
+      if (six) [this.a, this.b, this.c, this.d, this.e, this.f] = six;
+    }
+    get is2D(): boolean {
+      return true;
+    }
+  }
+  const IDENTITY = [1, 0, 0, 1, 0, 0];
+  /** `m` with a method's transform after it, null for a method that makes
+   *  none and for one whose numbers are not finite, which does nothing. */
+  const moved = (m: number[], name: string, args: Any[]): Any => {
+    const n = args.map(Number);
+    const given = args[0];
+    let by: Any = null;
+    if (name === 'scale') by = [n[0], 0, 0, n[1], 0, 0];
+    else if (name === 'translate') by = [1, 0, 0, 1, n[0], n[1]];
+    else if (name === 'rotate') {
+      const [cos, sin] = [Math.cos(n[0]), Math.sin(n[0])];
+      by = [cos, sin, -sin, cos, 0, 0];
+    } else if (name === 'transform') by = n.slice(0, 6);
+    else if (name === 'resetTransform') return IDENTITY;
+    else if (name === 'setTransform') {
+      by =
+        args.length > 1
+          ? n.slice(0, 6)
+          : IDENTITY.map((v, i) =>
+              Number(given?.['abcdef'[i]] ?? given?.[NAMES[i]] ?? v),
+            );
+      return by.every(Number.isFinite) ? by : null;
+    } else return null;
+    if (!by.every(Number.isFinite)) return null;
+    const [a, b, c, d, e, f] = m;
+    return [
+      a * by[0] + c * by[1],
+      b * by[0] + d * by[1],
+      a * by[2] + c * by[3],
+      b * by[2] + d * by[3],
+      a * by[4] + c * by[5] + e,
+      b * by[4] + d * by[5] + f,
+    ];
+  };
+  const NAMES = ['m11', 'm12', 'm21', 'm22', 'm41', 'm42'];
   class CanvasGradient {}
   class CanvasPattern {}
   class Path2D {
@@ -149,6 +204,9 @@ export function paintScope(scope: {
       calls.push([0, 'reset']);
       this._set = {};
       this._kept = [];
+    }
+    getTransform(): DOMMatrix {
+      return new DOMMatrix(this._set.m);
     }
     getLineDash(): number[] {
       return [...(this._set.dash ?? [])];

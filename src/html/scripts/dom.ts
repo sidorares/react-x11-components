@@ -5984,7 +5984,11 @@ export function installDom(
     const [type, items] = JSON.parse(json) as [string, string[]];
     return items.map((item) => {
       if (!type || type === 'custom-ident') return new CSSKeywordValue(item);
-      if (type === 'image') return new (CSSImageValue as Any)(MADE, item);
+      // an image of a url; a gradient is a value as written
+      if (type === 'image' && /^url\(/i.test(item)) {
+        return new (CSSImageValue as Any)(MADE, item);
+      }
+      if (type === 'image') return styleValueOf(item);
       if (type === 'transform-function' || type === 'transform-list') {
         return reifyTransform(item) ?? styleValueOf(item);
       }
@@ -79548,12 +79552,17 @@ export function installDom(
       host: call,
       scopeOf: (name) => (paint ? worklets.scopeOf(paint, name) : 0),
       values: (el: Any, pseudo, name) => {
-        if (!pseudo) return el.computedStyleMap().getAll(name);
-        const text = getComputedStyle(el, pseudo).getPropertyValue(name);
-        if (name.startsWith('--')) {
-          return text ? reifyCustom(el, name, text.trim()) : [];
+        const custom = name.startsWith('--');
+        if (!pseudo) {
+          const values = el.computedStyleMap().getAll(name);
+          // one nothing set is an empty token sequence to a painter, and no
+          // value to a page, as Chromium has both
+          return values.length || !custom ? values : [unparsedOf('')];
         }
-        return reifyComputedOf(name, text);
+        const text = getComputedStyle(el, pseudo).getPropertyValue(name);
+        return custom
+          ? reifyCustom(el, name, text.trim())
+          : reifyComputedOf(name, text);
       },
       argument: (text, syntax) => {
         const json = str(call('syntaxMatch', syntax, text));
@@ -79565,6 +79574,9 @@ export function installDom(
         // drawn in this realm, whose pixels are what is handed over
         state.captured = true;
         const context = contextFor(canvas, '2d', { alpha });
+        // a painter's context has no font, so an em of its filters is the
+        // initial font size
+        context._state[FONT_SIZE] = 16;
         return {
           context,
           pixels: () =>

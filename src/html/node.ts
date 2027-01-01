@@ -840,6 +840,7 @@ import {
   paintCover,
   recolouredRuns,
   imageObjectPainter,
+  drawsPaint,
   paintDocument,
   rootScheme,
   paintLiftedBox,
@@ -40622,21 +40623,6 @@ function shapedByCorners(style: ComputedStyle): boolean {
     shape !== null &&
     typeof shape === 'object' &&
     shape.shape === null
-  );
-}
-
-/** Whether a style draws a `paint()` image, whose painter may read any of
- *  its properties. */
-function drawsPaint(style: ComputedStyle): boolean {
-  const draws = (image: Parameters<typeof urlOf>[0]): boolean => {
-    const url = urlOf(image);
-    return url !== null && paintOf(url) !== null;
-  };
-  return (
-    draws(style.backgroundImage) ||
-    !!style.backgroundImages?.some(draws) ||
-    draws(style.borderImage.source) ||
-    style.mask.images.some(draws)
   );
 }
 

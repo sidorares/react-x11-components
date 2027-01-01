@@ -132,3 +132,53 @@ test('a painter that throws, and one nobody registered, draw nothing, and a cust
   });
   await waitForPixel(p.result.ctx, 20, 50, '#008000', { message: 'again' });
 });
+
+test("a painter draws an inline box, a pseudo-element's as much, by that box's own styles", async () => {
+  // WPT's css-paint-api/style-before-pseudo and style-background-image
+  const p = await scriptedPage(
+    page(
+      '<style>div { line-height: 20px; color: rgb(9, 9, 9) } span, #b::before { padding: 10px; margin-left: 2px; background: paint(inline); --foo: bar }' +
+        '#b::before { content: "" }</style><div><span></span></div><div id="b"></div>',
+      checks(
+        'inline',
+        "static get inputProperties() { return ['--foo', '--none', 'margin-left']; }",
+        `size.width === 20 && String(styles.get('--foo')) === 'bar' && styles.get('margin-left').value === 2
+          && styles.get('--none') instanceof CSSUnparsedValue && String(styles.get('--none')) === ''`,
+      ),
+    ),
+    15000,
+  );
+  assert.equal(await p.until('added|'), '');
+  for (const y of [10, 30]) await waitForPixel(p.result.ctx, 12, y, '#008000');
+});
+
+test('a painter reads its transform back, and sets one it changed', async () => {
+  const p = await scriptedPage(
+    page(
+      '<div style="background: paint(matrix)"></div>',
+      `registerPaint('matrix', class { paint(ctx) {
+         ctx.fillStyle = '#008000';
+         ctx.translate(4, 0); ctx.scale(2, 1);
+         ctx.save(); ctx.rotate(1); ctx.restore();
+         const m = ctx.getTransform();
+         if (m.a !== 2 || m.b !== 0 || m.e !== 4) return;
+         m.a = 4; m.e = 0; m.d = 2;
+         ctx.setTransform(m);
+         ctx.fillRect(0, 0, 10, 10);
+       } });`,
+    ),
+    15000,
+  );
+  assert.equal(await p.until('added|'), '');
+  await waitForPixel(p.result.ctx, 38, 18, '#008000', { message: 'matrix' });
+});
+
+test('a paint() reads back with its name and its arguments alone', async () => {
+  const p = await scriptedPage(
+    "<p></p><script>const s = document.querySelector('p').style, r = [];" +
+      "for (const v of ['paint( a )', 'paint(a,  blue', 'paint(a, {})']) { s.backgroundImage = v; r.push(s.backgroundImage); }" +
+      "console.log('read|' + r.join('|'));</script>",
+    15000,
+  );
+  assert.equal(await p.until('read|'), 'paint(a)|paint(a, blue)|paint(a, {})');
+});
