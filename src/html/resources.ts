@@ -1915,10 +1915,9 @@ function rawExif(data: Uint8Array): Uint8Array | null {
       data.subarray(RAW_EXIF.length),
       { maxOutputLength: 1 << 20 },
     );
-    const [, hex] =
-      /^\s*\w+\s+\d+\s([\da-f\s]+)$/i.exec(
-        new TextDecoder('latin1').decode(text),
-      ) ?? [];
+    let written = '';
+    for (const byte of text) written += String.fromCharCode(byte);
+    const [, hex] = /^\s*\w+\s+\d+\s([\da-f\s]+)$/i.exec(written) ?? [];
     const digits = hex?.replace(/\s+/g, '').replace(/^457869660000/, '');
     if (!digits) return null;
     return Uint8Array.from(digits.match(/../g) ?? [], (d) => parseInt(d, 16));
