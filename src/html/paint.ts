@@ -10259,7 +10259,7 @@ function paintShapedLayers(
 function sculptedShades(style: string, color: string): string[] | null {
   if (!/^(inset|outset|groove|ridge)$/.test(style)) return null;
   const [r, g, b, a] = (rgbaOf(color) ?? [0, 0, 0, 1]).map((v, i) =>
-    i < 3 ? v * 255 : v,
+    i < 3 ? v * 255.999 : v,
   );
   const most = Math.max(r, g, b);
   const shade = (by: number): string => {

@@ -738,12 +738,14 @@ export function parseBorderShape(
   // reads it back
   const one =
     !inner ||
-    (outer.box !== null &&
-      outer.box === inner.box &&
+    ((outer.box ?? 'border-box') === (inner.box ?? 'padding-box') &&
       sameValue(outer.shape, inner.shape));
   if (one) {
     return {
-      outer: { ...outer, box: outer.box ?? 'half-border-box' },
+      outer: {
+        ...outer,
+        box: outer.box ?? (inner ? 'border-box' : 'half-border-box'),
+      },
       inner: null,
     };
   }
