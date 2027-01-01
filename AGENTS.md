@@ -12499,6 +12499,9 @@ load-bearing.
   a `<label>` finds one, and `<math><input>` draws a widget where all three
   draw nothing. `<math><style>` stays `display: none`: Chromium and WebKit draw
   nothing of it, and Firefox its text.
+- **What is taken out of a drawing says so itself from then on** (`_childList`
+  in the host): it was SVG's by where it stood, so a copy made of it while it
+  was out was an unknown HTML element, and a cloned `<animate>` ran nothing.
 - **SVG has a `<style>` and a `<script>` of its own, so those are not foreign**
   (`isStyleOrScript`). The parser marks them in MathML alone: one in a drawing
   says nothing, is a sheet or runs, and is an SVG element to a page, as the
