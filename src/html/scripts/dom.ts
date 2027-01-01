@@ -6079,7 +6079,7 @@ export function installDom(
       // the computed value, where `getComputedStyle` has the resolved one:
       // an inset of `auto` on a positioned box is `auto` here
       const values = computedValuesOf(this._el);
-      const sides = /^(?:margin|padding)-(?:block|inline)$/.test(name)
+      const sides = /^(?:margin|padding|inset)-(?:block|inline)$/.test(name)
         ? [values?.[`${name}-start`], values?.[`${name}-end`]]
         : [];
       const text =
@@ -6280,7 +6280,7 @@ export function installDom(
   /** The shorthands, whose value Typed OM reifies as a value as written
    *  (5.5). */
   const SHORTHAND =
-    /^(?:margin|padding|inset|inset-(?:block|inline)|border(?:-(?:top|right|bottom|left|block|inline|block-start|block-end|inline-start|inline-end))?|border-(?:color|style|width|radius|image)|border-(?:block|inline)-(?:color|style|width)|background|background-position|font|font-variant|font-synthesis|flex|flex-flow|grid|grid-template|grid-area|grid-row|grid-column|gap|grid-gap|place-(?:content|items|self)|transition|animation|list-style|outline|overflow|text-decoration|text-emphasis|text-wrap|white-space|columns|column-rule|mask|mask-border|offset|marker|container|contain-intrinsic-size|overscroll-behavior|scroll-(?:margin|padding)(?:-(?:block|inline))?|scroll-timeline|view-timeline|position-try|text-box)$/;
+    /^(?:margin|padding|inset|border(?:-(?:top|right|bottom|left|block|inline|block-start|block-end|inline-start|inline-end))?|border-(?:color|style|width|radius|image)|border-(?:block|inline)-(?:color|style|width)|background|background-position|font|font-variant|font-synthesis|flex|flex-flow|grid|grid-template|grid-area|grid-row|grid-column|gap|grid-gap|place-(?:content|items|self)|transition|animation|list-style|outline|overflow|text-decoration|text-emphasis|text-wrap|white-space|columns|column-rule|mask|mask-border|offset|marker|container|contain-intrinsic-size|overscroll-behavior|scroll-(?:margin|padding)(?:-(?:block|inline))?|scroll-timeline|view-timeline|position-try|text-box)$/;
   /** A declared or specified value of a property as Typed OM reifies it:
    *  one value, or each of a list-valued property's. */
   const reifyDeclared = (name: string, text: string): Any[] => {
@@ -36037,7 +36037,7 @@ export function installDom(
         return;
       }
       // one nested in a style rule is relative to it, `&` standing for it
-      if (nestedInStyle(this)) {
+      if (this.parentRule && inNesting(this.parentRule)) {
         if (!nestedSelectorValid(given)) return;
       } else {
         // a namespace prefix is the sheet's, which a query knows nothing of
@@ -36314,24 +36314,15 @@ export function installDom(
      *  text for it (not yet fetched, or failed), which is asked again. */
     _sheet: Any = null;
     get styleSheet(): Any {
-      // one whose `supports()` is false is never fetched
-      const { supportsText } = this;
-      if (
-        supportsText !== null &&
-        call('supports', supportsText, true, document.documentElement?._id) !==
-          true &&
-        call(
-          'supports',
-          `(${supportsText})`,
-          true,
-          document.documentElement?._id,
-        ) !== true
-      ) {
-        return null;
-      }
       if (this._sheet) return this._sheet;
       const href = this.href;
       if (!href) return null;
+      // none where its `supports()` does not hold, which asks for none
+      // (CSS Conditional 5, 6.4's `@import`)
+      const supports = this.supportsText;
+      if (supports !== null && call('supports', `(${supports})`) !== true) {
+        return null;
+      }
       // its URL against the sheet that imports it, as it was fetched
       let url = href;
       try {
@@ -36340,10 +36331,7 @@ export function installDom(
       } catch {
         // no URL: the host's answer, or none
       }
-      // by the element whose sheet it is under, whose edits of it are kept
-      let top = this.parentStyleSheet;
-      while (top?._ownerRule) top = top._ownerRule.parentStyleSheet;
-      let text = call('importedCss', url, top?._owner?._id);
+      let text = call('importedCss', url);
       if (typeof text !== 'string') text = dataUrlText(url);
       // an empty sheet is a sheet
       if (typeof text !== 'string') return null;
@@ -36439,15 +36427,6 @@ export function installDom(
         `${at ?? '@keyframes'} ${conditionOf(this._text)} { ${frames.join(' ')} }`,
       );
     }
-    // a name in quotes that needs none is written without them (CSSOM 6.7.2)
-    override get cssText(): string {
-      const raw = conditionOf(this._text);
-      const { name } = this;
-      return /^["']/.test(raw) && keyframesNameValid(name)
-        ? this._text.replace(raw, () => name)
-        : this._text;
-    }
-    override set cssText(_v: Any) {}
     get name(): string {
       const raw = conditionOf(this._text);
       return /^["']/.test(raw) ? raw.slice(1, -1) : raw;
@@ -36461,6 +36440,17 @@ export function installDom(
         `${at ?? '@keyframes'} ${written} {${blockOf(this._text)}}`,
       );
     }
+    // a name written as a string is the identifier it holds, where it may
+    // be one (CSSOM 6.4.2)
+    override get cssText(): string {
+      const raw = conditionOf(this._text);
+      if (!/^["']/.test(raw)) return this._text;
+      const name = raw.slice(1, -1);
+      if (!keyframesNameValid(name) || /^["']/.test(name)) return this._text;
+      const at = this._text.indexOf(raw);
+      return this._text.slice(0, at) + name + this._text.slice(at + raw.length);
+    }
+    override set cssText(_v: Any) {}
     _childList: Any = null;
     _childText: string | null = null;
     get cssRules(): Any {
@@ -38491,19 +38481,6 @@ export function installDom(
     }
     /** Whether a page made it with `new CSSStyleSheet()` (CSSOM 6.1.2's
      *  constructed flag): neither an element's nor an `@import`'s. */
-    /** Its rules are others now, which is its roots' to hear, or the
-     *  document's of the sheet that imports it. */
-    _changed(): void {
-      if (this._constructed) {
-        readopt(this);
-        return;
-      }
-      if (!this._ownerRule || !this._rules) return;
-      let top = this._ownerRule.parentStyleSheet;
-      while (top?._ownerRule) top = top._ownerRule.parentStyleSheet;
-      if (!top?._owner) return;
-      call('importEdited', top._owner._id, this.href, this._rules.join('\n'));
-    }
     get _constructed(): boolean {
       return !this._owner && !this._ownerRule;
     }
@@ -38599,7 +38576,7 @@ export function installDom(
           if (this._owner) this._owner.setAttribute('media', text);
           else {
             this._media = text;
-            if (this._constructed) readopt(this);
+            rulesMoved(this);
           }
         },
       ));
@@ -38676,7 +38653,7 @@ export function installDom(
         // a list held from before the insert lists the new rule
         // (`sheet.cssRules[sheet.insertRule(…)]` reads the list first)
         if (this._list) void this.cssRules;
-        this._changed();
+        rulesMoved(this);
         return at;
       }
       // a rule the host would keep and CSS drops (`droppedRule`)
@@ -38753,7 +38730,7 @@ export function installDom(
           this._listOf = this._rules;
           detachRule(gone);
         }
-        this._changed();
+        rulesMoved(this);
         return;
       }
       const map = this._hostMap();
@@ -39320,6 +39297,21 @@ export function installDom(
   const readopt = (sheet: Any): void => {
     if (adoptedSheets.includes(sheet)) adopt();
     if (sheet._adopted) tellSheet(sheet);
+  };
+  /** The rules a sheet keeps for itself changed: a constructed one's, or an
+   *  imported one's, which the host reads in place of what was fetched for
+   *  the element whose sheet, or a sheet it imports, imports it. */
+  const rulesMoved = (sheet: Any): void => {
+    if (sheet._constructed) {
+      readopt(sheet);
+      return;
+    }
+    let top = sheet;
+    // none, where the rule was taken out of its sheet
+    while (top?._ownerRule) top = top._ownerRule.parentStyleSheet;
+    if (top?._owner) {
+      call('importEdited', top._owner._id, sheet.href, sheet._rules.join('\n'));
+    }
   };
 
   class HTMLStyleElement extends HTMLElement {

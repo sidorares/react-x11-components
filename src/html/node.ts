@@ -605,7 +605,6 @@ import {
   paintTimingOf,
 } from './paint-timing.js';
 import type { PaintTimingState } from './paint-timing.js';
-import type { DecodedStylesheet } from './css/decode.js';
 import { shiftBetween, shownBoxes } from './layout-shift.js';
 import type { LayoutShift, ShownBoxes } from './layout-shift.js';
 import type { ShapeImageSource } from './layout/float-shape.js';
@@ -7778,7 +7777,7 @@ export class HtmlViewNode extends Node {
       const scopes =
         step.scope === null ? within : [...(within ?? []), step.scope];
       this._resources.request({ url, kind: 'stylesheet', element });
-      const fetched = this._importedSheet(url, encoding, element);
+      const fetched = this._importedSheet(element, url, encoding);
       const base = this._resources.sheetBase(url);
       if (fetched?.text) this._noteSheet(fetched.text, base, url, false);
       seen.push({ url, text: fetched?.text ?? null, base });
@@ -7930,16 +7929,17 @@ export class HtmlViewNode extends Node {
     return true;
   }
 
-  /** An imported sheet as it was fetched, or as a page's script left it
-   *  (`CSSImportRule.styleSheet`). */
+  /** What an import of an element's sheet, or of one it imports, brought,
+   *  as a page's script left it where it edited it (`editedImport`). */
   private _importedSheet(
+    element: Element | null,
     url: string,
     encoding: string | undefined,
-    element: Element,
-  ): DecodedStylesheet | null {
-    const fetched = this._resources.stylesheet(url, [encoding]);
-    const edited = fetched && editedImport(element, corsOfKey(url).url);
-    return typeof edited === 'string' ? { ...fetched!, text: edited } : fetched;
+  ): ReturnType<ResourceStore['stylesheet']> {
+    const came = this._resources.stylesheet(url, [encoding]);
+    const edited =
+      came && element ? editedImport(element, corsOfKey(url).url) : undefined;
+    return edited === undefined ? came : { ...came!, text: edited };
   }
 
   /**
@@ -7955,7 +7955,7 @@ export class HtmlViewNode extends Node {
         kind: 'stylesheet',
         element: r.element,
       });
-      const fetched = this._importedSheet(url, r.encoding, r.element);
+      const fetched = this._importedSheet(r.element, url, r.encoding);
       if ((fetched?.text ?? null) !== text) return false;
       if (this._resources.sheetBase(url) !== base) return false;
     }
@@ -39897,7 +39897,7 @@ const CASCADE_TAGS = new Set(['style', 'link', 'meta', 'base']);
  * (`DocumentSource.facts`, `metaColorScheme`, `pragmaLanguage`) — a
  * `<style>`'s `media` and `type`, a sheet's `<link>`'s `href` and `media` and any
  * `<link>`'s `rel`, a sheet a script disabled (`-rx-sheet-disabled`) or a
- * `<link>`'s a script edited (`-rx-sheet-edited`), a
+ * sheet a script edited (`-rx-sheet-edited`), a
  * pragma `<meta>`'s, before or after (`pragmaMeta`), a
  * `<base>`'s `href`. Any other is an attribute as any element's is: a
  * bundler marks the `<link>` it is loading (rspack's
@@ -39955,8 +39955,8 @@ function changesCascade(
         (name === 'media' ||
           name === 'type' ||
           name === 'title' ||
-          name === '-rx-sheet-disabled' ||
-          name === '-rx-sheet-edited') &&
+          name === '-rx-sheet-edited' ||
+          name === '-rx-sheet-disabled') &&
         isStyleOrScript(el)
       );
     case 'link':

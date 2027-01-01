@@ -4213,23 +4213,6 @@ export function editedLinkSheet(el: Element): string | undefined {
   return edit && edit.href === (attr(el, 'href') ?? '') ? edit.text : undefined;
 }
 
-/** The rules a page's script left in the sheets an element's sheet imports,
- *  by URL, which are no text of the element's either. */
-const EDITED_IMPORTS = new WeakMap<Element, Map<string, string>>();
-
-/** What a page's script left of the sheet at `url` that `el`'s imports, or
- *  undefined where it edited none. */
-export function editedImport(el: Element, url: string): string | undefined {
-  return EDITED_IMPORTS.get(el)?.get(url);
-}
-
-/** Keep what a page's script left of it. */
-export function setEditedImport(el: Element, url: string, text: string): void {
-  let edits = EDITED_IMPORTS.get(el);
-  if (!edits) EDITED_IMPORTS.set(el, (edits = new Map()));
-  edits.set(url, text);
-}
-
 /** Keep what a page's script left of a `<link>`'s sheet: whether that
  *  changed what the cascade reads. */
 export function setEditedLinkSheet(el: Element, text: string): boolean {
@@ -4237,6 +4220,30 @@ export function setEditedLinkSheet(el: Element, text: string): boolean {
   const was = EDITED_LINK_SHEETS.get(el);
   if (was?.href === href && was.text === text) return false;
   EDITED_LINK_SHEETS.set(el, { href, text });
+  return true;
+}
+
+/** The rules a page's script left in the sheets an element's `@import`s
+ *  brought, by the URL each is of, as an edited `<link>`'s are kept. */
+const EDITED_IMPORTS = new WeakMap<Element, Map<string, string>>();
+
+/** What a page's script left of a sheet an element's imports, or undefined
+ *  where it edited none of it. */
+export function editedImport(el: Element, url: string): string | undefined {
+  return EDITED_IMPORTS.get(el)?.get(url);
+}
+
+/** Keep what a page's script left of a sheet an element's imports: whether
+ *  that changed what the cascade reads. */
+export function setEditedImport(
+  el: Element,
+  url: string,
+  text: string,
+): boolean {
+  let edits = EDITED_IMPORTS.get(el);
+  if (!edits) EDITED_IMPORTS.set(el, (edits = new Map()));
+  if (edits.get(url) === text) return false;
+  edits.set(url, text);
   return true;
 }
 

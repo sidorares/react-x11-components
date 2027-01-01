@@ -18611,8 +18611,8 @@ export function relativeOffset(box: Box): [number, number] {
  * where it moves 10.
  */
 export function relativeWidthBase(box: Box): number {
-  // an inline box is no containing block of what is on its lines
   let parent = box.parent;
+  // an inline box is no containing block of what is in it (CSS 2.1 10.1)
   while (parent?.kind === 'inline') parent = parent.parent;
   if (!parent) return 0;
   if (parent.style.grid || parent.style.gridLanes) {
@@ -18678,8 +18678,6 @@ export function resolvedInsets(
       sides[3] = lent.left;
     }
     const across = relativeWidthBase(box);
-    // a sticky inline box's percentage stays as it was written
-    const written = (len: Len) => box.kind === 'inline' && isPct(len);
     const set = sides.map((len, i) =>
       resolveOrNull(len, i % 2 ? across : relativeHeightBase(box)),
     );
@@ -18694,9 +18692,7 @@ export function resolvedInsets(
       return sides.map((len, i) =>
         len === AUTO
           ? 'auto'
-          : written(len)
-            ? null
-            : resolveOrNull(len, i % 2 ? portWidth : portHeight),
+          : resolveOrNull(len, i % 2 ? portWidth : portHeight),
       );
     }
     return set.map((v, i) => {

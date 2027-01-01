@@ -271,7 +271,6 @@ import {
   tagOf,
   typeNameOf,
   enableLink,
-  editedImport,
   setEditedImport,
   setEditedLinkSheet,
   setSheetDisabled,
@@ -5045,6 +5044,9 @@ interface SheetState {
    *  none of them. */
   from?: string;
   edited?: boolean;
+  /** For a `<style>` the page put rules in while it held no text: what
+   *  they were written as, which is none of the element's to the page. */
+  written?: Text | null;
 }
 
 /** Counts the hosts made, each a token its storage changes carry, so
@@ -14952,6 +14954,15 @@ export class DomHost {
         return null;
       },
     ],
+    // the rules a page left in a sheet an `@import` of an element's brought
+    [
+      'importEdited',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        if (setEditedImport(el, text(b), text(c))) this._tellSheetEdited(el);
+        return null;
+      },
+    ],
     [
       'sheetDelete',
       function (op, a, b, c, d) {
@@ -14970,17 +14981,6 @@ export class DomHost {
         state.version = this._s.sheetVersion += 1;
         this._sheetsChanged.add(el);
         return `${was}\u0000${state.version}`;
-      },
-    ],
-    // a rule inserted into a sheet an element's imports, deleted from it or
-    // changed: all it holds now
-    [
-      'importEdited',
-      function (op, a, b, c, d) {
-        const el = this._element(a);
-        setEditedImport(el, text(b), text(c));
-        this._tellLinkSheet(el);
-        return null;
       },
     ],
     // `CSS.supports`: as `<Html>` answers an `@supports`, a condition as
@@ -16209,7 +16209,7 @@ export class DomHost {
         }
         sheet.text = text(b);
         for (const root of sheet.roots) this._tellAdopted(root);
-        for (const link of sheet.links ?? []) this._tellLinkSheet(link);
+        for (const link of sheet.links ?? []) this._tellSheetEdited(link);
         return null;
       },
     ],
@@ -17438,9 +17438,7 @@ export class DomHost {
       'importedCss',
       function (op, a, b, c, d) {
         const handle = this._handle as Partial<HandleInternals> | null;
-        // as a page left it, where it edited the sheet before
-        const edited = b ? editedImport(this._element(b), text(a)) : undefined;
-        return edited ?? handle?.importedCss?.(text(a)) ?? null;
+        return handle?.importedCss?.(text(a)) ?? null;
       },
     ],
     // a view transition active with its types, `\u0000`-joined — or,
@@ -23345,7 +23343,6 @@ export class DomHost {
   ): void {
     this._takeOut(nodes);
     if (!nodes.length) return;
-    this._unwritten(parent, before);
     const previous = before ? before.prev : (parent.children.at(-1) ?? null);
     const index = before ? indexOf(before) : parent.children.length;
     const owner = this._ownerOf(parent);
@@ -23439,8 +23436,20 @@ export class DomHost {
   /** What `parent` holds replaced by `nodes`, as one record (DOM 4.2.3,
    *  "replace all"). */
   private _replaceAll(parent: ParentNode, nodes: readonly ChildNode[]): void {
+    // a `<style>` with no child emptied is no change of its children, and
+    // keeps the rules the page put in its sheet (HTML 4.2.6; WPT's
+    // cssom/css-style-reparse)
+    if (!nodes.length && parent instanceof Element) {
+      const state = this._sheets.get(parent);
+      const only = parent.children.length === 1 && parent.children[0];
+      if (
+        state?.edited &&
+        (!parent.children.length || only === state.written)
+      ) {
+        return;
+      }
+    }
     this._takeOut(nodes, parent);
-    this._unwritten(parent);
     const removed = parent.children.slice();
     const owner = this._ownerOf(parent);
     // With no range or iterator live, which the removing steps move a
@@ -25302,39 +25311,16 @@ export class DomHost {
   /** A page set a `<style>`'s text: its sheet is that text's now, and the
    *  rules it inserted before are gone, as CSSOM has them. */
   private _sheetText(node: AnyNode): void {
-    this._sheetsWritten.delete(node);
-    if (!(node instanceof Element) || !this._sheets.has(node)) return;
+    if (!(node instanceof Element)) return;
+    const state = this._sheets.get(node);
+    if (!state) return;
+    // its children are what the page put there, and what stood for the
+    // rules goes with them
+    if (state.written?.parent === node && node.children.length > 1) {
+      DomUtils.removeElement(state.written);
+    }
     this._sheets.delete(node);
     this._sheetsChanged.delete(node);
-  }
-
-  /** What `_writeSheets` wrote a `<style>`'s rules as, and what the element
-   *  held before it. */
-  private readonly _sheetsWritten = new WeakMap<
-    AnyNode,
-    { text: Text; kids: ChildNode[] }
-  >();
-
-  /** A page is to change what a `<style>` holds: what it held before its
-   *  rules were written there is put back first, so that the change is of
-   *  the element's own text, and one that changes nothing of it leaves the
-   *  rules as they are (WPT's css-style-reparse). */
-  private _unwritten(el: AnyNode, before: AnyNode | null = null): void {
-    const wrote = this._sheetsWritten.get(el);
-    if (!wrote || !(el instanceof Element)) return;
-    this._sheetsWritten.delete(el);
-    if (wrote.text.parent !== el || before === wrote.text) return;
-    for (const kid of wrote.kids) {
-      if (!kid.parent) DomUtils.prepend(wrote.text, kid);
-    }
-    DomUtils.removeElement(wrote.text);
-    this._tell(el, {
-      type: 'childList',
-      target: el,
-      addedNodes: el.children.slice(),
-      removedNodes: [wrote.text],
-    });
-    if (this._sheets.has(el)) this._sheetsChanged.add(el);
   }
 
   /**
@@ -25357,11 +25343,7 @@ export class DomHost {
       // sheet, a `<link>`'s, had its days as wide as their labels.
       if (tagOf(el) === 'link') {
         if (setEditedLinkSheet(el, state.rules.join('\n'))) {
-          this._tell(el, {
-            type: 'attributes',
-            target: el,
-            attributeName: '-rx-sheet-edited',
-          });
+          this._tellSheetEdited(el);
         }
         continue;
       }
@@ -25374,11 +25356,13 @@ export class DomHost {
       for (const kid of removed) DomUtils.removeElement(kid);
       const written = new Text(state.rules.join('\n'));
       DomUtils.appendChild(el, written);
-      const was = this._sheetsWritten.get(el);
-      this._sheetsWritten.set(el, {
-        text: written,
-        kids: was && was.text === removed[0] ? was.kids : removed,
-      });
+      // the first write finds what the page left there, and a later one
+      // what this wrote
+      state.written =
+        !removed.length ||
+        (removed.length === 1 && removed[0] === state.written)
+          ? written
+          : null;
       const asked = this._styleAsked.get(el);
       if (asked) {
         asked.text = written.data;
@@ -29499,11 +29483,11 @@ export class DomHost {
   /** A module link's sheet is the one of a number, or none. */
   private _linkSheet(el: Element, id: number): void {
     if (setModuleSheet(el, this._adoptedSheets.get(id) ?? null)) {
-      this._tellLinkSheet(el);
+      this._tellSheetEdited(el);
     }
   }
 
-  private _tellLinkSheet(el: Element): void {
+  private _tellSheetEdited(el: Element): void {
     this._tell(el, {
       type: 'attributes',
       target: el,

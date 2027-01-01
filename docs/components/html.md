@@ -12126,6 +12126,8 @@ has its header row at the left with the rows under it.
   shapes it (on ntk's engine; CoreText drops a spaced glyph's pairs)
 - text shaped across text nodes and elements as one, but for across an inline
   box's margin, border or padding
+- Arabic, Syriac, N'Ko and Mongolian letters joined to the ones beside them
+  in another face or size, as one bold letter of a word is
 - no `letter-spacing` in a word of a script whose letters join, Arabic among
   them (CSS Text 4, 8.2.1), which a gap would break; the text around it is
   spaced
@@ -12256,10 +12258,18 @@ has its header row at the left with the rows under it.
   runs out — but where `break-all` or `anywhere` has already worked out where
   a line may break and no `overflow-wrap` says so, what is wider than the room
   between two of those places overflows, as `a‐` does, a hyphen keeping the
-  letter before it; the text engine answers for a whole paragraph, so an
-  element in it that asks has its every word cut, and text in a script written
+  letter before it; an element that asks in a paragraph that does not has its
+  own words cut, and a line breaks between two `nowrap` boxes where the box
+  around them asks, but in a paragraph that holds an image, a float or a box
+  with edges the whole paragraph's words are cut; and text in a script written
   without spaces is cut regardless, as the engine finds no words in it —
   CoreText, on macOS, cuts a word too long whatever the style says)
+- `word-break: auto-phrase`: a line of Japanese ends where a phrase does, a
+  word with the particles and endings after it, and breaks inside one only
+  where the line holds no phrase whole; in any language no word is hyphenated
+  that a line holds, and `hyphens: auto` adds nothing.
+  The words are `Intl.Segmenter`'s and which of them start a phrase is a rule
+  of a few lines, where Chrome has a model, so the two may part now and then
 - a quotation mark between two East Asian characters, which UAX #14 lets a
   line break beside (LB19a): before an opening quote and after a closing one,
   as Chrome breaks `中“中` and `中”中`
@@ -13129,6 +13139,8 @@ their colours and spacing.
 A custom property is inherited, and a `var()` is replaced before the
 declaration it is in is read, so it works in shorthands and inside `calc()`
 and colour functions.
+Its name may come of another substitution, `var(var(--which))`, and a name that comes to none falls back.
+A name or a fallback in a `{}` block is what the block holds, so a fallback may be a list; an `env()`'s fallback may be one too.
 One that names nothing and has no fallback leaves its property `unset`, a
 logical property and `all` among them, and a cycle has no value.
 A `var()` or an `env()` that is no substitution at all, `env()` with no name,
@@ -14177,9 +14189,8 @@ A page-margin rule, `@top-left` and its kin, is a `CSSMarginRule` in its `@page`
 `cssRules`, with a `style` of its own, and `insertRule` refuses one anywhere
 else and anything else there. No page is laid out, so it is drawn nowhere.
 
-A sheet an `@import` brought in is its rule's `styleSheet`, and what a script
-edits of its rules styles the page, however deep the import.
-A rule put into a `<style>` stays until what the element itself holds changes.
+The rules a page puts in an imported sheet, an `@import`'s `styleSheet`, style the document as they do in the sheet that imports it.
+An `@import` whose `supports()` does not hold has no `styleSheet`.
 
 `@import` goes through the resource seam, its media queries kept as the
 conditions of what it imports, and a `<link>`'s or a `<style>`'s `media`
