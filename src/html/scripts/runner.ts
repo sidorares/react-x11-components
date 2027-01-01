@@ -636,9 +636,17 @@ export class ScriptRunner {
     // a classic script of a frame's document a script opened, asked for as
     // this document's (`DomHost._frameFetch`)
     this.host.frameScriptSource = (url, element) =>
-      this._scriptFrom(url, element, false).then((judged) =>
-        judged ? judged.text : null,
-      );
+      // a blob URL is read from the realm that made it, as a script of this
+      // document is: no network has one
+      url.startsWith('blob:')
+        ? Promise.resolve(
+            this._blobScriptAllowed(url, element)
+              ? this._blobSource(url)
+              : null,
+          )
+        : this._scriptFrom(url, element, false).then((judged) =>
+            judged ? judged.text : null,
+          );
     // and a script of this document a script reopened, as one of its own
     this.host.runOwnScript = (code, url, element) =>
       void this.engine.exec(code, url, this.host.idOf(element));
