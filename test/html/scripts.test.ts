@@ -41307,3 +41307,36 @@ test('a submit event is composed and keeps its submitter, a cell of a ruled tabl
   await settle();
   assert.equal(doc.text('out'), 'true true rgb(0, 0, 255) ');
 });
+
+test("a frame's controls hold what they did once its history steps back to them, as a page's do", async () => {
+  // HTML 7.4.1, persisted user state (WPT's selectedcontent-restore)
+  const doc = await hosted(
+    `<p id="out"></p><iframe id="f"></iframe><script>
+     const f = document.getElementById('f');
+     const load = () => new Promise((go) => (f.onload = go));
+     const blob = (t) => URL.createObjectURL(new Blob([t], { type: 'text/html' }));
+     (async () => {
+       let at = load();
+       f.src = blob('<select><option>one<option>two</select><input value="a"><input type=checkbox>');
+       await at;
+       let d = f.contentDocument;
+       d.querySelector('select').value = 'two';
+       d.querySelector('input').value = 'typed';
+       d.querySelector('[type=checkbox]').checked = true;
+       at = load();
+       f.contentWindow.location.href = blob('<p>next');
+       await at;
+       const next = f.contentDocument.body.textContent;
+       at = load();
+       f.contentWindow.history.back();
+       await at;
+       d = f.contentDocument;
+       document.getElementById('out').textContent = [next,
+         d.querySelector('select').value, d.querySelector('input').value,
+         d.querySelector('[type=checkbox]').checked].join(' ');
+     })();
+     </script>`,
+  );
+  await waitFor(() => assert.ok(doc.text('out'), doc.logs.join('\n')));
+  assert.equal(doc.text('out'), 'next two typed true');
+});

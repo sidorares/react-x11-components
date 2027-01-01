@@ -23730,6 +23730,15 @@ export function installDom(
               : pending === 'reload'
                 ? fromIndex
                 : -1;
+          // what its controls held goes with the entries of the document
+          // left, as the page's does (`keepFormState`), for a step back
+          if (from && from.doc !== undefined) {
+            const held = persistedFormState(previous);
+            for (const e of made.session.entries) {
+              if (e.doc === from.doc) e.form = held;
+            }
+            from.form = held;
+          }
           if (stepIndex >= 0) {
             // the entry the step or the reload chose (`traverseAway` /
             // `reload`): its document again, under the same number, at the
@@ -23745,6 +23754,7 @@ export function installDom(
             // the document it stands for is the one shown now, one of this
             // session's where it was kept from before another origin's
             entry.other = false;
+            if (entry.form) restoreControls(doc, entry.form);
             made.session.index = stepIndex;
             made.session.arrived = {
               type: pending,
@@ -69341,14 +69351,16 @@ export function installDom(
     const how = s.arrived?.type;
     if (!s.host || (how !== 'traverse' && how !== 'reload')) return;
     const json = currentOf(s).form;
-    if (!json) return;
+    if (json) restoreControls(document, json);
+  };
+  const restoreControls = (doc: Any, json: string): void => {
     let state: Record<string, Any>;
     try {
       state = JSON.parse(json);
     } catch {
       return;
     }
-    for (const [key, el] of persistedControls(document)) {
+    for (const [key, el] of persistedControls(doc)) {
       const kept = state[key];
       if (!kept || autocompleteOff(el)) continue;
       if (el.localName === 'select') {
