@@ -8590,16 +8590,24 @@ a row of 300 are two and two where `wrap` puts three and one.
 A column's lines are broken the same way at its height, or at its greatest one
 where it has none, and a column with only a greatest height is as tall as its
 tallest balanced line.
-`flex-line-count` asks for at least that many lines.
+`flex-line-count` asks for at least that many lines, down a column of no
+height as well, and a row sized by its content is as wide as its widest line
+once its items are broken into that many.
 Yoga breaks lines greedily, and is handed a node between two lines that it
-puts on a line of its own: across a row as wide as the row and as tall as the
+puts on a line of its own: across a row wider than the row and as tall as the
 gap, and down a column as tall as the column and of no width, the lines then
 placed across it by this engine as a column's always are.
-Not done: a column with neither a height nor a greatest one, which is one
-line whatever `flex-line-count` asks; a column measured for its widest, whose
-lines are broken as `wrap` breaks them; and a row with room across that
-`align-content` shares out among its lines, which would give such a node a
-share, and breaks greedily too.
+Not done: a column measured for its widest, whose lines are broken as `wrap`
+breaks them, and the room across that vertical items take of their line.
+An item of `visibility: collapse` takes no room along its line, nor the gap
+beside it, and holds the line as large across as it was with the item there
+(CSS Flexbox 1, 4.4), so a menu whose entries come and go stays as tall.
+A box that scrolls along one axis and is `clip` along the other gives up its
+automatic least size, and its baseline, along the axis it scrolls alone, in a
+grid as in a flex box.
+An absolute box with no insets that is aligned `safe` is kept within the box
+it is positioned in, and not only within the one it is aligned in: one taller
+than both starts at the outer one's start.
 In a column that wraps, each line is as wide as its widest item, every item
 `fit-content` (9.4, steps 7 and 8), and is placed across the box by this
 engine, Yoga laying out only what goes down it: `align-content` centres, ends
@@ -8809,6 +8817,9 @@ container's own or `column-height`'s, which it starts at the top of, and is
 broken in as a last resort — with `orphans` and `widows` lines of a block kept
 at either side of a break, two of each unless they say otherwise, and a margin
 at a break dropped.
+Balanced columns are made taller where they would break at a break that is
+avoided and no other is there to take.
+`columns: 2 / 200px` sets `column-height`, and sets `column-wrap` back.
 What overflows a box of `overflow: clip` stays in the column the box ends in,
 clipped there, and a break in it makes no column; so does what is absolutely
 positioned in it, cut into the columns only as far as it reaches.

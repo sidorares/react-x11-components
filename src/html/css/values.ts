@@ -532,6 +532,9 @@ export function parseZoom(
 /** What may follow a function's `)` in the part it ends (`splitValue`). */
 const JOINED = /[\s,/)]/;
 
+/** An escape of hex digits, with the white space that ends it. */
+const HEX_ESCAPE = /\\[\da-f]{1,6}[ \t\n\r\f]?/iy;
+
 /**
  * Split a value on top-level whitespace, keeping `rgb(1, 2, 3)` and
  * `url(a b.png)` whole. Every shorthand starts here.
@@ -550,7 +553,11 @@ export function splitValue(value: string): string[] {
   for (let i = 0; i < value.length; i += 1) {
     const c = value[i];
     if (c === '\\') {
-      i += 1;
+      // and the white space that ends an escape of hex digits, `\31 st`, is
+      // the escape's (CSS Syntax 3, 4.3.7)
+      HEX_ESCAPE.lastIndex = i;
+      i += HEX_ESCAPE.exec(value)?.[0].length ?? 2;
+      i -= 1;
       continue;
     }
     if (quote) {
