@@ -142,6 +142,8 @@ import {
   applyPatchesIn,
   shadowRootOf,
   adoptedBy,
+  adoptsDeclared,
+  declareAdopts,
   setAdoptedBy,
   streamingFragment,
   notePreferredSet,
@@ -558,7 +560,7 @@ import {
   unencodedDigestHolds,
   unencodedDigests,
 } from './integrity.js';
-import { readDataUrl } from '../network.js';
+import { decodeText, readDataUrl } from '../network.js';
 import {
   SB_AUTOMATIC,
   SB_DOWNLOADS,
@@ -4822,6 +4824,9 @@ function withShadowTemplates(
       attribs.shadowrootslotassignment = 'manual';
     }
     if (root.clonable) attribs.shadowrootclonable = '';
+    if (root.adopts !== null) {
+      attribs.shadowrootadoptedstylesheets = root.adopts;
+    }
     if (ownRegistry.has(root)) attribs.shadowrootcustomelementregistry = '';
     return new Element('template', attribs, root.children.map(copy));
   };
@@ -5073,6 +5078,17 @@ export interface Entries {
     type?: ModuleType,
     options?: ModuleOptions,
   ): Promise<boolean>;
+  /** The CSS modules a declarative shadow root adopts (`ScriptEngine`). */
+  adoptModules?(
+    root: number,
+    specifiers: readonly string[],
+    base: string,
+    at: {
+      options: ModuleOptions;
+      now: (url: string) => string | null;
+      live: () => boolean;
+    },
+  ): void;
 }
 
 /**
@@ -8193,6 +8209,7 @@ export class DomHost {
     this._renderBlocking.parsed();
     const replaced = this._seams.handle.parserReplaced?.() ?? [];
     const made = this._seams.handle.parserMade?.();
+    this._adoptDeclared();
     this._noteAutofocus(made ?? [], false);
     if (made?.length && this._policed(this.document)) this._judgeMade(made);
     // and the first time, what the parser made before the page's scripts
@@ -10736,6 +10753,59 @@ export class DomHost {
     });
   }
 
+  private _adoptsSeen = 0;
+  /**
+   * What the declarative shadow roots in `from`, or in the document, adopt:
+   * the CSS modules `shadowrootadoptedstylesheets` names, by the import map
+   * and the base there are as the root is made (whatwg/html's
+   * declarative CSS modules). A root of a document nothing shows adopts
+   * none, as in Chrome. Walked only where a root has named any since.
+   */
+  private _adoptDeclared(from: AnyNode = this.document): void {
+    const made = adoptsDeclared();
+    if (made === this._adoptsSeen) return;
+    if (from === this.document) this._adoptsSeen = made;
+    const adopt = (root: ShadowRoot): void => {
+      root.adoptsOwed = false;
+      const names = new Set((root.adopts ?? '').match(/[^\t\n\f\r ]+/g));
+      const doc = this._ownerOf(root);
+      if (!names.size || !this._inShownDocument(doc)) return;
+      const own = doc === this.document;
+      this.entries?.adoptModules?.(
+        this.idOf(root),
+        [...names],
+        (own ? null : this._resolve('.', root.host)) ?? this.documentBaseUrl(),
+        {
+          options: { element: null, policy: '' },
+          // a `data:` module is there at once, but where a policy is to be
+          // asked of it
+          now: (url) => {
+            const read = this.csp.policies.length ? null : readDataUrl(url);
+            return read && /^text\/css$/i.test(read.type)
+              ? decodeText(read.bytes, 'utf-8')
+              : null;
+          },
+          live: () => !this._disposed && this._inShownDocument(doc),
+        },
+      );
+    };
+    const visit = (node: AnyNode): void => {
+      if (node instanceof Element) {
+        // a template's are its content's, in a document nothing shows
+        if (node.name === 'template' && node !== from) return;
+        const root = shadowRootOf(node);
+        if (root) {
+          if (root.adoptsOwed) adopt(root);
+          visit(root);
+        }
+      }
+      for (const kid of (node as { children?: AnyNode[] }).children ?? []) {
+        visit(kid);
+      }
+    };
+    visit(from);
+  }
+
   /** The document whose constructed sheets a document's trees may adopt:
    *  itself, or its template's for an inert template document. */
   private _sheetsOf(doc: Document): Document {
@@ -11014,6 +11084,7 @@ export class DomHost {
         });
         if (made) {
           made.registryNull = root.registryNull;
+          if (root.adopts !== null) declareAdopts(made, root.adopts);
           for (const child of root.children) {
             DomUtils.appendChild(made, this._clone(child, true));
           }
@@ -12228,6 +12299,7 @@ export class DomHost {
         const clone = this._clone(node, !!b);
         this._adopt(clone, this._node(c) as Document);
         if (this._custom) this._customMade(clone);
+        this._adoptDeclared(clone);
         return this.idOf(clone);
       },
     ],
@@ -12650,6 +12722,7 @@ export class DomHost {
         const node = this._node(a);
         const clone = this._clone(node, !!b);
         if (this._custom && !this._inTemplate(node)) this._customMade(clone);
+        this._adoptDeclared(clone);
         return this.idOf(clone);
       },
     ],
@@ -13972,6 +14045,7 @@ export class DomHost {
           kids,
         );
         if (!this._inDocument(parent)) this._imagesMade(parent.children);
+        if (c) this._adoptDeclared(parent);
         return null;
       },
     ],

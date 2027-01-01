@@ -41025,6 +41025,7 @@ export function installDom(
         shadowRootSerializable: FLAG,
         shadowRootSlotAssignment: keyword(['named', 'manual'], 'named'),
         shadowRootCustomElementRegistry: TEXT,
+        shadowRootAdoptedStyleSheets: TEXT,
       },
     ],
     [HTMLSlotElement, { name: TEXT }],
@@ -83407,6 +83408,52 @@ export function installDom(
     writable: false,
     configurable: false,
     enumerable: false,
+  });
+
+  // the sheets a declarative shadow root adopts, a slot each: a CSS
+  // module's, which the engine hands over first (`hand`), or an empty one in
+  // its place until it comes (`ScriptEngine.adoptModules`)
+  const moduleSheets: Any = { __proto__: null };
+  const placeSheet = (sheets: Any[], at: number, sheet: Any): void => {
+    // defined, never set, as `setAdopted` has it
+    Object.defineProperty(sheets, at, {
+      value: sheet,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  };
+  entry('__adoptDeclared', () => {
+    const [id, first, last] = input();
+    const root = wrap(Number(id));
+    const held = rootSheets(root);
+    for (let slot = Number(first); slot <= last; slot += 1) {
+      let sheet = moduleSheets[slot];
+      if (sheet) delete moduleSheets[slot];
+      else {
+        sheet = new CSSStyleSheet();
+        sheet._maker = root.ownerDocument;
+        moduleSheets[slot] = { held, waiting: sheet };
+      }
+      placeSheet(held.sheets, held.sheets.length, sheet);
+    }
+    held.changed();
+  });
+  (globalThis as Any).__adoptDeclared.hand = (slot: number, sheet: Any) => {
+    const waiting = moduleSheets[slot];
+    if (waiting) waiting.sheet = sheet;
+    else moduleSheets[slot] = sheet;
+  };
+  entry('__adoptedModule', () => {
+    const [slot] = input();
+    const { held, waiting, sheet } = moduleSheets[Number(slot)];
+    delete moduleSheets[Number(slot)];
+    if (!sheet) return;
+    const sheets = held.sheets;
+    for (let i = 0; i < sheets.length; i += 1) {
+      if (sheets[i] === waiting) placeSheet(sheets, i, sheet);
+    }
+    held.changed();
   });
 
   // the text a blob URL this realm made holds, for a `<script>` whose `src`
