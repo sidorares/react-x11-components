@@ -481,7 +481,7 @@ test("a page reads its document's policy and a frame's, as the frame's attribute
       seen.push(policy.allowsFeature('camera'));
       say('frame', seen);
       const thrown = (fn) => { try { fn(); return 'none'; } catch (e) { return e.name; } };
-      say('made', [thrown(() => new PermissionsPolicy()), thrown(() => Document.prototype.permissionsPolicy)]);
+      say('made', [thrown(() => new PermissionsPolicy()), thrown(() => Document.prototype.permissionsPolicy), thrown(() => Object.getOwnPropertyDescriptor(Document.prototype, 'permissionsPolicy').get.call(f))]);
     <\/script>`,
     {},
     {
@@ -502,7 +502,10 @@ test("a page reads its document's policy and a frame's, as the frame's attribute
   // the frame's own, its `src`'s with no `allow`, with one, one the page's
   // header does not hold, and one the page has not itself
   assert.equal(await said(logs, 'frame'), '[true,false,true,false,false]');
-  assert.equal(await said(logs, 'made'), '["TypeError","TypeError"]');
+  assert.equal(
+    await said(logs, 'made'),
+    '["TypeError","TypeError","TypeError"]',
+  );
 });
 
 test("'src' of a sandboxed frame is the document its src names, and no other it goes to", async () => {
@@ -513,7 +516,8 @@ test("'src' of a sandboxed frame is the document its src names, and no other it 
     <iframe allow="fullscreen" sandbox="allow-scripts" src="${OTHER}/boxed"></iframe>
     <iframe sandbox="allow-scripts" src="${OTHER}/silent"></iframe>
     <iframe allow="fullscreen" sandbox="allow-scripts" src="${OTHER}/moves"></iframe>
-    <iframe allow="fullscreen" sandbox="allow-scripts" src="${OTHER}/strolls"></iframe>`,
+    <iframe allow="fullscreen" sandbox="allow-scripts" src="${OTHER}/strolls"></iframe>
+    <iframe allow="fullscreen" sandbox="allow-scripts" srcdoc="${reports('written').replaceAll('"', '&quot;')}"></iframe>`,
     {
       [`${OTHER}/boxed`]: reports(
         'boxed',
@@ -534,6 +538,8 @@ test("'src' of a sandboxed frame is the document its src names, and no other it 
   assert.equal(await said(logs, 'moved'), 'false');
   // another document of the same site is of another opaque origin
   assert.equal(await said(logs, 'strolled'), 'false');
+  // and its srcdoc's document is its own
+  assert.equal(await said(logs, 'written'), 'true');
 });
 
 /** What a page's observer logs, and what its endpoints are sent. */
@@ -678,4 +684,120 @@ test('a document whose policy has no unload is told none as it goes', async () =
     'b-pagehide: yes',
     'c-pagehide: yes',
   ]);
+});
+
+/** A frame that focuses what it is told to, and says what came of it. */
+const FOCUSES = `<input id="in"><script>
+  addEventListener('message', (e) => {
+    if (e.data.window) window.focus();
+    else (e.data.up ? parent.document : document).getElementById(e.data.id).focus();
+    parent.postMessage('done', '*');
+  });
+<\/script>`;
+
+test('a frame with no focus-without-user-activation takes the focus from nothing, and moves it where it has it', async () => {
+  const logs = await scene(
+    `<input id="top"><input id="other">
+    <iframe id="none" allow="focus-without-user-activation 'none'" src="${APP}/none"></iframe>
+    <iframe id="plain" src="${APP}/plain"></iframe>
+    <script>
+      const at = (id) => document.getElementById(id);
+      const tell = (frame, what) => new Promise((done) => {
+        onmessage = done;
+        at(frame).contentWindow.postMessage(what, '*');
+      });
+      const where = () => document.activeElement.id + '/' + (document.activeElement.contentDocument?.activeElement?.id ?? '');
+      onload = async () => {
+        const say = (name) => console.log(name + ': ' + where());
+        at('top').focus();
+        await tell('none', { id: 'in' });
+        say('refused');
+        await tell('none', { window: true });
+        say('window');
+        // the one that calls is asked, not the one focused
+        await tell('none', { id: 'other', up: true });
+        say('up');
+        at('none').contentDocument.getElementById('in').focus();
+        say('handed');
+        at('top').focus();
+        at('none').focus();
+        await tell('none', { id: 'in' });
+        say('has');
+        at('top').focus();
+        await tell('plain', { id: 'in' });
+        say('allowed');
+      };
+    <\/script>`,
+    { [`${APP}/none`]: FOCUSES, [`${APP}/plain`]: FOCUSES },
+  );
+  assert.equal(await said(logs, 'refused'), 'top/');
+  assert.equal(await said(logs, 'window'), 'top/');
+  assert.equal(await said(logs, 'up'), 'top/');
+  assert.equal(await said(logs, 'handed'), 'none/in');
+  assert.equal(await said(logs, 'has'), 'none/in');
+  assert.equal(await said(logs, 'allowed'), 'plain/in');
+});
+
+test('a worker handed a feature its page may not use is an error, and none it was refused', async () => {
+  const logs = await scene(
+    `<script>
+      const code = (body) => URL.createObjectURL(new Blob([body]));
+      const runs = (name, make) => new Promise((done) => {
+        const worker = make();
+        const on = worker.port ?? worker;
+        const end = (said) => { console.log(name + ': ' + said); worker.terminate?.(); done(); };
+        worker.onerror = (e) => { e.preventDefault(); end('error'); };
+        on.onmessage = (e) => end(e.data);
+      });
+      const plain = code("postMessage('runs')");
+      const shared = code("onconnect = (e) => e.ports[0].postMessage('runs')");
+      const data = 'data:text/javascript,' + encodeURIComponent("postMessage('runs')");
+      const nests = "const w = new Worker(" + JSON.stringify(plain) + ", { allow: 'usb' }); w.onerror = (e) => { e.preventDefault(); postMessage('error'); }; w.onmessage = (e) => postMessage(e.data);";
+      (async () => {
+        await runs('beyond', () => new Worker(plain, { allow: 'serial' }));
+        await runs('without', () => new Worker(plain, { allow: "serial 'none'" }));
+        await runs('held', () => new Worker(plain, { allow: 'usb; hid' }));
+        // an opaque origin, which the page's own 'self' does not hold
+        await runs('apart', () => new Worker(data, { allow: 'hid' }));
+        await runs('default', () => new Worker(data, { allow: 'usb' }));
+        await runs('nested', () => new Worker(code(nests), { allow: "usb 'none'" }));
+        await runs('header', () => new Worker('/worker.js'));
+        await runs('shared', () => new SharedWorker(shared, { allow: 'usb; hid' }));
+        await runs('same', () => new SharedWorker(shared, { allow: 'hid;  usb' }));
+        await runs('other', () => new SharedWorker(shared, { allow: 'usb' }));
+      })();
+    <\/script>`,
+    {},
+    {
+      headers: [['permissions-policy', 'serial=(), hid=self']],
+      fetch: async (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: '',
+        redirected: false,
+        headers: [
+          ['content-type', 'text/javascript'],
+          ['permissions-policy', 'usb=()'],
+        ],
+        body: `const w = new Worker(URL.createObjectURL(new Blob(["postMessage('runs')"])), { allow: 'usb' });
+          w.onerror = (e) => { e.preventDefault(); postMessage('error'); };
+          w.onmessage = (e) => postMessage(e.data);`,
+      }),
+    },
+  );
+  for (const [name, expected] of [
+    ['beyond', 'error'],
+    ['without', 'runs'],
+    ['held', 'runs'],
+    ['apart', 'error'],
+    ['default', 'runs'],
+    ['nested', 'error'],
+    // a worker's own script's response takes a feature from it
+    ['header', 'error'],
+    ['shared', 'runs'],
+    ['same', 'runs'],
+    ['other', 'error'],
+  ] as const) {
+    assert.equal(await said(logs, name, 20_000), expected, name);
+  }
 });

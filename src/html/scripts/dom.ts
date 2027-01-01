@@ -16461,6 +16461,10 @@ export function installDom(
       // of the element (CSSOM View 7.1, "scroll a target into view")
       const onward = (sx: number, sy: number): void => {
         if (nearest || fragmentKeepsIn) return;
+        // `vertical-scroll` taken from a frame keeps its scrolls in it
+        if (call('featureAllowed', 'vertical-scroll', own._id) === false) {
+          return;
+        }
         const frame =
           own === document
             ? frameElementNow()
@@ -24750,7 +24754,8 @@ export function installDom(
   });
   let makingPolicy = false;
   const policies = new WeakMap<object, Any>();
-  const policyOf = (of: Any): Any => {
+  const policyOf = (of: Any, Interface: Any): Any => {
+    if (!(of instanceof Interface)) throw new TypeError('Illegal invocation');
     // which a prototype has none of, and throws
     void of._id;
     let policy = policies.get(of);
@@ -24768,7 +24773,7 @@ export function installDom(
   };
   class HTMLIFrameElement extends HTMLElement {
     get permissionsPolicy(): Any {
-      return policyOf(this);
+      return policyOf(this, HTMLIFrameElement);
     }
     get contentDocument(): Any {
       return holdsNavigable(this) ? heldDocumentOf(this) : null;
@@ -39537,7 +39542,7 @@ export function installDom(
     _ready = 'loading';
     _current: Any = null;
     get permissionsPolicy(): Any {
-      return policyOf(this);
+      return policyOf(this, Document);
     }
     /** An XML document's content type; null for an HTML one. */
     _type: string | null = null;
@@ -55530,6 +55535,7 @@ export function installDom(
         'classic',
         'WorkerType',
       );
+      const allow = named.allow === undefined ? '' : str(named.allow);
       const { resolved, source } = workerScript(url, 'Worker');
       const id = call(
         'workerStart',
@@ -55538,6 +55544,7 @@ export function installDom(
           type,
           name,
           ...(credentials && { credentials }),
+          ...(allow && { allow }),
         }),
         source,
       );
@@ -55683,12 +55690,19 @@ export function installDom(
           'SecurityError',
         );
       }
+      const allow = named.allow === undefined ? '' : str(named.allow);
       const extendedLifetime = !!named.extendedLifetime;
       const optionsKey = JSON.stringify([
         type,
         credentials,
         extendedLifetime,
         sameSiteCookies,
+        // what it may use, whatever order it was said in
+        allow
+          .split(';')
+          .map((entry) => entry.trim().split(/\s+/).join(' '))
+          .filter(Boolean)
+          .sort(),
       ]);
       // one that runs already is found by its URL, which another window of
       // the page made the blob of, or has let go since (HTML 10.2.6.4, by
@@ -55721,6 +55735,7 @@ export function installDom(
               credentials,
               shared: true,
               sharedOptions: optionsKey,
+              ...(allow && { allow }),
               ...(extendedLifetime && { extended: true }),
               ...(sameSiteCookies === 'none' && { sameSiteCookies }),
             }),

@@ -867,6 +867,7 @@ const importScript = (
       embedder?: EmbedderPolicy;
       reporting?: EmbedderReporting;
       endpoints?: [string, string][];
+      permissions?: [string, string][];
       url?: string;
       status?: number;
       headers?: [string, string][];
@@ -907,6 +908,8 @@ const importScript = (
   if (own) {
     host.referrerPolicy = referrerPolicyOf(answer?.policy);
     if (!/^(blob|data):/i.test(url)) host.csp.addHeaders(answer?.csp ?? []);
+    // and its Permissions Policy, which takes from what its owner gave it
+    host.documentHeaders = answer?.permissions ?? [];
     // and its embedder policy, its response's, where a dedicated worker's
     // owner under a policy refuses one that sets none (HTML 10.2.4, "run a
     // worker": "check a global object's embedder policy")

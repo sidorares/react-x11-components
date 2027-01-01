@@ -5489,6 +5489,18 @@ An `allow` that hands on what the page may not use is a
 Asking whether a feature is allowed, as `document.fullscreenEnabled` does, is no
 use of it and reports nothing, and a worker reports nothing.
 
+`focus-without-user-activation` taken from a frame, by its `allow` or its own
+header, keeps its scripts' `focus()` and `window.focus()` from moving the focus
+unless it has it already, in it or in a frame under it, or a user's press or key
+is behind the call. The document whose code calls is asked, and not the one the
+focus would go to. Its `autofocus` does nothing either.
+`vertical-scroll` taken from a frame keeps a `scrollIntoView()` in it.
+
+`new Worker(url, { allow })` and `new SharedWorker(url, { allow })` say what the
+worker may use. One handed a feature its page may not use, or may not hand to the
+opaque origin of a `data:` URL, hears `error` and never runs. A worker script's
+own `Permissions-Policy` takes from that.
+
 **A frame whose document is a network error shows an error page of no
 origin** — a connection that failed, a response the runtime's HTTP parser
 refuses — and hears `load`, as Chromium's does: its `contentDocument` is
