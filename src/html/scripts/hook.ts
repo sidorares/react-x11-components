@@ -398,6 +398,7 @@ async function answer(
         referrer: request.referrer,
         referrerPolicy: request.referrerPolicy,
         destination: request.destination,
+        quirks: request.quirks,
         ...(request.nextHop && { allowed: request.nextHop }),
       },
     );

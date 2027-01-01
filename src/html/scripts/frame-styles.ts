@@ -71,6 +71,14 @@ export class FrameStylePolicies {
     );
   }
 
+  /** `policed` for a fetch of an element's, which a `<meta>` a page's script
+   *  put in since the document was last told of a change holds as well. */
+  policesFetch(el: Element): boolean {
+    this._scanned = -1;
+    this._scan(el);
+    return this.csp.policies.length > 0;
+  }
+
   /** Whether the document has a policy, its head's `<meta>`s looked for. */
   policed(upTo: AnyNode | null = null): boolean {
     if (this.csp.policies.length) return true;

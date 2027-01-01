@@ -3572,7 +3572,13 @@ test('the trigger properties el.style is handed take their grammars, and their s
     [
       'timeline-trigger',
       '--t view() normal normal / cover auto',
-      '--t view() / cover',
+      '--t view() / cover auto',
+    ],
+    ['timeline-trigger', '--t view() / cover 10%', '--t view() / cover 10%'],
+    [
+      'timeline-trigger',
+      '--t view() / cover 10% auto',
+      '--t view() / cover 10% auto',
     ],
     [
       'timeline-trigger',

@@ -622,3 +622,40 @@ test("a url()'s referrer-policy() is its image's own policy, over its sheet's, i
     result.unmount();
   },
 );
+
+test('a stylesheet of another origin that was redirected refers what it names as it was asked for, and one CORS let through by where it landed', async () => {
+  // WPT's service-workers fetch-request-css-base-url: where a redirect of
+  // another origin led is not the page's to learn
+  const asked = new Map<string, string | undefined>();
+  await render(
+    '<html><head>' +
+      '<link rel="stylesheet" href="https://b.example/to-a">' +
+      '<link rel="stylesheet" href="https://b.example/to-b" crossorigin>' +
+      '</head><body><div class="a"></div><div class="b"></div></body></html>',
+    400,
+    {
+      baseUrl: 'https://a.example/',
+      documentOrigin: () => 'https://a.example',
+      onResource: (r: { url: string; kind: string; referrer?: string }) => {
+        asked.set(r.url, r.referrer);
+        const name = /to-(.)$/.exec(r.url)?.[1];
+        return name
+          ? {
+              kind: 'stylesheet',
+              text: `.${name} { background-image: url(${name}.png) }`,
+              url: `https://b.example/secret/${name}.css`,
+              redirects: [r.url],
+            }
+          : null;
+      },
+    },
+  );
+  assert.equal(
+    asked.get('https://b.example/secret/a.png'),
+    'https://b.example/to-a',
+  );
+  assert.equal(
+    asked.get('https://b.example/secret/b.png'),
+    'https://b.example/secret/b.css',
+  );
+});

@@ -1675,9 +1675,7 @@ function extentOf(box: Box, at: ScrollOffset | undefined): Extent {
     outBottom,
     outLeftmost,
     outTopmost,
-    plainRight,
     plainBottom,
-    plainLeftmost,
     plainTopmost,
     ...inFlow
   } = reachOf(
@@ -1692,7 +1690,17 @@ function extentOf(box: Box, at: ScrollOffset | undefined): Extent {
     scroller ? originOf(box, left, top, at) : null,
   );
   const shift = { x: at?.x ?? 0, y: at?.y ?? 0 };
-  let { right, bottom, leftmost, topmost } = inFlow;
+  let { right, bottom, leftmost, topmost, plainRight, plainLeftmost } = inFlow;
+  // and a multicol container's own columns, each a box as wide as a column
+  // whatever is in it, as a nested one's are (`reachOf`; WPT's
+  // column-scroll-marker-003)
+  for (const row of COLUMN_BOXES.get(box) ?? []) {
+    for (const x of row.lefts) {
+      const at = box.contentX + x - shift.x;
+      plainLeftmost = Math.min(plainLeftmost, at);
+      plainRight = Math.max(plainRight, at + row.width);
+    }
+  }
   // and a scroll container's grid tracks, whatever is in them: its areas
   // are what its content is aligned in (CSS Overflow 3, 2.2)
   const tracks = scroller ? gridReach(box) : null;

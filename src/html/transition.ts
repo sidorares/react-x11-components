@@ -237,8 +237,12 @@ export class ViewTransitionRun {
    *  subtree its names are found in and whose box its tree is hung in; null
    *  for the document's, whose tree is in the top layer. */
   readonly scope: Element | null;
-  constructor(scope: Element | null = null) {
+  /** The shadow roots whose rules name what it captures as the document's
+   *  do (`startViewTransition()`'s `shadowRoots`). */
+  readonly roots: readonly object[];
+  constructor(scope: Element | null = null, roots: readonly object[] = []) {
     this.scope = scope;
+    this.roots = roots;
   }
   /** Its old state captured and its update not yet done, or its tree
    *  drawn. */
@@ -340,7 +344,8 @@ let elementNames = 0;
 export function captureName(
   el: Element,
   style: ComputedStyle,
-  scopeTree: object | null = null,
+  /** The trees whose rules name what the transition captures (`namingTrees`). */
+  trees: ReadonlySet<object | null>,
   /** The pseudo-element of `el` whose name it is, which an `id` names
    *  nothing of. */
   pseudo: 'backdrop' | null = null,
@@ -348,11 +353,12 @@ export function captureName(
   const name = style.viewTransitionName;
   if (name === 'none') return null;
   // a shadow tree's sheet names nothing the document's transition captures
-  // (CSS View Transitions 2, 3.1: its document-scoped name is `none`), and
-  // one started on an element takes the names of that element's tree, as
-  // Chromium does (`scoped/shadow-dom`)
+  // (CSS View Transitions 2, 3.1: its document-scoped name is `none`) but
+  // where the page named the tree in `shadowRoots`, and one started on an
+  // element takes the names of that element's tree, as Chromium does
+  // (`scoped/shadow-dom`)
   const tree = style.viewTransitionNameTree;
-  if (tree !== scopeTree) return null;
+  if (!trees.has(tree)) return null;
   if (name === 'auto' || name === 'match-element') {
     const id = el.attribs.id;
     // a name of its own the `id` makes, one for every element of that
@@ -374,15 +380,39 @@ export function captureName(
   return name.includes('\\') ? readIdent(name, 0).value : name;
 }
 
+/** The trees whose rules name what a transition captures: the tree of the
+ *  element it was started on, or the document (null), and the `shadowRoots`
+ *  the page named. */
+export function namingTrees(
+  scope: Element | null,
+  roots: Iterable<object>,
+): ReadonlySet<object | null> {
+  return new Set<object | null>([
+    scope ? shadowRootAround(scope) : null,
+    ...roots,
+  ]);
+}
+
 /** The classes an element is captured with (CSS View Transitions 2, 3.2). */
 export function captureClasses(
   style: ComputedStyle,
-  scopeTree: object | null = null,
+  trees: ReadonlySet<object | null>,
 ): string[] {
   // a shadow tree's are no document's (CSS View Transitions 2, 3.2)
-  if (style.viewTransitionClassTree !== scopeTree) return [];
+  if (!trees.has(style.viewTransitionClassTree)) return [];
   const classes = style.viewTransitionClass;
   return classes === 'none' ? [] : classes.split(' ');
+}
+
+/** The group an element's nests in, where a rule of one of `trees` says it
+ *  (CSS View Transitions 2, 3.3), or ''. */
+export function captureGroup(
+  style: ComputedStyle,
+  trees: ReadonlySet<object | null>,
+): string {
+  return trees.has(style.viewTransitionGroupTree)
+    ? style.viewTransitionGroup
+    : '';
 }
 
 /**

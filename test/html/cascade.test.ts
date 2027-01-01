@@ -1058,6 +1058,51 @@ test("an @import's layer is ranked where the @import stands, and the sheet it br
   );
 });
 
+test("an @import's scope() scopes the sheet it brings in, and one within it", async () => {
+  // CSS Cascade 6, 2.1 (WPT's css-cascade/scope-import-*): a sheet under one
+  // was taken for a media query that never holds, and left out
+  const sheets: Record<string, string> = {
+    'x.css': '.x { color: #00ff00 } :scope > .y { color: #0000ff }',
+    'in.css': '@import "x.css" scope((.in));',
+  };
+  const page =
+    '<div class="a"><p class="x" id="ax">x</p><p class="y" id="ay">y</p>' +
+    '<div class="in"><p class="x" id="ix">x</p></div></div>' +
+    '<div class="in"><p class="x" id="ox">x</p></div><div>STYLE<p class="x" id="sx">x</p></div>';
+  const lit = async (css: string): Promise<string> => {
+    const { node } = await render(
+      page.replace('STYLE', `<style>${css}</style>`),
+      400,
+      {
+        onResource: (r: { kind: string; url: string }) =>
+          r.kind === 'stylesheet'
+            ? { kind: 'stylesheet' as const, text: sheets[r.url] }
+            : null,
+      },
+    );
+    const at = ['ax', 'ay', 'ix', 'ox', 'sx'].filter((id) => {
+      const box = boxOf(view(node), id) as unknown as {
+        style: { color: string };
+      };
+      return ['#00ff00', '#0000ff'].some(
+        (c) => box.style.color === parseColor(c),
+      );
+    });
+    cleanup();
+    return at.join(' ');
+  };
+  assert.equal(await lit('@import "x.css" scope((.a));'), 'ax ay ix');
+  assert.equal(await lit('@import "x.css" scope(.a) screen;'), 'ax ay ix');
+  assert.equal(await lit('@import "x.css" scope((.a) to (.in));'), 'ax ay');
+  assert.equal(await lit('@import "x.css" layer(l) scope();'), 'sx');
+  assert.equal(
+    await lit('@import "x.css" supports(color: red) scope((.a)) print;'),
+    '',
+  );
+  assert.equal(await lit('@import "in.css" scope((.a));'), 'ix');
+  assert.equal(await lit('@import "x.css" scope(:::);'), '');
+});
+
 // Tailwind 4's rings are `calc(1px + var(--tw-ring-offset-width))`, of one
 // registered at `0`. Every width is Chrome's.
 test('a 0 of a property registered as a length is 0px', async () => {

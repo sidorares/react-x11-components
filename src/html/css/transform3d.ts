@@ -144,6 +144,17 @@ export function projectionOf(m: Mat4): Projection {
   return [m[0], m[4], m[12], m[1], m[5], m[13], m[3], m[7], m[15]];
 }
 
+/** Two 3 by 3 matrices multiplied, a row at a time as `Projection` is. */
+export function multiply3(m: readonly number[], n: readonly number[]) {
+  const out: number[] = [];
+  for (let r = 0; r < 9; r += 3) {
+    for (let c = 0; c < 3; c += 1) {
+      out[r + c] = m[r] * n[c] + m[r + 1] * n[c + 3] + m[r + 2] * n[c + 6];
+    }
+  }
+  return out;
+}
+
 /** Whether a projection is a matrix of the plane: one that divides by the
  *  same number everywhere. */
 export function projectionIsAffine(p: Projection): boolean {
