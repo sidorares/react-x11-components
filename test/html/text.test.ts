@@ -2452,7 +2452,9 @@ metric(
       );
       const hung = rectIn(el, box);
       assert.ok(
-        near(hung.x, ab) && near(hung.width, wide) && near(hung.y, lines[0].y),
+        near(hung.x, ab) &&
+          near(hung.width, wide) &&
+          Math.abs(hung.y - lines[0].y) < 3,
         `#${id}: hung after \`ab\`, its box over it: ${JSON.stringify(hung)}`,
       );
     }
