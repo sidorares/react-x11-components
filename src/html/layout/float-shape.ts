@@ -83,11 +83,9 @@ export function floatShapeOf(
   const frame = framed.any ? frameOf(box) : null;
   const turns = frame ? quarterTurnsOf(box) : 0;
   const mode = turns % 2 ? frameTurn(frame!) : null;
-  if (
-    mode === null &&
-    (turns || (style.writingMode && style.writingMode !== 'horizontal-tb'))
-  )
-    return null;
+  // a float's own writing mode turns what it holds, and not its area (WPT's
+  // css-shapes/shape-outside/shape-image/shape-image-029)
+  if (mode === null && turns) return null;
   const margin = Math.max(0, resolve(style.shapeMargin, containingWidth));
   const width = box.width + box.marginLeft + box.marginRight;
   const height = box.height + box.marginTop + box.marginBottom;

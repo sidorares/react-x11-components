@@ -1230,3 +1230,19 @@ test('a float clear of its block holds no later float to the block', async () =>
   const el = view(node);
   assert.strictEqual(boxOf(el, 'w').y, boxOf(el, 'c').y);
 });
+
+metric(
+  'a float in a vertical writing mode has its shape-outside still',
+  async () => {
+    // the shape is the float's, laid down on the page, and its own writing
+    // mode is of what it holds (WPT's shape-outside/shape-image-029)
+    const { node } = await render(
+      '<style>body{margin:0;font:10px/1 sans-serif}.f{float:left;' +
+        'width:100px;height:50px;shape-outside:inset(0 60px 0 0)}</style>' +
+        '<div><div class="f" style="writing-mode:vertical-lr"></div>' +
+        '<p id="a" style="margin:0">text</p></div>',
+      300,
+    );
+    assert.strictEqual(linesOf(view(node), 'a')[0].texts[0].drawX, 40);
+  },
+);
