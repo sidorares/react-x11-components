@@ -10991,6 +10991,13 @@ export interface RubyColumn {
   /** The base and the annotations whose room is shared out around their
    *  letters (`ruby-align: space-around`). */
   around: ReadonlySet<Box>;
+  /** The collapsible spaces beside it that are its base's, which the line
+   *  holds apart so that they hang at its ends: its annotations are over
+   *  them too where they are drawn (`centreOverSpaces` in block.ts). */
+  lead?: Box;
+  trail?: Box;
+  /** How far those annotations were moved for them, in which layout. */
+  moved?: { by: number; serial: number };
   /** How far what it holds reaches from its top, its annotations in it, and
    *  whether there is one past its base at either side (`placeRuby`). */
   reach?: { over: number; under: number; above: boolean; below: boolean };
@@ -11118,6 +11125,14 @@ function fixUpRuby(ruby: Box, anonymous: AnonymousStyle): void {
     container: null,
   });
   let segment = fresh();
+  /** The spaces beside a base's loose content, which are its own (CSS Ruby
+   *  1, 2.2: an anonymous base is made of them as well), by its boxes. */
+  const leads = new Map<readonly Box[], Box>();
+  const trails = new Map<readonly Box[], Box>();
+  /** The space before the loose content that is next. */
+  let lead: Box | null = null;
+  /** Whether loose content ended in a space before its annotations. */
+  let ends = false;
 
   const column = (
     bases: readonly Box[],
@@ -11163,12 +11178,19 @@ function fixUpRuby(ruby: Box, anonymous: AnonymousStyle): void {
     }
     const floats: Box[] = [];
     for (const part of box.children) intoColumn(part, floats);
-    RUBY_COLUMNS.set(box, { base, annotations, positions, around });
-    annotated.any = true;
-    made.push(box);
     // a space its base ends in is the line's, after the column: at its end
     // it hung, and what came after stood against the base
     const space = endSpace(base);
+    RUBY_COLUMNS.set(box, {
+      base,
+      annotations,
+      positions,
+      around,
+      lead: leads.get(bases),
+      trail: space ?? trails.get(bases),
+    });
+    annotated.any = true;
+    made.push(box);
     return space ? [...floats, box, space] : [...floats, box];
   };
 
@@ -11251,11 +11273,22 @@ function fixUpRuby(ruby: Box, anonymous: AnonymousStyle): void {
   children.forEach((child, i) => {
     if (blankText(child)) {
       const after = next(i);
-      if (!after || isAnnotation(after)) return;
+      const joins = segment.loose && !segment.levels.length;
+      if (!after || isAnnotation(after)) {
+        if (after && joins) ends = true;
+        return;
+      }
       // nor before the first of it
       if (!out.length && !segment.bases.length && !segment.levels.length) {
         return;
       }
+      const last = segment.bases[segment.bases.length - 1];
+      // the one space of the two either side of an annotation is the base's
+      // that came first
+      if (ends) trails.set(last, child);
+      else if (!isRubyBase(after)) {
+        if (!joins) lead = child;
+      } else if (joins) trails.set(last, child);
       if (
         segment.levels.length ||
         segment.container ||
@@ -11310,11 +11343,15 @@ function fixUpRuby(ruby: Box, anonymous: AnonymousStyle): void {
       segment.spaces = spaces;
       segment.container = child;
     } else if (kind === 'ruby-base' || !segment.loose) {
-      segment.bases.push([child]);
+      const base = [child];
+      if (lead && kind !== 'ruby-base') leads.set(base, lead);
+      segment.bases.push(base);
       segment.loose = kind !== 'ruby-base';
     } else {
       segment.bases[segment.bases.length - 1].push(child);
     }
+    lead = null;
+    ends = false;
   });
   flush([]);
 

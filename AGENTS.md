@@ -3667,6 +3667,15 @@ engine that would share it out otherwise: one with ideographs under
 of `text-justify: none` in it, or a preserved tab, after the last of which a
 line's room starts (`afterTabs`, CSS Text 3, 7.3).
 
+**An edge with room is a no-break space to the engine, which holds the two
+letters beside it together** (`layoutSpaced`, `spacerRun`). So a paragraph
+whose line may break there with no white space, between two ideographs or
+after a hyphen, is laid out a piece at a time (`breaksAtSpacer`), and that
+path asks `breaksAfterLine` of a text after a closing edge as well as of one
+before an opening one. **Anything new that puts a character of its own in a
+paragraph's layout says whether a line may break beside it**, or Japanese with
+padded code in it runs past its line.
+
 **The room `text-autospace` puts in is a space of the engine's own**
 (`autospaced`, `Item.room`): a control item with no text of the document's,
 letter spaced to the room it stands for, so that a line may break at it and
@@ -17979,7 +17988,10 @@ column's own — a float, a space that hangs — is taken out there. **An
 annotation leaves the builder's white space as its base did**, a space its
 base ends in counting and one between the two not (`annotates` in
 `_element`), or the space before the next base collapses into one that was
-dropped.
+dropped. **A space the line holds that is a base's is noted on its column**
+(`RubyColumn.lead`, `trail`), and its annotations are moved over it once the
+lines are made (`centreOverSpaces`), by how far they stand from there: put in
+the column it would not hang at a line's end.
 Three things are load-bearing. **The base is before its annotations in a
 column, and a column of one pair keeps the tree's text in the document's
 order**: a segment of several pairs does not, and is the one place it is

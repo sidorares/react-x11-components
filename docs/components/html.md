@@ -12441,12 +12441,14 @@ that side and no further than they are wide, so the text beside it closes up.
 White space between two bases or two segments is a space between their
 columns, and any other is dropped.
 A space a base ends in is the line's too, after its column.
+Such a space, and one beside a base's text that no `<rb>` holds, is still the base's: its annotation is centred over it as well, where the line draws it.
 What a ruby holds is inline-level: a block in one is an inline block, and a
 `block ruby` a ruby.
 A base or an annotation outside a ruby is in an anonymous one, with those
 beside it.
 The UA sheet sets an annotation at half its base's size, on a line of
 `line-height: normal`, with `rp` hidden.
+Chinese annotations are centred, and those of `zh-TW` are 30% of their base, as CSS Ruby 1's sheet has them.
 Not here: `inter-character`, which goes over; a base broken between two lines
 with its annotation; the room a spanning annotation is wider than its bases
 by, which goes around them all and not between them; and an annotation's
