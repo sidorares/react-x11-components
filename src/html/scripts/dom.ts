@@ -6073,8 +6073,13 @@ export function installDom(
       // the computed value, where `getComputedStyle` has the resolved one:
       // an inset of `auto` on a positioned box is `auto` here
       const values = computedValuesOf(this._el);
+      const sides = /^((?:margin|padding|inset)-(?:block|inline))$/.test(name)
+        ? [values?.[`${name}-start`], values?.[`${name}-end`]]
+        : [];
       const text =
-        values?.[name] ?? getComputedStyle(this._el).getPropertyValue(name);
+        values?.[name] ??
+        (sides[0] && sides[1] && [...new Set(sides)].join(' ')) ??
+        getComputedStyle(this._el).getPropertyValue(name);
       // an element in no document has no computed style
       if (!values && text === '') return undefined;
       return reifyComputedOf(name, text);
@@ -14288,6 +14293,9 @@ export function installDom(
       return rootSheets(this).array;
     }
     set adoptedStyleSheets(sheets: Any) {
+      if (!(this instanceof ShadowRoot)) {
+        throw new TypeError('Illegal invocation');
+      }
       const held = rootSheets(this);
       held.settle();
       setAdopted(held.sheets, sheets, 'ShadowRoot', this, held.changed);
@@ -14786,7 +14794,14 @@ export function installDom(
     constructor() {
       super();
     }
+    get cssFloat(): string {
+      return this.getPropertyValue('float');
+    }
+    set cssFloat(v: Any) {
+      this.setProperty('float', v === null ? '' : String(v));
+    }
   }
+  idlAttributes(CSSStyleProperties);
   const blockProperty = (key: string): string =>
     key === 'cssFloat' ? 'float' : cssName(kebab(key));
   /** The names of the properties a style has, once a page looks for one. */
@@ -40693,6 +40708,9 @@ export function installDom(
       return this === document ? adopted : rootSheets(this, 'Document').array;
     }
     set adoptedStyleSheets(sheets: Any) {
+      if (!(this instanceof Document)) {
+        throw new TypeError('Illegal invocation');
+      }
       if (this === document) {
         setAdopted(adoptedSheets, sheets, 'Document', this, adopt);
         return;

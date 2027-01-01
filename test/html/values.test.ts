@@ -3934,7 +3934,7 @@ const USED_ROWS: [string, 'before' | 'after' | null, Record<string, string>][] =
     [
       'shifted',
       'before',
-      { top: '10px', right: 'auto', bottom: '-10px', left: '5%' },
+      { top: '10px', right: '-10px', bottom: '-10px', left: '10px' },
     ],
     [
       'ib',
@@ -4061,7 +4061,7 @@ const USED_ROWS: [string, 'before' | 'after' | null, Record<string, string>][] =
     [
       'e-shifted',
       null,
-      { top: '10px', right: 'auto', bottom: '-10px', left: '5%' },
+      { top: '10px', right: '-10px', bottom: '-10px', left: '10px' },
     ],
     ['e-ib', null, { 'margin-left': '20px' }],
     ['e-grid', null, { 'margin-left': '5px', 'padding-left': '5px' }],

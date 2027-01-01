@@ -2435,3 +2435,150 @@ test("a var() in a size query's length is the container's, its fallback taken wh
   );
   assert.deepStrictEqual(out, ['rgb(0, 128, 0)']);
 });
+
+test('a rule put into an imported sheet styles the page, however deep the import', async () => {
+  // WPT's CSSImportRule-styleSheet-insertRule-computed
+  const page = await scriptedPage(
+    `<style>@import "a.css";</style><style id="off">@import "a.css" supports(not (display: flex));</style><p id="t"></p><script>
+addEventListener('load', function () {
+  var t = document.getElementById('t'), out = [];
+  var read = function () { out.push(getComputedStyle(t).color); };
+  var sheet = document.styleSheets[1].cssRules[0].styleSheet;
+  var deep = sheet.cssRules[0].styleSheet;
+  read();
+  deep.insertRule('p { color: green; }', 1);
+  read();
+  sheet.insertRule('p { color: blue; }', 1);
+  read();
+  sheet.deleteRule(1);
+  deep.cssRules[1].style.color = 'lime';
+  read();
+  out.push(String(document.getElementById('off').sheet.cssRules[0].styleSheet));
+  console.log('out ' + JSON.stringify(out));
+});</script>`,
+    5000,
+    {},
+    1,
+    '<!doctype html>',
+    {
+      'https://example.test/a.css': '@import "b.css";',
+      'https://example.test/b.css': 'p { color: red; }',
+    },
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    'rgb(255, 0, 0)',
+    'rgb(0, 128, 0)',
+    'rgb(0, 0, 255)',
+    'rgb(0, 255, 0)',
+    'null',
+  ]);
+});
+
+test('a style element’s rules stay until what it held changes', async () => {
+  // WPT's css-style-reparse: its text is the page's, which the rules put in
+  // are no part of
+  const out = await inPage(
+    '<style>p { min-width: 0 }</style><style id="s"></style><p id="t"></p>',
+    `var s = document.getElementById('s'), t = document.getElementById('t'), out = [];
+     var put = function () { s.sheet.insertRule('#t { min-width: 42px; }'); };
+     var read = function () { out.push(getComputedStyle(t).minWidth); };
+     put(); read();
+     s.textContent = ''; read();
+     s.textContent = ' '; read();
+     put(); read();
+     s.innerHTML = ''; read();
+     put(); read();
+     s.appendChild(document.createTextNode('')); read();
+     s.textContent = 'p { min-width: 7px }'; put(); read();
+     s.appendChild(document.createTextNode('p { min-height: 1px }')); read();
+     return out.concat(s.textContent);`,
+  );
+  assert.deepEqual(out, [
+    '42px',
+    '42px',
+    '0px',
+    '42px',
+    '0px',
+    '42px',
+    '0px',
+    '42px',
+    '7px',
+    'p { min-width: 7px }p { min-height: 1px }',
+  ]);
+});
+
+test('a keyframe’s block takes no animation property, and a @keyframes name only the quotes it needs', async () => {
+  const out = await inPage(
+    '<style>@keyframes "abcd" { from { top: 1px } } @keyframes "none" {}</style>',
+    `var rules = document.styleSheets[1].cssRules, style = rules[0].cssRules[0].style;
+     style.setProperty('animation-name', 'none');
+     var set = style.cssText;
+     style.cssText = 'left: 2px; animation-name: none; animation-timing-function: linear';
+     return [set, style.cssText, rules[0].cssText.split('{')[0], rules[1].cssText.split('{')[0]];`,
+  );
+  assert.deepEqual(out, [
+    'top: 1px;',
+    'left: 2px; animation-timing-function: linear;',
+    '@keyframes abcd ',
+    '@keyframes "none" ',
+  ]);
+});
+
+test('getComputedStyle keeps min-width auto beside an aspect ratio, and resolves an inline box’s percentage insets', async () => {
+  const out = await inPage(
+    '<div id="a" style="aspect-ratio: 0/1"></div><span id="b" style="aspect-ratio: 1"></span><div id="c"></div><div id="d" style="display:none;aspect-ratio:1"></div>' +
+      '<div style="width:100px;height:100px"><b><span id="e" style="position:relative;top:50%;left:75%">x</span></b></div>',
+    `var read = function (id, name) { return getComputedStyle(document.getElementById(id))[name]; };
+     return ['a', 'b', 'c', 'd'].map(function (id) { return read(id, 'minWidth'); }).concat(
+       ['top', 'bottom', 'left', 'right'].map(function (side) { return read('e', side); }));`,
+  );
+  assert.deepEqual(out, [
+    'auto',
+    'auto',
+    '0px',
+    '0px',
+    '50px',
+    '-50px',
+    '75px',
+    '-75px',
+  ]);
+});
+
+test('a sheet that failed to load is no page’s to read', async () => {
+  const page = await scriptedPage(
+    `<link id="l" rel="stylesheet" href="gone.css"><script>
+addEventListener('load', function () {
+  var sheet = document.getElementById('l').sheet, out = '';
+  try { sheet.cssRules; } catch (e) { out = e.name; }
+  console.log('out ' + out);
+});</script>`,
+  );
+  assert.equal(await page.until('out'), 'SecurityError');
+});
+
+test('the CSSOM’s interfaces ask what they are called on, and a block says as little as it has to', async () => {
+  const out = await inPage(
+    '<style id="s"></style><p id="t" style="font-family: \'Twisty Tie\', \'34J\'"></p>',
+    `var t = document.getElementById('t'), name = function (f) { try { return String(f()); } catch (e) { return e.name; } };
+     var family = t.style.fontFamily;
+     t.style.cssText = 'font: menu';
+     var variant = t.style.fontVariant;
+     t.style.cssText = '-webkit-line-clamp: none';
+     return [family, variant, t.style.cssText, CSSRule.length, getComputedStyle.length,
+       name(function () { return Document.prototype.styleSheets; }),
+       name(function () { return HTMLStyleElement.prototype.sheet; }),
+       'cssFloat' in CSSStyleProperties.prototype,
+       CSSStyleSheet.prototype.replace.call({}, '') instanceof Promise];`,
+  );
+  assert.deepEqual(out, [
+    'Twisty Tie, "34J"',
+    '',
+    'line-clamp: none;',
+    0,
+    1,
+    'TypeError',
+    'TypeError',
+    true,
+    true,
+  ]);
+});

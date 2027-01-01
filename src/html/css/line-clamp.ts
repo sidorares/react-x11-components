@@ -99,7 +99,12 @@ export function collapseClamps<
   if (!declarations.some((d) => d.prop === 'block-ellipsis')) {
     return declarations;
   }
-  for (const prop of ['line-clamp', '-webkit-line-clamp']) {
+  // a `none` is `line-clamp`'s, which is the one property's name
+  const none = declarations.some(
+    (d) => d.prop === 'continue' && d.value === 'normal',
+  );
+  const names = ['-webkit-line-clamp', 'line-clamp'];
+  for (const prop of none ? names.reverse() : names) {
     const out = collapsed(
       declarations,
       prop,

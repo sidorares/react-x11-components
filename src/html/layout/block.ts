@@ -18470,7 +18470,9 @@ export function relativeOffset(box: Box): [number, number] {
  * where it moves 10.
  */
 export function relativeWidthBase(box: Box): number {
-  const parent = box.parent;
+  // an inline box is no containing block of what is on its lines
+  let parent = box.parent;
+  while (parent?.kind === 'inline') parent = parent.parent;
   if (!parent) return 0;
   if (parent.style.grid || parent.style.gridLanes) {
     const area = GRID_AREA_WIDTH.get(box);

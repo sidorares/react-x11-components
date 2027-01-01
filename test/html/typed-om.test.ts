@@ -437,3 +437,74 @@ test('a computed style map reads the computed value: a number of lines, a border
     'insert',
   ]);
 });
+
+test('a computed style map has currentcolor, a caret of auto and a dashed name as keywords, and what it has no class for as a plain value', async () => {
+  // WPT's the-stylepropertymap/properties: each colour property,
+  // border-radius, column-rule-*, column-height, anchor-scope,
+  // transition-property and offset-rotate
+  const kind = (name: string, css: string) =>
+    `(e.style.cssText = ${JSON.stringify(`${name}:${css}`)}, (function (v) { return v.constructor.name + ' ' + v; })(e.computedStyleMap().get('${name}')))`;
+  const colours = [
+    'background-color',
+    'border-top-color',
+    'border-inline-end-color',
+    'column-rule-color',
+    'outline-color',
+    'text-decoration-color',
+    'text-emphasis-color',
+    'accent-color',
+    'caret-color',
+    'flood-color',
+    'stop-color',
+  ];
+  const out = await inPage(
+    ...colours.map((name) => kind(name, 'currentcolor')),
+    kind('background-color', 'red'),
+    kind('caret-color', 'auto'),
+    kind('anchor-scope', '--a'),
+    kind('transition-property', 'none'),
+    kind('border-top-left-radius', '3px'),
+    kind('column-rule-style', 'dotted'),
+    kind('column-height', '1in'),
+    kind('margin-block', '5%'),
+    `(e.style.cssText = 'offset-rotate:3.14rad', e.computedStyleMap().get('offset-rotate').value.toFixed(5))`,
+  );
+  assert.deepEqual(out, [
+    ...colours.map(() => 'CSSKeywordValue currentcolor'),
+    'CSSStyleValue rgb(255, 0, 0)',
+    'CSSKeywordValue auto',
+    'CSSKeywordValue --a',
+    'CSSKeywordValue none',
+    'CSSStyleValue 3px',
+    'CSSStyleValue dotted',
+    'CSSUnitValue 96px',
+    'CSSUnitValue 5%',
+    '179.90875',
+  ]);
+});
+
+test('a style map appends to a filter with spaces, and to no list a shorthand’s var() holds', async () => {
+  const map = (css: string, then: string) =>
+    `(e.style.cssText = ${JSON.stringify(css)}, e.attributeStyleMap.${then}, e.style.cssText)`;
+  const out = await inPage(
+    map('', "append('filter', 'blur(1px)', 'grayscale(1)')"),
+    map('filter:blur(1px)', "append('filter', 'invert(1) opacity(0.5)')"),
+    map('filter:none', "append('filter', 'blur(1px)')"),
+    map('', "append('filter', 'blur(1px), grayscale(1)')"),
+    map('transition:var(--a)', "append('transition-duration', CSS.s(1))"),
+    // and keeps the class of a value its property has none for
+    "(e.style.cssText = '', e.attributeStyleMap.set('column-rule-width', CSS.px(3)), e.attributeStyleMap.get('column-rule-width').constructor.name)",
+    'new CSSMathProduct(CSS.deg(1), new CSSMathInvert(2))',
+    'new CSSRotate(0, 0, 0, new CSSMathProduct(CSS.deg(1), new CSSMathInvert(0)))',
+  );
+  assert.deepEqual(out, [
+    'filter: blur(1px) grayscale(1);',
+    'filter: blur(1px) invert(1) opacity(0.5);',
+    '!TypeError',
+    '!TypeError',
+    '!TypeError',
+    'CSSUnitValue',
+    'calc(1deg / 2)',
+    'rotate3d(0, 0, 0, calc(1deg / 0))',
+  ]);
+});

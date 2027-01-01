@@ -3812,10 +3812,11 @@ function declarationsIn(
         return longhands.map(([prop, v]) => ({ ...d, prop, value: v }));
       }
     }
-    // a colour is kept in its canonical form, a hex as the `rgb()` it is,
+    // a colour and a family's name are kept in their canonical form, a hex
+    // as the `rgb()` it is, a name in quotes that needs none without them,
     // as `el.style` keeps one it is set to (`specifiedValue`), so a rule
     // and a `style` attribute read back as Chrome and WebKit have them
-    if (!d.custom && /(?:^|-)color$/.test(d.prop)) {
+    if (!d.custom && /(?:^|-)color$|^font-family$/.test(d.prop)) {
       const specified = specifiedValue(d.prop, value);
       if (specified === null) return [];
       if (typeof specified === 'string' && specified !== value) {
