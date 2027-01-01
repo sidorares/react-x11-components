@@ -59,7 +59,7 @@ import {
   watchFrameSizes,
 } from './frame-sizing.js';
 import { INTRINSIC_AUTO, REMEMBERING, forget } from './layout/remembered.js';
-import { rememberSize } from './layout/block.js';
+import { firstLineIn, rememberSize } from './layout/block.js';
 import type { ImageOutcome } from './parsed.js';
 import {
   connected as elementConnected,
@@ -298,7 +298,7 @@ import {
 import type { SvgUnits } from './css/svg-properties.js';
 import { hasVar } from './css/vars.js';
 import type { UsedBox } from './computed.js';
-import { compositionsOf } from './css/cascade.js';
+import { compositionsOf, highlightVars } from './css/cascade.js';
 import type { SelectionStyle } from './css/cascade.js';
 import {
   Cascade,
@@ -412,6 +412,7 @@ import {
 } from './cursor-picture.js';
 import { domButtons } from './dom-events.js';
 import { paintImages, paintOf } from './css/paint-image.js';
+import { OWN_COLOR, ownColors } from './css/style.js';
 import { PaintedImage } from './painted.js';
 import type { PaintAnswer, PaintAsk } from './painted.js';
 import type {
@@ -39141,16 +39142,18 @@ function cellHolder(box: Box): Element | undefined {
 
 /** Whether a point is on an outside marker: its image, or its text's
  *  layout, where it was set. */
-function onMarker(marker: Marker, x: number, y: number): boolean {
+function onMarker(box: Box, marker: Marker, x: number, y: number): boolean {
   const width = marker.image?.width ?? marker.layout?.width ?? 0;
   const height = marker.image?.height ?? marker.layout?.height ?? 0;
+  if (!(width > 0 && height > 0 && x >= marker.x && x < marker.x + width)) {
+    return false;
+  }
+  // and it is as tall as the line it stands on, an image's less than that
+  const line = firstLineIn(box);
+  const top = line ? line.y : box.contentY;
+  const tall = line ? line.height : box.children.length ? 0 : box.contentHeight;
   return (
-    width > 0 &&
-    height > 0 &&
-    x >= marker.x &&
-    x < marker.x + width &&
-    y >= marker.y &&
-    y < marker.y + height
+    y >= Math.min(marker.y, top) && y < Math.max(marker.y + height, top + tall)
   );
 }
 
@@ -39697,7 +39700,7 @@ function deepestAt(
       clipped.length === 0 &&
       !contentCut &&
       child.marker &&
-      onMarker(child.marker, x, y)
+      onMarker(child, child.marker, x, y)
     ) {
       // an outside marker is drawn past its item's box, and is its item's
       // to the pointer as what it holds is (CSS Pseudo 4, 3.2; WPT's
@@ -42245,6 +42248,8 @@ function hoverChange(
   if (INLINE_BEFORE_ABSOLUTE.has(was) !== INLINE_BEFORE_ABSOLUTE.has(now)) {
     return false;
   }
+  // nor whose colour it has on a `::first-line`
+  if (ownColors.any && OWN_COLOR.has(was) !== OWN_COLOR.has(now)) return false;
   // nor what a root's or a body's `overflow` gave the viewport, which their
   // fields hold as `visible` either way (`sameComputedOverflow`): the build
   // decides what the viewport has (`BoxTree.viewportOverflow`)
@@ -42263,6 +42268,8 @@ function hoverChange(
         change ??= { ...NO_HOVER_CHANGE };
         // which a painter may read
         if (paintImages.seen && drawsPaint(now)) change.ink = true;
+        // and a highlight's rule, over what is lit of it
+        if (highlightVars.seen) change.ink = true;
       }
       continue;
     }
@@ -44654,11 +44661,14 @@ function svgInterpolates(
 }
 
 /** Whether a pseudo-element's animations are drawn by building its element
- *  again: a `::marker`, which is no box, and a customizable select's parts,
+ *  again: a `::marker`, which is no box, a `::first-line` and a
+ *  `::first-letter`, set as their block is, and a customizable select's parts,
  *  whose styles no restyle in place works out. */
 function builtWithItsElement(pseudo: string): boolean {
   return (
     pseudo === 'marker' ||
+    pseudo === 'first-line' ||
+    pseudo === 'first-letter' ||
     pseudo === 'checkmark' ||
     pseudo === 'picker-icon' ||
     pseudo === 'picker'
