@@ -34,6 +34,7 @@ import {
 } from '../css/values.js';
 import type { Len } from '../css/values.js';
 import { sizeAt } from '../css/calc-size.js';
+import { resolveStretch, stretches } from '../css/stretch.js';
 import {
   anchorCalls,
   anchorInset,
@@ -231,6 +232,7 @@ import {
   isBlank,
   unclampBox,
   FIT_FACTORS,
+  ownStretch,
 } from './boxes.js';
 import type {
   BoxTree,
@@ -9884,7 +9886,13 @@ export function clampWidth(
         ctx,
         style.maxWidthKeyword,
         style.maxWidthSize,
-        containingWidth,
+        // one of a percentage of no width, as its container's narrowest is
+        // measured, holds the box to its content's widest
+        !containingWidth &&
+          typeof style.maxWidthKeyword === 'object' &&
+          isPct(style.maxWidthKeyword.fit)
+          ? Infinity
+          : containingWidth,
         room,
       ),
     );
@@ -9901,7 +9909,12 @@ export function clampWidth(
       keywordWidth(
         box,
         ctx,
-        style.minWidthKeyword,
+        // one of a percentage of no width known is its content's narrowest
+        typeof style.minWidthKeyword === 'object' &&
+          isPct(style.minWidthKeyword.fit) &&
+          !Number.isFinite(containingWidth)
+          ? 'min-content'
+          : style.minWidthKeyword,
         style.minWidthSize,
         containingWidth,
         room,
@@ -10116,9 +10129,9 @@ function edgesOfContent(box: Box, percentBase: number): number | undefined {
 }
 
 /** The room `fit-content` fits a box's content in: what its margins leave,
- *  or `fit-content()`'s argument as a width of its own, of `percentBase`
- *  where it is a percentage — an indefinite one leaving the content its
- *  widest. */
+ *  or what they leave of `fit-content()`'s argument (CSS Sizing 4, 6.1), of
+ *  `percentBase` where it is a percentage — an indefinite one leaving the
+ *  content its widest. */
 function fitRoom(
   box: Box,
   size: ContentSize,
@@ -10126,10 +10139,9 @@ function fitRoom(
   percentBase: number,
 ): number {
   if (typeof size !== 'object') return available;
-  const fit = Math.max(0, resolve(size.fit, percentBase, 0));
-  return box.style.boxSizing === 'border-box'
-    ? Math.max(fit, box.setExtraX)
-    : fit + box.setExtraX;
+  if (!Number.isFinite(percentBase) && isPct(size.fit)) return Infinity;
+  const fit = resolve(size.fit, percentBase, 0);
+  return Math.max(box.setExtraX, fit - box.marginLeft - box.marginRight);
 }
 
 /**
@@ -10721,9 +10733,17 @@ function itemWithin(
     size: ContentSize | null,
     sized: SizeOf | null,
     squeezed = compressed,
+    limit: 'least' | 'most' | null = null,
   ): number | null => {
     if (size === null || size === 'stretch' || ctx === null) return null;
     if (squeezed) return edges;
+    // and one of a percentage, which waits for the width being found, is
+    // the content's: its narrowest for a least width, its widest for a
+    // greatest one, and for a width as it is asked
+    if (typeof size === 'object' && isPct(size.fit)) {
+      const most = limit ? limit === 'most' : widest;
+      size = most ? 'max-content' : 'min-content';
+    }
     // `fit-content` at its widest has all the room it wants, and needs
     // only the one size of its content
     const width = widest
@@ -10754,7 +10774,8 @@ function itemWithin(
     through === null ? transferredWidth(child, width) : width;
   const most = Math.min(
     typeof style.maxWidth === 'number' ? style.maxWidth + extra : Infinity,
-    ofContent(style.maxWidthKeyword, style.maxWidthSize, false) ?? Infinity,
+    ofContent(style.maxWidthKeyword, style.maxWidthSize, false, 'most') ??
+      Infinity,
   );
   const basis = along ? lengthBasis(style) : null;
   const base = basis === null ? NaN : Math.max(basis + extra, edges);
@@ -10821,7 +10842,8 @@ function itemWithin(
     } else if (squeezed) {
       start = Math.max(
         base,
-        ofContent(style.minWidthKeyword, style.minWidthSize, false) ?? 0,
+        ofContent(style.minWidthKeyword, style.minWidthSize, false, 'least') ??
+          0,
       );
     }
     if (!style.flexGrow) size = Math.min(size, start);
@@ -10834,7 +10856,8 @@ function itemWithin(
   let floor = Math.max(
     edges,
     style.minWidth === AUTO ? 0 : resolve(style.minWidth, 0) + extra,
-    ofContent(style.minWidthKeyword, style.minWidthSize) ?? 0,
+    ofContent(style.minWidthKeyword, style.minWidthSize, compressed, 'least') ??
+      0,
   );
   if (table) {
     const narrowest = least();
@@ -17504,6 +17527,14 @@ export function resolveEdges(box: Box, containingWidth: number): void {
     }
   }
   if (box.kind === 'table' || box.kind === 'table-cell') collapseEdges(box);
+  if (stretches.any && ownStretch(box)) {
+    const inner = box.style.boxSizing !== 'border-box';
+    resolveStretch(
+      box.style,
+      box.marginLeft + box.marginRight + (inner ? box.horizontalExtra : 0),
+      box.marginTop + box.marginBottom + (inner ? box.verticalExtra : 0),
+    );
+  }
   // and the room classic scrollbars take, inside its border (`gutters.ts`)
   if (gutters.bars !== null) takeGutter(box);
 }
