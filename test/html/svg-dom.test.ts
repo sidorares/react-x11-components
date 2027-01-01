@@ -1544,3 +1544,21 @@ test('an SVGLength of a var() says nothing, and one written out of range reads a
     [0, 0, 'var(--w)', 12, 1, '12', 0, '-20'],
   );
 });
+
+test("an inner <svg>'s currentTranslate is read only, and a pattern's negative width is its initial value", async () => {
+  // SVG 2, 5.15.1 and 4.2; WPT's SVGSVGElement-currentTranslate and
+  // SVGLength-invalid-value-initial-value
+  assert.deepStrictEqual(
+    await run(
+      'const outer = make("svg", {}), inner = make("svg", {}), out = [];' +
+        ' document.body.appendChild(outer); outer.appendChild(inner);' +
+        ' outer.currentTranslate.x = 3; out.push(outer.currentTranslate.x);' +
+        ' try { inner.currentTranslate.x = 3; } catch (e) { out.push(e.name); }' +
+        ' out.push(inner.currentTranslate.x);' +
+        ' const p = make("pattern", { width: "20" }), w = p.width.baseVal;' +
+        ' w.newValueSpecifiedUnits(5, -20);' +
+        ' out.push(w.value, w.unitType, p.getAttribute("width")); return out;',
+    ),
+    [3, 'NoModificationAllowedError', 0, 0, 1, '-20px'],
+  );
+});

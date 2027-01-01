@@ -2122,8 +2122,7 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
         name,
         Kind === E.SVGSVGElement && name.length > 1 ? '100%' : '0',
         name,
-        // a box's size is a geometry property's, but a pattern's tile
-        { positive: name.length > 1 && Kind !== E.SVGPatternElement },
+        { positive: name.length > 1 },
       );
     }
   }
@@ -2756,14 +2755,18 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
       });
     }
     accessor(E.SVGSVGElement, 'currentTranslate', function () {
+      const el = this;
       return animatedOf(this, 'currentTranslate', () =>
         made(SVGPoint, {
           kind: 'point',
           x: 0,
           y: 0,
-          ro: false,
+          // the outermost's alone is the user's to move (SVG 2, 5.15.1)
+          get ro() {
+            return !!el.ownerSVGElement;
+          },
           list: null,
-          synced: (s: Any) => deps.panned(this, s.x, s.y),
+          synced: (s: Any) => deps.panned(el, s.x, s.y),
         }),
       );
     });
