@@ -622,6 +622,12 @@ test('a form goes in `accept-charset`’s first encoding, then its document’s,
   const posted = submit('method=post', 'euc-jp');
   assert.equal(posted.body, '_charset_=EUC-JP&q=%A4%A2+b');
   const plain = submit('method=post enctype=text/plain', 'euc-jp');
+  // no charset on it, as every browser sends it (WPT's submit-entity-body)
+  assert.equal(plain.contentType, 'text/plain');
+  assert.equal(
+    submit('method=post enctype=text/plain').contentType,
+    'text/plain',
+  );
   assert.deepEqual(
     [...(plain.body as Uint8Array)],
     [...latin('_charset_=EUC-JP\r\nq=\xa4\xa2 b\r\n')],
