@@ -62837,10 +62837,19 @@ export function installDom(
         let n = part.split(',').filter(Boolean).map(Number);
         let ox = 0;
         let oy = 0;
-        if (framed && n.length >= 6) {
+        // and what a pixel of that viewport is in this one, by its `zoom`
+        let scale = 1;
+        if (framed && n.length >= 7) {
           ox = n[4] - sx;
           oy = n[5] - sy;
-          n = [n[0] + ox, n[1] + oy, n[2], n[3], ...n.slice(6)];
+          scale = n[6];
+          n = [
+            n[0] * scale + ox,
+            n[1] * scale + oy,
+            n[2] * scale,
+            n[3] * scale,
+            ...n.slice(7),
+          ];
         } else if (n.length >= 4) {
           n = [n[0] - sx, n[1] - sy, n[2], n[3], ...n.slice(4)];
         }
@@ -62860,7 +62869,12 @@ export function installDom(
         if (n.length >= 4) {
           rootBounds = noBounds ? null : rootRect;
           // in the target's own viewport: this one's, or its frame's
-          box = new DOMRectReadOnly(n[0] - ox, n[1] - oy, n[2], n[3]);
+          box = new DOMRectReadOnly(
+            (n[0] - ox) / scale,
+            (n[1] - oy) / scale,
+            n[2] / scale,
+            n[3] / scale,
+          );
           if (n.length >= 8) {
             // what the boxes around it leave to be seen, in the root's
             // rectangle, an edge that only meets it counting (3.2.8)
@@ -62870,10 +62884,15 @@ export function installDom(
             const y1 = Math.min(n[5] + n[7], cy + ch);
             if (x0 <= x1 && y0 <= y1) {
               isIntersecting = true;
-              shown = new DOMRectReadOnly(x0 - ox, y0 - oy, x1 - x0, y1 - y0);
+              shown = new DOMRectReadOnly(
+                (x0 - ox) / scale,
+                (y0 - oy) / scale,
+                (x1 - x0) / scale,
+                (y1 - y0) / scale,
+              );
             }
           }
-          const area = n[2] * n[3];
+          const area = (n[2] * n[3]) / (scale * scale);
           ratio =
             area > 0
               ? Math.min(1, (shown.width * shown.height) / area)

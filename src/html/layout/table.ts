@@ -43,7 +43,7 @@ import {
 import type { LayoutContext } from './block.js';
 import { firstAlignedBaselineIn } from './inline.js';
 import type { FontsLike } from './inline.js';
-import { tableGrid } from './grid.js';
+import { noteColumns, tableGrid } from './grid.js';
 import { FRAMES, frameTurn, framed, reflects, turnsUp } from './writing.js';
 import { MATH_ROLES, mathml } from './math-boxes.js';
 import type { Cell, TableGrid } from './grid.js';
@@ -458,6 +458,13 @@ function sizeColumns(
     if (gone[c]) anyGone = true;
     else x += widths[c] + spacing;
   }
+  noteColumns(
+    table,
+    columnX.map((left, c) => ({
+      left: left - table.x,
+      right: left - table.x + (gone[c] ? 0 : widths[c]),
+    })),
+  );
   // A table with `width: auto` is as wide as its columns need, not as wide as
   // its container — it shrinks to fit, which is what makes a two-column table
   // in a wide document a small table rather than a pair of columns stranded

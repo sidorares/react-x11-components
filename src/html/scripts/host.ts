@@ -9988,6 +9988,10 @@ export class DomHost {
       : null;
     let ox = 0;
     let oy = 0;
+    // what a pixel of the target's document is drawn as there, each frame
+    // on the way zooming its own (CSS Viewport 1, 5.3; WPT's css-viewport/
+    // zoom/iframe-zoom-intersection-observer)
+    let scale = 1;
     const start = doc;
     for (let depth = 0; depth < 16; depth++) {
       const frame = this._s.frameOf.get(doc);
@@ -9995,7 +9999,8 @@ export class DomHost {
       // implicit root, as Chromium measures it (WPT's
       // target-in-different-window)
       if (!frame && depth === 0) {
-        return shown ? `F${rect(box)},0,0,${rect(shown)}` : `F${rect(box)},0,0`;
+        const head = `F${rect(box)},0,0,1`;
+        return shown ? `${head},${rect(shown)}` : head;
       }
       if (!frame) return '';
       // the document it is in, which from a frame's realm may be no
@@ -10027,7 +10032,9 @@ export class DomHost {
         ?.targets[0];
       const style = parentView?.computedStyle(frame, null);
       if (!parentView || !at || !style) return '';
-      const px = (name: string): number => parseFloat(style[name] ?? '') || 0;
+      const zoom = parentView.effectiveZoom?.(frame) || 1;
+      const px = (name: string): number =>
+        (parseFloat(style[name] ?? '') || 0) * zoom;
       // its content box is the viewport the document below is drawn in
       const left = px('border-left-width') + px('padding-left');
       const topEdge = px('border-top-width') + px('padding-top');
@@ -10061,9 +10068,10 @@ export class DomHost {
         : content;
       if (shown) {
         shown = {
-          ...shown,
-          x: shown.x + corner.x,
-          y: shown.y + corner.y,
+          x: shown.x * zoom + corner.x,
+          y: shown.y * zoom + corner.y,
+          width: shown.width * zoom,
+          height: shown.height * zoom,
         };
         if (at.inside !== undefined) {
           shown = at.inside && meet(shown, at.inside);
@@ -10072,10 +10080,11 @@ export class DomHost {
             at.shown && !flat ? meet(meet(shown, content), at.shown) : null;
         }
       }
-      ox += corner.x;
-      oy += corner.y;
+      ox = ox * zoom + corner.x;
+      oy = oy * zoom + corner.y;
+      scale *= zoom;
       if (top) {
-        const head = `F${rect(box)},${ox},${oy}`;
+        const head = `F${rect(box)},${ox},${oy},${scale}`;
         return shown ? `${head},${rect(shown)}` : head;
       }
       const s = parentView.viewportScroll?.() ?? { x: 0, y: 0 };
