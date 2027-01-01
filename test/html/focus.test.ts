@@ -2450,3 +2450,29 @@ metric(
     page.result.unmount();
   },
 );
+
+test("an SVG document's root is focusable, and no svg in it or in HTML is", async () => {
+  // SVG 2, 15.6, and WPT's embedded-document-root-focus
+  const focusable = async (source: string, contentType: string) => {
+    const result = await renderX11(
+      h(Html, { source, contentType, partial: false, 'data-testname': 'doc' }),
+      { backend: 'mock' },
+    );
+    const { document } = screen.getByTestName('doc') as unknown as HtmlViewNode;
+    const found = [...elementsIn(document as unknown as DocElement)].filter(
+      (el) => el.name === 'svg',
+    );
+    const out = found.map((el) => focusableElement(el));
+    result.unmount();
+    return out;
+  };
+  const inner = '<svg xmlns="http://www.w3.org/2000/svg"><svg/></svg>';
+  assert.deepStrictEqual(await focusable(inner, 'image/svg+xml'), [
+    true,
+    false,
+  ]);
+  assert.deepStrictEqual(
+    await focusable(`<!doctype html><body>${inner}`, 'text/html'),
+    [false, false],
+  );
+});
