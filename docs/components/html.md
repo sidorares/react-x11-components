@@ -13422,6 +13422,11 @@ default and a local of the name are each computed as it, `1em` against the
 element's own font, and `style()` compares them so.
 A `returns` type holds the result to it, and computes it.
 An `attr()` in the body reads the element, and a `url()` there is the sheet's.
+A prelude that is no function's makes no rule, and a call whose arguments are
+empty, hold a `{}` block beside something else, or start as a declaration does
+is no value.
+A page reads one as a `CSSFunctionRule`, its runs of declarations as
+`CSSFunctionDeclarations`, and edits both.
 A call with more arguments than parameters, or none for one with no default, of
 a function nobody declared, of itself however far round, a default or a local
 nothing reads included, or whose function has no `result`, has no value.
@@ -13931,7 +13936,7 @@ what scrolls it; it holds neither at rest where the flow has it nor for a box
 not sticky.
 `scrollable` holds for an edge a scroll container can still be scrolled
 towards — or `x` and `y` for either side — and for the root element, the pane
-the document is in; `scrolled` for the way it was scrolled last, so a header
+the document is in — on an axis whose `overflow` lets a user scroll it, so not on one that is `hidden`, which a script alone scrolls; `scrolled` for the way it was scrolled last, so a header
 can hide as a page scrolls down and come back as it scrolls up.
 A scroll to a place goes no way, and leaves it as it was: `scrollTo()` and
 `scrollTop`, an element brought into view, the Home and End keys, and a scroll

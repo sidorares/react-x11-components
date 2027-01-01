@@ -143,3 +143,90 @@ scripted(
     );
   },
 );
+
+scripted(
+  'a @function rule and a call are ones only as CSS Mixins has them',
+  async () => {
+    const preludes: [string, number][] = [
+      ['--f( --x , --y <length>: 1px)', 1],
+      ['--f(--x <length>+) returns type(<length> | auto)', 1],
+      ['--f ()', 0],
+      ['--f(--x *)', 0],
+      ['--f(--x "<length>")', 0],
+      ['--f(--x: 1px !important)', 0],
+      ['--f(--x <length>: 1deg)', 0],
+      ['--f() returns *', 0],
+      ['--f(,)', 0],
+    ];
+    const calls: [string, boolean][] = [
+      ['--f(a, {b, c})', true],
+      ['--f({--a: b})', true],
+      ['--f(a,)', false],
+      ['--f(a {})', false],
+      ['--f({})', false],
+      ['--f({a !important})', false],
+      ['--f(--a : b)', false],
+    ];
+    assert.deepEqual(
+      await answered(
+        '<p></p>',
+        `const sheet = new CSSStyleSheet(), p = document.querySelector('p');
+        return [${JSON.stringify(preludes)}.map(([text]) => {
+          sheet.replaceSync('@function ' + text + ' {}');
+          return [text, sheet.cssRules.length] }),
+        ${JSON.stringify(calls)}.map(([text]) => {
+          p.style.top = ''; p.style.top = text;
+          return [text, p.style.top === text] })];`,
+      ),
+      [preludes, calls],
+    );
+  },
+);
+
+scripted(
+  "a page reads and writes a @function rule, its runs and its rules' runs",
+  async () => {
+    assert.deepEqual(
+      await answered(
+        '<style id="s">@function --f(--a type(<length>|auto): 1px, --b) returns <length> {' +
+          ' --x: 1px; color: red; result: 2px !important; @supports (top: 0) { result: 3px }' +
+          ' i { top: 0 } result: var(--x) } #e { --r: --f(1px, 2) }</style><p id="e"></p>',
+        `const rule = document.getElementById('s').sheet.cssRules[0];
+        const r = () => getComputedStyle(document.getElementById('e')).getPropertyValue('--r');
+        const out = [rule.constructor.name, rule.name, rule.returnType,
+          rule.getParameters(), rule.cssRules.length, rule.cssText, r()];
+        const [own, supports, last] = rule.cssRules;
+        out.push([...own.style].join(), supports.cssRules[0].style.result,
+          own.style instanceof CSSFunctionDescriptors);
+        own.style.setProperty('--x', '5px'); out.push(r());
+        own.style.color = 'red'; last.style.result = '7px'; out.push(r());
+        supports.cssRules[0].style.result = '8px'; rule.deleteRule(2); out.push(r());
+        rule.insertRule('result: 9px', 2); out.push(r(), rule.cssRules.length);
+        try { rule.insertRule('b { top: 0 }', 0) } catch (e) { out.push(e.name) }
+        return out;`,
+      ),
+      [
+        'CSSFunctionRule',
+        '--f',
+        '<length>',
+        [
+          { name: '--a', type: '<length> | auto', defaultValue: '1px' },
+          { name: '--b', type: '*' },
+        ],
+        3,
+        '@function --f(--a type(<length> | auto): 1px, --b) returns <length> {' +
+          ' --x: 1px; @supports (top: 0) {\n  result: 3px;\n} result: var(--x); }',
+        '1px',
+        '--x',
+        '3px',
+        true,
+        '5px',
+        '7px',
+        '8px',
+        '9px',
+        3,
+        'HierarchyRequestError',
+      ],
+    );
+  },
+);
