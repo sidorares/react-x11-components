@@ -9,6 +9,7 @@ import {
   composeShorthand,
   expandShorthand,
 } from '../../src/html/css/specified.js';
+import { interpolateField } from '../../src/html/css/interpolate.js';
 import { gridSpecified } from '../../src/html/css/grid-specified.js';
 import { parseGridLine } from '../../src/html/css/style.js';
 import { boxOf, metric, render, view } from './harness.js';
@@ -128,6 +129,9 @@ test('the columns shorthand sets back column-height and column-wrap', () => {
   assert.strictEqual(said(), '10px 2 / 50px');
   assert.strictEqual(said({ 'column-height': 'auto' }), '10px 2');
   assert.strictEqual(said({ 'column-wrap': 'wrap' }), '');
+  // and its height runs, to nothing at the least
+  assert.strictEqual(interpolateField('columnHeight', 100, 900, 0.5), 500);
+  assert.strictEqual(interpolateField('columnHeight', 100, 900, -0.5), 0);
 });
 
 metric(
