@@ -363,6 +363,14 @@ when:
   by whose it was to it (`self`, `same-origin-descendant`), `element`, the first
   time an element with an `elementtiming` attribute shows its image or its text,
   and `layout-shift`, how much of the viewport moved from one paint to the next.
+  - **Container timing** (`container`): how much of an element with a
+    `containertiming` attribute has been painted, told for each frame that
+    shows an image or a text of it over ground none of it had covered, with
+    the area and the rectangle so far and the largest element the frame
+    brought.
+    An element with `containertimingignore` in it hands on nothing, one whose
+    attribute a script sets starts from there, and the user's first press, key
+    or wheel ends it.
   - **Layout shifts are looked for from the first observer on.**
     A page that observes none has none of its boxes looked at, so `buffered`
     answers what came since a page first observed them, where a browser has
@@ -4591,6 +4599,14 @@ not know is a `TypeError`. `scheduler.postTask`, `scheduler.yield` and
 `TaskController`
 are the Prioritized Task Scheduling API: one task to a turn, the highest
 priority first, a continuation ahead of a task of the same one.
+
+**`Observable` and `EventTarget.when()` are the WICG's Observable API**
+(`src/html/scripts/observable.ts`), in a page and in a worker, with every
+operator it has and `Observable.from()` of an iterable, an async one and a
+promise. Subscriptions to one observable share its subscriber while that is
+active, and a document that is gone is told nothing. None of it is made in a
+page that touches none of it.
+
 **`innerText` is what the document draws as text** (HTML 3.2.7,
 `src/html/inner-text.ts`): each text node's text with its white space
 collapsed and its `text-transform` applied, as the boxes have it, a line feed
@@ -8362,8 +8378,10 @@ An `inline list-item` counts too, and has its marker inside it, at the start
 of its text, whatever `list-style-position` says.
 A `list-style-type` is any counter style of CSS Counter Styles 3 — the numeric
 ones of twenty-odd scripts, the kana, the Chinese, Japanese and Korean
-longhands to 10¹⁶, `ethiopic-numeric` — one an `@counter-style` rule defines, over
-them or extending them, or `symbols()`; the marker is the style's prefix,
+longhands to 10¹⁶, `ethiopic-numeric`, `nko-ordinal` — one of the W3C's
+[Ready-made Counter Styles](https://w3c.github.io/predefined-counter-styles/),
+134 more for the scripts and languages of the world, one an `@counter-style`
+rule defines, over them or extending them, or `symbols()`; the marker is the style's prefix,
 number and suffix, set off by the suffix's space in its own face, or against
 the text where the suffix has none, as `、` does, and its direction is its own.
 A `@counter-style`'s integers may be calculations, a relative length in one of
@@ -14907,6 +14925,8 @@ Its button is the page's own `<button>`, where its first child is one, which
 the UA sheet makes `display: contents` and a press on which is a press on
 the select, a `<selectedcontent>` in it showing a copy of the selected
 option; or else the selected option's label.
+In a select that takes many a `<selectedcontent>` holds a copy of every
+option, and shows those selected.
 A press opens its picker as the button goes down, and so do an arrow key,
 Enter and Space while it has the focus: a box in the top layer anchored to it, below it and as wide
 at least by `position-area` and its fallbacks, framed, holding its options

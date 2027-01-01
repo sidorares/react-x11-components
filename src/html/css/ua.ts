@@ -534,6 +534,14 @@ option:-rx-base-option:disabled {
   color: color-mix(currentColor 50%, transparent);
 }
 option:-rx-base-option::checkmark { content: '\\2713' / ''; }
+/* The copies a \`<selectedcontent>\` holds of the options of a select that
+   takes many are no options of it: a plain block each, and the selected
+   ones alone (HTML 15.3.13). */
+selectedcontent > option {
+  padding: 0; min-block-size: 0; white-space: inherit;
+  background-color: transparent;
+}
+select selectedcontent > option:not(:checked) { display: none; }
 /* A customizable drop-down: its own \`<button>\`, where it starts with one,
    is its button's content and nothing of a button's own; its icon is a
    disclosure triangle at the end of its row; its picker is a framed box of
