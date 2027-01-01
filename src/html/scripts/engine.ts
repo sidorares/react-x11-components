@@ -1539,13 +1539,59 @@ export class ScriptEngine {
       // come stays in the map, unlinked, for the next import to fetch what
       // is missing again (HTML 8.1.4.2, the module map keeps no failure)
       if (unfetched.length > 0) throw unfetched[0];
-      await this._link(module, dynamic);
+      try {
+        await this._link(module, dynamic);
+      } catch (error) {
+        // linking is each `import()`'s own, and so is its error, where the
+        // runtime remembers the one it threw (WPT's
+        // dynamic-imports-script-error)
+        throw dynamic && this._isSyntaxError(error)
+          ? this._pageError(messageOf(error as Error), 'SyntaxError')
+          : error;
+      }
     } finally {
       this._graphs -= 1;
       if (this._graphs === 0) {
         for (const key of this._failedHeld) this._modules.delete(key);
         this._failedHeld.clear();
       }
+    }
+  }
+
+  /** What a linker refused a graph with that is a module's own. */
+  private readonly _ownErrors = new WeakSet<object>();
+
+  /** Whether an error is the runtime's own of linking, the context's
+   *  `SyntaxError`, and no module's. */
+  private _isSyntaxError(error: unknown): boolean {
+    return (
+      typeof error === 'object' &&
+      error !== null &&
+      !this._ownErrors.has(error) &&
+      Object.getPrototypeOf(error) === this._SyntaxError.prototype
+    );
+  }
+
+  /** The errors of modules that name what resolves to nothing, which is
+   *  each module script's own, made once (HTML 8.1.4.2, "create a JavaScript
+   *  module script"). */
+  private readonly _unresolved = new WeakMap<PageModule, object>();
+
+  private _resolveIn(module: PageModule, specifier: string): string {
+    try {
+      return resolveSpecifier(
+        specifier,
+        module.identifier,
+        this._importMap,
+        this._resolved,
+      );
+    } catch (error) {
+      let made = this._unresolved.get(module);
+      if (!made) {
+        made = this._pageError(messageOf(error as Error));
+        this._unresolved.set(module, made);
+      }
+      throw made;
     }
   }
 
@@ -1574,12 +1620,7 @@ export class ScriptEngine {
         let child: PageModule;
         try {
           const type = this._typeAsked(attributes, 'SyntaxError');
-          const url = resolveSpecifier(
-            specifier,
-            module.identifier,
-            this._importMap,
-            this._resolved,
-          );
+          const url = this._resolveIn(module, specifier);
           child = await this._fetch(
             url,
             this._moduleType(type),
@@ -1849,18 +1890,17 @@ export class ScriptEngine {
         extra?.attributes ?? extra?.assert,
         'SyntaxError',
       );
-      const url = resolveSpecifier(
-        specifier,
-        referencing.identifier,
-        this._importMap,
-        this._resolved,
-      );
+      const url = this._resolveIn(referencing, specifier);
       const module = await this._fetch(
         url,
         this._moduleType(type),
         dynamic,
         this._referrerOf(referencing),
-      );
+      ).catch((error: unknown) => {
+        // a dependency that did not parse has one error, whoever imports it
+        if (typeof error === 'object' && error) this._ownErrors.add(error);
+        throw error;
+      });
       return module.status === 'errored' ? this._thrower(module) : module;
     };
   }

@@ -3494,6 +3494,8 @@ export class HtmlNetwork {
     }
     const response = await this.document(request.url, signal, null, {
       initiator: from,
+      referrer: request.referrer,
+      referrerPolicy: request.referrerPolicy,
     });
     return downloadSource(response, request.filename);
   }

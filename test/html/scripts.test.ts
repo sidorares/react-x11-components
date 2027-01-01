@@ -9209,6 +9209,34 @@ test('an import map with a src is an error, and one with a type spelled around i
   assert.equal(doc.text('out'), 'TypeError true', doc.logs.join('\n'));
 });
 
+test('import() rejects with a link error of its own each time, and with one error for what a module holds wrong', async () => {
+  // WPT's dynamic-imports-script-error
+  const at = 'https://example.test/dir/';
+  const doc = await hosted(
+    '<p id="out"></p><script>(async function () {' +
+      'var log = [];' +
+      "for (const name of ['links', 'names', 'holds']) {" +
+      '  const url = `./${name}.js`;' +
+      '  const a = await import(url).catch((e) => e), b = await import(url).catch((e) => e);' +
+      '  log.push(name + " " + a.name + " " + (a === b) + " " + (a instanceof Error && b instanceof Error));' +
+      '}' +
+      'document.getElementById("out").textContent = log.join(" | ");' +
+      '})();</script>',
+    {
+      scripts: {
+        [`${at}links.js`]: "import { nothing } from './links.js';",
+        [`${at}names.js`]: "import 'bare';",
+        [`${at}holds.js`]: "import './broken.js';",
+        [`${at}broken.js`]: 'let = ;',
+      },
+    },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'links SyntaxError false true | names TypeError true true | holds SyntaxError true true',
+  );
+});
+
 test('two import()s whose modules share one are both linked, the shared one once', async () => {
   // linked at once, the second was handed a module the first was linking
   const doc = await hosted(

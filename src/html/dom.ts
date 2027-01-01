@@ -9651,9 +9651,9 @@ export function applyPatchesIn(
 /** A fragment parser fed a piece at a time, for the HTML streaming methods
  *  (HTML 8.5.4, "stream HTML"): `write` hands back what the markup so far
  *  has settled, and `end` the rest. What is settled is every top-level
- *  node but the last: open elements are a path from the root, so only the
- *  last can still be open or a text still growing, and a node handed back
- *  is never touched by the parser again. */
+ *  node but a last one still open or a text still growing: open elements
+ *  are a path from the root, so no other can be, and a node handed back is
+ *  never touched by the parser again. */
 export function streamingFragment(
   context: Element | null,
   declarative = true,
@@ -9676,8 +9676,13 @@ export function streamingFragment(
   }
   const take = (all: boolean): ChildNode[] => {
     const kids = handler.root.children;
-    const n = all ? kids.length : Math.max(0, kids.length - 1);
-    const out = kids.splice(0, n);
+    const last = kids.at(-1);
+    const grows =
+      !all &&
+      !!last &&
+      (last.type === 'text' ||
+        (last instanceof Element && handler.openNodes.includes(last)));
+    const out = kids.splice(0, kids.length - (grows ? 1 : 0));
     for (const kid of out) {
       kid.parent = null;
       kid.prev = null;

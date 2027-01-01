@@ -21862,12 +21862,23 @@ export class DomHost {
       'download',
       function (op, a, b, c, d) {
         if (this.sandbox & SB_DOWNLOADS) return false;
+        // the link's policy, a space and the bytes' type
+        const said = text(d);
+        const space = said.indexOf(' ');
+        const type = said.slice(space + 1);
         return (
           this._handle.download?.({
             url: text(a),
             filename: text(b),
-            ...(text(c) && { bytes: bytesOf(text(c)) }),
-            ...(text(d) && { type: text(d) }),
+            ...(text(c)
+              ? { bytes: bytesOf(text(c)) }
+              : {
+                  referrer: this.url,
+                  referrerPolicy:
+                    referrerPolicyOf(said.slice(0, space)) ||
+                    this.documentReferrerPolicy(),
+                }),
+            ...(type && { type }),
           }) ?? false
         );
       },

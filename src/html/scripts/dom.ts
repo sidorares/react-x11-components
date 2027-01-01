@@ -68046,6 +68046,8 @@ export function installDom(
     if (anchor.hasAttribute('download')) {
       const s = sessionOfElement(anchor);
       const href = address();
+      // as the link says before the page hears of it
+      const policy = linkReferrerPolicy({ sourceElement: anchor });
       const went = navigateTo(s, href, pushOrReplace(s, href, false), {
         userInitiated,
         sourceElement: anchor,
@@ -68054,7 +68056,7 @@ export function installDom(
       if (went === 'download') {
         // inform the navigation API about aborting, then save
         abortOngoing(s);
-        downloadLink(anchor);
+        downloadLink(anchor, policy);
       }
       return false;
     }
@@ -68205,7 +68207,7 @@ export function installDom(
    *  hyperlink"), where the host saves things: a `blob:`'s bytes are this
    *  realm's to hand over. Another origin's `download` says nothing, as a
    *  browser takes it, or a link could name any file it likes. */
-  const downloadLink = (anchor: Any): boolean => {
+  const downloadLink = (anchor: Any, policy: string): boolean => {
     // a sandboxed document saves nothing without `allow-downloads` (HTML
     // 4.6.5, "allowed to download"), whoever clicks its link
     const doc = anchor.ownerDocument;
@@ -68229,7 +68231,7 @@ export function installDom(
         href,
         str(anchor.getAttribute('download') ?? ''),
         blob instanceof Blob ? base64OfBytes(blob._bytes) : '',
-        blob instanceof Blob ? blob.type : '',
+        `${policy} ${blob instanceof Blob ? blob.type : ''}`,
       ) === true
     );
   };

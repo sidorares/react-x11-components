@@ -70,7 +70,11 @@ import {
   shadowIncludingInclusiveAncestor,
 } from './focus.js';
 import { TopLayer } from './top-layer.js';
-import { documentReferrerPolicy, referrerPolicyOf } from './referrer.js';
+import {
+  documentReferrerPolicy,
+  linkReferrerPolicy,
+  referrerPolicyOf,
+} from './referrer.js';
 import type { Document, Element, HtmlChange } from './dom.js';
 import { markerPlace } from './marker-stand-ins.js';
 import type { AnyNode } from 'domhandler';
@@ -1765,10 +1769,26 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
       }
       // nor does what it would save (HTML 4.6.5, "allowed to download")
       if (refuses & SB_DOWNLOADS) return;
-      if (onDownload) onDownload({ url: href, filename: name });
-      else onLink(href, ev);
+      if (onDownload) {
+        onDownload({
+          url: href,
+          filename: name,
+          referrer: baseUrl ?? null,
+          referrerPolicy:
+            linkReferrerPolicy(anchor) ||
+            documentReferrerPolicy(document, headers),
+        });
+      } else onLink(href, ev);
     };
-  }, [onLink, onDownload, props.scripts, props._linksAlone, baseUrl, sandbox]);
+  }, [
+    onLink,
+    onDownload,
+    props.scripts,
+    props._linksAlone,
+    baseUrl,
+    sandbox,
+    headers,
+  ]);
   const links = useLinkClicks(followed);
   const menu = useSelectionMenu(selectable);
 
