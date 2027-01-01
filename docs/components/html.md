@@ -4008,6 +4008,13 @@ asks for a still caret), while the window has the keyboard. It is drawn
 over the document after everything else, so a blink repaints its
 rectangle and nothing more, and something the page draws over the host
 does not cover it.
+`caret-shape: block` is the character after the caret lit in the caret's
+colour, half the text's at `auto`, the character itself in `caret-color`'s
+second colour where it has one; `underscore` is a line under that character.
+With none there, at a line's end or before an image, either is as wide as a
+`0`.
+`caret-animation: manual` stops the blink.
+A text field's caret is its widget's, a bar that blinks whatever these say.
 A selection's `direction` is the way the reader dragged, and `none` for a
 double or a triple click's, as Firefox and Safari have it.
 A selection from one tree into another — a shadow tree and the document, or two shadow trees — keeps its two points: `getComposedRanges()` answers them, each in a shadow tree not handed in taken to its host's tree, and the selection is drawn between them, while `getRangeAt(0)` is collapsed at the later one, as the Selection API has it.

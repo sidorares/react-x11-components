@@ -28791,6 +28791,69 @@ metric(
 );
 
 metric(
+  'a block caret covers the character after it, an underscore is under it, and caret-animation: manual stops the blink',
+  async (t) => {
+    // CSS UI 4, 6.2; WPT's css/css-ui/caret-shape-block-* and
+    // caret-color-block-shape-text-color-*
+    const clock = holdClock(t, caretClock);
+    const doc = await hosted(
+      '<div id="ed" contenteditable style="font: 20px monospace;' +
+        ' white-space: pre; margin: 0; color: black; outline: none;' +
+        ' caret-color: rgb(255, 0, 0) rgb(0, 0, 255); caret-shape: block;' +
+        ' caret-animation: manual">abcdef</div><p id="m"></p><script>' +
+        'var ed = document.getElementById("ed"), m = document.getElementById("m");' +
+        'function at(i) { getSelection().collapse(ed.firstChild, i);' +
+        '  var r = document.createRange(); r.setStart(ed.firstChild, 0); r.setEnd(ed.firstChild, 1);' +
+        '  m.textContent = r.getBoundingClientRect().width; }' +
+        'ed.focus(); at(1);</script>',
+    );
+    await settle();
+    const node = doc.view as unknown as DrawnNode;
+    const box = doc.view.elementRect(doc.byId('ed'))!;
+    const row = {
+      x: Math.floor(node.abs.x + box.x),
+      y: Math.floor(node.abs.y + box.y),
+      width: Math.ceil(box.width),
+      height: Math.ceil(box.height),
+    };
+    const red = () => pixelsOfColour(doc, row, [255, 0, 0]);
+    const wide = Number(doc.text('m'));
+    const over = async (i: number, what: string) => {
+      const drawn = await red();
+      assert.ok(
+        Math.abs(drawn.left - (row.x + wide * i)) <= 1.5 &&
+          Math.abs(drawn.right + 1 - drawn.left - wide) <= 2,
+        `${what}: ${drawn.left}..${drawn.right}, a character ${wide} wide`,
+      );
+      return drawn.bottom - drawn.top + 1;
+    };
+    const tall = await over(1, 'over the b');
+    assert.ok(tall > 15, `as tall as the line: ${tall}`);
+    assert.ok(
+      (await pixelsOfColour(doc, row, [0, 0, 255])).count > 0,
+      'the character in the second colour',
+    );
+    for (let i = 0; i < 1500 / FRAME_MS; i += 1) await clock.frame();
+    assert.ok((await red()).count > 0, 'it holds still');
+    doc.run('at(6)');
+    await settle();
+    await over(6, 'past the last, as wide as a 0');
+    doc.run('ed.style.caretShape = "underscore"; at(2)');
+    await settle();
+    const thin = await over(2, 'under the c');
+    assert.ok(thin <= 3, `a line under it: ${thin}`);
+    doc.run(
+      'var c = getComputedStyle(ed); ed.style.caretShape = "none";' +
+        'm.textContent = [c.caretShape, c.caretAnimation, c.caretColor].join()',
+    );
+    assert.equal(
+      doc.text('m'),
+      'underscore,manual,rgb(255, 0, 0) rgb(0, 0, 255)',
+    );
+  },
+);
+
+metric(
   'an element a script made editable with contentEditable = true draws its caret where a press puts it',
   async () => {
     const doc = await hosted(

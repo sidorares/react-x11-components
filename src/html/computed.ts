@@ -1956,12 +1956,16 @@ function cssomAt(
             style.colorSource,
           ),
     // `auto` resolves to the text's colour, as Chrome answers it
-    'caret-color': cssomColor(
-      style.caretColor ?? 'currentColor',
-      null,
-      color,
-      style.colorSource,
-    ),
+    'caret-color':
+      cssomColor(
+        style.caretColor ?? 'currentColor',
+        null,
+        color,
+        style.colorSource,
+      ) +
+      (style.caretTextColor === null
+        ? ''
+        : ` ${cssomColor(style.caretTextColor, null, color, style.colorSource)}`),
   };
   animationProperties(out, style, scale);
   transitionProperties(out, style);
