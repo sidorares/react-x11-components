@@ -27,6 +27,7 @@ export const MIXED_PASSIVE: ReadonlySet<string> = new Set([
  *  that inherits (`passiveInherited`). */
 export const MIXED_PASSIVE_INHERITED: ReadonlySet<string> = new Set([
   'hyphenate-limit-chars',
+  'hyphenate-limit-lines',
   // a colour, `auto` and the element's own going over whole
   'accent-color',
   // each keyword's share, run as a sum of the two ends' shares (CSS Color
@@ -92,6 +93,17 @@ function limitCounts(text: string): (number | 'auto')[] | null {
   return out;
 }
 
+/** Two counts of `hyphenate-limit-lines` combined; undefined where either
+ *  is `no-limit`. */
+function linesWith(
+  a: string,
+  b: string,
+  f: (x: number, y: number) => number,
+): string | undefined {
+  if (!/^\d+$/.test(a) || !/^\d+$/.test(b)) return undefined;
+  return String(Math.max(0, f(Number(a), Number(b))));
+}
+
 /** Three counts as an interpolated `hyphenate-limit-chars` is written, as
  *  Chrome writes it: a third the same as the second left out, and the
  *  second kept. */
@@ -121,6 +133,8 @@ function limitCountsWith(
       out.push('auto');
     } else out.push(f(u, v));
   }
+  // a count is one or more, and three of which one is less say nothing
+  if (out.some((count) => count !== 'auto' && count < 1)) return 'auto';
   return limitCountsText(out);
 }
 
@@ -246,10 +260,12 @@ function mixEntry(
   shapes?: ShapeMix,
 ): string | undefined {
   switch (name) {
-    // an integer each, rounded as integers run (CSS Values 4, 3.1), and
-    // past the ends unclamped, as Chrome reads them back
+    // an integer each, rounded as integers run (CSS Values 4, 3.1)
     case 'hyphenate-limit-chars':
       return limitCountsWith(a, b, (x, y) => Math.floor(x + (y - x) * q + 0.5));
+    // and this one held to what it takes, no less than none
+    case 'hyphenate-limit-lines':
+      return linesWith(a, b, (x, y) => Math.floor(x + (y - x) * q + 0.5));
     case 'accent-color':
       return blend(a, b, q) ?? undefined;
     case 'dynamic-range-limit': {
@@ -318,6 +334,8 @@ function addEntry(
     }
     case 'hyphenate-limit-chars':
       return limitCountsWith(under, value, (x, y) => x + y);
+    case 'hyphenate-limit-lines':
+      return linesWith(under, value, (x, y) => x + y);
     case 'offset-distance': {
       const x = lengthPct(under);
       const y = lengthPct(value);
@@ -533,6 +551,7 @@ const INITIAL: Record_ = {
   'interest-delay-start': 'normal',
   'interest-delay-end': 'normal',
   'hyphenate-limit-chars': 'auto',
+  'hyphenate-limit-lines': 'no-limit',
   'accent-color': 'auto',
   'font-palette': 'normal',
   'text-size-adjust': 'auto',
