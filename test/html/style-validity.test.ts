@@ -570,7 +570,9 @@ test('a keyword property takes its keywords each at most once, as the three brow
     ['display', 'flex ruby', ''],
     ['opacity', '50%', '0.5'],
     ['opacity', '2.5e-1', '0.25'],
-    ['opacity', 'auto', ''],
+    // WPT's css-color/parsing/opacity-auto-valid.tentative
+    ['opacity', 'auto', 'auto'],
+    ['opacity', 'auto 0.5', ''],
     ['opacity', '1.', ''],
     ['image-orientation', 'from-image', 'from-image'],
     ['image-orientation', '30deg', ''],
