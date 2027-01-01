@@ -1336,6 +1336,11 @@ charset }` — the `<script>` is the request's `element`, and the root
   A `<link rel=stylesheet import>` applies a CSS module, its specifier
   resolved by the import map: the sheet `import()` of it gets, in the link's
   place among the document's or the shadow tree's sheets, under its `media`.
+  A `<style type="module" specifier="theme">` the parser makes declares one:
+  an import of `theme` with `type: 'css'` gets its rules as they were parsed,
+  the first of two of one name, and they style nothing until a page adopts
+  them. Its policies are a style's and a script's both, and one refused hears
+  `error`.
   A worker has no CSS modules: there
   `type: 'css'` is a `TypeError`, and nothing is asked for. A module worker
   hears what was posted to it, and a module shared worker its `connect`, once

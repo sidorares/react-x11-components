@@ -277,6 +277,7 @@ import {
   sourcePositionOf,
   xmlTree,
   childTextOf,
+  noteModuleStyle,
   scriptTextOf,
   setScriptText,
   parseOf,
@@ -5239,6 +5240,8 @@ export interface Entries {
   ): Promise<boolean>;
   /** The URL a module specifier names (`ScriptEngine.resolveModule`). */
   resolveModule?(specifier: string, base: string): string | null;
+  /** A CSS module the markup declares (`ScriptEngine.declareCssModule`). */
+  declareCssModule?(specifier: string, text: string, base: string): void;
   /** The CSS modules a declarative shadow root adopts (`ScriptEngine`). */
   adoptModules?(
     root: number,
@@ -8590,8 +8593,43 @@ export class DomHost {
             this._moduleLink(node, null, () => this.onLoadDelayed?.(false));
           }, 0);
         } else this._preloadLink(node, true);
-      } else this._parsedLinks(node.children);
+      } else if (node.name === 'style') this._declaresModule(node);
+      else this._parsedLinks(node.children);
     }
+  }
+
+  private readonly _stylesMet = new WeakSet<Element>();
+
+  /**
+   * A `<style type="module" specifier>` the parser made, which is no sheet
+   * of the document's: a CSS module under its specifier, with the text it
+   * was parsed with whatever a script makes of the element later. It is held
+   * to the policies of a style and of a script, and hears `error` where one
+   * refuses it.
+   */
+  private _declaresModule(el: Element): void {
+    if (this._stylesMet.has(el)) return;
+    this._stylesMet.add(el);
+    if (isForeign(el) || el.attribs.type?.toLowerCase() !== 'module') return;
+    noteModuleStyle(el);
+    const specifier = el.attribs.specifier;
+    const text = DomUtils.textContent(el);
+    const styles = this._styleAllowed(el, text, 'style');
+    this.cspScan(el);
+    const scripts = this.csp.inline('script', text, this.nonceOf(el), el, {
+      sourceFile: this.url,
+    });
+    if (styles && scripts) {
+      if (specifier) {
+        const base = this.documentBaseUrl();
+        this.entries?.declareCssModule?.(specifier, text, base);
+      }
+      return;
+    }
+    setTimeout(() => {
+      if (!this._disposed)
+        this.entries?.call('__fire', [this.idOf(el), 'error']);
+    }, 0);
   }
 
   /** The document's render-blocking element set (HTML 3.1.6), which the
