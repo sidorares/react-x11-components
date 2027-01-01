@@ -29,7 +29,11 @@ import type { Box, LineBox, TextLayoutLike } from './boxes.js';
 import { COLUMN_PIECES, FLEX_LINES, RUBY_COLUMNS, columned } from './boxes.js';
 import { LEGEND_PLACE, legendsPlaced } from './fieldset.js';
 import type { BoxShadow, ComputedStyle, WritingMode } from '../css/style.js';
-import { copyStyle, INLINE_BEFORE_ABSOLUTE } from '../css/style.js';
+import {
+  copyStyle,
+  INLINE_BEFORE_ABSOLUTE,
+  turnClippedAxis,
+} from '../css/style.js';
 import { AUTO } from '../css/values.js';
 import type { Len } from '../css/values.js';
 import type { Matrix, Primitive, TransformFunction } from '../css/transform.js';
@@ -541,6 +545,7 @@ export function framedStyle(
   out.containIntrinsicAutoHeight = style.containIntrinsicAutoWidth;
   out.overflowX = style.overflowY;
   out.overflowY = style.overflowX;
+  turnClippedAxis(style, out);
   // a table's spacing is across its columns and then down its rows, in its
   // own writing mode, whatever the page's (all three engines take it so):
   // a vertical one's is in the frame's axes already

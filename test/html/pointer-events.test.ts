@@ -6,7 +6,7 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
-import { act, cleanup, renderX11 } from 'react-x11/test';
+import { act, cleanup, renderX11, screen } from 'react-x11/test';
 
 import {
   Html,
@@ -16,7 +16,7 @@ import {
 import { HtmlSource } from '../../src/html/dom.js';
 import type { Element } from '../../src/html/dom.js';
 import { areaAt } from '../../src/html/image-map.js';
-import { FONTS } from './harness.js';
+import { boxOf, FONTS } from './harness.js';
 
 afterEach(cleanup);
 // the engine is a chunk of its own, and a page's listeners are there only once
@@ -1455,6 +1455,179 @@ test('a press on a customizable drop-down dragged to an option and released ther
   await p.release();
   await settled(4);
   assert.deepEqual(p.log.slice(2), ['change two', 'two false']);
+});
+
+const PICKER =
+  '<style>body{margin:0}select,::picker(select){appearance:base-select}' +
+  '#s,option{height:20px;box-sizing:border-box;margin:0;padding:0;border:0}' +
+  '#s::picker(select){border:0;padding:0;margin:0}</style>';
+/** Say where the focus is, and the select, once a key's work is done. */
+const WHERE =
+  'const s = document.getElementById("s"), at = () => { const a = document.activeElement; return a.id || a.localName; };' +
+  'addEventListener("keyup", () => console.log(at() + " " + s.value + " " + s.matches(":open")));';
+
+test("a customizable drop-down's keys: past hidden options, by what is typed, a page at a time, and Tab shuts it", async () => {
+  // WPT's customizable-select/select-keyboard-*, select-type-to-search and
+  // select-home-end-pagedown-pageup
+  const p = await page(
+    PICKER +
+      // three options of the least height one has
+      '<style>#s::picker(select){height:72px}</style>' +
+      '<select id="s"><option id="a">alpha</option><option hidden>beta</option>' +
+      '<option id="c">cat</option><option id="k">cow</option>' +
+      Array.from(
+        { length: 9 },
+        (_, i) => `<option id="o${i}">${i}</option>`,
+      ).join('') +
+      '</select><button id="b">b</button><script>' +
+      WHERE +
+      's.addEventListener("keypress", (e) => e.preventDefault());' +
+      's.focus();</script>',
+  );
+  for (const sym of [
+    0xff53, 0xff54, 0xff52, 0x63, 0x63, 0xff56, 0xff55, 0xff0d,
+  ]) {
+    await p.key(sym);
+  }
+  assert.deepEqual(p.log, [
+    'a alpha true', // Right opens it
+    'c alpha true', // Down, past the hidden one
+    'a alpha true', // Up
+    'c alpha true', // c
+    'k alpha true', // and c again
+    'o1 alpha true', // Page Down, by the three it shows
+    'k alpha true', // Page Up, back to the first it shows
+    's cow false', // Enter, though the page cancelled its keypress
+  ]);
+  await p.key(0xff54);
+  await p.key(0xff09);
+  assert.deepEqual(p.log.slice(8), ['k cow true', 'b cow false']);
+});
+
+test('a picker that holds more than options opens at its first focusable area, Tab goes on in it, and a vertical one takes the arrows across', async () => {
+  // WPT's select-dialog-mode-focus and select-vertical-writing-mode-navigation
+  const p = await page(
+    PICKER +
+      '<select id="s"><a id="link" href="#">link</a><option id="a">one</option>' +
+      '<button id="in">in</button><option id="c">two</option></select><script>' +
+      WHERE +
+      's.focus();</script>',
+  );
+  for (const sym of [0x20, 0xff09, 0xff09, 0xff1b]) await p.key(sym);
+  assert.deepEqual(p.log, [
+    'link one true',
+    'a one true',
+    'in one true',
+    's one false',
+  ]);
+  const v = await page(
+    PICKER +
+      '<style>#s{writing-mode:vertical-rl;height:auto}</style>' +
+      '<select id="s"><option id="a">one</option><option id="c">two</option></select><script>' +
+      WHERE +
+      's.focus();</script>',
+  );
+  for (const sym of [0x20, 0xff51, 0xff53]) await v.key(sym);
+  assert.deepEqual(v.log, ['a one true', 'c one true', 'a one true']);
+});
+
+test('a customizable list box is one stop, its keys move the focus alone, and Space and a click turn an option over', async () => {
+  // WPT's customizable-select-listbox/ keyboard and mouse behaviour
+  const p = await page(
+    '<style>body{margin:0}select{appearance:base-select;display:block;border:0}</style>' +
+      '<select id="m" multiple><option>one</option><option>two</option><option disabled>no</option></select>' +
+      // alike the first but for its id: it was drawn as no customizable one
+      '<select multiple><option id="t">twin</option></select><button id="b">b</button><script>' +
+      'const m = document.getElementById("m");' +
+      'const say = () => console.log(document.activeElement.text + " [" + [...m.selectedOptions].map((o) => o.value) + "]");' +
+      'addEventListener("keyup", say);' +
+      'm.focus(); console.log(document.activeElement.localName + " " + getComputedStyle(document.getElementById("t")).display);' +
+      '</script>',
+  );
+  const keys = [0xff09, 0x20, 0xff54, 0xff54, 0x20, 0x20, 0x6f, 0xff09];
+  for (const sym of keys) await p.key(sym);
+  assert.deepEqual(p.log, [
+    'body flex',
+    'one []', // Tab, to its first option
+    'one [one]', // Space
+    'two [one]', // Down
+    'two [one]', // and no further, the last being disabled
+    'two [one,two]',
+    'two [one]',
+    'one [one]', // o
+    'twin [one]', // Tab, past the rest of it
+  ]);
+  await p.move(30, 36);
+  await p.press();
+  await p.release();
+  // the click gave it the focus too
+  await p.key(0xffe1);
+  assert.deepEqual(p.log.slice(9), ['two [one,two]']);
+});
+
+test('a select multiple of size 1 is a drop-down that says how many it has, and its picker stays down as options are turned over', async () => {
+  // whatwg/html#8189; WPT's customizable-select-multiple-popup/
+  const p = await page(
+    '<style>body{margin:0}</style><select id="m" multiple size="1" required>' +
+      '<option>one</option><option>two</option><option>three</option></select><script>' +
+      'const m = document.getElementById("m");' +
+      'const say = () => console.log([...m.selectedOptions].map((o) => o.value) + " " + m.matches(":open") + " " + m.matches(":user-valid"));' +
+      'addEventListener("keyup", say); addEventListener("mouseup", () => setTimeout(say, 20));' +
+      'm.focus();</script>',
+  );
+  const el = screen.all(
+    (n) => n.kind === 'htmlview',
+  )[0] as unknown as HtmlViewNode;
+  // the first text in it, its picker's being after it
+  const caption = () => {
+    const texts = (box: unknown): string[] => {
+      const at = box as { text?: string; children: unknown[] };
+      return [at.text ?? '', ...at.children.flatMap(texts)].filter(Boolean);
+    };
+    return texts(boxOf(el, 'm'))[0];
+  };
+  assert.equal(caption(), '0 selected');
+  for (const sym of [0x20, 0x20, 0xff54, 0xff0d]) await p.key(sym);
+  assert.deepEqual(p.log, [
+    ' true false',
+    'one true true',
+    'one true true',
+    'one,two true true',
+  ]);
+  assert.equal(caption(), '2 selected');
+  await p.key(0x20);
+  await p.key(0xff1b);
+  assert.deepEqual(p.log.slice(4), ['one true true', 'one false true']);
+  assert.equal(caption(), 'one');
+});
+
+test('a click on the label of a drop-down opens its picker, and an access key of an option chooses it', async () => {
+  // WPT's select-label-click and commands/option/option-accesskey
+  const p = await page(
+    PICKER +
+      '<label id="l" for="s" style="display:block;height:30px">label</label>' +
+      '<select id="s"><option>one</option><option>two</option></select>' +
+      '<select id="m" multiple><option accesskey="e" selected>e</option><option accesskey="f">f</option></select><script>' +
+      'const s = document.getElementById("s"), m = document.getElementById("m"), l = document.getElementById("l");' +
+      'm.addEventListener("change", () => console.log("change " + [...m.selectedOptions].map((o) => o.value)));' +
+      'l.click(); console.log("script " + s.matches(":open"));' +
+      's.addEventListener("click", () => setTimeout(() => console.log("user " + s.matches(":open")), 0));' +
+      '</script>',
+  );
+  await p.move(10, 15);
+  await p.press();
+  await p.release();
+  assert.deepEqual(p.log, ['script false', 'user true']);
+  await p.key(0xff1b);
+  const down = (sym: number, on: boolean) =>
+    p.server.injectKey(p.server.keymap.keycodeForKeysym(sym), on);
+  // Alt+Shift, which every platform takes
+  for (const sym of [0xffe9, 0xffe1]) down(sym, true);
+  await p.key(0x66);
+  await p.key(0x65);
+  for (const sym of [0xffe1, 0xffe9]) down(sym, false);
+  await p.step();
+  assert.deepEqual(p.log.slice(2), ['change e,f', 'change f']);
 });
 
 test('an input made a button while its field has the focus is clicked by a key at once, and hears no blur', async () => {

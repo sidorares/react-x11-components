@@ -1018,7 +1018,10 @@ export interface HtmlProps {
  *  `::scroll-button()` by its direction, a `::scroll-marker` and the
  *  `::scroll-marker-group`. */
 export type ScrollPseudo =
-  'scroll-marker' | 'scroll-marker-group' | `scroll-button(${string})`;
+  | 'column'
+  | 'scroll-marker'
+  | 'scroll-marker-group'
+  | `scroll-button(${string})`;
 
 /** A highlight pseudo-element as `HtmlHandle.computedStyle` names it,
  *  without its colons: a custom highlight's by its name, unescaped. */
@@ -1416,6 +1419,9 @@ export interface HtmlHandle {
   /** Shut whatever control's picker is down: an auto popover or a dialog a
    *  page shows hides it. */
   hidePickers?(but?: Element): void;
+  /** An option chosen by its access key, as the user's choice of it is:
+   *  false where nothing mounted takes it. */
+  commandOption?(element: Element): boolean;
   /** Give an element the focus, as Tab gives it: a control's widget, a
    *  link, a button, an element with a `tabindex`. False where it takes
    *  none. `visible`, where given, is whether its focus shows,
@@ -1683,25 +1689,27 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
             ? { ...marked, requireCorp: true }
             : marked;
       // a sheet is asked for by CORS as its link's `crossorigin` says, and
-      // what the sheet names is not
+      // what the sheet names is not, but where its `url()` says so
       const sheetMode =
-        request.kind === 'stylesheet' &&
-        !request.referrer &&
-        !!request.element &&
-        tagOf(request.element) === 'link'
-          ? corsSetting(attr(request.element, 'crossorigin'))
-          : null;
-      if (
-        (request.kind !== 'font' && !sheetMode) ||
-        origin === null ||
-        ownFont(request.url, origin)
-      ) {
+        request.kind !== 'stylesheet'
+          ? null
+          : (request.cors?.mode ??
+            (!request.referrer &&
+            !!request.element &&
+            tagOf(request.element) === 'link'
+              ? corsSetting(attr(request.element, 'crossorigin'))
+              : null));
+      const mode =
+        request.kind === 'font'
+          ? (request.cors?.mode ?? 'anonymous')
+          : sheetMode;
+      if (!mode || origin === null || ownFont(request.url, origin)) {
         return given(asked);
       }
       const named = serializedOrigin(origin);
       const cors = {
         origin: named,
-        mode: sheetMode ?? ('anonymous' as const),
+        mode,
       };
       return Promise.resolve(given({ ...asked, cors })).then((result) => {
         // a service worker's answer says what it is, and is judged there
@@ -1713,7 +1721,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
           result,
           request.url,
           named,
-          sheetMode === 'use-credentials' ? 'include' : 'same-origin',
+          mode === 'use-credentials' ? 'include' : 'same-origin',
         );
         if (!allowed) return null;
         // a sheet its answer let the page have is the page's to read
@@ -2381,6 +2389,7 @@ export function makeHtmlHandle(
     imagePixelsAt: (element, width, height) =>
       nodeRef.current?.imagePixelsAt(element, width, height) ?? null,
     sheetResponse: (element) => nodeRef.current?.sheetResponse(element) ?? null,
+    sheetPending: (element) => nodeRef.current?.sheetPending(element) ?? false,
     imageCame: (element, run) => {
       if (nodeRef.current) nodeRef.current.imageCame(element, run);
       else run();
@@ -2414,6 +2423,7 @@ export function makeHtmlHandle(
       nodeRef.current?.viewportMoves(element) ?? 'xy',
     elementRects: (element: Element) =>
       nodeRef.current?.elementRects(element) ?? null,
+    boxSpace: (element: Element) => nodeRef.current?.boxSpace(element) ?? null,
     pseudoElementRect: (
       element: Element,
       which: string,
@@ -2620,8 +2630,8 @@ export function makeHtmlHandle(
     cssKeyframes: (element, pseudo, name, easing) =>
       nodeRef.current?.cssKeyframesOf(element, pseudo, name, easing) ?? null,
     focusStartAt: (element) => nodeRef.current?.startAt(element),
-    transitionCaptureOld: (scope) =>
-      nodeRef.current?.transitionCaptureOld(scope) ?? '',
+    transitionCaptureOld: (scope, roots) =>
+      nodeRef.current?.transitionCaptureOld(scope, roots) ?? '',
     transitionOutbound: () => nodeRef.current?.transitionOutbound() ?? null,
     transitionInbound: (token) =>
       nodeRef.current?.transitionInbound(token) ?? false,
@@ -2783,6 +2793,8 @@ export function makeHtmlHandle(
       nodeRef.current?.controlScroll(element) ?? null,
     showPicker: (element: Element) =>
       nodeRef.current?.interactive?.showPicker(element) ?? false,
+    commandOption: (element) =>
+      nodeRef.current?.interactive?.commandOption?.(element) ?? false,
     hidePickers: (but) => nodeRef.current?.interactive?.hidePickers?.(but),
     pickFiles: (element: Element) =>
       nodeRef.current?.interactive?.pickFiles(element),
@@ -2984,6 +2996,7 @@ function documentInteraction(
       live.current?.forms.scrollField(el, x, y) ?? false,
     controlScrolled: (el) => live.current?.forms.scrolled(el) ?? null,
     showPicker: (el) => live.current?.forms.showPicker(el) ?? false,
+    commandOption: (el) => live.current?.forms.commandOption(el) ?? false,
     hidePickers: (but) => live.current?.forms.hidePickers(but),
     download: (request) => {
       const save = live.current?.onDownload;

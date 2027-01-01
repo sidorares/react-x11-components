@@ -2685,6 +2685,126 @@ test('a module imported as CSS is a constructed sheet a page adopts', async () =
   assert.equal(color(), 'rgb(1, 2, 3)');
 });
 
+test('a link with an import is a CSS module’s: one sheet for every link of it, in its place among the sheets, off and on by the link', async () => {
+  // the CSS module links proposal; WPT's the-link-element/tentative
+  let asked = 0;
+  const doc = await hosted(
+    '<!doctype html><html id="root"><head><script>' +
+      ROOT_NOTE +
+      '</script><script type="importmap">{"imports":{"theme":"./p.css"}}</script>' +
+      // one the parser makes, which its `href` has no part in
+      '<link id="l" rel="stylesheet" import="theme" href="never.css" onload="note(\'load\')">' +
+      '</head><body><p id="p">p</p><script type="module">' +
+      'const l = document.getElementById("l"), p = document.getElementById("p");' +
+      'const color = () => getComputedStyle(p).color.replace(/ /g, "");' +
+      'if (!l.sheet) await new Promise((r) => l.addEventListener("load", r));' +
+      "const { default: made } = await import('theme', { with: { type: 'css' } });" +
+      "note('same:' + (l.sheet === made) + ':' + l.sheet.ownerNode + ':' + [...document.styleSheets].includes(made));" +
+      "note('first:' + color());" +
+      'const red = document.createElement("style"); red.textContent = "#p { color: rgb(9, 0, 0) }"; document.head.append(red);' +
+      "note('under:' + color());" +
+      // a second link of it, which has the sheet at once and tells it later
+      'const m = l.cloneNode(); m.removeAttribute("onload"); const told = new Promise((r) => (m.onload = r));' +
+      'document.head.append(m);' +
+      "note('over:' + (m.sheet === made) + ':' + color());" +
+      "await told; m.media = 'not all'; note('media:' + color()); m.media = '';" +
+      "m.disabled = true; note('off:' + m.sheet + ':' + color()); m.disabled = false;" +
+      'made.replaceSync("#p { color: rgb(0, 0, 7) }");' +
+      "note('edited:' + color());" +
+      "m.remove(); note('gone:' + m.sheet + ':' + color());" +
+      "note('end');</script></body></html>",
+    {
+      scripts: {
+        'https://example.test/dir/p.css': () => {
+          asked += 1;
+          return {
+            text: '#p { color: rgb(1, 2, 3) }',
+            headers: [['content-type', 'text/css']],
+          };
+        },
+      },
+    },
+  );
+  const log = await rootLog(doc, (t) => t.includes('end'));
+  assert.deepEqual(log.split(' '), [
+    'load',
+    'same:true:null:true',
+    'first:rgb(1,2,3)',
+    'under:rgb(9,0,0)',
+    'over:true:rgb(1,2,3)',
+    'media:rgb(9,0,0)',
+    'off:null:rgb(9,0,0)',
+    'edited:rgb(0,0,7)',
+    'gone:null:rgb(9,0,0)',
+    'end',
+  ]);
+  assert.equal(asked, 1, 'one module, asked for once');
+});
+
+test('a link whose import names nothing tells error in a task, and one changed or taken out first tells nothing', async () => {
+  const doc = await hosted(
+    '<!doctype html><html id="root"><head><script>' +
+      ROOT_NOTE +
+      '</script></head><body><p id="p">p</p><script type="module">' +
+      'const link = (spec) => { const l = document.createElement("link"); l.rel = "stylesheet"; l.setAttribute("import", spec);' +
+      ' l.onload = () => note("load:" + spec); l.onerror = () => note("error:" + spec + ":" + l.sheet); return l; };' +
+      'const out = link("out"), a = link("bare"), b = link("other");' +
+      'document.head.append(out, a, b); out.remove(); b.setAttribute("import", "./p.css");' +
+      'note("put"); await null; note("microtask");' +
+      '</script></body></html>',
+    {
+      scripts: {
+        'https://example.test/dir/p.css': {
+          text: '#p { color: rgb(1, 2, 3) }',
+          headers: [['content-type', 'text/css']],
+        },
+      },
+    },
+  );
+  const log = await rootLog(doc, (t) => t.includes('load'));
+  assert.deepEqual(log.split(' '), [
+    'put',
+    'microtask',
+    'error:bare:null',
+    'load:other',
+  ]);
+});
+
+test('a link’s CSS module in a frame is held to the frame’s own policy, and a constructed sheet’s media to where it applies', async () => {
+  const doc = await hosted(
+    '<!doctype html><html id="root"><head><script>' +
+      ROOT_NOTE +
+      '</script></head><body><p id="p">p</p><iframe id="f" srcdoc="<!doctype html><head></head><p>p</p>"></iframe><script type="module">' +
+      'const f = document.getElementById("f");' +
+      'if (f.contentDocument.URL !== "about:srcdoc") await new Promise((r) => (f.onload = r));' +
+      'const d = f.contentDocument, color = () => f.contentWindow.getComputedStyle(d.querySelector("p")).color.replace(/ /g, "");' +
+      'const put = () => new Promise((r) => { const l = d.createElement("link"); l.rel = "stylesheet"; l.setAttribute("import", "https://example.test/dir/p.css");' +
+      ' l.onload = l.onerror = (e) => { note(e.type + ":" + !!l.sheet + ":" + color()); l.remove(); r(); }; d.head.append(l); });' +
+      'await put();' +
+      'const m = d.createElement("meta"); m.httpEquiv = "Content-Security-Policy"; m.content = "style-src \'none\'"; d.head.append(m);' +
+      'await put();' +
+      'const s = new CSSStyleSheet({ media: "print" }); s.replaceSync("#p { color: rgb(4, 5, 6) }"); document.adoptedStyleSheets = [s];' +
+      'const own = () => getComputedStyle(document.getElementById("p")).color.replace(/ /g, "") === "rgb(4,5,6)";' +
+      'const print = own(); s.media.mediaText = "all"; note("media:" + print + ":" + own()); note("end");' +
+      '</script></body></html>',
+    {
+      scripts: {
+        'https://example.test/dir/p.css': {
+          text: 'p { color: rgb(1, 2, 3) }',
+          headers: [['content-type', 'text/css']],
+        },
+      },
+    },
+  );
+  const log = await rootLog(doc, (t) => t.includes('end'));
+  assert.deepEqual(log.split(' '), [
+    'load:true:rgb(1,2,3)',
+    'error:false:rgb(0,0,0)',
+    'media:false:true',
+    'end',
+  ]);
+});
+
 test('a declarative shadow root adopts the CSS modules its template names, an empty sheet in the place of one on its way', async () => {
   let come = (_: string): void => {};
   const doc = await hosted(
@@ -3961,7 +4081,8 @@ test("what a page reads back of an anchored box: position-visibility by its name
     '10px',
     5,
     999,
-    2,
+    // its `<link>`'s has yet to come
+    1,
     true,
   ]);
 });
@@ -12482,7 +12603,7 @@ test("a body's blob is of the MIME type its headers come to, not their values as
   );
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
-    '"text/plain"|"text/plain"|"text/plain;charset=gbk"|""|"text/plain;charset=utf-8"',
+    '"text/plain"|"text/plain"|"text/plain;charset=gbk"|""|"text/plain;charset=UTF-8"',
   );
 });
 
@@ -15062,6 +15183,254 @@ test("a control's form attribute names a form in its own tree, only while it is 
       '</script>',
   );
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '|||true');
+});
+
+test('a page finds a slot by :has-slotted, and a change of what is assigned restyles what the slot has beside it, through a slot of a tree outside too', async () => {
+  // WPT's css/css-shadow/has-slotted-*
+  const inner =
+    '<template shadowrootmode="open"><style>p { color: rgb(0, 0, 255) } slot:has-slotted + p { color: rgb(0, 128, 0) }</style><slot></slot><p>p</p></template>';
+  const doc = await hosted(
+    `<div id="one">${inner}</div><div id="two"><template shadowrootmode="open"><div id="in">${inner}<slot name="n"></slot></div></template></div><p id="out"></p><script>` +
+      'const r = [], deep = two.shadowRoot.getElementById("in"), slot = one.shadowRoot.querySelector("slot");' +
+      'const of = (host) => getComputedStyle(host.shadowRoot.querySelector("p")).color === "rgb(0, 128, 0)" ? 1 : 0;' +
+      'const say = (host) => r.push(of(host), host.shadowRoot.querySelectorAll(":has-slotted").length, host.shadowRoot.querySelector("slot").matches(":has-slotted") ? 1 : 0);' +
+      'say(one); one.append(" "); say(one); one.replaceChildren(); say(one);' +
+      'say(deep); const b = document.createElement("b"); two.append(b); say(deep);' +
+      'b.slot = "n"; say(deep); b.remove(); say(deep);' +
+      'deep.firstElementChild.append("fallback"); say(deep);' +
+      'out.textContent = r.join("");</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.equal(
+    text,
+    '000' + '111' + '000' + '000' + '000' + '111' + '000' + '111',
+  );
+});
+
+test('getBoxQuads answers the corners of each box a node asks for, and convertQuadFromNode takes them into another', async () => {
+  // CSSOM View's GeometryUtils (WPT's css/cssom-view/cssom-geometryutils-*)
+  const doc = await hosted(
+    '<!doctype html><style>html, body { margin: 0 } div { position: absolute }' +
+      '#a { left: 40px; top: 30px; width: 200px; height: 160px; margin: 5px; border: solid; border-width: 2px 4px 6px 8px; padding: 3px }' +
+      '#b { left: 100px; top: 50px; width: 40px; height: 20px; transform: rotate(90deg); transform-origin: 0 0 }' +
+      '#c { left: 300px; top: 20px; width: 60px; height: 30px; writing-mode: vertical-rl }' +
+      '#c p { margin: 0; width: 10px; height: 25px; border-left: 2px solid }</style>' +
+      '<div id="a"><div id="b"></div></div><div id="c"><p id="p"></p></div><p id="out"></p><script>' +
+      'const r = [], say = (q) => r.push([q.p1, q.p2, q.p3, q.p4].map((p) => Math.round(p.x) + "," + Math.round(p.y)).join(" "));' +
+      'for (const box of ["margin", "border", "padding", "content"]) say(a.getBoxQuads({ box })[0]);' +
+      'say(b.getBoxQuads()[0]); say(b.getBoxQuads({ relativeTo: a })[0]); say(a.getBoxQuads({ relativeTo: b })[0]);' +
+      'say(p.getBoxQuads({ box: "content" })[0]);' +
+      'say(a.convertRectFromNode({ x: 0, y: 0, width: 40, height: 20 }, b, { toBox: "padding" }));' +
+      'const at = document.convertPointFromNode({ x: 40, y: 0 }, b); r.push(at.x + "," + at.y);' +
+      'r.push(document.createElement("i").getBoxQuads().length);' +
+      'for (const bad of [() => a.getBoxQuads({ box: "x" }), () => a.convertPointFromNode({}, {}), () => a.convertPointFromNode({}, document.createElement("i"))])' +
+      '  try { bad(); r.push("none") } catch (e) { r.push(e.name) }' +
+      'out.textContent = r.join("|");</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.deepEqual(text.split('|'), [
+    '40,30 268,30 268,214 40,214',
+    '45,35 263,35 263,209 45,209',
+    '53,37 259,37 259,203 53,203',
+    '56,40 256,40 256,200 56,200',
+    // turned about its corner: its top edge runs down
+    '153,87 153,127 133,127 133,87',
+    '108,52 108,92 88,92 88,52',
+    '-52,108 -52,-110 122,-110 122,108',
+    // the page's corners, in a vertical flow as well
+    '350,20 360,20 360,45 350,45',
+    '100,50 100,90 80,90 80,50',
+    '153,127',
+    '0',
+    'TypeError',
+    'TypeError',
+    'NotFoundError',
+  ]);
+});
+
+test("an @page's page-margin rules are in its cssRules, each with a style, and are put in and taken out", async () => {
+  // WPT's css/css-page/cssom/margin-*
+  const doc = await hosted(
+    '<style id="s">@page a { padding-left: 6px; @top-left { content: "x"; margin: auto } @herring {} padding-left: 10px; @RIGHT-top {} }</style><p id="out"></p><script>' +
+      'const page = s.sheet.cssRules[0], r = [], tries = (f) => { try { f(); return "no" } catch (e) { return e.name } };' +
+      'const [left] = page.cssRules;' +
+      'r.push(page.cssText, page.cssRules.length, left.constructor.name, left.name, left.type, left.style.length, left.parentRule === page);' +
+      'left.style.setProperty("widows", "3"); left.style.removeProperty("margin");' +
+      'page.style.paddingLeft = "1px"; page.selectorText = "b";' +
+      'r.push(page.cssText, page.cssRules[0] === left);' +
+      'page.insertRule("@bottom-center {}", 1); page.deleteRule(2);' +
+      'r.push(s.sheet.cssRules[0].cssText, tries(() => page.insertRule("@page {}")), tries(() => page.insertRule("div {}")), tries(() => s.sheet.insertRule("@top-left {}")));' +
+      'out.textContent = r.join("|");</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.deepEqual(text.split('|'), [
+    '@page a { padding-left: 10px; @top-left { content: "x"; margin: auto; } @right-top { } }',
+    '2',
+    'CSSMarginRule',
+    'top-left',
+    '9',
+    '5',
+    'true',
+    '@page b { padding-left: 1px; @top-left { content: "x"; widows: 3; } @right-top { } }',
+    'true',
+    '@page b { padding-left: 1px; @top-left { content: "x"; widows: 3; } @bottom-center { } }',
+    'HierarchyRequestError',
+    'HierarchyRequestError',
+    'SyntaxError',
+  ]);
+});
+
+test('an @property statement registers a property, and reads back as a block', async () => {
+  // WPT's css/css-properties-values-api/at-property-shorthand
+  const doc = await hosted(
+    '<style id="s">@property --size <length>: 10px; @property --any: {a; b}; @property --bad: {a} !important; @property --kind type(a | b); @property --bad <unknown>: 1; @property --n <integer>; #p { --n: red; width: calc(var(--size) * 2); color: var(--n, rgb(1, 2, 3)) }</style><div id="p"></div><p id="out"></p><script>' +
+      'const r = [...s.sheet.cssRules].map((rule) => rule.cssText).slice(0, 4);' +
+      'const c = getComputedStyle(p); r.push(c.width, c.color, c.getPropertyValue("--any"));' +
+      'out.textContent = r.join("|");</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.deepEqual(text.split('|').join('\n').split('\n'), [
+    '@property --size { syntax: "<length>"; inherits: true; initial-value: 10px; }',
+    '@property --any { syntax: "*"; inherits: true; initial-value: {a; b}; }',
+    '@property --kind { syntax: "a ',
+    ' b"; inherits: true; }',
+    '@property --n { syntax: "<integer>"; inherits: true; }',
+    '20px',
+    'rgb(1, 2, 3)',
+    '{a; b}',
+  ]);
+});
+
+test('a media feature a desktop answers is known by each of its values, and a range that closes on nothing is not', async () => {
+  // WPT's css/mediaqueries: inverted-colors, resizable, test_media_queries
+  const doc = await hosted(
+    '<p id="out"></p><script>const is = (q) => matchMedia(q).matches ? "yes" : matchMedia("not " + q).matches ? "no" : "unknown";' +
+      'out.textContent = ["(inverted-colors)", "(inverted-colors: none)", "(inverted-colors: 1)", "(prefers-bold-text: bold)", "(navigation-controls)", "(display-state: normal)", "(resizable: false)", "(resizable: 1)", "(display-mode: unframed)", "(grid: 1)", "(grid: 2)", "(min-grid: 0)", "(0px < width < 90000px)", "(0px < width > 0px)", "(0px = width = 0px)"].map(is).join(" ")</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'no yes unknown no no yes no unknown no no unknown unknown yes unknown unknown',
+  );
+});
+
+test('an animation that displays an element runs on it, and what runs out as the element stops being displayed ended, and was not cancelled', async () => {
+  // WPT's css/css-animations/display-none-animation-finished and
+  // css/css-transitions/display-none-transition-finished
+  const doc = await hosted(
+    '<style>@keyframes f { from, to { display: block } } #a.x { display: none; animation: f 60ms }' +
+      '#b { transition: display 60ms allow-discrete, opacity 60ms } #b.x { display: none; opacity: 0 }' +
+      '#c { transition: opacity 60ms; } #c.x { opacity: 0 } #c.y { display: none }</style>' +
+      '<div id="a">a</div><div id="b">b</div><div id="c">c</div><p id="out"></p><script>' +
+      'const heard = [], raf = () => new Promise((r) => requestAnimationFrame(r));' +
+      'for (const t of ["animationend", "animationcancel", "transitionend", "transitioncancel"]) document.addEventListener(t, (e) => heard.push(e.target.id + ":" + (e.propertyName ?? e.animationName) + ":" + t.replace(/^[a-z]*(?=end|cancel)/, "")));' +
+      '(async () => { await raf(); await raf(); for (const el of [a, b, c]) el.classList.add("x");' +
+      'const runs = [a, b].flatMap((el) => el.getAnimations()); const shown = getComputedStyle(a).display;' +
+      'await raf(); await raf(); c.classList.add("y");' +
+      'await Promise.all(runs.map((r) => r.finished)); await raf(); await raf(); await raf();' +
+      'out.textContent = [shown, runs.length, runs.map((r) => r.playState).join(), getComputedStyle(a).display, getComputedStyle(b).display, heard.sort()].join(" ") })()</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'block 3 finished,finished,finished none none a:f:end,b:display:end,b:opacity:end,c:opacity:cancel',
+  );
+});
+
+test("a dialog's backdrop that fades as the dialog closes ends its transition with it, and is not cancelled", async () => {
+  const doc = await hosted(
+    '<style>dialog, dialog::backdrop { opacity: 0; transition: display 60ms allow-discrete, overlay 60ms allow-discrete, opacity 60ms } dialog[open], dialog[open]::backdrop { opacity: 1 }</style>' +
+      '<dialog id="d">d</dialog><p id="out"></p><script>' +
+      'const heard = [], raf = () => new Promise((r) => requestAnimationFrame(r));' +
+      'for (const t of ["end", "cancel"]) d.addEventListener("transition" + t, (e) => heard.push(e.pseudoElement + e.propertyName + ":" + t));' +
+      '(async () => { d.showModal(); await raf(); await raf(); d.close();' +
+      'const runs = d.getAnimations({ subtree: true });' +
+      'await Promise.all(runs.map((r) => r.finished)); await raf(); await raf(); await raf();' +
+      'out.textContent = heard.sort().join(" ") + " " + getComputedStyle(d).display })()</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '::backdropopacity:end display:end opacity:end overlay:end none',
+  );
+});
+
+test('color-mix() mixes any number of colours, opacity: auto is 1, and a path() reads in its commands', async () => {
+  // WPT's css/css-color/color-mix-variadic-* and parsing/opacity-auto-*
+  const doc = await hosted(
+    '<style>#a { color: color-mix(in srgb, red, lime, blue); background: color-mix(in srgb, currentcolor 50%, white 20%, black); opacity: auto; clip-path: path(evenodd, "M0,0h10V9Z") }' +
+      '#b { color: color-mix(in srgb, red 60%, lime, white, blue 50%); background-color: color-mix(in srgb, red 10%, lime 20%, blue 20%) }' +
+      '#c { color: color-mix(in hsl, red, yellow, lime); background-color: color-mix(red) }</style><i id="a"></i><i id="b"></i><i id="c"></i><p id="out"></p><script>' +
+      'const r = []; for (const el of [a, b, c]) { const s = getComputedStyle(el); r.push(s.color, s.backgroundColor) }' +
+      'r.push(getComputedStyle(a).opacity, getComputedStyle(a).clipPath, CSS.supports("opacity", "auto auto"));' +
+      'out.textContent = r.join("|");</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.deepEqual(text.split('|'), [
+    'color(srgb 0.333333 0.333333 0.333333)',
+    'color(srgb 0.366667 0.366667 0.366667)',
+    'color(srgb 0.545455 0 0.454545)',
+    'color(srgb 0.2 0.4 0.4 / 0.5)',
+    'color(srgb 1 1 0)',
+    'oklab(0.627955 0.224863 0.125846)',
+    '1',
+    'path(evenodd, "M 0 0 h 10 V 9 Z")',
+    'false',
+  ]);
+});
+
+test("a page that awaited a face's load is in time for the set's loadingdone", async () => {
+  // WPT's css/css-font-loading/fontfaceset-loading{done,error}-event
+  const doc = await hosted(
+    '<p id="out"></p><script>(async () => {' +
+      'await document.fonts.ready; const f = new FontFace("No", "url(/none.ttf)"); document.fonts.add(f);' +
+      'await f.load().catch(() => {});' +
+      'document.fonts.addEventListener("loadingerror", (e) => { out.textContent = f.status + e.fontfaces.length + (e.fontfaces[0] === f) });' +
+      '})()</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'error1true');
+});
+
+test('a scroll method answers a promise of whether another scroll interrupted it, settled once its own is over', async () => {
+  // CSSOM View 4 (WPT's css/cssom-view/element-scroll-promise*,
+  // window-scroll-promises and scroll-arguments)
+  const doc = await hosted(
+    '<style>.s { overflow: scroll; width: 100px; height: 100px } .s div { height: 2000px }</style>' +
+      '<div class="s" id="s"><div></div><div id="t"></div></div><p id="out"></p><script>(async () => {' +
+      'const s = document.getElementById("s"), t = document.getElementById("t"), r = [];' +
+      'r.push((await s.scrollTo({ top: 50 })).interrupted, s.scrollTop);' +
+      'const a = s.scrollTo({ top: 900, behavior: "smooth" });' +
+      'const b = s.scrollBy({ top: 300, behavior: "smooth" });' +
+      'r.push((await a).interrupted, (await b).interrupted, s.scrollTop);' +
+      'const c = t.scrollIntoView({ behavior: "smooth" }); s.scrollTop = 10;' +
+      'r.push((await c).interrupted, s.scrollTop);' +
+      'const d = t.scrollIntoView({ behavior: "smooth" }); s.remove();' +
+      'r.push(typeof (await d).interrupted);' +
+      'for (const bad of [() => s.scrollTo(5), () => s.scrollBy({ behavior: "" }), () => t.scrollIntoView({ behavior: "x" }), () => window.scrollTo(5)])' +
+      '  r.push(await bad().then(() => "none", (e) => e.name));' +
+      'r.push((await window.scrollTo(0, 0)).interrupted);' +
+      'document.getElementById("out").textContent = r.join(" "); })()</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.equal(
+    text,
+    'false 50 true false 350 true 10 boolean TypeError TypeError TypeError TypeError false',
+  );
+});
+
+test('scrollParent is the scroll container on the containing blocks that the element can see, else what scrolls the page', async () => {
+  // CSSOM View 7.1 (WPT's css/cssom-view/scrollParent and its
+  // -shadow-tree)
+  const doc = await hosted(
+    '<!doctype html><style>.s { overflow: scroll; height: 100px } .r { position: relative } .f { transform: scale(1) }</style>' +
+      '<div id="plain"></div><div class="s" id="three"><p id="fixedRoot" style="position: fixed"></p>' +
+      '<div class="f"><div class="s" id="two"><div class="r"><div class="s" id="one">' +
+      '<p id="child"></p><p id="none" style="display: none"></p><p id="abs" style="position: absolute"></p>' +
+      '<p id="fixed" style="position: fixed"></p><div id="host"><b id="light"></b></div></div></div></div></div></div>' +
+      '<p id="out"></p><script>const root = host.attachShadow({ mode: "open" });' +
+      'root.innerHTML = "<div id=in style=\'overflow: scroll; height: 50px\'><i></i><slot></slot></div>";' +
+      'const name = (e) => { const p = e.scrollParent(); return p === document.scrollingElement ? "page" : p ? p.id : String(p); };' +
+      'out.textContent = [plain, child, none, abs, fixed, fixedRoot, light, root.querySelector("i"), document.body, document.documentElement].map(name).join(" ");</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.equal(text, 'page one null two three null one in page null');
 });
 
 test('scrollIntoView brings what an svg holds into view, where it is drawn', async () => {
@@ -30715,6 +31084,26 @@ test("view-transition-group nests a group in its container's group-children, pla
   );
 });
 
+test('startViewTransition({ shadowRoots }) captures by the names the trees it lists give, paired across trees, and by no other tree', async () => {
+  // WPT's css-view-transitions/scoped/shadow-roots-*
+  const doc = await hosted(
+    '<style>:root { view-transition-name: none } .b, #h, #o { width: 20px; height: 20px } #h, #o { contain: layout } ::view-transition-group(*) { animation-duration: 300s } html::view-transition-group(.k) { outline: 3px solid }</style>' +
+      '<div class="b" id="light" style="view-transition-name: hero"></div><div id="h"></div><div id="o"></div><p id="out"></p><script>' +
+      'const tree = (host, css) => { const r = host.attachShadow({ mode: "closed" }); r.innerHTML = "<style>div { width: 30px; height: 30px }" + css + "</style><div id=x></div><div id=y></div>"; return r };' +
+      'const inner = tree(h, "#x { view-transition-name: seen; view-transition-class: k } #y { view-transition-name: auto }"), other = tree(o, "#x { view-transition-name: unseen }");' +
+      'const groups = () => [...new Set(document.getAnimations().map((a) => a.effect.pseudoElement.replace(/^.*\\(|\\)$/g, "")))].sort().join(",");' +
+      'const wrong = [null, 1, "x", {}, [h]].filter((v) => { try { document.startViewTransition({ shadowRoots: v }); return true } catch (e) { return !(e instanceof TypeError) } }).length;' +
+      '(async () => { const r = [wrong]; let vt = document.startViewTransition(); await vt.ready; r.push(groups()); vt.skipTransition(); await vt.finished;' +
+      'const list = new Set([inner]); vt = document.startViewTransition({ shadowRoots: list, update() { list.clear(); light.remove(); inner.getElementById("y").style.viewTransitionName = "hero" } });' +
+      'await vt.ready; r.push(groups(), getComputedStyle(document.documentElement, "::view-transition-group(seen)").outlineStyle, document.getAnimations().find((a) => a.effect.pseudoElement === "::view-transition-group(hero)").effect.getKeyframes()[0].width);' +
+      'vt.skipTransition(); out.textContent = r.join(" ") })()</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '0 hero hero,match-element,seen solid 20px',
+  );
+});
+
 test("a view transition's name is read unescaped, and a shadow tree's top element is no root of it", async () => {
   const doc = await hosted(
     '<!DOCTYPE html><html><head><style>' +
@@ -33008,6 +33397,7 @@ test('a CSS animation tells the page as it starts, goes round, ends and is cance
       '        document.getElementById("out").textContent = JSON.stringify(log.sort());' +
       '      }); }); }); });' +
       '</script>',
+    { cssEventsHeard: true },
   );
   if (!(await settled(doc, 'out', (t) => t !== ''))) {
     // what it heard, where the events a step waits for never came
@@ -35522,6 +35912,40 @@ test('a ResizeObserver tells device pixels as the box is painted, each edge on a
     await settled(doc, 'out', (t) => t !== ''),
     '33x20 34x20 33x20 100x60',
   );
+});
+
+test('a content-visibility: auto section far off shows as the focus or a popover is moved into it, and is skipped again as they leave, at the next read', async () => {
+  // WPT's content-visibility-auto-focus-node-moves and
+  // content-visibility-auto-top-layer-dirty-slots-and-move
+  const doc = await hosted(
+    '<style>#lock { content-visibility: auto; position: fixed; top: 10000px; width: 50px } ::backdrop { display: none }</style>' +
+      '<div id="from"><button id="b">b</button><p id="pop" popover="manual">x</p></div><div id="lock"><p id="in">in</p></div><p id="out"></p><script>' +
+      'const shown = () => { document.body.offsetHeight; return +document.getElementById("in").checkVisibility({ contentVisibilityAuto: true }) };' +
+      'requestAnimationFrame(() => requestAnimationFrame(() => { const r = [shown()];' +
+      'b.focus({ preventScroll: true }); lock.moveBefore(b, null); r.push(shown()); from.moveBefore(b, null); r.push(shown());' +
+      'pop.showPopover(); lock.moveBefore(pop, null); r.push(shown()); from.moveBefore(pop, null); r.push(shown());' +
+      'out.textContent = r.join("") }))</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '01010');
+});
+
+test('what content-visibility: hidden holds is measured with no box for a popover in it, and with the strokes of a drawing in it', async () => {
+  const doc = await hosted(
+    '<style>#h { content-visibility: hidden } rect { stroke-width: 6px; stroke: green }</style>' +
+      '<div id="h"><p id="in" style="width: 30px">in</p><p id="pop" popover="manual" style="width: 40px">x</p><svg><rect id="r" x="5" y="5" width="20" height="20"/></svg></div><p id="out"></p><script>' +
+      'pop.showPopover(); out.textContent = [document.getElementById("in").offsetWidth, pop.offsetWidth, r.isPointInStroke({ x: 3, y: 10 }), r.isPointInStroke({ x: 1, y: 10 })].join()</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '30,0,true,false');
+});
+
+test('checkVisibility answers for a content-visibility transition a page finished', async () => {
+  const doc = await hosted(
+    '<style>#h { transition: content-visibility 1000s allow-discrete } .x { content-visibility: hidden }</style>' +
+      '<div id="h"><p id="in">in</p></div><p id="out"></p><script>' +
+      'const el = document.getElementById("in"), r = [el.checkVisibility()]; h.className = "x"; r.push(el.checkVisibility());' +
+      'h.getAnimations()[0].finish(); r.push(el.checkVisibility()); out.textContent = r.join()</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'true,true,false');
 });
 
 test('a ResizeObserver tells nothing of what content-visibility skips, and its size once it shows', async () => {

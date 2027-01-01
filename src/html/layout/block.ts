@@ -229,6 +229,7 @@ import {
   CLAMPED,
   isBlank,
   unclampBox,
+  FIT_FACTORS,
 } from './boxes.js';
 import type {
   BoxTree,
@@ -259,6 +260,7 @@ import {
   EMPTY_BASE_BASELINES,
   faceExtentOf,
   edgeMetric,
+  fittedStyle,
   featuresOf,
   isButton,
   joinsBefore,
@@ -280,6 +282,8 @@ import {
   advanceOf,
   fontOf,
   TAB_ORIGINS,
+  dominantLift,
+  hasCentralLines,
 } from './inline.js';
 import type {
   DocumentRun,
@@ -4501,8 +4505,13 @@ function initialIn(
     box: letter,
     lead: Math.max(0, floats.initialFoot - top) + raised,
     raised,
-    // its cap height is level with the first line's, raised or not
-    baseline: strut.ascent + (how.size - 1) * line - raised,
+    // its cap height is level with the first line's, raised or not — and in
+    // a vertical line, whose letters stand about its middle, the letter's is
+    // the middle of the lines it is as tall as
+    baseline:
+      (hasCentralLines(box.style)
+        ? (how.size * line) / 2 + dominantLift(ctx.fonts!, letter.style)
+        : strut.ascent + (how.size - 1) * line) - raised,
     foot: how.sink * line,
     indent,
   };
@@ -4578,6 +4587,15 @@ function countLines(
 ): void {
   const fit = clamp.fit;
   if (fit !== null) {
+    // the last line before the clamp point is the container's last, which a
+    // `text-box-trim` of it or of a box around the line trims (WPT's
+    // text-box-trim-line-clamp-auto-001)
+    let trims = false;
+    for (let at: Box | null = box; at && !trims; at = at.parent) {
+      const trim = at.style.textBoxTrim;
+      trims = trim === 'trim-end' || trim === 'trim-both';
+      if (at === clamp.box) break;
+    }
     // every line is asked, not only those before the first past the room:
     // a line that overflows a box of a `max-height` keeps the margin after
     // it in the box, so the container cut after it can end higher than cut
@@ -4586,7 +4604,9 @@ function countLines(
       // with an annotation past it, which the container holds as well
       const past =
         annotated.any && fonts ? (pastLine(line, box, fonts)?.end ?? 0) : 0;
-      const bottom = contentTop + line.y + line.height + past;
+      const trim =
+        trims && fonts ? roomPast(fonts, line, box.style, startsUnder(box)) : 0;
+      const bottom = contentTop + line.y + line.height + past - trim;
       fit.seen += 1;
       if (bottomIfCut(box, clamp.box, bottom) > fit.floor) fit.over = true;
       else fit.lines = fit.seen;
@@ -7621,7 +7641,9 @@ function roomPast(
   style: ComputedStyle,
   over: boolean,
 ): number {
-  const metric = edgeMetric(fonts, style, over);
+  // at the size `text-fit` set the line in
+  const f = FIT_FACTORS.get(line) ?? 1;
+  const metric = edgeMetric(fonts, fittedStyle(style, f), over);
   return over ? line.baseline - metric : line.height - line.baseline - metric;
 }
 
@@ -9059,6 +9081,18 @@ const AT_HEIGHT = new WeakMap<
 >();
 
 /**
+ * A `calc-size()` of `auto` as a least size, which on a box with a ratio is
+ * worked out from its automatic minimum (CSS Values 5, 9; CSS Sizing 4, 5.2):
+ * null where the least size is none of it.
+ */
+function autoLeast(
+  keyword: ContentSize | null,
+  sized: SizeOf | null,
+): SizeOf | null {
+  return !keyword && sized && (sized.calc || sized.size !== 0) ? sized : null;
+}
+
+/**
  * A width its ratio gave a box, no narrower than its content at its
  * narrowest where its least width is `auto` and it shows what overflows
  * it — the automatic minimum of a box with a ratio (5.2) — though no
@@ -9071,9 +9105,10 @@ function ratioMinimum(
   ctx?: LayoutContext,
 ): number {
   const style = box.style;
+  const sized = autoLeast(style.minWidthKeyword, style.minWidthSize);
   if (
     !ctx ||
-    style.minWidth !== AUTO ||
+    (style.minWidth !== AUTO && !sized) ||
     style.minWidthKeyword ||
     scrolls(style)
   ) {
@@ -9094,7 +9129,13 @@ function ratioMinimum(
       ? Infinity
       : (resolveOrNull(style.maxWidth, containingWidth) ?? Infinity) +
         (style.boxSizing === 'border-box' ? 0 : box.setExtraX);
-  return Math.max(width, Math.min(box.intrinsicMinContent, max));
+  const least = Math.min(box.intrinsicMinContent, max);
+  return Math.max(
+    width,
+    sized
+      ? sizedBy(sized, least, box.setExtraX, style.boxSizing, containingWidth)
+      : least,
+  );
 }
 
 /** A table cell's height as its content came to, border box, apart from a
@@ -9197,11 +9238,23 @@ export function finishHeight(box: Box, contentHeight: number): void {
       // the ratio's height, grown to what the box holds unless it clips it
       // or has a least height of its own (5.2: the automatic minimum of a
       // box with a ratio is its content, and `min-height: 0` is none)
+      const { style } = box;
+      const sizedLeast = autoLeast(style.minHeightKeyword, style.minHeightSize);
       const automatic =
-        box.style.minHeight === AUTO &&
-        box.style.minHeightKeyword === null &&
-        !scrolls(box.style);
-      contentHeight = automatic ? Math.max(ratio, contentHeight) : ratio;
+        (style.minHeight === AUTO || sizedLeast !== null) &&
+        style.minHeightKeyword === null &&
+        !scrolls(style);
+      const least =
+        automatic && sizedLeast
+          ? sizedBy(
+              sizedLeast,
+              contentHeight + extra,
+              box.setExtraY,
+              style.boxSizing,
+              box.percentHeightBase,
+            ) - extra
+          : contentHeight;
+      contentHeight = automatic ? Math.max(ratio, least) : ratio;
       // and a keyword for a limit is the height the ratio makes of the
       // width, where only the automatic minimum is the content's (CSS
       // Sizing 4, 5.1, w3c/csswg-drafts#5032)
@@ -9478,7 +9531,8 @@ function blockWidth(
     // a width its height gives it through its ratio
     const fromRatio = ratioWidth(box);
     if (fromRatio !== null) {
-      const clamped = clampWidth(box, fromRatio, percentBase, ctx);
+      const width = sizedWidth(box, fromRatio, percentBase);
+      const clamped = clampWidth(box, width, percentBase, ctx);
       return ratioMinimum(box, clamped, percentBase, ctx);
     }
     const room = Math.max(0, available);
@@ -10063,7 +10117,8 @@ function shrinkToFitWidth(
   // a width its height gives it through its ratio, as a block's
   const fromRatio = ratioWidth(box);
   if (fromRatio !== null) {
-    const clamped = clampWidth(box, fromRatio, available, ctx);
+    const width = sizedWidth(box, fromRatio, available);
+    const clamped = clampWidth(box, width, available, ctx);
     return ratioMinimum(box, clamped, available, ctx);
   }
   // `fit-content` is what shrink-to-fit is; the other two are not bounded
@@ -10654,16 +10709,39 @@ function itemWithin(
   const fixed = basis !== null && !style.flexGrow && !style.flexShrink;
   let size = stated ?? (fixed ? Infinity : widest ? widest() : least());
   if (size === null) return null;
-  // what a `calc-size()` of `auto` makes of its content
-  if (stated === null && !fixed) size = sizedWidth(child, size, NaN);
+  // what a `calc-size()` of `auto` makes of its content: of a replaced box's
+  // natural width, as one read from its layout has it in it (`sizeReplaced`)
+  if (stated === null && !fixed && style.widthSize) {
+    if (child.kind !== 'replaced') size = sizedWidth(child, size, NaN);
+    else if (ctx) {
+      const natural = ownIntrinsic(child);
+      if (natural && !(natural.missing & 1)) {
+        size = sizedWidth(
+          child,
+          contentSizedWidth(child, ctx, 'max-content', Infinity, 0),
+          NaN,
+        );
+      }
+    }
+  }
   // which is before a basis has its say, as what a ratio makes of its least
   // and greatest heights is
   size = compressed ? edges : own ? size : transferred(size);
   const held = heldAtItsContent(style);
-  if (through !== null && held && child.kind !== 'replaced') {
+  const sizedLeast = autoLeast(style.minWidthKeyword, style.minWidthSize);
+  if (
+    through !== null &&
+    (held || (sizedLeast && !scrolls(style))) &&
+    child.kind !== 'replaced'
+  ) {
     const narrowest = least();
     if (narrowest === null) return null;
-    size = Math.max(size, narrowest);
+    size = Math.max(
+      size,
+      sizedLeast
+        ? sizedBy(sizedLeast, narrowest, child.setExtraX, style.boxSizing, NaN)
+        : narrowest,
+    );
   }
   const before = size;
   if (basis !== null) {
@@ -11722,8 +11800,11 @@ export function intrinsicWidth(
         drew = stood.inner;
         if (seen && stood.cut) seen.cut = true;
       } else drew = intrinsicWidth(child, seen, narrowest);
-      // and a `calc-size()` of what it drew, a percentage in it of nothing
-      let inner = sizedWidth(child, drew + child.horizontalExtra, NaN);
+      // and a `calc-size()` of what it drew, a percentage in it of nothing:
+      // what is replaced was laid out at what that makes (`sizeReplaced`)
+      const border = drew + child.horizontalExtra;
+      let inner =
+        child.kind === 'replaced' ? border : sizedWidth(child, border, NaN);
       if (typeof style.maxWidth === 'number') {
         inner = Math.min(inner, style.maxWidth + contentExtra(child));
       }
@@ -11948,11 +12029,11 @@ function sizeReplaced(
         stretchRoom - box.marginLeft - box.marginRight - box.horizontalExtra,
       )
     : null;
-  const width =
+  let width =
     style.widthKeyword === 'stretch' && stretchedWidth !== null
       ? stretchedWidth
       : across(style.width);
-  const height =
+  let height =
     stretchedHeight !== null
       ? Math.max(0, stretchedHeight - box.verticalExtra)
       : down(style.height);
@@ -11989,7 +12070,7 @@ function sizeReplaced(
   // a limit that is its content's: what its ratio makes of the size it has the
   // other way, and else its natural one (CSS Sizing 3, 5.1), narrowest and
   // widest alike
-  const tall =
+  const heldDown = (height: number | null): number | null =>
     height === null
       ? null
       : Math.max(
@@ -12001,6 +12082,7 @@ function sizeReplaced(
               : (down(style.maxHeight) ?? Infinity),
           ),
         );
+  let tall = heldDown(height);
   const contentWidth = (none: number): number => {
     if (tall !== null && ratio > 0) return widthOf(tall);
     // one of a ratio alone is as wide as its room, which is no limit
@@ -12025,6 +12107,31 @@ function sizeReplaced(
     if (iw === null && ih === null && ratio > 0) return heightOf(room());
     return ih ?? (iw !== null && ratio > 0 ? heightOf(iw) : own.height);
   };
+  // a `calc-size()` of `auto` or of a keyword is worked out from the size that
+  // gives it (CSS Values 5, 9), its height first, which its width may be of
+  const sizedDown = (sized: SizeOf, of: number): number =>
+    sizedBy(
+      sized,
+      of + box.verticalExtra,
+      box.setExtraY,
+      style.boxSizing,
+      base,
+    ) - box.verticalExtra;
+  const sizedAcross = (sized: SizeOf, of: number): number =>
+    sizedBy(
+      sized,
+      of + box.horizontalExtra,
+      box.setExtraX,
+      style.boxSizing,
+      containingWidth,
+    ) - box.horizontalExtra;
+  if (style.heightSize && style.height === AUTO) {
+    height = sizedDown(style.heightSize, height ?? contentHeight());
+    tall = heldDown(height);
+  }
+  if (style.widthSize && style.width === AUTO) {
+    width = sizedAcross(style.widthSize, width ?? contentWidth(room()));
+  }
   // A control is compressed along its line by a percentage of a size, so it
   // has no narrowest and what fits its room is no more than that (CSS Sizing
   // 3, 5.2.2); and a range has no least size across it, as in Chrome
@@ -13756,8 +13863,8 @@ function indexAnchors(ctx: LayoutContext): boolean {
   const found = new Map<string, Box[]>();
   // an element's first box with its names, which is its own: the boxes
   // inside it that carry its style — a button's label, an anonymous block
-  // — are not the anchor; and a `::before`'s or an `::after`'s, which is
-  // one too (CSS Anchor Positioning 1, 2.1)
+  // — are not the anchor; and a `::before`'s, an `::after`'s or a scroll
+  // control's, which is one too (CSS Anchor Positioning 1, 2.1)
   const seen = new Set<object>();
   // and the first of all, what the element is as an implicit anchor
   const elements = new Map<Element, Box>();
@@ -13773,7 +13880,9 @@ function indexAnchors(ctx: LayoutContext): boolean {
     const own =
       at.pseudo === null
         ? !!at.el && !seen.has(at.el)
-        : (at.pseudo === 'before' || at.pseudo === 'after') &&
+        : (at.pseudo === 'before' ||
+            at.pseudo === 'after' ||
+            at.pseudo.startsWith('scroll-')) &&
           at.parent?.pseudo !== at.pseudo;
     if (names && own) {
       if (at.el) seen.add(at.el);
@@ -18429,10 +18538,9 @@ export function resolvedInsets(
       // box (CSS Position 3, 3.4, as WPT's getComputedStyle-insets-sticky
       // tests have them), and of its containing block where no box around
       // it scrolls
-      const [portWidth, portHeight] = stickyPercentBase(box) ?? [
-        across,
-        box.percentHeightBase,
-      ];
+      const [ownWidth, ownHeight] = stickyPercentBase(box);
+      const portWidth = ownWidth ?? across;
+      const portHeight = ownHeight ?? box.percentHeightBase;
       return sides.map((len, i) =>
         len === AUTO
           ? 'auto'
@@ -18505,21 +18613,26 @@ export function resolvedInsets(
 }
 
 /** The width and the height a sticky box's percentage insets are of, in
- *  the axes it is laid out in: its nearest scroll container's content box,
- *  or null where that is the viewport's (`stickyOffset`'s scrollport). */
-function stickyPercentBase(box: Box): [number, number] | null {
-  let port = box.parent;
-  while (port && !scrolls(port.style)) port = port.parent;
-  const el = port?.el;
-  if (!port || !el || tagOf(el) === 'body' || isRootElement(el)) {
+ *  the axes it is laid out in: the content box of the nearest box that
+ *  scrolls on each, or null where that is the viewport (`stickyOffset`'s
+ *  scrollport). */
+function stickyPercentBase(box: Box): [number | null, number | null] {
+  const along = (across: boolean): number | null => {
+    for (let port = box.parent; port; port = port.parent) {
+      if (!scrolls(port.style)) continue;
+      // in the axes the box is laid out in, which a frame between the two
+      // turns a quarter
+      const turned = (quarterTurnsOf(box) - quarterTurnsOf(port) + 4) % 2 === 1;
+      const ownAcross = across !== turned;
+      // one clipped on the axis is no scroll container there
+      if (!scrollsAlong(port.style, ownAcross ? 'x' : 'y')) continue;
+      const el = port.el;
+      if (!el || tagOf(el) === 'body' || isRootElement(el)) return null;
+      return ownAcross ? port.contentWidth : port.contentHeight;
+    }
     return null;
-  }
-  // in the axes the box is laid out in, which a frame between the two
-  // turns a quarter
-  const turned = (quarterTurnsOf(box) - quarterTurnsOf(port) + 4) % 2 === 1;
-  return turned
-    ? [port.contentHeight, port.contentWidth]
-    : [port.contentWidth, port.contentHeight];
+  };
+  return [along(true), along(false)];
 }
 
 /** Where an absolute box's margin box is in its containing block, and how
@@ -19085,9 +19198,14 @@ function restickAll(
         } else {
           if (portX) restick(child, portX, 1);
           if (portY) restick(child, portY, 2);
-          VIEWPORT_AXES.set(child, portX ? 2 : 1);
-          if (!fixed) (viewport ??= []).push(child);
-          else if (fixedPort) restickToViewport([child], fixedPort);
+          if (portX && portY) {
+            // a scroll container on each axis, and none left to the viewport
+            VIEWPORT_AXES.delete(child);
+          } else {
+            VIEWPORT_AXES.set(child, portX ? 2 : 1);
+            if (!fixed) (viewport ??= []).push(child);
+            else if (fixedPort) restickToViewport([child], fixedPort);
+          }
         }
       }
       // an out-of-flow box placed against something outside the port is

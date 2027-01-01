@@ -2005,6 +2005,21 @@ function applyItem(
       containingWidth,
     );
     node.setFlexBasis(laid.basis);
+  } else if (
+    sizedBasis &&
+    (style.flexBasisKeyword === 'stretch'
+      ? own
+      : style.flexBasis === AUTO && !style.flexBasisKeyword && heightSet)
+  ) {
+    // and down a column of what stretches it, or for `auto` of a height of
+    // its own; of its content's height, its layout works it out
+    const from =
+      style.flexBasisKeyword === 'stretch'
+        ? Math.max(0, definite - box.marginTop - box.marginBottom)
+        : height;
+    setBasis(
+      sizedBy(sizedBasis, from, box.setExtraY, style.boxSizing, definite),
+    );
   } else if (style.flexBasis === 'content' && row) {
     // the content's size along a row, whatever the item's own width says
     // (CSS Flexbox 7.2.3), which Yoga reads as `auto` and takes the width

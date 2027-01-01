@@ -187,11 +187,22 @@ const ENDS_ON_SPACE = /\s[\u200e\u200f\u202a-\u202e\u2066-\u2069]*$/;
  *  page that makes a new one for each string. */
 const STYLES_KEPT = 256;
 
+/** The fonts a context's `font` came to against one style (`_fontsAgainst`). */
+interface KeptFonts {
+  cascade: Cascade;
+  root: ComputedStyle | null;
+  at: string;
+  fonts: Map<string, CanvasFont | null>;
+}
+
 export class CanvasText {
   private _host: CanvasTextHost;
   /** What each font a context set came to, while the faces hold still. */
   private _styles = new Map<string, ComputedStyle>();
   private _stylesAt = -1;
+  /** What each `font` came to against a canvas's style, kept by that style
+   *  (`_fontsAgainst`). */
+  private _fonts = new WeakMap<object, KeptFonts>();
 
   constructor(host: CanvasTextHost) {
     this._host = host;
@@ -225,13 +236,45 @@ export class CanvasText {
     let top = element;
     while (top?.parent instanceof Element) top = top.parent;
     const root = parent && top ? this._host.styleOf(top) : null;
+    const kept = this._fontsAgainst(cascade, parent, root ?? null);
+    const known = kept.get(value);
+    if (known !== undefined) return known;
     const style = cascade.canvasFont(value, parent, this._host.families, root);
-    if (!style) return null;
-    return {
+    const font = style && {
       text: canvasFontText(style),
       size: style.fontSize,
       stretch: stretchKeyword(style.fontStretch) ?? 'normal',
     };
+    if (kept.size >= STYLES_KEPT) kept.clear();
+    kept.set(value, font);
+    return font;
+  }
+
+  /**
+   * The fonts worked out against `parent`, while all they read stands: the
+   * cascade and its viewport, which a `vw` is of, the faces, and the root's
+   * style, which a `rem` is of. A page that draws its canvas a glyph at a
+   * time sets `font` before each, hundreds of times a frame with a handful
+   * of values, and each one made a computed style.
+   */
+  private _fontsAgainst(
+    cascade: Cascade,
+    parent: ComputedStyle | null,
+    root: ComputedStyle | null,
+  ): Map<string, CanvasFont | null> {
+    const at = `${this.generation} ${cascade.unitWidth} ${cascade.unitHeight} ${cascade.scale}`;
+    const key: object = parent ?? cascade;
+    let kept = this._fonts.get(key);
+    if (
+      !kept ||
+      kept.cascade !== cascade ||
+      kept.root !== root ||
+      kept.at !== at
+    ) {
+      kept = { cascade, root, at, fonts: new Map() };
+      this._fonts.set(key, kept);
+    }
+    return kept.fonts;
   }
 
   /** What a font a context holds comes to now, which a face landing moves,

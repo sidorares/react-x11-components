@@ -47,6 +47,8 @@ export interface MediaStreamsDeps {
   /** Whether the window has transient activation, which `getDisplayMedia`
    *  needs (HTML 6.4.1). Absent, it never has. */
   activated?(): boolean;
+  /** Spends it, and gives it back. */
+  activation?: { spend(): void; restore(): void };
   /** Whether the realm's document is fully active, or absent where it always
    *  is: one whose frame is gone captures nothing. */
   active?(): boolean;
@@ -1298,6 +1300,9 @@ export function installMediaStreams(deps: MediaStreamsDeps): {
         );
       }
       if (controller) controller.bound = true;
+      // spent while the user is asked, and given back with the capture
+      // (Screen Capture, 5.1)
+      deps.activation?.spend();
       const capture = ask('mdGetDisplayMedia', {
         video: video === true ? {} : video,
         audio: audio === true ? {} : audio || false,
@@ -1321,6 +1326,7 @@ export function installMediaStreams(deps: MediaStreamsDeps): {
           controller.open = true;
           deps.later?.(() => (controller.open = false));
         }
+        deps.activation?.restore();
         return stream;
       });
       if (controller) {

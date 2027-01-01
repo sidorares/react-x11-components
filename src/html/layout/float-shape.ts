@@ -15,7 +15,7 @@
 import type { Box } from './boxes.js';
 import { resolve } from '../css/values.js';
 import type { Len } from '../css/values.js';
-import { shapePolygons } from '../css/basic-shape.js';
+import { polygonAt, shapePolygons } from '../css/basic-shape.js';
 import { gradientOf, urlOf } from '../css/style.js';
 import type { BackgroundImage, ClipPath } from '../css/style.js';
 import { alphaOf as colorAlpha } from '../css/values.js';
@@ -255,15 +255,8 @@ function shapeAreaPolygons(box: Box, path: ClipPath): number[][] | null {
   const { x: x0, y: y0, w: width, h: height } = ref;
   if (path.shape === 'url') return null;
   if (path.shape === 'polygon') {
-    const points = path.points ?? [];
-    const poly: number[] = [];
-    for (let i = 0; i + 1 < points.length; i += 2) {
-      poly.push(
-        x0 + resolve(points[i], width),
-        y0 + resolve(points[i + 1], height),
-      );
-    }
-    return [poly];
+    const poly = polygonAt(path.points ?? [], path.round, width, height, FINE);
+    return [poly.map((v, i) => v + (i % 2 ? y0 : x0))];
   }
   if (path.shape === 'basic') {
     if (!path.basic) return null;

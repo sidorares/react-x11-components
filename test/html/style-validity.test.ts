@@ -492,8 +492,8 @@ test('a name no property has is an expando on the style, as in a browser, and ma
     `<style>@font-face { font-family: f; src: url(f.woff2); }</style>
     <div id="e"></div><script>
     var e = document.getElementById('e');
-    var before = 'corner' in e.style;
-    e.style.corner = 'auto';
+    var before = 'bend' in e.style;
+    e.style.bend = 'auto';
     e.style['--x'] = '1';
     e.style.setProperty('corners', 'round');
     e.style.setProperty('--y', '2');
@@ -502,7 +502,7 @@ test('a name no property has is an expando on the style, as in a browser, and ma
     var face = document.styleSheets[1].cssRules[0].style;
     face.setProperty('font-display', 'swap');
     console.log('out ' + JSON.stringify([
-      before, e.style.corner, e.style.getPropertyValue('corner'),
+      before, e.style.bend, e.style.getPropertyValue('bend'),
       e.style.getPropertyValue('corners'), e.style['--x'],
       e.style.getPropertyValue('--x'), e.style.getPropertyValue('--y'),
       e.style.cssText, 'color' in e.style, 'backgroundColor' in e.style,
@@ -570,7 +570,9 @@ test('a keyword property takes its keywords each at most once, as the three brow
     ['display', 'flex ruby', ''],
     ['opacity', '50%', '0.5'],
     ['opacity', '2.5e-1', '0.25'],
-    ['opacity', 'auto', ''],
+    // WPT's css-color/parsing/opacity-auto-valid.tentative
+    ['opacity', 'auto', 'auto'],
+    ['opacity', 'auto 0.5', ''],
     ['opacity', '1.', ''],
     ['image-orientation', 'from-image', 'from-image'],
     ['image-orientation', '30deg', ''],

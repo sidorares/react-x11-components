@@ -41,5 +41,25 @@ export function environmentValue(
   name: string,
   indices: readonly number[] = [],
 ): string | undefined {
-  return indices.length ? undefined : ENVIRONMENT.get(name);
+  if (indices.length) return undefined;
+  return linked?.get(name) ?? ENVIRONMENT.get(name);
+}
+
+/** The variables the image being styled was linked with
+ *  (`link-params.ts`), which are its document's alone. */
+let linked: ReadonlyMap<string, string> | null = null;
+
+/** Runs `style` with an image's linked parameters as its document's
+ *  environment variables. */
+export function withLinked<T>(
+  parameters: ReadonlyMap<string, string> | null,
+  style: () => T,
+): T {
+  const before = linked;
+  linked = parameters;
+  try {
+    return style();
+  } finally {
+    linked = before;
+  }
 }

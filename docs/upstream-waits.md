@@ -232,6 +232,22 @@ listed here so this page is the one index.
   (`undici.ts`). When the peer range's floor reaches 8.11.2, the two can be
   one check; neither goes while an older undici can be installed. See
   "`src/html/undici.ts` is the fifth" and "A page's WebSocket".
+- **undici** nodejs/undici#6502: its `WebSocket` answers a server's close
+  frame with the code and not the reason, for which WPT's
+  opening-handshake/005 server waits for good. Nothing to take out here.
+- **undici** nodejs/undici#6503: its `WebSocket` has no way to hold back what
+  it receives. Its `WebSocketStream` does (nodejs/undici#5503), but takes no
+  headers and no dispatcher, so a handshake over it would have no `Origin`
+  and no cookies. That leaves WPT's stream/tentative/backpressure-receive
+  failing. When it takes both, a page's `WebSocketStream` goes over it.
+- **undici** nodejs/undici#6501: its `WebSocket` calls a close clean with
+  bytes still unsent as the server closed, which `runtimeSocket` notes for
+  itself (`cut`, in `network.ts`): take that out when undici says so itself.
+- **undici**, its `WebSocket`, no issue filed: it compresses nothing it sends.
+  A connection that goes after the page's own close and before the server's
+  close frame is an `error` as well as a close, in 41 of 60 tries against a
+  server that closes at the same time, where no connection was failed:
+  `runtimeSocket` tells it as a close of 1006 alone (`closed && opened`).
 - **typescript-eslint**: no release supports TypeScript 7, so eslint covers
   the JavaScript alone. Add it back when one does. See "Linting".
 - **werift**: `recycleAnyKind`, `dataFirst` and `restartsWithIceChars` reach

@@ -26,6 +26,7 @@ import {
   rgbaOf,
   rgbaUnclipped,
 } from './color.js';
+import { madeSize } from './calc-size.js';
 import { accumulateFilters, interpolateFilters } from './filter.js';
 import { isAutoInset } from './decoration-inset.js';
 import type { AutoInset } from './decoration-inset.js';
@@ -162,7 +163,7 @@ export function interpolateField(
   if (key === 'borderImage' && (q === 0 || q === 1)) {
     return interpolateBorderImage(a, b, q) ?? (q === 0 ? a : b);
   }
-  if (!MIXED_AT_ENDS.has(key)) {
+  if (!MIXED_AT_ENDS.has(key) && !addedAtEnd(key, a, b)) {
     if (q === 0) return a;
     if (q === 1) return b;
   }
@@ -748,6 +749,15 @@ function interpolateClipPaths(
     if (!edges || radii === undefined || radiiY === undefined) return undefined;
     return { ...inA, lengths: edges, radii, radiiY };
   }
+  // square corners as corners rounded by nothing, and no less than that
+  if (a && b && (a.round || b.round)) {
+    const out = mix(
+      { ...a, round: a.round ?? 0 },
+      { ...b, round: b.round ?? 0 },
+      q,
+    ) as ClipPath | undefined;
+    return out && { ...out, round: Math.max(0, out.round ?? 0) };
+  }
   return clampRadii(mix(a, b, q));
 }
 
@@ -900,7 +910,10 @@ function addClipPaths(a: ClipPath | null, b: ClipPath | null): unknown {
     case 'polygon': {
       if (a.fillRule !== b.fillRule || !a.points || !b.points) return undefined;
       const points = add(a.points, b.points);
-      return points ? { ...b, points } : undefined;
+      const round = (a.round ?? 0) + (b.round ?? 0);
+      return points
+        ? { ...b, points, ...(round ? { round } : null) }
+        : undefined;
     }
     case 'basic': {
       const x = a.basic;
@@ -966,17 +979,18 @@ function interpolateShadows(
   return out;
 }
 
-/** Two `calc-size()`s `q` of the way between, as the sums they are: a
- *  calculation no sum says goes over at the half-way point. */
+/** Two `calc-size()`s `q` of the way between (`madeSize`). */
 function mixSizes(
   a: SizeOf | null,
   b: SizeOf | null,
   q: number,
 ): SizeOf | undefined {
-  if (!a || !b || a.calc || b.calc) return undefined;
+  if (!a || !b) return undefined;
+  // a percentage basis runs with no keyword's size (`sizesMeet`)
+  const ofBox = (s: SizeOf) => !!s.calc || s.size !== 0;
+  if (!a.percent !== !b.percent && ofBox(a.percent ? b : a)) return undefined;
   const plus = mix(a.plus, b.plus, q);
-  if (plus === undefined) return undefined;
-  return { size: a.size + (b.size - a.size) * q, plus: plus as Len };
+  return plus === undefined ? undefined : madeSize(a, b, q, plus as Len);
 }
 
 /** The sizes `interpolate-size: allow-keywords` lets a keyword run in,
@@ -990,10 +1004,63 @@ const KEYWORD_SIZE_FIELDS = [
   ['maxHeight', 'maxHeightKeyword', 'maxHeightSize'],
 ] as const;
 
+/** A size of a style as an interpolation takes it: what it is of the size its
+ *  keyword gives — none of it for a length, all of it for the keyword alone —
+ *  and that keyword, null for `auto`, undefined for what runs with any. */
+interface SizeEnd {
+  keyword: ComputedStyle['widthKeyword'] | undefined;
+  size: SizeOf;
+  /** Whether it was written as a `calc-size()`. */
+  calc: boolean;
+  len: boolean;
+}
+
+function sizeEnd(
+  s: ComputedStyle,
+  [axis, keyField, sizeField]: (typeof KEYWORD_SIZE_FIELDS)[number],
+): SizeEnd | null {
+  // a limit keeps its keyword, and its `calc-size()`, beside `none`,
+  // where a size keeps them beside `auto` (WPT's interpolate-size-max-
+  // height-interpolation); `none` alone is no size a keyword stands for
+  const max = axis === 'maxWidth' || axis === 'maxHeight';
+  const value = s[axis];
+  const keyword = s[keyField];
+  const sized = s[sizeField];
+  if (value === 'none' && !(max && (keyword || sized))) return null;
+  if (value !== (max ? 'none' : 'auto')) {
+    const size: SizeOf = { size: 0, plus: value as Len };
+    // as it was written, where that needs no box
+    if (sized?.flat !== undefined) size.flat = sized.flat;
+    if (sized?.percent) size.percent = true;
+    return { keyword: undefined, size, calc: !!sized, len: true };
+  }
+  // one that is a percentage of a height that is not there has none of any
+  const free = !keyword && !!sized && !sized.calc && sized.size === 0;
+  return {
+    keyword: free ? undefined : keyword,
+    size: sized ?? { size: 1, plus: 0 },
+    calc: !!sized,
+    len: false,
+  };
+}
+
+/** Whether two sizes are of one keyword, or one of them of none, and may run
+ *  or add: a keyword and a length where `interpolate-size` lets them, and a
+ *  `calc-size()` with either in any case (CSS Values 5, 9.3 and 12.1), but
+ *  not one of a percentage with a keyword, each a basis of its own. */
+const sizesMeet = (a: SizeEnd, b: SizeEnd, keywords: boolean): boolean =>
+  (keywords || a.calc || b.calc) &&
+  (a.keyword === undefined ||
+    b.keyword === undefined ||
+    a.keyword === b.keyword) &&
+  !(a.size.percent && b.keyword !== undefined) &&
+  !(b.size.percent && a.keyword !== undefined);
+
 /**
  * The fields of a size written so that a size between a
  * length and a keyword runs, as `interpolate-size: allow-keywords` lets it
- * (CSS Values 5, 12.1): both ends as a `calc-size()` of the keyword — the
+ * (CSS Values 5, 12.1), and one between either and a `calc-size()` whatever
+ * that says: both ends as a `calc-size()` of the keyword — the
  * length as none of the keyword's size and the length added, the keyword
  * as all of it, a `calc-size()` already as it is — so that its `calc-size()`
  * field runs between the two as any record of numbers does,
@@ -1005,48 +1072,75 @@ const KEYWORD_SIZE_FIELDS = [
 export function keywordSizes(
   was: ComputedStyle,
   now: ComputedStyle,
+  /** Whether `interpolate-size` lets a keyword run. */
+  keywords: boolean,
 ): { was: Partial<ComputedStyle>; now: Partial<ComputedStyle> } | null {
   let out: { was: Partial<ComputedStyle>; now: Partial<ComputedStyle> } | null =
     null;
-  for (const [axis, keyField, sizeField] of KEYWORD_SIZE_FIELDS) {
-    // a limit keeps its keyword, and its `calc-size()`, beside `none`,
-    // where a size keeps them beside `auto` (WPT's interpolate-size-max-
-    // height-interpolation); `none` alone is no size a keyword stands for
-    const max = axis === 'maxWidth' || axis === 'maxHeight';
-    const holder = max ? 'none' : 'auto';
+  for (const fields of KEYWORD_SIZE_FIELDS) {
+    const [axis, keyField, sizeField] = fields;
+    // most styles give a size the same way, and pay three comparisons
     if (
-      [was, now].some(
-        (s) => s[axis] === 'none' && !(max && (s[keyField] || s[sizeField])),
-      )
+      was[sizeField] === now[sizeField] &&
+      was[keyField] === now[keyField] &&
+      (was[axis] === now[axis] ||
+        (typeof was[axis] !== 'string' && typeof now[axis] !== 'string'))
     ) {
       continue;
     }
-    const ends = [was, now].map((s) =>
-      s[axis] === holder
-        ? { keyword: s[keyField], size: s[sizeField] }
-        : { len: s[axis] as Len },
-    );
-    const [a, b] = ends;
-    const keyword =
-      'keyword' in a ? a.keyword : 'keyword' in b ? b.keyword : undefined;
-    if (keyword === undefined) continue;
-    if ('keyword' in a && 'keyword' in b) {
-      // one keyword both ends: written alike where one is a calc-size()
-      if (a.keyword !== b.keyword || !a.size === !b.size) continue;
+    const a = sizeEnd(was, fields);
+    const b = sizeEnd(now, fields);
+    if (!a || !b) continue;
+    if (a.len && b.len) {
+      // two lengths run as lengths, however one was written
+      if (a.calc === b.calc) continue;
+      out ??= { was: {}, now: {} };
+      Object.assign(out.was, { [sizeField]: null });
+      Object.assign(out.now, { [sizeField]: null });
+      continue;
     }
-    const as = (end: (typeof ends)[number]): Partial<ComputedStyle> => ({
-      [axis]: holder,
-      [keyField]: keyword,
-      [sizeField]:
-        'len' in end
-          ? { size: 0, plus: end.len }
-          : (end.size ?? { size: 1, plus: 0 }),
+    if (!sizesMeet(a, b, keywords)) continue;
+    const as = (end: SizeEnd): Partial<ComputedStyle> => ({
+      [axis]: axis.startsWith('max') ? 'none' : 'auto',
+      [keyField]: a.keyword ?? b.keyword ?? null,
+      [sizeField]: end.size,
     });
     out ??= { was: {}, now: {} };
     Object.assign(out.was, as(a));
     Object.assign(out.now, as(b));
   }
   return out;
+}
+
+/**
+ * A size added onto the one under it where one of them is no length (Web
+ * Animations 1, 5.4.4): `100px` onto `fit-content` is `calc-size(fit-content,
+ * size + 100px)`. Null where the two do not add, two keywords among them, and
+ * the value replaces what is under it; undefined where both are lengths,
+ * which add as any do.
+ */
+export function addedSize(
+  prop: keyof ComputedStyle,
+  under: ComputedStyle,
+  value: ComputedStyle,
+  keywords: boolean,
+): Partial<ComputedStyle> | null | undefined {
+  const fields = KEYWORD_SIZE_FIELDS.find(([axis]) => axis === prop);
+  if (!fields) return undefined;
+  const [axis, keyField, sizeField] = fields;
+  const a = sizeEnd(under, fields);
+  const b = sizeEnd(value, fields);
+  if (!a || !b) return null;
+  if (a.len && b.len && !a.calc && !b.calc) return undefined;
+  const plus = sum(a.size.plus, b.size.plus);
+  if (plus === undefined) return null;
+  if (a.len && b.len) return { [axis]: plus, [sizeField]: null };
+  if (!sizesMeet(a, b, keywords)) return null;
+  return {
+    [axis]: axis.startsWith('max') ? 'none' : 'auto',
+    [keyField]: a.keyword ?? b.keyword ?? null,
+    [sizeField]: madeSize(a.size, b.size, null, plus as Len),
+  };
 }
 
 /**
@@ -1126,6 +1220,12 @@ const OBLIQUE = 14;
  *  interpolation of them, across, down and in depth. */
 const NO_MOVE = Object.freeze([0, 0, 0]);
 const NO_SCALE = Object.freeze([1, 1, 1]);
+
+const addedAtEnd = (key: string, a: unknown, b: unknown): boolean =>
+  // a size added to reads as the two terms it runs between, the other times
+  // 0, as Chromium writes one
+  key.endsWith('Size') &&
+  !!((a as SizeOf | null)?.of ?? (b as SizeOf | null)?.of);
 
 /**
  * The fields an interpolation is worked out for at either end too, where

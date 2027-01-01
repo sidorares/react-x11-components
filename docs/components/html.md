@@ -417,7 +417,9 @@ conditions on the sheet it brings in, as though an `@media` block were
 around all of it (CSS Cascade 4, 2): the sheet is asked for once, whatever
 the width, and its rules hold where the queries do, a resize across one of
 their breakpoints restyling as it does for `@media`. One that can hold
-nowhere here, `print`, is not asked for. A `<link rel=stylesheet>`'s or a
+nowhere here, `print`, is not asked for.
+An import's `scope(…)` (CSS Cascade 6, 2.1) scopes the sheet it brings in, and what that imports, as an `@scope` rule around it would.
+A `<link rel=stylesheet>`'s or a
 `<style>`'s `media` attribute is the same (HTML 4.2.4, 4.2.6): `<link
 media="(max-width: 600px)" href="mobile.css">` is asked for at any width
 and styles the document where it is that narrow, and
@@ -433,7 +435,11 @@ document's preferred style sheet set (CSSOM 6.2), and one titled otherwise
 styles nothing, as in every browser, though a `<link>` of it is asked for
 and told its `load`.
 A sheet with no title is in every set, and a titled `rel="alternate
-stylesheet"` in none until a script enables it.
+stylesheet"` in none until a script enables it, or a
+`<meta http-equiv="default-style">` names its title, which makes its set the
+preferred one.
+A `<link>`'s `sheet` is null, and it is in no `styleSheets`, until its sheet
+is in.
 
 A stylesheet may be handed over as bytes instead, with the charset the
 protocol named if it named one: `{ kind: 'stylesheet', bytes, charset }`.
@@ -807,7 +813,8 @@ marker draws the `list-style-type`'s marker, as a gradient
 
 A `url()` of a string takes request URL modifiers after it (CSS Values 5,
 4.5.1.3) wherever an image goes — a background layer, an `image-set()`
-option, a border image, a mask, a list marker:
+option, a border image, a mask, a list marker — and in an `@import` and a
+`@font-face`'s `src`:
 
 - **`cross-origin(anonymous | use-credentials)`:** the image is asked for by
   CORS, as an `<img crossorigin>`'s is, and another origin's answer that
@@ -820,7 +827,14 @@ option, a border image, a mask, a list marker:
 
 Each is said at most once, in any order, and they read back in that order.
 An unquoted `url(` takes none, and a modifier that is none of these drops
-the declaration.
+the declaration, the `@import` or the `src` entry.
+An imported sheet and a font are held to them as an image is, and a font,
+which is always asked for by CORS, is sent cookies under `use-credentials`
+alone.
+So is the document a box's `filter` names a `<filter>` of, which the
+document has to be let read: one of its own origin, or let through by CORS
+under `cross-origin()`.
+Modifiers in a drawing's own `filter` are not read yet.
 
 Not yet: an `@import` and a `@font-face` `src` read no modifiers.
 
@@ -1318,7 +1332,11 @@ charset }` — the `<script>` is the request's `element`, and the root
   `text/json`, or a type ending `+json`), a CSS module's `text/css`, where a
   text module's may say anything, and its default export is its value, made
   in the page's realm. A module two `<script>`s name is one module, run once,
-  and what it threw is reported for each. A worker has no CSS modules: there
+  and what it threw is reported for each.
+  A `<link rel=stylesheet import>` applies a CSS module, its specifier
+  resolved by the import map: the sheet `import()` of it gets, in the link's
+  place among the document's or the shadow tree's sheets, under its `media`.
+  A worker has no CSS modules: there
   `type: 'css'` is a `TypeError`, and nothing is asked for. A module worker
   hears what was posted to it, and a module shared worker its `connect`, once
   its graph has run, as a classic one hears them after its script: what sets
@@ -2216,6 +2234,8 @@ them, and to another peer the host can reach.
   `Content-Type` is `application/wasm` and nothing more, its case aside.
 - **`getDisplayMedia` wants a press** (Screen Capture 5.2): with no
   transient activation it rejects with an `InvalidStateError`.
+  The press is spent while the user is asked, so a second call is refused, and
+  is given back once there is a capture.
   A document whose Permissions Policy has no `display-capture`, as a frame of
   another origin has none its `allow` does not hand it, is refused with
   nobody asked.
@@ -2515,6 +2535,7 @@ them, and to another peer the host can reach.
   scope's own `port` is the other end of `audioWorklet.port`: messages cross
   as strings, of the values a scope makes (numbers, strings, objects,
   arrays, buffers and their views, maps, sets, dates, errors).
+  The scope's `performance.now()` is on the page's clock.
   A constructor that throws, or options the scope cannot make again (a
   `Blob`), is the node's `processorerror`, an `ErrorEvent` with where an
   Error was thrown; a thrown string has no place to tell.
@@ -2533,8 +2554,11 @@ them, and to another peer the host can reach.
   property shows a frame late, the picture before standing until then.
   Its context writes down what is drawn, which the page's canvas code draws
   again, so gradients, filters and shadows are a `<canvas>`'s.
-  What a property reads back is what was set, and `getTransform`,
-  `isPointInPath` and `isPointInStroke` are not there.
+  What a property reads back is what was set, `getTransform` answers the
+  painter's own, and `isPointInPath` and `isPointInStroke` are not there.
+  It draws an inline box too, a `::before`'s or a `::first-letter`'s as much,
+  by that box's styles.
+  What it draws after an `await` is not drawn.
   An image `drawImage` is handed from the style map is drawn where the page
   could read it, and otherwise not.
 - **A canvas's text is drawn in the document's fonts**: `fillText`,
@@ -3740,7 +3764,9 @@ again where the page plays it. It tells `animationstart`,
 `AnimationEvent` on the clock's timeline and on a scroll's alike — on a
 scroll's, its elapsed time is of a timeline a hundred seconds long, as in
 Blink, and the end of its scroller's scroll is in the active phase of one
-that ends there. What a style does to one the page holds is its own at once, where the
+that ends there.
+An element that is `display: none` runs the animations that set `display`, which may show it, and no others; and an animation or a transition whose time is up as its element stops being displayed has ended, and is not cancelled.
+What a style does to one the page holds is its own at once, where the
 page asks it anything (CSS Animations 2, 4.2): new, it is play-pending
 until the paint that first shows it, with no start time; an
 `animation-play-state` that pauses it or plays it again makes it
@@ -4054,6 +4080,10 @@ pseudo-elements are there.
   included, and what the host mounted over it shows nothing until the
   transition is over, since the transition is drawn over everything; it
   still takes the input that reaches it, as a browser's frames do.
+  A name, a class or a group a shadow tree's rule gives counts where the page
+  lists the tree, `startViewTransition({ shadowRoots: [root] })`, and an
+  element in one pairs with one outside it. A name an element's identity or
+  `id` made reads back as `match-element` in an effect's `pseudoElement`.
 - **The tree.** `::view-transition`, in the top layer over everything, holds
   a group for each name, in the order the names were found: the old
   state's, the root's first, then the new state's, each state's in the
@@ -4807,6 +4837,11 @@ its attributes', a CSS transform's too, and a run of text is measured in the
 element's font.
 Each element has its interface, `createSVGMatrix` and `createSVGPoint` among
 what an `<svg>` makes.
+`getBBox()` takes `{ fill, stroke }`, the stroke's box being around its caps
+and joins as drawn; its `markers` and `clipped` are not read.
+A shape in a `<defs>` or under `display: none` has the box it would have if it
+were rendered, and a `<symbol>` itself, or a shape that is `display: none`, one
+of nothing.
 A negative width, height or radius is `auto`, so a shape with one has a box of
 nothing, an ellipse's `auto` radius is its other one, and an `<image>`'s `auto`
 or negative size is its image's natural size, or of its other side through its
@@ -4874,6 +4909,10 @@ and `y` its element's lists give it or where the one before ended, moved by
 `getEndPositionOfChar()`, `getExtentOfChar()`, `getRotationOfChar()` and
 `getCharNumAtPosition()` read them, down the line where `writing-mode` runs
 it down.
+A character's length has the `letter-spacing` and `word-spacing` after it, one
+that reads from right to left starts at its right, a point is looked for in
+each character's cell as it is turned, and `selectSubString()` selects.
+`caretPositionFromPoint()` finds the nearer side of the character at the point.
 What a `<textPath>` holds is on its path, its own `path`'s or that of the
 shape its `href` names, from its `startOffset`, on its `side`, and what falls
 past the path's end is not drawn.
@@ -4937,8 +4976,12 @@ worked out: it reads the value at rest.
 outermost `<svg>`'s clock, which starts at the document's `load` and which
 `pauseAnimations()`, `unpauseAnimations()` and `setCurrentTime()` drive
 (`src/html/scripts/smil.ts`). Their begin and end lists take offsets,
-syncbases, events, `repeat(n)`, `accessKey()` and `indefinite`, with `dur`,
-`repeatCount`, `repeatDur`, `min`, `max`, `restart` and `fill`. Values go by
+syncbases, events, `repeat(n)` and `indefinite`, with `dur`,
+`repeatCount`, `repeatDur`, `min`, `max`, `restart` and `fill`.
+As in every browser, `accessKey()` begins and ends nothing and `attributeType`
+is not read, and a seek back to before an interval began takes back the times a
+script or an event gave.
+Values go by
 `values`, `from`, `to` and `by`, every `calcMode` with `keyTimes` and
 `keySplines`, `additive` and `accumulate`, over numbers, lengths in any unit,
 colours, `currentColor` and `inherit`, lists, transforms, path data and a
@@ -5380,7 +5423,7 @@ origin.
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `allow-same-origin`    | has an opaque origin, whatever its address, so the page has it by a number, as any other origin's frame, and it has the page so. `self.origin` is `null`, `location.origin` still its address's. `document.cookie`, `localStorage` and `navigator.locks` are a `SecurityError`, every permission is `denied` and no user is asked, a request says `Origin: null` and carries no `same-origin` cookies, and no service worker has it. |
 | `allow-scripts`        | runs nothing, whoever puts a script in, shows its `<noscript>` and what a `<canvas>` holds, and focuses nothing by `autofocus`.                                                                                                                                                                                                                                                                                                      |
-| `allow-forms`          | submits no form.                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `allow-forms`          | submits no form, tells none its `formdata`, and closes no dialog by one.                                                                                                                                                                                                                                                                                                                                                             |
 | `allow-popups`         | opens no window or tab. With it a window it opens has its flags, unless `allow-popups-to-escape-sandbox` lets the window out, and is never a tab, which cannot carry them: one with no opener is a window of `popups.open` in a group of its own, and with no `popups`, or where it refuses, nothing opens.                                                                                                                          |
 | `allow-top-navigation` | sends the top window nowhere. `allow-top-navigation-by-user-activation` lets a press do it.                                                                                                                                                                                                                                                                                                                                          |
 | `allow-downloads`      | saves no file.                                                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -6326,7 +6369,8 @@ It has no rung on a Mac yet, where a page holds its sentinel and the screen
 blanks as it would have, which is what core makes of a desktop that ignores the
 ask.
 With no seam a request is refused, as it is where a browser has no wake lock.
-A request is refused, too, in a document hidden or not fully active, where the
+A request is refused, too, in a document hidden or not fully active, with an
+`InvalidStateError`, and with a `NotAllowedError` where the
 policy feature is off, and where the `screen-wake-lock` permission is not
 granted: a host with `permissions` says, with a press behind the request to ask
 on, and one that hands a `wakeLock` and no `permissions` has decided, as it has
@@ -7847,6 +7891,7 @@ same answer, so what a test reads is what a screen reader hears.
   an input button's `value`, an image's `alt`, a fieldset's first shown
   legend, a table's first shown caption, a drawing's `<title>` — then its
   content where its role is named by it, then its `title`.
+  What its `aria-actions` names is no part of it, however deep.
 - A dialog or an article no author named is named by its first heading.
 - Text is what the document draws: white space collapsed, `text-transform`
   applied, and a `::before` or an `::after` with its counters counted. A
@@ -8764,6 +8809,8 @@ Its first header group and its first footer group, where they say
 a break inside it reaches, the body taking the room that leaves, as Blink
 repeats them (CSS Tables 3, 9.4); not where a box between the table and the
 columns clips, since that box's height would not count the room.
+What is positioned in one goes with each copy, but not a box placed against
+something outside it.
 A box with a height and nothing in it, a float among them, is cut wherever a
 column ends and goes on at the head of the next.
 A block that is a formatting context of its own, a `flow-root` say, breaks as
@@ -8779,6 +8826,11 @@ A break `break-before` or `break-after` avoids (`avoid`, `avoid-column`), on a
 box or on what is about it, a flex item's included, goes to the last break
 before it in the column that is not avoided and has something with a height
 before it, and falls where it would where there is none.
+Each line of a column flex box that wraps is broken on its own, by the rules
+of its own items; a break forced or avoided after a line's last item is one
+after the flex box.
+An item that starts a column after a forced break keeps its margin above it, a
+negative one too.
 A box taller than its content, by a height of its own or one a column flex box
 gave it, that a break falls inside uses up the rest of that column, as Blink
 counts it: its height is not pushed on by what the break left at the column's
@@ -8790,6 +8842,7 @@ does — the content's height shared out between the columns, no less than the
 tallest thing that cannot break, then as much taller as lets the next line or
 box into a column, until they hold it all — so a page breaks where Chrome
 breaks it.
+What overflows a flex item past a forced break counts as content there.
 What is absolutely positioned in the columns, against a box in their flow, is
 shared out with the content, but for a box no break may fall inside:
 positioned boxes are laid out after the columns are set, so the container
@@ -9442,6 +9495,14 @@ row group's is placed in the row's own box; a gradient is placed so as much as
 an image is, and is drawn level with the page in a table a vertical writing
 mode turns.
 A `<col>` and a `<colgroup>` measure as that box, as CSS Tables 3 assigns it: `offsetWidth`, `getBoundingClientRect()` and `getClientRects()` read its columns across the rows, where they read nothing.
+
+`getBoxQuads()`, `convertQuadFromNode()`, `convertRectFromNode()` and
+`convertPointFromNode()` are on an element, a text and a document (CSSOM View's
+GeometryUtils), through every transform and a frame of the page's origin.
+A text's quads are its lines' rectangles, and a shape's in an `<svg>` its
+`getBBox()` through its matrix, whichever box is asked for.
+Two nodes that share no document the page may reach are a `SecurityError`, as
+Chromium has it.
 A table's client box is its wrapper's, as Firefox reads it: `clientWidth` and `clientHeight` are its `offsetWidth` and `offsetHeight`, its captions and its grid's border in them, `clientTop` and `clientLeft` are 0, and its scroll size is no less.
 `border-spacing` takes a length for the rows as well as the columns, and a
 table's `width` includes its borders, as HTML's rendering rules give every
@@ -9973,6 +10034,10 @@ notch through the corner's inner point.
 It takes one to four values as `border-radius` does, and there are the four
 corners' longhands, the sides' — `corner-top-shape` and its kin, one or two
 values — and the logical corners', `corner-start-end-shape` and its kin.
+A side's two radii are set together by `border-top-radius` and its kin, and a
+corner's radius with its shape by `corner-top-left`, a side's by `corner-top`
+and all four by `corner`, each under its logical names as well: `corner-top:
+bevel 10px 20px / 5px`. A radius left out is 0, and a shape `round`.
 `getComputedStyle` reads each corner's as a `superellipse()`, and a side's as
 one or two, `border-shape` leaving them as they were.
 It draws nothing on a corner with no radius.
@@ -10141,8 +10206,12 @@ drawn on, so a slanted edge is antialiased as a browser draws it and one along
 the box's edge is not; one whose vertices are all on a line leaves nothing.
 The `evenodd` rule is the X11 and Wayland contexts'; macOS and Windows clip by
 `nonzero`, which only a polygon that crosses itself can tell apart.
-`round`, which Chrome alone reads in a polygon, is not read, as Firefox and
-Safari read none.
+`polygon(round 8px, …)` rounds its corners, each by no more than half of
+either side it is between, in a `shape-outside`, an `offset-path` and a
+`border-shape` as well.
+`half-border-box` names the box half way through the borders.
+One on the root element cuts the canvas with it, the page's background and
+all.
 The element is a stacking context, painted whole among the positioned boxes as
 one under full opacity is, and its scrollable overflow is what it was, as a
 browser has it: a box hidden by a path alone still makes the page as long as
@@ -10157,6 +10226,10 @@ Where that is not all it holds — text, a `<use>`, a clip path of its own or on
 one of its shapes, a shape the rules size or hide — it is drawn, and cuts the
 box as a mask does, and so is one of another document, `url(clips.svg#id)`,
 once that is in and where the page may read it.
+Until that is in, and until every image of a `mask` is, nothing of the element
+is shown, as in Chrome.
+A `<clipPath>`'s own `transform` is in user units whatever its contents are
+in.
 A press, a move and `elementFromPoint` go by what it shows either way.
 A `url()` naming nothing that is a `<clipPath>` cuts nothing, and an inline
 box that is not atomic is not cut.
@@ -10304,6 +10377,11 @@ A percentage of a height that is not there is none, where `height: 10%` is
 `auto`; of a basis, which all of it waits for, it is `auto` as well.
 Every kind of box is sized so, in a block's flow, as a float, out of the flow,
 and as a flex or a grid item, and each is what a box holding it measures.
+An image, a canvas or a form control is worked out from its natural size, or
+from what its ratio makes of its other side, and carries the other side along;
+and `auto` as a least size is, on a box with an `aspect-ratio`, its content.
+A flex column whose own height is a `calc-size()` does not shrink its items to
+it.
 
 A page reads what it wrote, canonically and with its lengths resolved,
 wherever the size reads as computed: `calc-size(fit-content, size + 10px)`
@@ -10317,9 +10395,9 @@ What is not as it is there: a calculation with `anchor-size()`, `infinity` or
 `NaN` in it, a function of `size` no length comes of (`sqrt(size)`), a ratio
 of lengths (`size * (1px / 1px)`) and `clamp(none, size, 10px)` are refused;
 `size + 1em + 2px` reads `18px + size`, where Blink adds only what came before
-`size` and reads `16px + 2px + size`; and one running in an animation reads
-the sum it has come to, where Blink reads the two ends mixed, a calculation
-with a function in it going over half way.
+`size` and reads `16px + 2px + size`.
+One running in an animation reads the two ends mixed, as in Blink, but for a
+basis that is a `calc-size()` itself, which is written into the calculation.
 
 **Intrinsic sizes:**
 
@@ -10624,6 +10702,10 @@ lays it out where its timelines are at the read, its size included, as a
 browser brings style and layout up to date for a read.
 A document with a vertical writing mode's frame passes nothing over for
 that, since its boxes' ink is in the frame's axes.
+Any other animation or transition out of the viewport whose frames change
+nothing that can be seen has one some four times a second, so what it tells a
+page (`animationiteration`, `transitionend`) is late by up to a quarter of a
+second; one a scroll brings into view is sampled at the next frame.
 `animation-timeline`, `scroll-timeline-name` and `-axis`,
 `view-timeline-name`, `-axis` and `-inset`, the `scroll-timeline` and
 `view-timeline` shorthands, and `timeline-scope` answer `getComputedStyle` as
@@ -10851,8 +10933,13 @@ usually set on `:root`, a `width` or a `height`, a minimum or a maximum, or a
 logical size, runs between a length and a keyword — `height: 0` to `auto` —
 through a `calc-size()` of the keyword, both ends written as one
 (`calc-size(auto, size * 0)` to `calc-size(auto, size)`), and in `@keyframes`
-as well; two keywords still go over at once, and so does a keyword a frame
-adds onto, since nothing adds a length to one.
+as well; two keywords still go over at once.
+A `calc-size()` runs to or from a length or its own keyword whatever
+`interpolate-size` says, a function of `size` in it included, but not between
+a keyword and a percentage basis.
+A length a frame adds onto a keyword, where the two would run, is that much
+past the keyword's size.
+`interpolate-size` itself does not animate.
 A page that seeks an animation of a size and reads it in the same task reads
 where it went: the box is laid out again first.
 One under way that is turned back the way it came runs back as far as it had
@@ -11154,6 +11241,11 @@ Any containment on `<html>` or `<body>` keeps the body's background and
 laid out, no text to select, nothing to press or focus and no widget — where
 size containment applies to it, as it does not to an inline box (CSS
 Containment 2, 4.1).
+An `auto` one that the focus, an open popover or a view transition's element
+is moved into shows at the next read, far off or not, and is skipped again as
+they leave.
+What a page measures in a skipped one is laid out for the read, but for a
+popover or a dialog in it, which has no box.
 What animates in what it skips is not updated, as Chromium has it: a CSS
 animation's or transition's events wait, and its `finished` holds, until the
 box is shown again, while a seek and `getComputedStyle` still answer for it.
@@ -11408,6 +11500,8 @@ rule's.
 A shape's `pathLength` scales its `stroke-dasharray` and
 `stroke-dashoffset`, in an attribute or a rule, by its outline's length over
 it, and a `pathLength` of 0 draws the stroke whole (SVG 2, 9.4.3).
+It presents the property `path-length`, `none` or a length, which a rule or a
+`style` sets over it.
 A pattern with no tile, one with no `width` or `height`, a `viewBox` of no
 area or nothing in it, paints what a paint server that is not there does.
 A gradient's stop may be `currentcolor`, its stops are mixed in linear light
@@ -11472,11 +11566,23 @@ root's, and the image's natural ratio is the view's (SVG 2, 16.1.3); a
 `viewBox` that is no view keeps the root's, and one of no width or height
 draws nothing.
 A spatial media fragment, `#xywh=x,y,w,h` in whole pixels or
-`#xywh=percent:…`, cuts the image to that region of its natural size, or of
-its `viewBox` or 300 by 150 where it has none, and the region is its natural
-size; the last of several `&`-separated wins, one past the image's edge is
-cut to it, and a fragment with an `svgView()` in it is neither (Media
+`#xywh=percent:…`, shows that region of its natural size, or of its `viewBox`
+or 300 by 150 where it has none, in place of its `viewBox`, the image as large
+as it was; the last of several `&`-separated wins, one past the image's edge
+is cut to it, and a fragment with an `svgView()` in it is neither (Media
 Fragments URI 1.0, 4.2.2).
+A percentage past 100, a sign or white space in either kind makes it none, and
+a fragment directive (`:~:`) is no part of it.
+An SVG image is drawn with the parameters its element hands it (CSS Linked
+Parameters 1): `link-parameters: param(--tint: teal), param(color)`, `param()`s
+after the string of a `url()`, and `param()`s in the URL's fragment directive,
+`icon.svg#:~:param(--tint:teal)`.
+Each is an environment variable in the image, `env(--tint, black)`, which two
+elements showing one image each have their own of; `color` is its root's too.
+A value of a type, `param(--tint <color>: currentcolor)`, is computed against
+the element.
+A `<feImage>` takes them from its `style` attribute, and an `<iframe>` and an
+`<object>` that holds a document hand on none.
 XHTML's `<svg:svg>`, under a prefix declared for the SVG namespace, is the
 same element.
 A drawing `SvgView` cannot read — a colour it does not know, such as a root's
@@ -11956,6 +12062,11 @@ has its header row at the left with the rows under it.
   break straight after `<pre>`'s start tag is dropped, as HTML's parser
   drops it) and CSS Text 4's halves of it
 - `white-space-collapse` and `text-wrap-mode`
+- `white-space-trim`, on its own and in `white-space`, which sets it back to
+  `none` where it does not name it: `discard-before` and `discard-after` take
+  the collapsible space beside an inline box or an inline block, and
+  `discard-inner` all the white space at an inline box's start and end, or a
+  block container's up to its first segment break and from its last
 - `text-wrap` (Tailwind 4's `text-nowrap`, and `text-balance`: a heading of up
   to six lines broken at the narrowest width that keeps as many of them, and
   set in its whole width, as Chrome does it, under a clamp the lines the clamp
@@ -11980,7 +12091,7 @@ has its header row at the left with the rows under it.
   as `text-overflow`'s does — as Chrome, Firefox and WebKit cut it, where the
   newer property keeps whole words; `line-clamp: auto` shows as many lines as
   the box's `height` or `max-height` holds, a line counted where the box would
-  end were it cut after it: a box around the line ends where its own height
+  end were it cut after it, trimmed by a `text-box-trim` that ends there: a box around the line ends where its own height
   and limits say, so a line in a box taller than the room is past it, and one
   that overflows a box of no height, or of size containment, is not; a box of
   a formatting context of its own, a `flow-root`, that ends in the room after
@@ -12462,6 +12573,8 @@ drop cap three lines tall, whose capitals run from the first line's cap height
 down to the third line's baseline.
 `3 raise` stands it on the first line instead, and `3 2` sinks it two lines,
 with the block's lines starting lower by what is over them.
+In vertical text it stands in the middle of those lines, as the line's own
+letters stand in theirs.
 Its own `font-size` and `line-height` go for nothing, its margins and padding
 add to it, and the lines beside it go around it, those of the next block too
 where its own is shorter.
@@ -12931,6 +13044,8 @@ it, it is its `initial-value`, which `initial` gives it too; one with
 `inherits: false` starts again at its initial value on every element that sets
 it to nothing of its own; and one a `var()` makes invalid where it is computed
 is as though `unset`.
+A statement registers one too, `@property --gap <length>: 10px;` or
+`@property --kind type(a | b);`, which inherits and reads back as a block.
 One under an `@media` block registers only where the block holds, and a
 resize that turns the block over registers again.
 Each descriptor may be left out: `syntax` is then `*`, as it is where it is
@@ -13234,6 +13349,7 @@ range of an end.
 `color-mix()` mixes in any of the spaces above, premultiplied, so a colour
 mixed with `transparent` keeps its hue: Tailwind 4's `bg-blue-500/50` is
 written that way; with no space named it mixes in `oklab`.
+It takes any number of colours (CSS Color 5, 3.1): `color-mix(in srgb, red, lime, blue)` is a third of each, and one alone is that colour in the space.
 A percentage may be a math function that comes to one, clamped to 0% to 100%:
 `calc(var(--focus) * 100%)`.
 Two weights that come to nothing mix the colours evenly, seen through whole:
@@ -13386,6 +13502,10 @@ scheme is the palette's — `Canvas` its ground, `CanvasText` its text,
 this renderer's platform, and Chrome's in the other scheme, in an SVG image
 and for the ones the palette has none of.
 The deprecated ones are the colours they are the same as.
+`AccentColor` is the element's own `accent-color` where it has one, and
+`AccentColorText` black or white, whichever is read on it; in `accent-color`
+itself they are the parent's.
+A canvas's `AccentColor` is the palette's still.
 A `<mark>` is drawn in `Mark` and `MarkText`, yellow under black, as the HTML
 standard has it.
 `light-dark()` takes its first colour where the element's colour scheme is
@@ -13901,8 +14021,9 @@ border, background and outline, the colour and font it is drawn in — as any
 block holds them, a shorthand as its longhands.
 `page-orientation` is a descriptor and no property: an element's style and a
 style rule take no value of it but a keyword every property takes.
-A page-margin rule, `@top-left` and its kin, is in no list of rules, in an
-`@page` or anywhere else, and `insertRule` refuses one.
+A page-margin rule, `@top-left` and its kin, is a `CSSMarginRule` in its `@page`'s
+`cssRules`, with a `style` of its own, and `insertRule` refuses one anywhere
+else and anything else there. No page is laid out, so it is drawn nowhere.
 
 `@import` goes through the resource seam, its media queries kept as the
 conditions of what it imports, and a `<link>`'s or a `<style>`'s `media`
@@ -14105,6 +14226,7 @@ On a container that snaps on one axis, only an area the snapport shows
 across it is a snap position, so one pushed out to the side is passed over;
 an area of no width shows where it touches the snapport.
 An area is the nearest scroll container's on each axis that container scrolls on: one inside a single-axis scroll container, `overflow: auto clip`, is that container's area across and the outer snap container's down, as Chromium has it.
+Which of the two values of its `scroll-snap-align` is for which axis is then the inner container's writing mode's to say, and its `::column`s are handed out the same way.
 On both axes a
 scroll with no direction rests at the nearest pair of places, one on each,
 at which the snapport shows both areas, which may be one area's place on
@@ -14120,7 +14242,12 @@ frame for a quarter to most of a second, eased, with one `scrollend` at its
 end. A scroll of the same scroller ends it, but for one to where it is going
 already, which goes on; nested scrollers line the element up where the
 smooth scrolls inside them will leave it; and a scroller that snaps scrolls
-at once. A scroll that brings an element into view — `scrollIntoView`, the
+at once.
+Each of those methods answers a promise of `{ interrupted }`, settled once
+every scroll it started is over (CSSOM View 4).
+`scrollParent()` is the scroll container that scrolls an element, past one in
+a shadow tree the element is not in.
+A scroll that brings an element into view — `scrollIntoView`, the
 URL's fragment — lines the element up as its
 `scroll-snap-align` says where it is an area, whatever `block` and `inline`
 asked, in a container that snaps and in one that does not; A scroll container further out lines up the
@@ -14171,11 +14298,14 @@ the right in a right-to-left line, and in `vertical-rl`, where the block
 axis runs across (CSS Scroll Snap 1, 6.2). The viewport's are the
 document's principal writing mode's, the body's `writing-mode` and
 `direction`, which a browser hands the viewport (CSS Writing Modes 4, 8),
-with the root's `scroll-snap-type`. A multicol scroll container's
+with the root's `scroll-snap-type`.
+`scroll-snap-type: pair` (Scroll Snap 2) snaps both axes to one area, and
+takes none that lines up on one axis alone.
+A multicol scroll container's
 columns are snap areas where its `::column` has a `scroll-snap-align` (CSS
 Overflow 5, 5.1): each column box its layout set, in any writing mode; the
-only properties `::column` takes here are scroll snapping's, and a snap to a
-column names no element to a snap event. An area in a vertical writing
+only properties `::column` itself takes here are scroll snapping's, and a snap
+to a column names no element to a snap event. An area in a vertical writing
 mode is where the page draws it, through its frame's turn. A
 container's `scrollend` is told a frame after its last `scroll`, at the
 element, and the viewport's at the document, bubbling to the window, and not
@@ -14464,8 +14594,21 @@ scroll-button-disabled-no-focus has it.
 Enter and Space on a focused button scroll a page its way, and the button is
 `:focus`, and `:focus-visible` where the focus shows; the page hears the
 focus at the scroller, as for a marker.
-Not yet: `::column` and its markers, a group that scrolls to keep its active
-marker in view, `interactivity`, and what is in a slide that is not active
+
+**A multicol scroll container has a marker for each of its columns** (CSS
+Overflow 5, 5.1): `::column::scroll-marker`, in the group of the container or
+of the scroll container around it, which pages through text nobody cut into
+slides.
+Its rules inherit from `::column`, and take `:target-current` and its kin, a
+`:hover` and a `:focus` as any marker's do.
+A press scrolls to the column, lined up by `::column`'s `scroll-snap-align`
+where it has one, and Tab goes on from the first thing that starts in it.
+How many there are is the layout's to say, so a layout that comes to another
+number builds the group again and lays the document out once more, once; a
+document with no such rule does none of it.
+`getComputedStyle(el, '::column')` answers the column's style.
+Not yet: a `::column` of a `::before` or an `::after`, a group that scrolls to
+keep its active marker in view, `interactivity`, and what is in a slide that is not active
 hidden from an assistive technology.
 
 **A scroll marker group of links lights the one scrolled to** (CSS Overflow
@@ -15014,6 +15157,19 @@ Typing does not find an option.
 An `<optgroup>`'s label is a row over its options, unless a `<legend>` in it
 stands for it.
 
+**A control at `appearance: base` has its base look** (CSS Forms 1, as
+experimental Chrome draws it): its parent's font and colour, no ground and a
+1px border of its colour, so that a page styles it from there.
+The document draws its box, and a text field's widget is mounted bare in it.
+A checkbox and a radio button are boxes with a `::checkmark`, which the page
+styles and animates as it does a customizable option's, and a checkbox a
+script made `indeterminate` shows a dash.
+A `<meter>`'s fill is green, orange or red by its region, a `<progress>`'s its
+own colour, and a colour well is filled with its colour.
+A disabled one is at half its colour, under a `not-allowed` cursor.
+A `<select>` at `base` is at `base-select`, and a range keeps its own look.
+A meter's, a progress bar's and a range's parts are no pseudo-elements yet.
+
 **A list box at `appearance: base-select` is a customizable select's**
 (CSS UI 4), as Chrome 158 draws one.
 Its look is Chromium's base values over the UA sheet's: a 1px border of its
@@ -15029,6 +15185,11 @@ colour over it.
 It is pushed in the cascade as the UA's where the author's winning
 `appearance` is `base-select`, so a page's own rules for it win, and its
 options' rules are under an internal `:-rx-base-select`.
+Its options take the focus and the list box none, but by a `tabindex`: it is
+one stop for Tab, its first selected option or else its first.
+The arrow keys, Page Up, Page Down, Home, End and what is typed move the focus
+and select nothing; Space and Enter turn the option they are on over, and so
+does a click in one that takes many, leaving the rest as they are.
 **A drop-down at `appearance: base-select` is drawn by the document**, its
 button and its picker each by its own `appearance`, as Chrome has it.
 One whose `::picker(select)` is not at `base-select` has its button drawn all
@@ -15051,7 +15212,15 @@ so does the press that opened it, dragged to an option and released there;
 a press outside it, a second press on the select, Enter, Space and Escape
 shut it, and its `:open` follows.
 A press on anything else in the picker, text or a button, leaves it open.
-The arrow keys, Home and End move among its options.
+The arrow keys, Home and End move among its options, and Page Up and Page Down
+by as many as it shows.
+What is typed goes to the next option that starts with it.
+In a vertical writing mode the left and right arrows go along the options too.
+Tab shuts it and goes on from the select.
+A picker that holds more than options, a link or a button, is a dialog: its
+first focusable area has the focus as it opens, and Tab goes from one to the
+next and shuts nothing.
+A click of the user's on its label opens it, as one on a menu's label does.
 A picker longer than its room scrolls, by the wheel, its bar and the keys, and
 opens at its selected option.
 It shuts as its select is taken out, or is made a list box.
@@ -15059,8 +15228,12 @@ A closed picker is `display: none`, so its options have no boxes, unless the
 page gives it another `display`.
 It takes a starting style as it opens, and a transition of its `display` keeps
 it while it shuts, as a popover's does.
-Not yet: typing to find an option, and a `<select multiple>` drop-down, which
-Chrome draws as a popup of checkboxes.
+**A `<select multiple size=1>` is a drop-down that takes many**
+(whatwg/html#8189), as in Chrome.
+Its button says how many are selected, or the one that is, and a press, Space
+or Enter on an option turns it over and leaves the picker open.
+It is drawn as a customizable one whatever its `appearance`, since no widget
+here takes many from a menu.
 
 **A meter and a progress bar are the size HTML gives them.** 5em and 10em
 wide, 1em tall, border-box, as Blink and WebKit size them; they took no room
@@ -15385,6 +15558,7 @@ factor that makes the line as wide as its box.
 The factor is the line's scalable text and the room left over, over its
 scalable text: an atomic inline, an inline box's edges, a letter spacing of a
 length and a `text-indent` are not scaled.
+A spacing of a percentage is of the scaled size, and grows with its text.
 
 - `consistent`, the mode a fit names none of, scales every line by the least
   factor.
@@ -15395,15 +15569,18 @@ length and a `text-indent` are not scaled.
   least `shrink` does where it is 100% or less.
 
 `grow` takes no factor under 1, and `shrink` none over.
-The lines keep where they broke, a quarter of a pixel short of the line, and
-the lines stand where the scaled ones would break anywhere else: a line that
-broke where no space is, or where the scaled text would go past it.
+The lines keep where they broke, and stand as they were where the scaled ones
+would break anywhere else, as a line broken in a word may.
+A line with no text to scale has no say in the others' factor.
 An inline box's rect and background are as tall as its scaled text, at the
 factor of the first line it is on.
-Where every line is scaled alike, the block's own face is too, so a line
-shrunk to fit is as tall as its smaller text, as in Chrome.
+Each line is set as though the block's own font were the scaled one there, as
+in Chrome: a line height that is a number, a `vertical-align`, a
+`text-box-trim`, emphasis marks, and an underline's `auto` thickness and
+percentage offset are all of it, and a length is not.
+A vertical line is fitted to its height.
 A block beside a float fits nothing, as the specification has it, and nor does
-a vertical line or one measured for its width.
+a line with upright characters in it or one measured for its width.
 `getComputedStyle` reads `text-fit` without `consistent`, with nothing after
 `none` and with a calculation as the percentage it comes to, and it inherits.
 

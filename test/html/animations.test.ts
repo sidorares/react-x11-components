@@ -93,6 +93,7 @@ import {
   treeOf,
   view,
 } from './harness.js';
+import { cssomStyle } from '../../src/html/computed.js';
 import type { LaidBox } from './harness.js';
 
 afterEach(cleanup);
@@ -6194,12 +6195,16 @@ test('animation-trigger, timeline-trigger and trigger-scope are read', async () 
       '#d{animation-trigger:--t play;animation-trigger:--t jump}' +
       '#e{timeline-trigger:--t view() contain / cover, view(x 10px 20%) --u}' +
       '#f{timeline-trigger:--t scroll(root x) 10% 50%;trigger-scope:--t}' +
+      '#h{timeline-trigger:view(), --u view(x) / cover}' +
+      '#i{timeline-trigger:--t view() / cover 10% auto}' +
       '#g{timeline-trigger-name:--t;timeline-trigger-source:view(inline);' +
       'timeline-trigger-activation-range:entry 100% exit 0%;' +
       'timeline-trigger-active-range-end:cover 90%;trigger-scope:all}' +
       '</style>' +
       '<p id="a">a</p><p id="b">b</p><p id="c">c</p><p id="d">d</p>' +
-      '<p id="e">e</p><p id="f">f</p><p id="g">g</p>',
+      '<p id="e">e</p><p id="f">f</p><p id="g">g</p>' +
+      '<p id="h">h</p><p id="i">i</p><p id="k">k</p>' +
+      '<p id="j" style="timeline-trigger-name:none;timeline-trigger-source:view()">j</p>',
   );
   const style = (id: string) => styleOf(node, id);
   assert.deepStrictEqual(style('a').animations.triggers, [
@@ -6234,6 +6239,14 @@ test('animation-trigger, timeline-trigger and trigger-scope are read', async () 
     axis: 'x',
     inset: [10, { pct: 20 }],
   });
+  // and written back: a trigger with no name without one, an end of `auto`
+  // kept (WPT's timeline-trigger-shorthand of December 2026)
+  const back = (id: string) =>
+    cssomStyle(style(id), 1, null)['timeline-trigger'];
+  assert.strictEqual(back('h'), 'view(), --u view(x) / cover');
+  assert.strictEqual(back('j'), 'view()');
+  assert.strictEqual(back('k'), 'none');
+  assert.strictEqual(back('i'), '--t view() / cover 10% auto');
   const [f] = timelineTriggersOf(style('f').timelineTriggers);
   assert.deepStrictEqual(f.source, {
     kind: 'scroll',
@@ -7479,6 +7492,18 @@ test('a clip-path adds onto one of its kind, length by length, and replaces any 
     ).points,
     [11, 22],
   );
+  // and how far its corners are rounded, square ones by nothing
+  const rounded = (round: number): ClipPath => ({ ...polygon([1, 2]), round });
+  const at = (v: unknown) => (v as ClipPath).round;
+  assert.strictEqual(
+    at(addField('clipPath', rounded(10), rounded(30), false)),
+    40,
+  );
+  const mixed = (a: ClipPath, b: ClipPath, q: number) =>
+    at(interpolateField('clipPath', a, b, q));
+  assert.strictEqual(mixed(polygon([1, 2]), rounded(20), 0.25), 5);
+  assert.strictEqual(mixed(rounded(20), rounded(10), 0.5), 15);
+  assert.strictEqual(mixed(polygon([1, 2]), rounded(20), -1), 0);
 });
 
 test('a mask runs its positions, a list repeated to the length both divide, and goes over where anything else in it differs', () => {

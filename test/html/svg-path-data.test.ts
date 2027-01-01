@@ -91,8 +91,8 @@ test('setPathData writes d, and stops at the first segment that is none', async 
     `var p = path('M 9 9');
      var out = [];
      p.setPathData([{ type: 'm', values: [5, 5] }, { type: 'l', values: [3, 4] },
-                    { type: 'A', values: [25, 25, 0, 2, true, 50, 50] },
-                    { type: 'z', values: [] }]);
+                    { type: 'A', values: [25, 25, 0, 1, true, 50, 50] },
+                    { type: 'a', values: [5, 5, 0, 2, 0, 9, 9] }]);
      out.push(p.getAttribute('d'));
      p.setPathData([{ type: 'M', values: [0, 0] }, { type: 'L', values: [10, 10, 20, 20] }]);
      out.push(p.getAttribute('d'));
@@ -104,7 +104,7 @@ test('setPathData writes d, and stops at the first segment that is none', async 
      return out;`,
   );
   assert.deepEqual(out, [
-    'm 5 5 l 3 4 A 25 25 0 1 1 50 50 Z',
+    'm 5 5 l 3 4 A 25 25 0 1 1 50 50',
     'M 0 0',
     'M 1 2',
     null,

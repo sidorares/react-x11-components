@@ -1665,6 +1665,44 @@ export interface AdoptedSheet {
   /** The trees that hold it, which an edit is told of: shadow trees, and
    *  frames' documents of the realm's. */
   roots: Set<ShadowRoot | Document>;
+  /** The `<link import>`s of it, which an edit is told of as well. */
+  links?: Set<Element>;
+}
+
+/** The sheet each `<link rel=stylesheet import>` came to (the CSS module
+ *  links proposal): the module map's, one object for every link of its. */
+const MODULE_SHEETS = new WeakMap<Element, AdoptedSheet | null>();
+
+/** Whether a `<link>` is a CSS module's: a sheet's, with an `import`, its
+ *  specifier, over its `href`. Where no script runs there is no module map,
+ *  and it is its `href`'s, as in a browser without them. */
+export function isModuleLink(el: Element): boolean {
+  return (
+    el.attribs.import !== undefined &&
+    tagOf(el) === 'link' &&
+    !isForeign(el) &&
+    relTokens(attr(el, 'rel')).includes('stylesheet')
+  );
+}
+
+/** The sheet a module link has, or null while it has none. */
+export function moduleSheetOf(el: Element): AdoptedSheet | null {
+  return MODULE_SHEETS.get(el) ?? null;
+}
+
+/** Set it. Whether it was another. */
+export function setModuleSheet(
+  el: Element,
+  sheet: AdoptedSheet | null,
+): boolean {
+  const was = MODULE_SHEETS.get(el);
+  if (was === sheet) return false;
+  was?.links?.delete(el);
+  if (sheet) {
+    MODULE_SHEETS.set(el, sheet);
+    (sheet.links ??= new Set()).add(el);
+  } else MODULE_SHEETS.set(el, null);
+  return true;
 }
 
 /** What each frame's document of a page's realm adopted: the page's own
@@ -2388,7 +2426,8 @@ export function hasPicker(el: Element): boolean {
 }
 
 /** Whether a `<select>` is a drop-down box, which has a picker to open, and
- *  not a list box (HTML 4.10.7: no `multiple`, and a display size of 1). */
+ *  not a list box (HTML 4.10.7: a display size of 1, which one that takes
+ *  many has only by a `size` of 1, whatwg/html#8189). */
 /**
  * The selects whose author `appearance` is `base-select` (CSS UI 4,
  * customizable select), as the cascade worked their style out: their
@@ -2436,6 +2475,13 @@ export function isBaseDropDown(el: Element): boolean {
   return BASE_SELECTS.has(el) && isDropDown(el);
 }
 
+/** The customizable list box an option is in, whose options take the focus
+ *  and which takes none itself; null where it is in none. */
+export function baseListBoxOf(option: Element): Element | null {
+  const select = baseSelectOf(option);
+  return select && !isDropDown(select) ? select : null;
+}
+
 /** Whether an element a customizable drop-down holds is in its picker: any
  *  but its button, `select > button:first-child`, and what is in that. */
 export function inPicker(select: Element, el: Element | null): boolean {
@@ -2450,8 +2496,9 @@ export function inPicker(select: Element, el: Element | null): boolean {
 }
 
 export function isDropDown(el: Element): boolean {
-  if (el.name !== 'select' || el.attribs.multiple !== undefined) return false;
+  if (el.name !== 'select') return false;
   const size = el.attribs.size;
+  if (el.attribs.multiple !== undefined) return parseInt(size ?? '', 10) === 1;
   return size === undefined || !(parseInt(size, 10) > 1);
 }
 
@@ -2748,6 +2795,53 @@ export function assignedSlot(node: ChildNode): Element | null {
   if (!isElement(parent)) return null;
   const shadow = SHADOW_ROOTS.get(parent);
   return shadow ? shadow.slotOf(node) : null;
+}
+
+/** Whether a slot of a shadow tree has anything assigned to it, after
+ *  flattening: a slot assigned to it counts by what it has, assigned or
+ *  its fallback (DOM 4.2.2.3, "find flattened slottables"). */
+export function hasSlotted(slot: Element, nested = false): boolean {
+  const root = shadowRootAround(slot);
+  // a `<slot>` outside a shadow tree is no slot, and assigned as it is
+  if (!root) return nested;
+  const assigned = root.assignedTo(slot);
+  const nodes = assigned.length || !nested ? assigned : slot.children;
+  for (const node of nodes) {
+    if (!isElement(node) || node.name !== 'slot') {
+      if (isElement(node) || node.type === 'text') return true;
+    } else if (hasSlotted(node, true)) return true;
+  }
+  return false;
+}
+
+/**
+ * The slots whose `:has-slotted` a change may have turned: every one of a
+ * shadow tree whose host's children, `slot` attributes or own slots moved, a
+ * slot whose fallback did, and each slot of a tree further in that one of
+ * them is assigned to, which counts what it has (`hasSlotted`).
+ */
+export function slotsReached(change: HtmlChange, into: Set<Element>): void {
+  const add = (slot: Element | null): void => {
+    for (let at = slot; at && !into.has(at); at = assignedSlot(at)) {
+      into.add(at);
+    }
+  };
+  const all = (root: ShadowRoot | null | undefined): void => {
+    if (root) for (const slot of root.assignment().keys()) add(slot);
+  };
+  const target = change.target as AnyNode;
+  const around =
+    target instanceof ShadowRoot ? target : shadowRootAround(target);
+  if (change.type === 'attributes') {
+    if (change.attributeName === 'name') all(around);
+    if (change.attributeName !== 'slot') return;
+    const host = target.parent;
+    if (isElement(host)) all(shadowRootOf(host));
+    return;
+  }
+  if (change.type !== 'childList' && change.type !== 'shadowRoot') return;
+  all(around);
+  if (isElement(target)) all(shadowRootOf(target));
 }
 
 /**
@@ -3759,6 +3853,7 @@ export class HtmlSource {
     }
     const facts = freshFacts();
     facts.scanned = this.revision;
+    facts.scripting = this.scripting;
     // The document's tree, then each shadow tree as the walk meets its
     // host: a sheet is its own tree's, and a `<title>` or a `<base>` in a
     // shadow tree is not the document's, which a browser looks for in the
@@ -3970,7 +4065,8 @@ function sheetSetTitle(el: Element): string {
   if (!title || isForeign(el)) return '';
   const tag = tagOf(el);
   if (tag === 'style') return title;
-  if (tag !== 'link') return '';
+  // a module's has no title (CSS module links)
+  if (tag !== 'link' || isModuleLink(el)) return '';
   const rel = relTokens(attr(el, 'rel'));
   return rel.includes('stylesheet') && !rel.includes('alternate') ? title : '';
 }
@@ -3981,8 +4077,7 @@ function sheetSetTitle(el: Element): string {
 export function notePreferredSet(el: Element): void {
   const title = sheetSetTitle(el);
   if (!title) return;
-  let root: AnyNode = el;
-  while (root.parent) root = root.parent;
+  const root = rootOf(el);
   if (!(root instanceof DomDocument) || PREFERRED_TITLES.has(root)) return;
   // in tree order, with a stack, since a document may be deep
   let before = '';
@@ -4001,6 +4096,33 @@ export function preferredSetOf(root: object): string | undefined {
   return PREFERRED_TITLES.get(root);
 }
 
+/** The documents whose preferred set a `<meta http-equiv=default-style>`
+ *  named, which brings an alternate sheet of that title into force. */
+const CHOSEN_SETS = new WeakMap<object, string>();
+
+/** A `<meta http-equiv=default-style>` put in a document names its
+ *  preferred set (HTML 4.2.5.3, the default style state): whether it did. */
+export function noteDefaultStyle(el: Element): boolean {
+  const title = attr(el, 'content');
+  if (!title || !namesDefaultStyle(el)) return false;
+  const root = rootOf(el);
+  if (!(root instanceof DomDocument)) return false;
+  PREFERRED_TITLES.set(root, title);
+  CHOSEN_SETS.set(root, title);
+  return true;
+}
+
+/** Whether a `<meta>` is in the default style state. */
+function namesDefaultStyle(el: Element): boolean {
+  return attr(el, 'http-equiv')?.trim().toLowerCase() === 'default-style';
+}
+
+function rootOf(node: AnyNode): AnyNode {
+  let root = node;
+  while (root.parent) root = root.parent;
+  return root;
+}
+
 /** Whether a `<style>`'s `type` says CSS: none, the empty string, or
  *  `text/css` in any case, exactly (HTML 4.2.6, "update a style block"). */
 export function styleIsCss(el: Element): boolean {
@@ -4011,8 +4133,9 @@ export function styleIsCss(el: Element): boolean {
 /** Whether a `<link rel=stylesheet>`'s sheet styles its document (HTML
  *  4.2.4, 4.6.7): not while it is `disabled`, which it is not even asked
  *  for under, and an alternate one with a title only once a script
- *  enabled it, since only the preferred set is in force (`inPreferredSet`,
- *  in node.ts) and no alternate one is ever chosen. Nor where its
+ *  enabled it or a `<meta http-equiv=default-style>` chose its set, since
+ *  only the preferred set is in force (`inPreferredSet`, in node.ts). Nor
+ *  where its
  *  `type` names a styling language that is not CSS, which is not fetched
  *  at all (HTML 4.6.7.13, "fetch and process the linked resource"): one
  *  whose essence is `text/css`, or that is empty, is CSS. */
@@ -4029,7 +4152,8 @@ export function linkApplies(
   if (
     rel.includes('alternate') &&
     (attr(el, 'title') ?? '') !== '' &&
-    !ENABLED_LINKS.has(el)
+    !ENABLED_LINKS.has(el) &&
+    CHOSEN_SETS.get(rootOf(el)) !== attr(el, 'title')
   ) {
     return 'fetch';
   }
@@ -4130,6 +4254,24 @@ function scanElements(
         if (!scanGate || scanGate.sheet(el, text)) {
           sheets.push({ kind: 'inline', text, element: el, media });
         } else facts.refusedSheets.push({ element: el, text });
+      }
+    } else if (
+      tag === 'link' &&
+      // or one a page's realm runs for a frame's document with no script
+      (facts.scripting || MODULE_SHEETS.has(el)) &&
+      isModuleLink(el)
+    ) {
+      // as a sheet the tree adopted, where the link is
+      const sheet = moduleSheetOf(el);
+      const media = sheetConditions(attr(el, 'media') ?? '');
+      if (sheet && media !== false) {
+        sheets.push({
+          kind: 'inline',
+          text: sheet.text,
+          element: el,
+          media,
+          constructed: true,
+        });
       }
     } else if (tag === 'link' && !isForeign(el)) {
       const rel = (attr(el, 'rel') ?? '').toLowerCase();
@@ -4270,7 +4412,8 @@ function changesFacts(changes: readonly HtmlChange[]): boolean {
       if (
         tag === 'meta' &&
         (change.attributeName.toLowerCase() === 'name' ||
-          namesScheme(change.target))
+          namesScheme(change.target) ||
+          namesDefaultStyle(change.target))
       ) {
         return true;
       }
@@ -4314,7 +4457,9 @@ function holdsFacts(node: AnyNode): boolean {
       return true;
     }
     if (tag === 'use' && useDocumentUrl(el)) return true;
-    if (tag === 'meta' && namesScheme(el)) return true;
+    if (tag === 'meta' && (namesScheme(el) || namesDefaultStyle(el))) {
+      return true;
+    }
     for (const child of el.children) if (isElement(child)) stack.push(child);
   }
   return false;
@@ -4374,6 +4519,9 @@ function pieceEnd(text: string, from: number, to: number, more: boolean) {
 interface ScannedFacts extends DocumentFacts {
   /** The revision `facts()` was computed for; -1 until it has been. */
   scanned: number;
+  /** Whether the document's scripts run, where a `<link import>` is a CSS
+   *  module's. */
+  scripting: boolean;
 }
 
 function freshFacts(): ScannedFacts {
@@ -4389,6 +4537,7 @@ function freshFacts(): ScannedFacts {
     base: null,
     drawings: [],
     scanned: -1,
+    scripting: false,
   };
 }
 
@@ -8436,7 +8585,10 @@ class DocumentParser extends Parser {
     const fostered = cbs.place;
     cbs.place = null;
     if (fostered) (cbs as Handler).fostered(fostered.parent);
-    if (name === 'meta') notePragmaLanguage(this._current() as Element);
+    if (name === 'meta') {
+      notePragmaLanguage(this._current() as Element);
+      noteDefaultStyle(this._current() as Element);
+    }
     if (positioned(name, attribs)) this._place();
     if (this._duplicated) {
       DUPLICATED.add(this._current());

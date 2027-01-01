@@ -68,7 +68,7 @@ export interface ShapeStyles {
  *  `href`, percent-decoded. One in another document is none here, where
  *  nothing is fetched for a drawing. */
 export function useHref(el: Element): string | null {
-  const href = el.attribs.href ?? el.attribs['xlink:href'] ?? '';
+  const href = (el.attribs.href ?? el.attribs['xlink:href'] ?? '').trim();
   return href.length > 1 && href.startsWith('#')
     ? decodedId(href.slice(1))
     : null;
@@ -104,7 +104,7 @@ const REFERRING = [
 ];
 
 /** A `url()` naming an element by its id, written as a property has it. */
-const URL_ID = /url\(\s*['"]?#([^'")\s]+)['"]?\s*\)/g;
+const URL_ID = /url\(\s*['"]?\s*#([^'")\s]+)\s*['"]?\s*\)/g;
 
 /**
  * Each id an element of a drawing names by a `url(#…)`: in a property
@@ -140,7 +140,8 @@ export function urlIds(
 
 /** A `url()` naming an element of another document by its fragment: the
  *  document's URL in the second group, the id in the third. */
-const URL_DOCUMENT = /url\(\s*(['"]?)([^'")\s#][^'")\s#]*)#([^'")\s]+)\1\s*\)/g;
+const URL_DOCUMENT =
+  /url\(\s*(['"]?)([^'")\s#](?:[^'")\s#]|(?<=url\(\s*['"][^'"]*)\))*)#([^'")\s]+)\1\s*\)/g;
 
 /**
  * Each element of another document a drawing's element names by a `url()`
@@ -241,6 +242,7 @@ const PROPS: Record<string, boolean> = {
   rx: false,
   ry: false,
   d: false,
+  'path-length': false,
   // what a `<mask>` is composited by, where a mask layer's `mask-mode`
   // leaves it to the mask (CSS Masking 1, 7.3.1)
   'mask-type': false,
@@ -292,6 +294,16 @@ export const GEOMETRY_OF: Readonly<Record<string, ReadonlySet<string>>> = {
   rx: new Set(['rect', 'ellipse']),
   ry: new Set(['rect', 'ellipse']),
   d: new Set(['path']),
+  // the attribute's `pathLength`, which the copy scales its dashes by
+  'path-length': new Set([
+    'path',
+    'rect',
+    'circle',
+    'ellipse',
+    'line',
+    'polyline',
+    'polygon',
+  ]),
 };
 
 /** The elements a geometry property applies to, any of them: what a rule
@@ -367,6 +379,7 @@ const INITIAL: Record<string, string> = {
   opacity: '1',
   display: 'inline',
   'clip-path': 'none',
+  'path-length': 'none',
   'marker-start': 'none',
   'marker-mid': 'none',
   'marker-end': 'none',
@@ -689,6 +702,16 @@ export function shapeValue(
         return sized && px < 0 ? null : String(px);
       }
       return /%|^calc\(/i.test(v) && !/^[+-]?\d*\.?\d+$/.test(v) ? value : null;
+    }
+    case 'path-length': {
+      if (/^none$/i.test(value)) return 'none';
+      const px =
+        value === '0'
+          ? 0
+          : NUMBER.test(value)
+            ? null
+            : lengthIn(value, ctx.units);
+      return px === null ? null : px >= 0 ? String(px) : null;
     }
     case 'd': {
       // `none`, or a `path()` string, the attribute's data

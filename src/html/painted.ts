@@ -93,16 +93,19 @@ export class PaintedImage extends SvgDrawing {
     w: number,
     h: number,
   ): void {
-    if (this.image) {
-      drawImageSized(
-        ctx as unknown as Parameters<typeof drawImageSized>[0],
-        this.image,
-        x,
-        y,
-        w,
-        h,
-      );
-    }
+    const image = this.image as { width: number; height: number } | null;
+    if (!image) return;
+    // made for whole pixels, and drawn at them: a box a fraction of a pixel
+    // across would have it resampled
+    const own = Math.abs(image.width - w) < 1 && Math.abs(image.height - h) < 1;
+    drawImageSized(
+      ctx as unknown as Parameters<typeof drawImageSized>[0],
+      image,
+      x,
+      y,
+      own ? image.width : w,
+      own ? image.height : h,
+    );
   }
 
   override luminance(): SvgDrawing {

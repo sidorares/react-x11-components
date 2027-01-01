@@ -3394,11 +3394,11 @@ metric(
 );
 
 metric(
-  "an SVG image's spatial media fragment cuts it to the region it names, and is its natural size",
+  "an SVG image's spatial media fragment shows the region it names at the image's own size",
   async () => {
     // Media Fragments URI 1.0, 4.2.2 and SVG 2, 16.1.3:
     // `image.svg#xywh=x,y,w,h`, in whole pixels or with `percent:`, shows
-    // that region of the image, as large as it is; the last of several
+    // that region as the root's `viewBox`, the image as large as it was; the last of several
     // wins, and a fragment with an svgView() in it is neither. A sprite's
     // quadrant was drawn as the whole sprite
     const squares = svgBytes(
@@ -3415,25 +3415,35 @@ metric(
       clamped: 'squares.svg#xywh=10,10,30,30',
       mixed: 'squares.svg#svgView(viewBox(0,0,10,10))&xywh=10,10,10,10',
       fraction: 'squares.svg#xywh=10.5,10,10,10',
+      over: 'squares.svg#xywh=percent:50,50,60,40',
+      spaced: 'squares.svg#xywh=10,%2010,10,10',
+      view: 'squares.svg#svgView( viewBox(10,10,10,10))',
+      directive: 'squares.svg#xywh=10,10,10,10:~:text=a',
     };
     const { result, el } = await renderWithBytes(
       '<style>body{margin:0} img{display:block}</style>' +
         `<img id="p" src="${urls.pixels}"><img src="${urls.percent}">` +
         `<img src="${urls.last}"><img src="${urls.clamped}">` +
-        `<img id="m" src="${urls.mixed}"><img src="${urls.fraction}">`,
+        `<img id="m" src="${urls.mixed}"><img src="${urls.fraction}">` +
+        `<img src="${urls.over}"><img src="${urls.spaced}">` +
+        `<img src="${urls.view}"><img src="${urls.directive}">`,
       Object.fromEntries(Object.values(urls).map((v) => [v, squares])),
     );
     const ctx = result.ctx;
     const p = boxOf(el, 'p');
-    assert.deepStrictEqual([p.width, p.height], [10, 10], 'its natural size');
+    assert.deepStrictEqual([p.width, p.height], [20, 20], 'its natural size');
     await expectPixel(ctx, 5, 5, '#00aa00', { message: 'in pixels' });
-    await expectPixel(ctx, 5, 15, '#ffff00', { message: 'in percent' });
-    await expectPixel(ctx, 5, 25, '#0000ff', { message: 'the last wins' });
-    await expectPixel(ctx, 5, 35, '#ffff00', { message: 'cut to the image' });
+    await expectPixel(ctx, 5, 30, '#ffff00', { message: 'in percent' });
+    await expectPixel(ctx, 5, 50, '#0000ff', { message: 'the last wins' });
+    await expectPixel(ctx, 5, 70, '#ffff00', { message: 'cut to the image' });
     const m = boxOf(el, 'm');
     assert.deepStrictEqual([m.width, m.height], [20, 20], 'no region');
-    await expectPixel(ctx, 5, 45, '#ff0000', { message: 'with an svgView()' });
-    await expectPixel(ctx, 5, 65, '#ff0000', { message: 'nor a fraction' });
+    await expectPixel(ctx, 5, 85, '#ff0000', { message: 'with an svgView()' });
+    await expectPixel(ctx, 5, 105, '#ff0000', { message: 'nor a fraction' });
+    await expectPixel(ctx, 5, 125, '#ff0000', { message: 'nor past 100%' });
+    await expectPixel(ctx, 5, 145, '#ff0000', { message: 'nor with a space' });
+    await expectPixel(ctx, 5, 165, '#ff0000', { message: 'nor a view' });
+    await expectPixel(ctx, 5, 185, '#ffff00', { message: 'less a directive' });
   },
 );
 
@@ -8982,5 +8992,34 @@ metric(
     await expectPixel(result.ctx, abs.x + 10, abs.y + 10, '#00ff00');
     await expectPixel(result.ctx, abs.x + 30, abs.y + 10, '#00ff00');
     assert.ok(!drawnText(el).includes('text'), 'its text makes no box');
+  },
+);
+
+metric(
+  "a shape's path-length is a property, in a rule and a style, over its attribute, which its dashes are of",
+  async () => {
+    // WPT's svg/path/distance/path-length-css-*: 100 long, taken to be 10
+    const line = (y: number, more: string) =>
+      `<path d="M0 ${y} H100" stroke="#00aa00" stroke-width="10" stroke-dasharray="5" ${more}/>`;
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0} svg{display:block} .r{path-length:10px}' +
+        ' .n{path-length:none} .z{path-length:0}</style>' +
+        '<svg width="100" height="100">' +
+        line(5, 'class="r"') +
+        line(25, 'class="r" pathLength="100"') +
+        line(45, 'class="n" pathLength="10"') +
+        line(65, 'style="path-length:10px"') +
+        line(85, 'class="z"') +
+        '</svg>',
+      {},
+    );
+    const at = (x: number, y: number, color: string, message: string) =>
+      expectPixel(result.ctx, x, y, color, { message });
+    for (const y of [5, 25, 65]) {
+      await at(30, y, '#00aa00', `in a dash of half of it at ${y}`);
+      await at(70, y, '#ffffff', `in its gap at ${y}`);
+    }
+    await at(7, 45, '#ffffff', 'none: a gap 5 long');
+    await at(70, 85, '#00aa00', '0: one dash without end');
   },
 );

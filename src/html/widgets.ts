@@ -56,17 +56,20 @@ import { codeUnitOffsets } from '../internal/text.js';
 import { cancelLater, later } from '../internal/timers.js';
 import { controlAnswers } from './control-state.js';
 import { connected, transformText } from './layout/boxes.js';
+import { findAll } from 'domutils';
+
 import { hx } from './hx.js';
 import {
   attr,
   autofocusProcessed,
   isDropDown,
   BASE_PICKERS,
+  BASE_SELECTS,
+  baseListBoxOf,
   isBaseDropDown,
   inPicker,
   isPickerOpen,
   isElement,
-  baseSelectOf,
   isCheckable,
   isInputButton,
   showsMediaControls,
@@ -120,6 +123,7 @@ import {
   lengthLimited,
   optionDisabled,
   optionElements,
+  optionShown,
   optionValue,
   radioGroup,
   radioGroupInOrder,
@@ -133,7 +137,13 @@ import {
   shownText,
 } from './form.js';
 import type { FieldSelection, FormSubmission, SubmittedEntry } from './form.js';
-import { hasSummary, isEditingHost, isSummaryOf, tabIndexOf } from './focus.js';
+import {
+  focusableElement,
+  hasSummary,
+  isEditingHost,
+  isSummaryOf,
+  tabIndexOf,
+} from './focus.js';
 import { RangeWidget } from './range.js';
 import { SwitchWidget } from './switch.js';
 import { isDateFieldType } from './date-fields.js';
@@ -223,9 +233,18 @@ export interface Forms {
   /** A customizable drop-down's picker opened, shut or turned over from
    *  the keyboard; false where `el` is none, or nothing changed. */
   selectPicker(el: Element, to: 'open' | 'close' | 'toggle'): boolean;
-  /** A key on an option of an open customizable drop-down: true where it
-   *  walked the picker, chose the option or shut the picker. */
-  pickerKey(el: Element, keysym: number, activates: boolean): boolean;
+  /** A key on what an open customizable drop-down's picker holds: true where
+   *  it walked the picker, chose the option or shut the picker. */
+  pickerKey(
+    el: Element,
+    ev: X11KeyboardEvent<DrawnNode>,
+    activates: boolean,
+  ): boolean;
+  /** Tab on an option of a picker of options alone, which shuts it: the
+   *  select, which Tab goes on from, or null where it is none. */
+  pickerTab(el: Element): Element | null;
+  /** An option chosen by its access key. */
+  commandOption(el: Element): boolean;
   /** A key on a list box: true where it is one that moves its selection. */
   listKey(el: Element, ev: X11KeyboardEvent<DrawnNode>): boolean;
   /** A file input's dialog, under a press of its own or a script's
@@ -371,6 +390,16 @@ function coreFocused(view: HtmlViewNode | null): boolean {
 
 /** How long a validation message stays, as a browser's bubble does. */
 const MESSAGE_MS = 5000;
+
+/** A press that turns an option of several over, and picks one of one. */
+const TOGGLES = { shiftKey: false, ctrlKey: true, metaKey: false };
+
+const byFinger = (ev: X11MouseEvent<DrawnNode>): boolean =>
+  (ev.nativeEvent as { pointerType?: string } | undefined)?.pointerType ===
+  'touch';
+
+/** How long what was typed in a picker is added to by the next character. */
+const SEEK_MS = 1000;
 
 export function useForms(options: FormsOptions): Forms {
   const {
@@ -556,9 +585,15 @@ export function useForms(options: FormsOptions): Forms {
     if (open) {
       // the selected option takes the focus as the picker opens, else the
       // first that can (HTML 4.10.7, customizable select)
+      const shown = (o: Element) =>
+        view.current?.computedStyle(o)?.display !== 'none';
       const choices = pickable(el);
-      const to =
-        choices.find((o) => attr(o, 'selected') !== undefined) ?? choices[0];
+      // but one that holds more than options is a dialog, and its first
+      // focusable area has it
+      const to = holdsMore(el)
+        ? pickerAreas(el).find(shown)
+        : (choices.find((o) => attr(o, 'selected') !== undefined && shown(o)) ??
+          choices.find(shown));
       // and shows it only where the keyboard opened it: one a press or a
       // script's showPicker() opened is drawn with no ring, as Chrome
       // draws it (WPT's select-appearance-fallback-*)
@@ -567,9 +602,59 @@ export function useForms(options: FormsOptions): Forms {
         // which a picker of many scrolls to
         void Promise.resolve().then(() => view.current?.showOption(el, to));
       }
-    } else if (focused && tagOf(focused) === 'option') {
-      if (baseSelectOf(focused) === el) options.focus?.(el);
+    } else if (focused && focused !== el && inPicker(el, focused)) {
+      options.focus?.(el);
     }
+  };
+  /** What may have the focus in a customizable drop-down's picker, in tree
+   *  order: its enabled options, and what else it holds. */
+  const pickerAreas = (select: Element) =>
+    (
+      findAll(
+        (n) =>
+          tagOf(n as Element) === 'option'
+            ? !optionDisabled(n as Element)
+            : focusableElement(n as Element),
+        select.children,
+      ) as Element[]
+    ).filter((el) => inPicker(select, el));
+  const holdsMore = (select: Element) =>
+    pickerAreas(select).some((el) => tagOf(el) !== 'option');
+  /** The open customizable drop-down whose picker holds an element. */
+  const pickerAround = (el: Element): Element | null => {
+    const open = picker.current;
+    return open && el !== open && isBaseDropDown(open) && inPicker(open, el)
+      ? open
+      : null;
+  };
+  // what was typed in an open picker, which finds the option it starts
+  const sought = React.useRef({
+    text: '',
+    at: 0,
+    in: null as Element | null,
+  }).current;
+  /** The option a character typed in a picker goes to: the next that starts
+   *  with what was typed of late, a character typed again going on from one
+   *  to the next that starts with it. */
+  const seek = (
+    select: Element,
+    list: readonly Element[],
+    at: number,
+    char: string,
+  ) => {
+    const now = Date.now();
+    if (now - sought.at > SEEK_MS || sought.in !== select) sought.text = '';
+    sought.in = select;
+    sought.at = now;
+    sought.text += char.toLowerCase();
+    const again = [...sought.text].every((c) => c === sought.text[0]);
+    const text = again ? sought.text[0] : sought.text;
+    const from = again ? at + 1 : Math.max(at, 0);
+    for (let i = 0; i < list.length; i += 1) {
+      const option = list[(from + i) % list.length];
+      if (optionShown(option).toLowerCase().startsWith(text)) return option;
+    }
+    return null;
   };
 
   // a picker whose select's appearance, or its `::picker(select)`'s, made
@@ -1128,7 +1213,7 @@ export function useForms(options: FormsOptions): Forms {
           : toggle && was;
     });
     options.forEach((o, i) => {
-      if (!wanted[i]) changes.push(...setSelectedness(o, false, false));
+      if (!wanted[i]) changes.push(...setSelectedness(o, false, o === option));
     });
     options.forEach((o, i) => {
       if (wanted[i]) changes.push(...setSelectedness(o, true, o === option));
@@ -1138,9 +1223,40 @@ export function useForms(options: FormsOptions): Forms {
       touch(changes);
       return;
     }
+    showValidity(select);
     changed(select, optionValue(option), changes);
     fire('input', select);
     fire('change', select);
+  };
+
+  /** An option of a customizable list box selected, or no more: with those
+   *  selected beside it in one that takes many. */
+  const turnOver = (select: Element, option: Element) => {
+    if (optionDisabled(option)) return;
+    const alone = !isMultiple(select) && attr(option, 'selected') !== undefined;
+    if (!alone) {
+      pickOption(select, option, TOGGLES);
+      return;
+    }
+    forms.remember(select);
+    showValidity(select);
+    changed(select, '', setSelectedness(option, false, true));
+    fire('input', select);
+    fire('change', select);
+  };
+
+  /** An option of an open picker pressed: chosen, and the picker shut, or
+   *  turned over in one that takes many, which stays down. */
+  const chooseInPicker = (
+    select: Element,
+    option: Element,
+    ev: X11MouseEvent<DrawnNode>,
+  ) => {
+    if (isMultiple(select)) pickOption(select, option, TOGGLES);
+    else {
+      pickOption(select, option, ev);
+      pickerChanged(select, false);
+    }
   };
 
   /** A list box scrolled as little as shows one of its options whole. */
@@ -1160,6 +1276,17 @@ export function useForms(options: FormsOptions): Forms {
       node.scrollElementTo(select, { x: now.x + dx, y: now.y + dy });
   };
 
+  /** The arrows that go on and back along a select's rows, which go across
+   *  the page in a vertical writing mode. */
+  const rowKeys = (select: Element): [number, number] => {
+    const mode = view.current?.computedStyle(select)?.['writing-mode'];
+    return !mode || mode === 'horizontal-tb'
+      ? [XK_DOWN, XK_UP]
+      : mode.endsWith('-rl')
+        ? [XK_LEFT, XK_RIGHT]
+        : [XK_RIGHT, XK_LEFT];
+  };
+
   /**
    * The keys that move a list box's selection, as Blink's do: the arrows
    * along its rows, which go across the page in a vertical writing mode,
@@ -1174,13 +1301,7 @@ export function useForms(options: FormsOptions): Forms {
       return false;
     }
     const node = view.current;
-    const mode = node?.computedStyle(select)?.['writing-mode'];
-    const [next, back] =
-      !mode || mode === 'horizontal-tb'
-        ? [XK_DOWN, XK_UP]
-        : mode.endsWith('-rl')
-          ? [XK_LEFT, XK_RIGHT]
-          : [XK_RIGHT, XK_LEFT];
+    const [next, back] = rowKeys(select);
     const rows = optionElements(select).filter(
       (o) => !optionDisabled(o) && node?.elementRect(o),
     );
@@ -1262,7 +1383,23 @@ export function useForms(options: FormsOptions): Forms {
     } else if (fire('click', control, { detail: 1 })) {
       // a host whose root delegates its focus, a form-associated custom
       // element's among them, is focused through its focus delegate
-      widgets.focus(view.current?.focusDelegate(control) ?? control);
+      // and a customizable list box through the option Tab would come to
+      const list =
+        tag === 'select' && BASE_SELECTS.has(control) && !isDropDown(control)
+          ? pickable(control)
+          : null;
+      const to = list
+        ? (list.find((o) => attr(o, 'selected') !== undefined) ?? list[0])
+        : (view.current?.focusDelegate(control) ?? control);
+      if (list && to) options.focus?.(to);
+      else if (to) widgets.focus(to);
+      // and a drop-down's picker drops, as Chrome's does
+      if (
+        isDropDown(control) &&
+        holdsOpen(widgets.triggerOf(control)) !== false
+      ) {
+        pickerChanged(control, true);
+      }
     }
   };
 
@@ -1307,14 +1444,24 @@ export function useForms(options: FormsOptions): Forms {
       open &&
       isBaseDropDown(open) &&
       at?.element !== open &&
-      !inPicker(open, elementAt(ev))
+      // a field's widget in it is its element's
+      !inPicker(
+        open,
+        widgets.elementOf(ev.target as DrawnNode) ?? elementAt(ev),
+      )
     ) {
       pickerChanged(open, false);
     }
     // a list box takes its option as the button goes down, as Blink's
-    // does, where the page let the press go; a drop-down's picker takes
-    // its option as it comes up, as Chrome's does
-    if (at?.kind === 'option' && !isDropDown(at.control)) {
+    // does, where the page let the press go; a drop-down's picker, a
+    // customizable list box and a finger, whose press may be a pan's, take
+    // theirs as it comes up, as Chrome's do
+    if (
+      at?.kind === 'option' &&
+      !isDropDown(at.control) &&
+      !BASE_SELECTS.has(at.control) &&
+      !byFinger(ev)
+    ) {
       if (!ev.defaultPrevented) pickOption(at.control, at.element, ev);
     } else if (at) pressed.current = { at, x: ev.x, y: ev.y };
   };
@@ -1352,8 +1499,7 @@ export function useForms(options: FormsOptions): Forms {
         to.control === from.select &&
         isPickerOpen(from.select)
       ) {
-        pickOption(to.control, to.element, ev);
-        pickerChanged(to.control, false);
+        chooseInPicker(to.control, to.element, ev);
       }
       return;
     }
@@ -1386,8 +1532,10 @@ export function useForms(options: FormsOptions): Forms {
       if (!at.inside) pickerChanged(at.element, false);
     } else if (at.kind === 'option') {
       if (isDropDown(at.control)) {
-        pickOption(at.control, at.element, ev);
-        pickerChanged(at.control, false);
+        chooseInPicker(at.control, at.element, ev);
+      } else {
+        // one of several is turned over, and the rest stay as they are
+        pickOption(at.control, at.element, TOGGLES);
       }
     } else press(at.element);
   };
@@ -1795,15 +1943,25 @@ export function useForms(options: FormsOptions): Forms {
       }
       return false;
     },
-    pickerKey: (el, keysym, activates) => {
-      if (tagOf(el) !== 'option') return false;
-      const select = baseSelectOf(el);
-      if (!select || !isPickerOpen(select)) return false;
+    pickerKey: (el, ev, activates) => {
+      const listBox = tagOf(el) === 'option' ? baseListBoxOf(el) : null;
+      const select = listBox ?? pickerAround(el);
+      if (!select || (listBox && isDisabled(listBox))) return false;
+      const { keysym } = ev;
       if (keysym === XK_ESCAPE) {
+        if (listBox) return false;
         pickerChanged(select, false);
         return true;
       }
       if (activates) {
+        // what is in an option beside its text has its own
+        if (tagOf(el) !== 'option') return false;
+        // in a list box it is turned over, as one of several or the only
+        // one, and so is one of several in a picker, which stays down
+        if (listBox || isMultiple(select)) {
+          turnOver(select, el);
+          return true;
+        }
         if (!optionDisabled(el)) {
           pickOption(select, el, {
             shiftKey: false,
@@ -1814,23 +1972,54 @@ export function useForms(options: FormsOptions): Forms {
         pickerChanged(select, false);
         return true;
       }
-      const list = pickable(select);
-      const at = list.indexOf(el);
+      const node = view.current;
+      const list = pickable(select).filter((o) => node?.elementRect(o));
+      let option: Element | null = el;
+      while (option && option !== select && tagOf(option) !== 'option') {
+        option = option.parent as Element | null;
+      }
+      const at = option ? list.indexOf(option) : -1;
+      const last = list.length - 1;
+      const [next, back] = rowKeys(select);
+      const plain = !ev.ctrlKey && !ev.altKey && !ev.metaKey;
+      const char =
+        plain && ev.key?.length === 1 && (ev.codepoint ?? 0) > 32
+          ? ev.key
+          : null;
       const to =
-        keysym === XK_DOWN
-          ? list[Math.min(at + 1, list.length - 1)]
-          : keysym === XK_UP
+        // down the page and up it too where the rows go across it
+        keysym === next || keysym === XK_DOWN
+          ? list[Math.min(at + 1, last)]
+          : keysym === back || keysym === XK_UP
             ? list[Math.max(at - 1, 0)]
             : keysym === XK_HOME
               ? list[0]
               : keysym === XK_END
-                ? list[list.length - 1]
-                : null;
+                ? list[last]
+                : keysym === XK_PAGE_DOWN || keysym === XK_PAGE_UP
+                  ? node?.pageOption(select, list, at, keysym === XK_PAGE_DOWN)
+                  : char
+                    ? (seek(select, list, at, char) ?? undefined)
+                    : null;
       if (to === null) return false;
       if (to && to !== el) {
         options.focus?.(to, true);
-        view.current?.showOption(select, to);
+        node?.showOption(select, to);
       }
+      return true;
+    },
+    pickerTab: (el) => {
+      const select = pickerAround(el);
+      // in one that holds more than options Tab goes from one to the next
+      if (!select || holdsMore(select)) return null;
+      pickerChanged(select, false);
+      return select;
+    },
+    commandOption: (el) => {
+      const select = selectOf(el);
+      if (!select || isDisabled(select) || optionDisabled(el)) return false;
+      // one of several is turned over
+      pickOption(select, el, TOGGLES);
       return true;
     },
     selectPicker: (el, to) => {
@@ -2016,9 +2205,9 @@ function pressableAt(ev: X11MouseEvent<DrawnNode>): Pressable | null {
     // an option of a list box, which the document draws
     if (tag === 'option') {
       const select = selectOf(node);
-      if (!select || (isDropDown(select) && !isBaseDropDown(select))) {
-        return null;
-      }
+      // a copy of one in a `<selectedcontent>` is its button's content
+      if (!select) continue;
+      if (isDropDown(select) && !isBaseDropDown(select)) return null;
       return isDisabled(select) || optionDisabled(node)
         ? null
         : { kind: 'option', element: node, control: select };

@@ -1276,6 +1276,16 @@ export class AnimationTimeline {
     return true;
   }
 
+  /** Nothing `el`'s animations drew in the last frame could be seen: none
+   *  of them wants a frame before `until`. `wake` takes it back. */
+  defer(el: object, until: number): void {
+    for (const all of [this._targets, this._transitions, this._scripts]) {
+      for (const target of all.get(el)?.values() ?? []) {
+        if (target.next < until) target.next = until;
+      }
+    }
+  }
+
   /** `el` came into view after a frame passed it over (`rest`): its
    *  animations are due at the next frame. */
   wake(el: object): void {
@@ -1604,18 +1614,20 @@ export class AnimationTimeline {
     let wasAnimated: ReadonlySet<string> | undefined;
     // Under `interpolate-size: allow-keywords` a size between a length and
     // a keyword runs as a `calc-size()` of the keyword (CSS Values 5,
-    // 12.1): both ends are written so (`keywordSizes`), and so is what is
+    // 12.1), and one between either and a `calc-size()` whatever that says:
+    // both ends are written so (`keywordSizes`), and so is what is
     // drawn while one runs, which the next change starts from
     let sized = after;
-    if (
-      after.interpolateSize === 'allow-keywords' &&
-      KEYWORD_SIZES.some((field) => fields.has(field))
-    ) {
+    if (KEYWORD_SIZES.some((field) => fields.has(field))) {
       wasStyle = before();
       was = wasStyle as unknown as Record<string, unknown> | null;
       if (wasStyle) {
         wasAnimated = ANIMATED_FIELDS.get(wasStyle);
-        const pair = keywordSizes(wasStyle, after);
+        const pair = keywordSizes(
+          wasStyle,
+          after,
+          after.interpolateSize === 'allow-keywords',
+        );
         if (pair) {
           sized = Object.assign(copyStyle(after), pair.now);
           was = Object.assign(
@@ -2177,6 +2189,12 @@ export class AnimationTimeline {
   private _cancelled(el: object, pseudo: string, run: Transit): void {
     const was = this._phases.get(run);
     if (was === undefined || was === 'after') return;
+    // one whose time was up is over and not cancelled, whatever found it so:
+    // a dialog's fade that kept it displayed takes its box at its end
+    if (!run.pending && this.now >= transitSpan(run)[1]) {
+      this._seenAt(el, pseudo, run, this.now);
+      return;
+    }
     this._phases.set(run, 'after');
     this._owe(
       el,
@@ -2340,7 +2358,8 @@ export class AnimationTimeline {
     this._cssEvents.push({
       el,
       pseudo,
-      type: 'animationcancel',
+      // one whose time was up is over, and not cancelled
+      type: time - was.delay >= was.active ? 'animationend' : 'animationcancel',
       name: run.name,
       key: runKey(run),
       at: this.now,
@@ -3249,7 +3268,12 @@ function fieldsNamed(
     (READ_ALONE.has(name) ? ['fontUnsaidText'] : null) ??
     transitionedFields(name) ??
     passiveFields(name)
-  ).filter((f) => !SPACING_PARTS.has(f) && !POSITION_MIRRORS.has(f));
+  ).filter(
+    (f) =>
+      !SPACING_PARTS.has(f) &&
+      !POSITION_MIRRORS.has(f) &&
+      f !== 'interpolateSize',
+  );
 }
 
 /** Whether a list names a field at all, of whatever length its transition

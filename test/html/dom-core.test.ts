@@ -507,18 +507,43 @@ test('a processing instruction’s target is an XML Name, and its data has no ?>
 });
 
 test('a link’s rel is split on ASCII white space, which a vertical tab is not', async () => {
-  // HTML 2.3.8; WPT the-link-element/link-rel-attribute-tokenization
-  const out = await inPage(
-    `var before = document.styleSheets.length, seen = [];
+  // HTML 2.3.8; WPT the-link-element/link-rel-attribute-tokenization: a
+  // sheet is the document's once its `load` is told
+  const page = await scriptedPage(
+    `<script>
+     var before = document.styleSheets.length, seen = [];
+     var count = function () { seen.push(document.styleSheets.length - before); };
      var link = document.createElement('link');
      link.href = 'data:text/css,'; document.head.append(link);
-     ['test\\u000bstylesheet', 'test\\u000cstylesheet', '\\t\\nstylesheet\\r '].forEach(
-       function (rel) {
-         link.rel = rel; seen.push(document.styleSheets.length - before);
+     var loaded = function (rel) {
+       return new Promise(function (r) { link.onload = r; link.rel = rel; });
+     };
+     link.onload = function () { seen.push('loaded'); };
+     link.rel = 'test\\u000bstylesheet';
+     setTimeout(function () {
+       count();
+       loaded('test\\u000cstylesheet').then(function () {
+         count();
+         link.rel = ''; count();
+         getComputedStyle(document.body).color;
+         return loaded('\\t\\nstylesheet\\r ');
+       }).then(function () {
+         count(); console.log('out ' + JSON.stringify(seen));
        });
-     return seen;`,
+     }, 0);</script>`,
+    5000,
+    {},
+    1,
+    '<!doctype html>',
+    {},
+    {
+      onResource: () =>
+        Promise.resolve({ kind: 'stylesheet' as const, text: '' }),
+    },
   );
-  assert.deepEqual(out, [0, 1, 1]);
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [0, 1, 0, 1]);
 });
 
 test('only an HTML element hosts a shadow root, by its local name whatever its prefix', async () => {
@@ -2703,4 +2728,156 @@ test('a text, a comment and a fragment of a frame’s document are of its window
       made instanceof inner.Text, made instanceof Text, made.ownerDocument === doc];
   `);
   assert.deepEqual(out, [true, true, true, true, true, true, true]);
+});
+
+test('normalize() merges a text at a time, and only takes out an empty one', async () => {
+  // DOM 4.4; WPT's Node-normalize
+  const out = await inPage(
+    `var box = document.getElementById('box');
+     box.append('a', 'b', '', 'c');
+     var seen = new MutationObserver(function () {});
+     seen.observe(box, { childList: true, characterData: true, subtree: true });
+     box.normalize();
+     return [box.childNodes.length, box.firstChild.data, seen.takeRecords().map(
+       function (r) { return r.removedNodes.length ? '-' + r.removedNodes[0].data : r.type; })];`,
+  );
+  assert.deepEqual(out, [
+    1,
+    'abc',
+    ['characterData', '-b', '-', 'characterData', '-c'],
+  ]);
+});
+
+test('a processing instruction’s pseudo-attributes are read from its data and written into it', async () => {
+  // DOM 4.13; WPT's processing-instruction-attributes
+  const out = await inPage(
+    `var pi = function (data) { return document.createProcessingInstruction('t', data); };
+     var p = pi(' a = "b&amp;&#x43;"  x=\\'y\\' ');
+     var read = [p.getAttributeNames(), p.getAttribute('a'), p.getAttribute('A')];
+     p.setAttribute('x', '<"'); p.toggleAttribute('z'); p.removeAttribute('none');
+     var written = p.data;
+     p.removeAttribute('x');
+     var none = ['a=b', 'a="1" a="2"', 'a="1" junk', 'a="1"b="2"', 'a="<"', 'a="&no;"', 'a="1">']
+       .filter(function (d) { return pi(d).hasAttributes(); });
+     return [read, written, p.data, p.hasAttribute('z'), none,
+       ${name("p.setAttribute('a$', '')")}, ${name("p.setAttribute('a', '\\f')")}];`,
+  );
+  assert.deepEqual(out, [
+    [['a', 'x'], 'b&C', null],
+    'a="b&amp;C" x="&lt;&quot;" z=""',
+    'a="b&amp;C" z=""',
+    true,
+    [],
+    'InvalidCharacterError',
+    'InvalidCharacterError',
+  ]);
+});
+
+test('replaceChildren on a document looks at what goes in alone, and createDocument at what it is handed', async () => {
+  // DOM 4.2.6 and 4.5.1; WPT's ParentNode-replaceChildren and
+  // DOMImplementation-createDocument
+  const out = await inPage(
+    `var make = function () { return document.implementation.createHTMLDocument('t'); };
+     var d = make(), a = d.createElement('a');
+     d.replaceChildren(a);
+     var e = make(), type = e.doctype.cloneNode();
+     e.replaceChildren(type);
+     var f = make();
+     var xml = document.implementation;
+     return [d.childNodes.length, d.firstChild === a, e.childNodes.length, e.firstChild === type,
+       ${name("f.replaceChildren(f.createElement('a'), f.createElement('b'))")}, f.childNodes.length,
+       xml.createDocument(null, undefined).documentElement.localName,
+       xml.createDocument(null, null).documentElement,
+       ${name('xml.createDocument(null, null, false)')}];`,
+  );
+  assert.deepEqual(out, [
+    1,
+    true,
+    1,
+    true,
+    'HierarchyRequestError',
+    2,
+    'undefined',
+    null,
+    'TypeError',
+  ]);
+});
+
+test('a click a page dispatches ticks a disabled box, and one on what a box holds ticks the box', async () => {
+  // DOM 2.9 and HTML 4.10.5.1.15; WPT's Event-dispatch-click
+  const out = await inPage(
+    `var box = function (off) { var i = document.createElement('input'); i.type = 'checkbox'; i.disabled = off; return i; };
+     var off = box(true), stopped = box(true), around = box(false), during = [];
+     off.dispatchEvent(new MouseEvent('click'));
+     stopped.onclick = function (e) { during.push(stopped.checked); e.preventDefault(); };
+     stopped.dispatchEvent(new MouseEvent('click', { cancelable: true }));
+     var text = around.appendChild(new Text('in'));
+     text.dispatchEvent(new MouseEvent('click'));
+     var alone = around.checked;
+     text.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+     var clicked = box(true); clicked.click();
+     var outer = box(false);
+     outer.innerHTML = '<details><summary>s</summary></details>';
+     document.body.append(outer);
+     outer.querySelector('summary').click();
+     return [off.checked, during, stopped.checked, alone, around.checked, clicked.checked,
+       outer.checked, outer.firstChild.open];`,
+  );
+  assert.deepEqual(out, [true, [true], false, false, true, false, false, true]);
+});
+
+test('a link has its sheet once it is in, and a default-style pragma chooses the alternates of its title', async () => {
+  // CSSOM 6.3 and HTML 4.2.5.3; WPT dom/nodes/insertion-removing-steps
+  const sheet = 'https://example.com/late.css';
+  const page = await scriptedPage(
+    `<link rel="alternate stylesheet" title="alt" href="https://example.com/alt.css">
+     <div id="box">x</div><script>
+     addEventListener('load', function () {
+       var seen = [];
+       var link = document.createElement('link');
+       link.rel = 'stylesheet';
+       link.href = '${sheet}';
+       var before = document.styleSheets.length;
+       link.onload = function () {
+         seen.push(link.sheet !== null, document.styleSheets.length - before);
+         // another of the address that is in already has none of its own yet
+         var twin = link.cloneNode();
+         document.head.append(twin);
+         seen.push(twin.sheet);
+         twin.remove();
+         window.shown = [];
+         var ask = 'shown.push(getComputedStyle(box).display)';
+         var early = document.createElement('script');
+         early.textContent = ask;
+         var late = document.createElement('script');
+         late.textContent = ask;
+         var meta = document.createElement('meta');
+         meta.httpEquiv = 'default-style';
+         meta.content = 'alt';
+         document.head.append(early, meta, late);
+         console.log('out ' + JSON.stringify(seen.concat(shown)));
+       };
+       document.head.append(link);
+       seen.push(link.sheet, document.styleSheets.length - before);
+     });
+     </script>`,
+    5000,
+    {},
+    1,
+    undefined,
+    {
+      [sheet]: 'p{color:red}',
+      'https://example.com/alt.css': '#box{display:none}',
+    },
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    null,
+    0,
+    true,
+    1,
+    null,
+    'block',
+    'none',
+  ]);
+  page.result.unmount();
 });
