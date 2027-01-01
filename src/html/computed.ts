@@ -3651,7 +3651,15 @@ const COMPOSED: object = Object.create(
       name,
       {
         get(this: Longhands): string {
-          const [style] = this[READ_FROM];
+          const [style, scale] = this[READ_FROM];
+          // the two with a field of their own, which an animation of
+          // `columns` runs and the record knows nothing of
+          if (name === 'column-wrap') return style.columnWrap;
+          if (name === 'column-height') {
+            return style.columnHeight === null
+              ? 'auto'
+              : px(style.columnHeight, scale);
+          }
           const value = passiveValue(
             PASSIVE[name].inherited ? style.passiveInherited : style.passive,
             name,
