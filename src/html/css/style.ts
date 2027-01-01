@@ -6683,13 +6683,15 @@ export function applyDeclaration(
     }
     case 'text-combine-upright': {
       const v = value.trim().toLowerCase();
-      const digits = /^digits(?:\s*(?=\+)|\s+|$)([^.]*)$/.exec(v);
+      const digits = /^digits(?:\s*(?=\+)|\s+|$)(.*)$/.exec(v);
       if (v === 'none' || v === 'all') style.textCombineUpright = v;
       else if (digits) {
-        // an `<integer>` from 2 to 4, which a calculation may come to
+        // an `<integer>` from 2 to 4, which a calculation of integers may
+        // come to (WPT's text-combine-upright-parsing-invalid-002)
+        const fraction = /\.\d|\de[-+\d]/.test(digits[1]);
         const n = digits[1] ? counterIntegers(digits[1].trim(), ctx) : '2';
         const count = /^\+?0*([234])$/.exec(n ?? '')?.[1];
-        if (count) style.textCombineUpright = `digits ${count}`;
+        if (count && !fraction) style.textCombineUpright = `digits ${count}`;
       }
       return;
     }
