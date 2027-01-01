@@ -13502,6 +13502,10 @@ scheme is the palette's — `Canvas` its ground, `CanvasText` its text,
 this renderer's platform, and Chrome's in the other scheme, in an SVG image
 and for the ones the palette has none of.
 The deprecated ones are the colours they are the same as.
+`AccentColor` is the element's own `accent-color` where it has one, and
+`AccentColorText` black or white, whichever is read on it; in `accent-color`
+itself they are the parent's.
+A canvas's `AccentColor` is the palette's still.
 A `<mark>` is drawn in `Mark` and `MarkText`, yellow under black, as the HTML
 standard has it.
 `light-dark()` takes its first colour where the element's colour scheme is

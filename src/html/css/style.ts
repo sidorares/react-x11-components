@@ -4328,6 +4328,15 @@ export function applyDeclaration(
   // (`passive-properties.ts`)
   const passive = PASSIVE[name];
   if (passive) {
+    // a system colour, or a `light-dark()`, is the element's scheme's
+    if (name === 'accent-color') {
+      if (SYSTEM_COLOR.test(value)) {
+        value = systemColors(value, ctx.systemColors);
+      }
+      if (LIGHT_DARK.test(value)) {
+        value = lightDark(value, style.colorScheme) ?? value;
+      }
+    }
     const taken = passive.take(value);
     if (taken === null) return;
     const key = passive.inherited ? 'passiveInherited' : 'passive';
