@@ -8752,8 +8752,20 @@ export function maskShows(box: Box): Rect | null {
     x1 = at.x + at.width;
     y1 = at.y + at.height;
   }
-  for (const layer of maskLayersOf(style)) {
-    if (!layer.backgroundImage && !layer.backgroundGradient) continue;
+  // layers that are all intersected show only where every one of them does
+  const layers = maskLayersOf(style);
+  const { composites } = style.mask;
+  const all =
+    !border &&
+    layers.length > 1 &&
+    layers
+      .slice(0, -1)
+      .every((_, i) => composites[i % composites.length] === 'intersect');
+  for (const layer of layers) {
+    if (!layer.backgroundImage && !layer.backgroundGradient) {
+      if (all) return { x: box.x, y: top, width: 0, height: 0 };
+      continue;
+    }
     const unclipped = UNCLIPPED_LAYERS.has(layer);
     if (unclipped) reach = union(reach, inkRect(box));
     const clip = unclipped ? inkRect(box) : area(layer.backgroundClip);
@@ -8761,7 +8773,10 @@ export function maskShows(box: Box): Rect | null {
     const shows = gradient
       ? gradientLayerReach(layer, gradient, area(layer.backgroundOrigin), clip)
       : clip;
-    if (!shows || !(shows.width > 0 && shows.height > 0)) continue;
+    if (!shows || !(shows.width > 0 && shows.height > 0)) {
+      if (all) return { x: box.x, y: top, width: 0, height: 0 };
+      continue;
+    }
     x0 = Math.min(x0, shows.x);
     y0 = Math.min(y0, shows.y);
     x1 = Math.max(x1, shows.x + shows.width);
@@ -15636,7 +15651,8 @@ export function inClip(box: Box, x: number, y: number): boolean {
  * containing block is, and a fixed one outside them all. And every
  * `clip-path` from the box up, its own among them: a path cuts all its
  * element holds, whatever that is positioned from (CSS Masking 1, 5.1) —
- * to the rectangle a path's shape is, its corners left square. A rectangle
+ * to the rectangle a path's shape is, its corners left square — and every
+ * mask, to where it shows anything (`maskShows`). A rectangle
  * of no area where none of it shows. Painting cuts what it draws as it
  * walks down; this is for what is not painted here and has to be cut all
  * the same, a control's widget (`controlRectsOf`). On the page, which a
@@ -15673,6 +15689,12 @@ export function clipAround(box: Box, scale = 1): Rect | null {
   // up to a box in the top layer, which nothing around it cuts
   for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
     if (pathClips(at)) under(at, clipPathOf(at, space).rect);
+    // and by a mask, which cuts all its element holds too, as far as a
+    // rectangle can: to where it shows anything
+    const shows = maskShows(at);
+    if (shows) {
+      under(at, { x: shows.x, y: shows.y, w: shows.width, h: shows.height });
+    }
   }
   if (!cut) return null;
   return {
