@@ -32879,6 +32879,7 @@ test('a CSS animation tells the page as it starts, goes round, ends and is cance
       '        document.getElementById("out").textContent = JSON.stringify(log.sort());' +
       '      }); }); }); });' +
       '</script>',
+    { cssEventsHeard: true },
   );
   if (!(await settled(doc, 'out', (t) => t !== ''))) {
     // what it heard, where the events a step waits for never came

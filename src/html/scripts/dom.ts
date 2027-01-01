@@ -11218,6 +11218,16 @@ export function installDom(
   ];
   /** Each CSS animation's object, by its run's key. */
   const cssAnimationObjects = new Map<number, Any>();
+  /** The animations' and the transitions' objects let go of since their
+   *  events were last told, by their lists: the cancel that is still to tell
+   *  names its own (`dispatchCssEvents`). */
+  const cssObjectsGone = new Map<Any, Map<number, Any>>();
+  const letGoOf = (objects: Map<number, Any>, key: number): void => {
+    let gone = cssObjectsGone.get(objects);
+    if (!gone) cssObjectsGone.set(objects, (gone = new Map()));
+    gone.set(key, objects.get(key));
+    objects.delete(key);
+  };
   /** The CSS animations a page's script did something to, which are none
    *  of `liveAnimations`, the list of a script's own. */
   const heldCssAnimations = new Set<Any>();
@@ -11529,7 +11539,7 @@ export function installDom(
         // no animation of a rule's, which a subtree that is skipped holds
         // back (`skippedNow`)
         if (cssAnimationObjects.get(a._key) === a) {
-          cssAnimationObjects.delete(a._key);
+          letGoOf(cssAnimationObjects, a._key);
         }
         return;
       }
@@ -11551,7 +11561,7 @@ export function installDom(
     for (const [key, a] of [...objects]) {
       const on = a._on ?? a._effect?._target;
       if (!keys.has(key) && (on?.ownerDocument ?? document) === doc) {
-        objects.delete(key);
+        letGoOf(objects, key);
       }
     }
   };
@@ -83968,6 +83978,9 @@ export function installDom(
           ev instanceof AnimationEvent
             ? cssAnimationObjects
             : cssTransitionObjects;
+        // one a style took away, let go of before its cancel was told
+        const gone = cssObjectsGone.get(objects)?.get(e.key);
+        if (gone) return gone;
         if (!objects.has(e.key)) {
           if (ev instanceof AnimationEvent) cssAnimationsOf(target, false);
           else cssTransitionsOf(target, false);
@@ -83986,6 +83999,7 @@ export function installDom(
       ev.isTrusted = true;
       dispatch(target, ev);
     }
+    cssObjectsGone.clear();
   };
   // a document this realm runs owes CSS events, which its next rendering
   // update takes (`ScriptRunner.cssEventsOwed`)
