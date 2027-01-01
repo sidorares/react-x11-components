@@ -27322,6 +27322,10 @@ export function installDom(
   };
   /** The white space a context's text takes for a space (HTML 4.12.5.1.8). */
   const TEXT_SPACES = /[\t\n\f\r]/g;
+  /** A string as a context sets it: that white space as spaces, and a null,
+   *  which takes no room, as a character no font draws. */
+  const canvasString = (text: Any): string =>
+    str(text).replace(TEXT_SPACES, ' ').replace(/\0/g, '\u200b');
   /** A width as a `font` writes it, among the words before its size: a
    *  family called `condensed` is no width. */
   const FONT_STRETCHES =
@@ -29180,7 +29184,7 @@ export function installDom(
       const most = maxWidth === undefined ? Infinity : Number(maxWidth);
       if (!(most > 0)) return;
       const state = this._state;
-      const chars = str(text).replace(TEXT_SPACES, ' ');
+      const chars = canvasString(text);
       {
         // set otherwise by the host: an outline, a width it is fitted to
         // where it is wider than that, a right-to-left run, and white space
@@ -29376,14 +29380,14 @@ export function installDom(
         : chars.length * this._state[FONT_SIZE] * 0.55;
     }
     measureText(text: Any): Any {
-      const chars = str(text).replace(TEXT_SPACES, ' ');
+      const chars = canvasString(text);
       return textMetricsOf(this._textSpec(chars, this._textNow()));
     }
     /** A string shaped as the context is set now, to be measured and drawn
      *  a cluster at a time (`shaped-text.ts`). */
     shapeText(text: Any): Any {
       if (!arguments.length) throw canvasArguments('shapeText', 1, 0);
-      const chars = str(text).replace(TEXT_SPACES, ' ');
+      const chars = canvasString(text);
       return shapedTexts().shaped(this._textSpec(chars, this._textNow()));
     }
     fillGlyphRun(run: Any, x: Any, y: Any): void {
@@ -30627,16 +30631,30 @@ export function installDom(
   /** A canvas's context of a kind, the same each time, and none of another
    *  kind once the canvas has one (HTML 4.12.5): a 2d context, a
    *  `bitmaprenderer` one, or a WebGL one (`webgl.ts`). */
-  const contextFor = (canvas: Any, kind: string, options: Any): Any => {
+  const contextFor = (
+    canvas: Any,
+    kind: string,
+    options: Any,
+    /** Refuses a canvas that has a context no more, asked once the options
+     *  are read, whose getters are the page's and may have made it one. */
+    check: () => void,
+  ): Any => {
     // options that are no object are none (HTML 4.12.5, getContext's first
     // step, and OffscreenCanvas's): `getContext('2d', 123)` is a context
     // with the default settings, not a dictionary that failed to convert
     if (typeof options !== 'object' && typeof options !== 'function') {
       options = null;
     }
-    const state = canvasState(canvas);
-    // converted each time, whether or not there is a context to answer
+    // converted each time, whether or not there is a context to answer, and
+    // before anything is asked of the canvas
     const settings = kind === '2d' ? contextSettings(options) : null;
+    const attributes =
+      kind === 'webgl' || kind === 'webgl2' ? WEBGL.attributes(options) : null;
+    // an `ImageBitmapRenderingContextSettings`, whose one member changes
+    // nothing here
+    if (kind === 'bitmaprenderer' && options) void options.alpha;
+    check();
+    const state = canvasState(canvas);
     if (state.context) return state.kind === kind ? state.context : null;
     state.kind = kind;
     state.context =
@@ -30648,7 +30666,7 @@ export function installDom(
           ? new ImageBitmapRenderingContext(canvas, CANVAS_KEY)
           : kind === 'webgpu'
             ? WEBGPU.context(canvas)
-            : WEBGL.context(canvas, kind as 'webgl' | 'webgl2', options);
+            : WEBGL.context(canvas, kind as 'webgl' | 'webgl2', attributes);
     if (settings) {
       state.context._settings = settings;
       if (settings.colorType === 'float16') {
@@ -30816,15 +30834,20 @@ export function installDom(
           `${where}: The provided value '${kind}' is not a valid enum value of type OffscreenRenderingContextType.`,
         );
       }
-      if (this._detached) {
-        throw new DOMException(
-          `${where}: OffscreenCanvas object is detached.`,
-          'InvalidStateError',
-        );
-      }
+      const check = (): void => {
+        if (this._detached) {
+          throw new DOMException(
+            `${where}: OffscreenCanvas object is detached.`,
+            'InvalidStateError',
+          );
+        }
+      };
       // WebGPU is not had here
-      if (kind === 'webgpu') return null;
-      return contextFor(this, kind, options);
+      if (kind === 'webgpu') {
+        check();
+        return null;
+      }
+      return contextFor(this, kind, options, check);
     }
     /** Its bitmap as an `ImageBitmap`, and a new one, transparent, in its
      *  place: the context keeps its state. */
@@ -31481,6 +31504,16 @@ export function installDom(
             whole,
           );
         }
+        // a drawing with no raster yet, one in the page from before it made
+        // a canvas, is drawn for this
+        if (!video) {
+          const drawn = drawingBitmap(image, width, height, crop, {
+            ...options,
+            resizeWidth: Math.abs(crop?.[2] ?? width),
+            resizeHeight: Math.abs(crop?.[3] ?? height),
+          });
+          if (drawn) return drawn;
+        }
         return made({
           data: new Uint8ClampedArray(width * height * 4),
           width,
@@ -31798,11 +31831,6 @@ export function installDom(
           "Failed to execute 'getContext' on 'HTMLCanvasElement': 1 argument required, but only 0 present.",
         );
       }
-      notPlaceholder(
-        this,
-        "Failed to execute 'getContext'",
-        'Cannot get context from a canvas that has transferred its control to offscreen.',
-      );
       let kind = str(type);
       if (kind === 'experimental-webgl') kind = 'webgl';
       if (
@@ -31814,7 +31842,13 @@ export function installDom(
       ) {
         return null;
       }
-      return contextFor(this, kind, options);
+      return contextFor(this, kind, options, () =>
+        notPlaceholder(
+          this,
+          "Failed to execute 'getContext'",
+          'Cannot get context from a canvas that has transferred its control to offscreen.',
+        ),
+      );
     }
     /** Ask for one `paint` event at the next rendering update, whether or
      *  not anything the canvas holds has changed (HTML in canvas). */
@@ -80521,7 +80555,7 @@ export function installDom(
         const state = canvasState(canvas);
         // drawn in this realm, whose pixels are what is handed over
         state.captured = true;
-        const context = contextFor(canvas, '2d', { alpha });
+        const context = contextFor(canvas, '2d', { alpha }, () => {});
         // a painter's context has no font, so an em of its filters is the
         // initial font size
         context._state[FONT_SIZE] = 16;
