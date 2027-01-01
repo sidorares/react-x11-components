@@ -345,7 +345,7 @@ export interface GridAreas {
 /** One of a `box-shadow`'s shadows, in device pixels. */
 /** `scroll-snap-type`'s axes and strictness, `mandatory` or not. */
 export interface ScrollSnapType {
-  axis: 'x' | 'y' | 'block' | 'inline' | 'both';
+  axis: 'x' | 'y' | 'block' | 'inline' | 'both' | 'pair';
   mandatory: boolean;
 }
 
@@ -16264,7 +16264,8 @@ function parseSnapType(value: string): ScrollSnapType | null | undefined {
     axis !== 'y' &&
     axis !== 'block' &&
     axis !== 'inline' &&
-    axis !== 'both'
+    axis !== 'both' &&
+    axis !== 'pair'
   ) {
     return undefined;
   }

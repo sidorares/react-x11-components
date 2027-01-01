@@ -14080,7 +14080,10 @@ the right in a right-to-left line, and in `vertical-rl`, where the block
 axis runs across (CSS Scroll Snap 1, 6.2). The viewport's are the
 document's principal writing mode's, the body's `writing-mode` and
 `direction`, which a browser hands the viewport (CSS Writing Modes 4, 8),
-with the root's `scroll-snap-type`. A multicol scroll container's
+with the root's `scroll-snap-type`.
+`scroll-snap-type: pair` (Scroll Snap 2) snaps both axes to one area, and
+takes none that lines up on one axis alone.
+A multicol scroll container's
 columns are snap areas where its `::column` has a `scroll-snap-align` (CSS
 Overflow 5, 5.1): each column box its layout set, in any writing mode; the
 only properties `::column` takes here are scroll snapping's, and a snap to a

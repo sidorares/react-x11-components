@@ -1199,6 +1199,47 @@ test('a snap on both axes rests at the nearest pair of places that shows both ar
   );
 });
 
+test('scroll-snap-type: pair snaps both axes to one area, the nearest to a place and the one most nearly ahead of a scroll with a direction', async () => {
+  // WPT's scroll-snap-type-pair-001 to -007
+  const { el: node } = await renderScrolled(
+    '<style>.s { position: relative; width: 200px; height: 200px; overflow: scroll; scrollbar-width: none; scroll-snap-type: pair mandatory }' +
+      '.s div { position: absolute; width: 100px; height: 100px; scroll-snap-align: start }' +
+      '.s .space { width: 2000px; height: 2000px; scroll-snap-align: none }</style>' +
+      '<div class="s" id="one"><div class="space"></div>' +
+      '<div style="left: 200px; top: 200px; scroll-snap-align: start none"></div>' +
+      '<div style="left: 300px; top: 300px; scroll-snap-align: none start"></div>' +
+      '<div style="left: 400px; top: 400px"></div></div>' +
+      '<div class="s" id="two"><div class="space"></div>' +
+      '<div style="left: 100px; top: 100px"></div><div style="left: 100px; top: 500px"></div>' +
+      '<div style="left: 800px; top: 100px"></div></div>' +
+      '<div class="s" id="way"><div class="space"></div>' +
+      '<div style="left: 100px; top: 100px"></div><div style="left: 350px; top: 100px"></div>' +
+      '<div style="left: 100px; top: 180px"></div></div>',
+    600,
+    800,
+  );
+  // an area on one axis alone is none of its
+  const one = el(node, 'one');
+  const at = node.scrollStateOf(one)!;
+  assert.deepEqual([at.x, at.y], [400, 400]);
+  assert.deepEqual(node.scrollElementTo(one, { x: 210, y: 210 }), {
+    x: 400,
+    y: 400,
+  });
+  const two = el(node, 'two');
+  assert.deepEqual(node.scrollElementTo(two, { x: 400, y: 400 }), {
+    x: 100,
+    y: 500,
+  });
+  const way = el(node, 'way');
+  node.scrollElementTo(way, { x: 100, y: 100 });
+  // the area under it is nearer, and is not the way it went
+  assert.deepEqual(node.scrollElementTo(way, { x: 150, y: 110 }, true), {
+    x: 350,
+    y: 100,
+  });
+});
+
 test('an absolute box at its static position in a vertical-lr scroll container starts at its left', async () => {
   // a vertical-lr flow is laid out as vertical-rl and put back across;
   // what is out of the flow goes back by its own size once it is laid out.

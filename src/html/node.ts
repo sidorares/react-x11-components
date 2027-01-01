@@ -642,6 +642,7 @@ import type {
   Viewport,
 } from './layout/scroll.js';
 import {
+  areasFor,
   initialPlace,
   lineUp,
   linesUp,
@@ -28438,7 +28439,7 @@ export class HtmlViewNode extends Node {
     }
     return {
       style: box.style,
-      areas,
+      areas: areasFor(box.style, areas),
       width: state.clientWidth,
       height: state.clientHeight,
       maxX: maxScroll(state, 'x'),
@@ -28581,7 +28582,7 @@ export class HtmlViewNode extends Node {
     if (!areas) return null;
     return {
       style,
-      areas,
+      areas: areasFor(style, areas),
       width: port.width,
       height: port.height,
       maxX: Math.max(0, this._documentWidth - port.width),
