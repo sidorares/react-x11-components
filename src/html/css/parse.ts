@@ -5685,9 +5685,9 @@ function mediaInParens(cursor: MediaCursor): MediaPart | null {
   }
   if (token?.kind !== 'block') return null;
   cursor.at += 1;
-  // only a parenthesis or a `not` starts a condition; anything else in
+  // only a parenthesis, a `not` or a function starts a condition; anything else in
   // parentheses is a feature, or nothing anybody knows either way
-  if (cursor.depth < MAX_MEDIA_DEPTH && /^\s*(?:\(|not\s)/i.test(token.text)) {
+  if (cursor.depth < MAX_MEDIA_DEPTH && /^\s*(?:\(|not\s|-?[a-z_][\w-]*\()/i.test(token.text)) {
     const inner = {
       tokens: mediaTokens(token.text),
       at: 0,
