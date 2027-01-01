@@ -9094,7 +9094,11 @@ closes a way out a DOM binding opens by accident:
   natural size, and its `load` and the document's wait for it
   (`_svgRastersWaiting`). A page that makes its canvas only once the image is
   in finds the raster there only in those cases. **Anything new that hands
-  a page an `<img>`'s pixels at once reads `imagePixels`.**
+  a page an `<img>`'s pixels at once reads `imagePixels`.** The raster is
+  kept by the drawing the element shows, whose `link-parameters` make it one of
+  its own (`_drawingOf`), so **anything new that reads an image element's
+  drawing for a page asks `_drawingOf`**, and not the store by its URL. An image
+  there before the canvas has its raster made at the first draw that asks.
 - **A WebGL context answers whatever is asked, and draws what the host
   draws for it** (`webgl.ts`, source text handed to `installDom`). Chrome
   has WebGL wherever it has a canvas, in software where there is no GPU, so a
@@ -9309,6 +9313,12 @@ closes a way out a DOM binding opens by accident:
   `data` is what was posted: `new MessageEvent` reads an `undefined` member
   as none and makes it `null`, which is right for a page's event and was
   every posted `undefined`'s.
+  A canvas goes to a realm of this page's agent cluster alone, linked or not
+  (`K`'s `c`), and to a linked realm last of all: its `__message` copies the
+  message around a shell and only then asks for the canvas (`canvasText`), so a
+  copy that throws gives nothing up. And **what a realm on a port's way cannot
+  make is told on along the wire** (`_refused`), or the port it was sent to
+  hears nothing.
   **What a `postMessage` transfers is converted once, as Web IDL converts
   it** (`transferListOf`, `windowTransfer`, `optionsTransfer`): a
   `sequence<object>` read through its iterator, or a dictionary's
