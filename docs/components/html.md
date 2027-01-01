@@ -355,6 +355,12 @@ when:
     render-blocking set, and for a `<style>` the parser made anywhere, as
     Chromium has it. What it imports is its fetch's, and a preload a
     blocking sheet or script took up is theirs.
+  - **`initiatorUrl` is what asked for it**: the script whose code set an
+    element's source, called `fetch()` or armed the timer that did, the
+    stylesheet or the module that named it, and the document for what its
+    markup names.
+    A callback a worker hands `scheduler.postTask()` is the worker's own
+    script's.
   - **What a stylesheet of another origin asks for makes no entry** — its
     imports, its fonts and its images (`ResourceRequest.opaqueSheet`).
   - **Not yet:** a frame's document, and an `<object>`'s or an `<embed>`'s

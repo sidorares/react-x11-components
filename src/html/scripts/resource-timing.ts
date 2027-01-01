@@ -159,6 +159,10 @@ export function installResourceTiming(D: ResourceTimingDeps): {
   const illegal = (): never => {
     throw new TypeError('Illegal constructor');
   };
+  /** What a member called on something else throws (Web IDL 3.7.6). */
+  const notOne = (): never => {
+    throw new TypeError('Illegal invocation');
+  };
   /** Each entry's attributes, kept where no page reaches them. */
   const slots = new WeakMap<object, Record<string, Any>>();
   const slotOf = (self: Any, name: string): Record<string, Any> => {
@@ -272,6 +276,7 @@ export function installResourceTiming(D: ResourceTimingDeps): {
     'renderBlockingStatus',
     'contentType',
     'contentEncoding',
+    'initiatorUrl',
   ];
 
   class PerformanceResourceTiming extends PerformanceEntry {
@@ -284,13 +289,17 @@ export function installResourceTiming(D: ResourceTimingDeps): {
     override toJSON(this: Any): Any {
       const json = super.toJSON();
       for (const name of RESOURCE) json[name] = this[name];
+      json.serverTiming = this.serverTiming;
       return json;
     }
   }
   reader(PerformanceResourceTiming.prototype, RESOURCE);
-  Object.defineProperty(PerformanceResourceTiming.prototype, 'serverTiming', {
-    enumerable: true,
-  });
+  for (const name of ['serverTiming', 'toJSON']) {
+    Object.defineProperty(PerformanceResourceTiming.prototype, name, {
+      enumerable: true,
+    });
+  }
+  Object.defineProperty(PerformanceResourceTiming, 'length', { value: 0 });
   tag(PerformanceResourceTiming.prototype, 'PerformanceResourceTiming');
 
   /** Server Timing's one metric. */
@@ -311,6 +320,10 @@ export function installResourceTiming(D: ResourceTimingDeps): {
     'duration',
     'description',
   ]);
+  Object.defineProperty(PerformanceServerTiming.prototype, 'toJSON', {
+    enumerable: true,
+  });
+  Object.defineProperty(PerformanceServerTiming, 'length', { value: 0 });
   tag(PerformanceServerTiming.prototype, 'PerformanceServerTiming');
 
   // --- the resource timing buffer (Resource Timing 2, 4.4) -------------------
@@ -887,9 +900,11 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       super();
     }
     clearResourceTimings(): void {
+      if (!(this instanceof Performance)) notOne();
       primary.length = 0;
     }
     setResourceTimingBufferSize(maxSize: Any): void {
+      if (!(this instanceof Performance)) notOne();
       if (arguments.length < 1) {
         throw new TypeError(
           "Failed to execute 'setResourceTimingBufferSize' on 'Performance': 1 argument required, but only 0 present.",
@@ -1003,9 +1018,11 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       clearOf('measure', measureName);
     }
     get onresourcetimingbufferfull(): Any {
+      if (!(this instanceof Performance)) notOne();
       return D.getHandler(this, 'resourcetimingbufferfull');
     }
     set onresourcetimingbufferfull(value: Any) {
+      if (!(this instanceof Performance)) notOne();
       D.setHandler(this, 'resourcetimingbufferfull', value);
     }
   }
@@ -1018,6 +1035,7 @@ export function installResourceTiming(D: ResourceTimingDeps): {
     'clearMeasures',
     'clearResourceTimings',
     'setResourceTimingBufferSize',
+    'onresourcetimingbufferfull',
   ]) {
     Object.defineProperty(Performance.prototype, name, { enumerable: true });
   }

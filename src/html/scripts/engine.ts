@@ -2315,6 +2315,8 @@ export class ScriptEngine {
       const entered = began ? taskClock.now() : 0;
       if (muted) this._ranMuted = true;
       if (muted) quiet(true);
+      const outer = this.scriptUrl;
+      this.scriptUrl = String(url);
       try {
         // what it completes with is the page's, and never read
         compiled.runInContext(this._context, {
@@ -2328,6 +2330,7 @@ export class ScriptEngine {
         if (muted) this._mutedFault(error);
         else this._fault(error);
       } finally {
+        this.scriptUrl = outer;
         if (!mark.depth && this._options.notesRuns?.()) {
           // how long another origin's script took to compile is not told
           const from = began || this._taskFrom;
@@ -2598,6 +2601,9 @@ export class ScriptEngine {
     }
     return by._adder;
   }
+
+  /** The classic script running at its top level, by its URL (`exec`). */
+  scriptUrl: string | null = null;
 
   /** Whether the page's code is running: an entry under way, inside which
    *  the host is in one of its ops, or in what the page called. */
