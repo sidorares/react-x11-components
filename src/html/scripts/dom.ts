@@ -41821,6 +41821,7 @@ export function installDom(
         // enters it at (`focusgroup.ts`)
         focusGroup: named('focusgroup', tokens(FOCUSGROUP_TOKENS)),
         focusGroupStart: named('focusgroupstart', FLAG),
+        focusGroupRow: named('focusgrouprow', FLAG),
         nonce: NONCE,
         tabIndex: integer(tabStop),
         enterKeyHint: keyword([

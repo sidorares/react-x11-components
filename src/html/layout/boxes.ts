@@ -60,6 +60,7 @@ import {
   showsMediaControls,
 } from '../dom.js';
 import { XML_DOCUMENTS } from '../dom.js';
+import { noteFocusGroupTable } from '../focusgroup.js';
 import type { CueNode, ShownCue } from '../dom.js';
 import { MATH_ROLES, holdsMathBoxes, mathRoleOfTag } from './math-boxes.js';
 import { isMultiple, optionShown, selectOf, selectedOptions } from '../form.js';
@@ -6167,6 +6168,9 @@ class Builder {
       own.display = 'inline-block';
     }
     const box = new Box(kind, el, own);
+    if (el.attribs.focusgroup !== undefined) {
+      noteFocusGroupTable(el, kind === 'table');
+    }
     // a MathML element of `display: block math` or `inline math` is laid out
     // by MathML's own algorithm for its tag, and an `<mtd>` lays its
     // children out as an anonymous `<mrow>` in its cell (MathML Core, 3.1)

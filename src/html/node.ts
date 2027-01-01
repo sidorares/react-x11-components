@@ -586,7 +586,7 @@ import {
   stripSize,
 } from './layout/multicol.js';
 import { subgridAxisOf } from './layout/css-grid.js';
-import { columnPartArea, columnPartPieces } from './layout/grid.js';
+import { columnPartArea, columnPartPieces, tableGrid } from './layout/grid.js';
 import type { PlacedTransition } from './layout/block.js';
 import { setShapeImages } from './layout/float-shape.js';
 import {
@@ -935,7 +935,7 @@ import {
 } from './marker-stand-ins.js';
 import type { MarkerPlace } from './marker-stand-ins.js';
 import { noteFocusGroupFocus } from './focusgroup.js';
-import type { FlowOf } from './focusgroup.js';
+import type { FlowOf, GridCell } from './focusgroup.js';
 import type { FocusPlace, FocusStop } from './focus.js';
 import { inReadingOrder } from './reading.js';
 import type {
@@ -28741,8 +28741,19 @@ export class HtmlViewNode extends Node {
     return axes.x || axes.y ? axes : null;
   }
 
+  /** A table's cells, each where it is in the grid its layout makes, for
+   *  the arrow keys of a focusgroup of it. */
+  gridCellsOf(element: Element): GridCell[] {
+    this._prepare(this._width);
+    const box = this._tree && this._boxOf(this._tree, element);
+    if (box?.kind !== 'table') return [];
+    return tableGrid(box).cells.flatMap((cell) =>
+      cell.box.el ? [{ ...cell, element: cell.box.el }] : [],
+    );
+  }
+
   /** An element's writing mode and direction, which say what axis an arrow
-   *  key goes along in a focusgroup it owns. */
+   *  key goes along in a focusgroup it is an item of. */
   flowOf(element: Element): FlowOf {
     const style = this._styleOf(element);
     const mode = style?.writingMode ?? 'horizontal-tb';
