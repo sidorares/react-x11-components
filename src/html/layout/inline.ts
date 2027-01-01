@@ -1198,6 +1198,9 @@ export interface InlineOptions {
   /** Where in the document's text a stop or a comma hangs past its line's
    *  end (`hangEnds`). */
   hungAt?: readonly number[];
+  /** Where in the document's text an ogham space mark ends a line, and is
+   *  removed (`endingOgham`). */
+  oghamAt?: readonly number[];
   /** A `::first-line` colour, for the text before `end` — the first line's
    *  end, in the document index — whose colour is `from`, the block's. */
   firstLine?: { color: string; from: string; end: number };
@@ -1815,6 +1818,7 @@ function layoutLines(block: Box, options: InlineOptions): InlineResult {
   if (hanging?.end && options.fonts && !options.hungAt) {
     return hangEnds(block, options, items);
   }
+  if (options.oghamAt) removeOgham(items, options.oghamAt);
   if (!hanging) {
     HUNG_FIRST.delete(block);
     HUNG_ENDS.delete(block);
@@ -1832,6 +1836,18 @@ function layoutLines(block: Box, options: InlineOptions): InlineResult {
   let result = paragraphs
     ? layoutParagraphs(block, options, paragraphs)
     : linesOf(block, roomForCluster(block, options, items), items, floatCount);
+  // an ogham space mark a line ends on goes, which is known once it has
+  if (
+    items.some((item) => item.kind === 'text' && /\u1680/.test(item.run.text))
+  ) {
+    const ending = endingOgham(items, result.lines, options.oghamAt);
+    if (ending.length) {
+      return layoutLines(block, {
+        ...options,
+        oghamAt: [...(options.oghamAt ?? []), ...ending],
+      });
+    }
+  }
   // `text-spacing-trim` trims no pair a line breaks between: an opening
   // punctuation a line starts at is set whole, and the lines are made
   // again with it so, as often as that moves a break onto another
@@ -2302,7 +2318,8 @@ function layLinesOf(
   // and across, the ideographic spaces a line may end on, as spaces; but
   // not in a ruby column's base or annotation, whose text is in the line
   // around the column, where it ends nothing (`inRubyColumn`)
-  else if (!inRubyColumn(block)) hangIdeographic(items, fonts);
+  else if (!inRubyColumn(block))
+    hangIdeographic(items, fonts, block.style.textAlign === 'justify');
   // a vertical line's dominant baseline is the central one, where its text
   // is not set sideways (CSS Writing Modes 4, 4.2): what is on it in
   // another font is lined up by its middle
@@ -9665,7 +9682,7 @@ function keepCursive(out: Item[], from: number): void {
 }
 
 /**
- * The ideographic spaces a line may end on, handed to the engine as spaces
+ * The space separators a line may end on, handed to the engine as spaces
  * (CSS Text 3, 4.1.3): white space and other space separators at the end
  * of a line hang, unconditionally where white space collapses and as
  * `pre-wrap`'s spaces do where it is kept, and only `pre` and
@@ -9691,19 +9708,21 @@ function keepCursive(out: Item[], from: number): void {
  * A run of them took room as a word, and a line broke before the ideograph
  * it followed (WPT's trailing-ideographic-space-break-spaces-001).
  */
-function hangIdeographic(items: Item[], fonts: FontsLike): void {
+function hangIdeographic(
+  items: Item[],
+  fonts: FontsLike,
+  justified: boolean,
+): void {
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i];
     if (item.kind !== 'text' || item.control) continue;
     const run = item.run as DocumentRun;
     const text = run.text;
-    if (!text.includes('\u3000') || item.length !== text.length) continue;
+    if (!SEPARATOR.test(text) || item.length !== text.length) continue;
     const style = item.box.style;
     if (style.whiteSpace === 'pre') continue;
     if (run.features?.halt || run.features?.vhal) continue;
     const face = run as Face;
-    const extra =
-      advanceOf(fonts, face, '\u3000') - advanceOf(fonts, face, ' ');
     const size = run.size ?? style.textSize;
     const pieces: Item[] = [];
     const push = (piece: TextRun, from: number, to: number): void => {
@@ -9726,13 +9745,20 @@ function hangIdeographic(items: Item[], fonts: FontsLike): void {
     for (const m of text.matchAll(spaces)) {
       const start = m.index;
       const end = start + m[0].length;
+      // a space that is no ideographic one is no justification's to widen,
+      // and two of them are no places to break: those stay as they are but
+      // where a line is sure to end at them
+      const other = OTHER_SEPARATOR.test(m[0]);
+      if (other && !endsLineAt(items, i, end)) {
+        if (justified || NO_BREAK_SEPARATOR.test(m[0])) continue;
+      }
       if (start > from)
         push({ ...run, text: text.slice(from, start) }, from, start);
-      let ideographs = 0;
-      for (let k = start; k < end; k += 1) {
-        if (text.charCodeAt(k) === 0x3000) ideographs += 1;
-      }
-      const spacing = (extra * ideographs) / (end - start);
+      // as wide as they are side by side, which a font may kern
+      const extra =
+        advanceOf(fonts, face, m[0]) -
+        advanceOf(fonts, face, ' ') * (end - start);
+      const spacing = extra / (end - start);
       const piece: IdeographicRun = {
         ...run,
         text: ' '.repeat(end - start),
@@ -9767,11 +9793,89 @@ function inRubyColumn(block: Box): boolean {
 }
 
 /** Ideographic spaces and the spaces between them (`hangIdeographic`). */
-const IDEOGRAPHIC_SPACES = /\u3000(?:[ \u3000]*\u3000)?/g;
+const IDEOGRAPHIC_SPACES =
+  /[\u2000-\u200a\u202f\u205f\u3000](?:[ \u2000-\u200a\u202f\u205f\u3000]*[\u2000-\u200a\u202f\u205f\u3000])?/g;
 /** And the spaces either side of them, where white space is kept. */
-const KEPT_IDEOGRAPHIC = /[ \u3000]*\u3000[ \u3000]*/g;
+const KEPT_IDEOGRAPHIC =
+  /[ \u2000-\u200a\u202f\u205f\u3000]*[\u2000-\u200a\u202f\u205f\u3000][ \u2000-\u200a\u202f\u205f\u3000]*/g;
 /** Ideographic spaces alone, where `break-spaces` breaks after each. */
 const BREAK_IDEOGRAPHIC = /\u3000+/g;
+/** The space separators that hang at a line's end (CSS Text 3, 4.1.3), but
+ *  for the ogham space mark, which is removed there (`removedOgham`). */
+const SEPARATOR = /[\u2000-\u200a\u202f\u205f\u3000]/;
+const OTHER_SEPARATOR = /[\u2000-\u200a\u202f\u205f]/;
+/** The two of them no line breaks at. */
+const NO_BREAK_SEPARATOR = /[\u2007\u202f]/;
+
+/** Whether nothing but white space is between a place in an item's text and
+ *  a forced break or the end of the content. */
+function endsLineAt(items: readonly Item[], i: number, at: number): boolean {
+  let from = at;
+  for (let k = i; items[k]; k += 1, from = 0) {
+    const item = items[k];
+    if (item.kind === 'atomic' || (item.kind === 'edge' && item.width)) {
+      return false;
+    }
+    if (item.kind !== 'text' || item.control) continue;
+    const next = /[^ \t\u2000-\u200a\u202f\u205f\u3000]/.exec(
+      item.run.text.slice(from),
+    );
+    // a `<wbr>` is a place to break as well
+    if (next) return next[0] === '\n' || next[0] === '\u200b';
+  }
+  return true;
+}
+
+/**
+ * The collapsible ogham space marks the lines end on, which go as a space
+ * does (CSS Text 3, 4.1.2), where one in the middle of a line is drawn: by
+ * where each is in the document's text, the ones not removed yet.
+ */
+function endingOgham(
+  items: readonly Item[],
+  lines: readonly LineBox[],
+  removed: readonly number[] | undefined,
+): number[] {
+  const out: number[] = [];
+  for (const item of items) {
+    if (item.kind !== 'text' || item.control) continue;
+    if (item.box.style.whiteSpace.startsWith('pre')) {
+      if (item.box.style.whiteSpace !== 'pre-line') continue;
+    }
+    for (const m of item.run.text.matchAll(/\u1680/g)) {
+      const at = item.start + m.index;
+      if (removed?.includes(at)) continue;
+      const line = lines.find((l) => at >= l.textStart && at < l.textEnd);
+      if (!line) continue;
+      let after = '';
+      for (const other of items) {
+        if (other.kind !== 'text' || other.control) continue;
+        after += other.run.text.slice(
+          Math.max(0, at + 1 - other.start),
+          Math.max(0, line.textEnd - other.start),
+        );
+      }
+      // not one with a space that hangs after it, which ends the line instead
+      if (/^[ \t\n\u1680]*$/.test(after)) out.push(at);
+    }
+  }
+  return out;
+}
+
+/** A paragraph's text with the ogham space marks at `removed` made the
+ *  spaces that go at a line's end. */
+function removeOgham(items: Item[], removed: readonly number[]): void {
+  for (const item of items) {
+    if (item.kind !== 'text' || item.control) continue;
+    let { text } = item.run;
+    for (const at of removed) {
+      const k = at - item.start;
+      if (text[k] === '\u1680')
+        text = `${text.slice(0, k)} ${text.slice(k + 1)}`;
+    }
+    if (text !== item.run.text) item.run = { ...item.run, text };
+  }
+}
 
 /** A character an ideograph is (CSS Text 4, 6.4.1): a letter or a number of
  *  the Han, Hiragana, Katakana or Bopomofo scripts, or of what the two kana
@@ -13665,7 +13769,8 @@ type HungSpace = NonNullable<LineText['hung']>[number];
  * hung (`keptAtEnd`): past the line's end, to its left where the layout
  * reads right to left, and their inline box's, whose background and border
  * cover them, as a browser draws them. Noted on the text (`LineText.hung`),
- * and their advance answered, with whether a forced break follows them.
+ * and the room they take before a forced break answered, with whether one
+ * follows them.
  */
 function hangPreserved(
   text: LineText,
@@ -13680,8 +13785,14 @@ function hangPreserved(
   if (!found) return { total: 0, forced };
   text.hung = found;
   placeHung(text, rtl);
+  // `pre-wrap`'s own take what room there is before a forced break, and
+  // whatever is before them with them; where white space collapses one that
+  // ends the line hangs all the same, with any kept ones before it
+  const last = text.spans.boxAt?.(found[found.length - 1].at);
   let total = 0;
-  for (const space of found) total += space.width;
+  if (last?.style.whiteSpace === 'pre-wrap') {
+    for (const space of found) total += space.width;
+  }
   return { total, forced };
 }
 

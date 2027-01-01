@@ -3545,7 +3545,7 @@ hyphen where it breaks at one, so nothing is hyphenated there
 (`drawsHyphens`). And ntk justifies at a soft hyphen as at a space, so text
 with one in it is justified here on every engine (`engineJustifies`).
 
-**An ideographic space a line may end on is a space to the engine**
+**A space separator a line may end on is a space to the engine**
 (`hangIdeographic`, CSS Text 3, 4.1.3). Other space separators at a line's
 end hang as white space does, but for `pre` and `break-spaces`, and an
 engine hangs a space and a tab alone, so a line of ideographs broke before
@@ -3567,6 +3567,12 @@ None of it is done in a ruby column's base or annotation
 its own, where a browser lays the ruby out in the line around it, so what
 ends a base ends no line. Hung there, a base's trailing ideographic spaces
 were left out of it as it was centred under a wider annotation.
+Of the separators besides the ideographic space, the two no line breaks at
+(U+2007, U+202F), and all of them in a justified block, whose room is the
+word spaces' alone, are swapped only where a line is sure to end
+(`endsLineAt`). An ogham space mark does not hang but goes, and where a line
+ends is known only once it is laid out, so such a paragraph is laid out
+again with the mark a space (`endingOgham`).
 
 **A `break-spaces` paragraph's lines are found by probes the pass keeps
 none of** (`breakSpacesEnd`, `ProbeMemo`): each probe is laid out by the
