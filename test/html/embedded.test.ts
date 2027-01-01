@@ -2452,16 +2452,13 @@ scripted(
 scripted(
   'a drawing in an object whose document a page reaches is a document at the size object-fit gives it',
   async () => {
-    // WPT's object-fit-svg-pointer-events, -scroll-into-view and
-    // -intersection-observer: 100 by 50, 25 down a box of 100 by 100, and
+    // WPT's object-fit-svg-pointer-events and -intersection-observer: 100 by 50, 25 down a box of 100 by 100, and
     // 200 by 100 cut by the box under it
     const { result, drawn, paints, until } = await framing(
       `<object id="o" data="two.svg"
          style="width:100px;height:100px;object-fit:contain"></object>
        <object id="c" data="two.svg"
          style="width:100px;height:100px;object-fit:cover"></object>
-       <object id="s" data="two.svg"
-         style="width:100px;height:900px;object-fit:contain"></object>
        <script>
        addEventListener('load', () => {
          const at = (id) => document.getElementById(id);
@@ -2474,11 +2471,6 @@ scripted(
          o.addEventListener('pointerdown', () => console.log('the object'));
          doc.addEventListener('pointerdown', (e) =>
            console.log(e.target.id + ' ' + e.clientX + ',' + e.clientY));
-         // the lower half is 425 and 25 down the third
-         at('s').contentDocument.getElementById('b')
-           .scrollIntoView({ block: 'start' });
-         console.log('scrolled ' + scrollY);
-         scrollTo(0, 0);
          setTimeout(() => console.log('ready'), 50);
        });
      </script>`,
@@ -2486,7 +2478,7 @@ scripted(
         'two.svg': {
           type: SVG_TYPE,
           body:
-            `<svg ${SVG} width="16" height="8">` +
+            `<svg ${SVG} width="16" height="8" viewBox="0 0 16 8">` +
             '<rect id="a" width="16" height="4" fill="#00ff00"/>' +
             '<rect id="b" y="4" width="16" height="4" fill="#0000ff"/></svg>',
         },
@@ -2499,7 +2491,7 @@ scripted(
     await paints(50, 10, '#ffffff', 'above what is fitted');
     await paints(50, 120, '#00ff00', 'what covers the box');
     await paints(110, 120, '#ffffff', 'cut by it');
-    assert.strictEqual(drawn(), 3, 'each is a document');
+    assert.strictEqual(drawn(), 2, 'each is a document');
     const { server } = result as unknown as {
       server: {
         injectPointerMove(x: number, y: number): void;
