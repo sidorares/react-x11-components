@@ -2590,6 +2590,10 @@ export function preferredSchemeOf(look: RootLook): 'light' | 'dark' {
 }
 
 export interface RootLook {
+  /** The system colours the document's `<body>` sets with its `link`,
+   *  `vlink` and `alink` (HTML 15.3.2), where it has any: lower-cased name,
+   *  then colour. */
+  bodyLinks?: readonly (readonly [string, string])[];
   color: string;
   fontFamily: string;
   fontSize: number;

@@ -7470,6 +7470,9 @@ export class Cascade {
     this._documentElement = documentElement;
     this._codeFamily = familyList(look.monoFamily);
     this.systemColors = systemColorTable(documentElement ? null : look);
+    for (const [name, color] of look.bodyLinks ?? []) {
+      this.systemColors.set(name, color);
+    }
     this._uaSheet = sheets[0];
     this.initial = initialStyle(look, scale);
     this.viewportWidth = viewportWidth;
