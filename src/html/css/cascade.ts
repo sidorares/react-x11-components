@@ -1126,6 +1126,9 @@ const POINTER_PSEUDO_ELEMENTS = [
   'details-content-first-line',
   'picker-before',
   'picker-after',
+  'picker-first-letter',
+  'picker-first-line',
+  'picker-backdrop',
 ] as const;
 
 /** What a length in a container's units asks of the containers above
@@ -1512,7 +1515,10 @@ export type NestedPseudo =
   | 'details-content-first-letter'
   | 'details-content-first-line'
   | 'picker-before'
-  | 'picker-after';
+  | 'picker-after'
+  | 'picker-first-letter'
+  | 'picker-first-line'
+  | 'picker-backdrop';
 const NESTED_PSEUDOS: ReadonlySet<string> = new Set<NestedPseudo>([
   'details-content-before',
   'details-content-after',
@@ -1520,6 +1526,9 @@ const NESTED_PSEUDOS: ReadonlySet<string> = new Set<NestedPseudo>([
   'details-content-first-line',
   'picker-before',
   'picker-after',
+  'picker-first-letter',
+  'picker-first-line',
+  'picker-backdrop',
 ]);
 
 /** The pseudo-elements a widget is told of, and not a box of the document's
@@ -6585,6 +6594,9 @@ export class Cascade {
     'details-content-first-line': new RuleIndex(true),
     'picker-before': new RuleIndex(true),
     'picker-after': new RuleIndex(true),
+    'picker-first-letter': new RuleIndex(true),
+    'picker-first-line': new RuleIndex(true),
+    'picker-backdrop': new RuleIndex(true),
   };
   /** The rules for each custom highlight's `::highlight()`, by its name
    *  (CSS Highlight API 1, 3): a document with none asks nothing. */
@@ -12683,6 +12695,26 @@ export class Cascade {
     return !!match && match(el);
   }
 
+  /**
+   * The style of a customizable select's picker's `::backdrop`, which is its
+   * alone, under the sheet's rule for every backdrop: null where no rule
+   * names one, since what a popover's is otherwise draws nothing. At rest.
+   */
+  pickerBackdropStyleFor(
+    el: Element,
+    pickerStyle: ComputedStyle,
+  ): ComputedStyle | null {
+    const index = this._pseudo['picker-backdrop'];
+    if (index.size === 0 || !index.reaches(el)) return null;
+    const candidates: Candidate[] = [];
+    this._matchInto(index, el, candidates);
+    if (!candidates.length) return null;
+    const every: Candidate[] = [];
+    this._matchInto(this._pseudo.backdrop, el, every);
+    candidates.push(...every.filter((c) => fromUserAgent(c.origin)));
+    return this._backdropOf(el, pickerStyle, candidates);
+  }
+
   backdropStyleFor(el: Element, elementStyle: ComputedStyle): ComputedStyle {
     const index = this._pseudo.backdrop;
     const candidates: Candidate[] = [];
@@ -12692,15 +12724,24 @@ export class Cascade {
     if (this._scoped && this._scopedPseudos.has('backdrop')) {
       this._scopedInto(el, 'backdrop', candidates);
     }
-    candidates.sort(byCascade);
     // its animations and transitions run, as a `::before`'s do
+    return this._backdropOf(el, elementStyle, candidates, 'backdrop');
+  }
+
+  private _backdropOf(
+    el: Element,
+    elementStyle: ComputedStyle,
+    candidates: Candidate[],
+    target?: 'backdrop',
+  ): ComputedStyle {
+    candidates.sort(byCascade);
     const style = this._computeStyle(
       el,
       elementStyle,
       false,
       candidates,
       false,
-      'backdrop',
+      target,
     );
     // in the top layer with its element, and out of the flow as it is
     if (style.position !== 'absolute' && style.position !== 'fixed') {
@@ -12721,8 +12762,11 @@ export class Cascade {
    */
   firstLetterRules(
     el: Element,
-    /** Its `::details-content`'s, for the box that is. */
-    which: 'first-letter' | 'details-content-first-letter' = 'first-letter',
+    /** Its `::details-content`'s or its picker's, for the box that is. */
+    which:
+      | 'first-letter'
+      | 'details-content-first-letter'
+      | 'picker-first-letter' = 'first-letter',
   ): FirstLetterRules | null {
     const candidates = this._pseudoCandidates(el, which);
     if (!candidates?.length) return null;
@@ -12736,6 +12780,7 @@ export class Cascade {
     return (
       this._pseudo['first-line'].size > 0 ||
       this._pseudo['details-content-first-line'].size > 0 ||
+      this._pseudo['picker-first-line'].size > 0 ||
       (this._scoped && this._scopedPseudos.has('first-line'))
     );
   }
@@ -12753,7 +12798,9 @@ export class Cascade {
       | 'first-letter'
       | 'selection'
       | 'details-content-first-line'
-      | 'details-content-first-letter',
+      | 'details-content-first-letter'
+      | 'picker-first-line'
+      | 'picker-first-letter',
   ): Candidate[] | null {
     const index = this._pseudo[which];
     const indexed = index.size > 0 && index.reaches(el);
@@ -12771,6 +12818,7 @@ export class Cascade {
     return (
       this._pseudo['first-letter'].size > 0 ||
       this._pseudo['details-content-first-letter'].size > 0 ||
+      this._pseudo['picker-first-letter'].size > 0 ||
       (this._scoped && this._scopedPseudos.has('first-letter'))
     );
   }
@@ -13310,8 +13358,12 @@ export class Cascade {
   firstLineStyle(
     el: Element,
     style: ComputedStyle,
-    /** Its `::details-content`'s, whose own style `style` is then. */
-    which: 'first-line' | 'details-content-first-line' = 'first-line',
+    /** Its `::details-content`'s or its picker's, whose own style `style` is
+     *  then. */
+    which:
+      | 'first-line'
+      | 'details-content-first-line'
+      | 'picker-first-line' = 'first-line',
   ): ComputedStyle | null {
     const candidates = this._pseudoCandidates(el, which);
     if (!candidates?.length) return null;
@@ -20289,7 +20341,9 @@ function cellBorders(
     push('border-block-style', 'none');
     push('border-inline-style', 'solid');
   } else push('border-style', 'none');
-  push('border-color', 'black');
+  // in the cell's own colour where the table says none (WPT's
+  // table-border-color-not-inherited)
+  if (ink) push('border-color', ink);
 }
 
 /** A presentational length: bare numbers are pixels, `50%` stays a percent. */

@@ -7405,8 +7405,16 @@ class Builder {
    * the layer with it. It holds nothing — no `content` applies to it — and
    * is its element's to the pointer and to its images (`GENERATED_FROM`).
    */
-  private _backdrop(el: Element, elementStyle: ComputedStyle, into: Box): void {
-    const style = this._options.cascade.backdropStyleFor(el, elementStyle);
+  private _backdrop(
+    el: Element,
+    elementStyle: ComputedStyle,
+    into: Box,
+    /** A customizable select's picker's, whose style it is then given. */
+    style: ComputedStyle = this._options.cascade.backdropStyleFor(
+      el,
+      elementStyle,
+    ),
+  ): void {
     if (style.display === 'none') return;
     if (style.translate || style.transform || style.motion)
       this._relative = true;
@@ -7568,9 +7576,26 @@ class Builder {
     }
     PICKER_SCROLLS.set(box, scrolls);
     GENERATED_FROM.set(box, el);
+    const backdrop = top && cascade.pickerBackdropStyleFor(el, picker);
+    if (backdrop) this._backdrop(el, picker, into, backdrop);
     into.append(box);
     placeInFlow(box, picker, into);
     this._anchors = true;
+    // its first line and letter are its own (CSS Pseudo 4, 4.2), and no part
+    // of what is around the select
+    const outerLetter = this._firstLetter;
+    const letters = hasFirstLetter(picker.display)
+      ? cascade.firstLetterRules(el, 'picker-first-letter')
+      : null;
+    const ownLetter = letters ? { rules: letters, punctuation: [] } : null;
+    this._firstLetter = ownLetter;
+    if (box.kind === 'block' && cascade.hasFirstLine) {
+      const line = cascade.firstLineStyle(el, picker, 'picker-first-line');
+      if (line) {
+        FIRST_LINE.set(box, line);
+        this._firstLine = true;
+      }
+    }
     this._nested(el, 'picker-before', box, picker);
     for (const child of el.children) {
       if (isText(child)) {
@@ -7582,6 +7607,7 @@ class Builder {
       }
     }
     this._nested(el, 'picker-after', box, picker);
+    this._letterAfter('out', true, outerLetter, ownLetter);
     if (
       box.style.writingMode !== 'horizontal-tb' &&
       (box.kind === 'block' || box.kind === 'flex') &&

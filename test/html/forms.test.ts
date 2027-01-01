@@ -7451,3 +7451,38 @@ test('an option shows its images by their alt, an optgroup in a list box its leg
     page.result.unmount();
   },
 );
+
+test("a select's open picker has a backdrop, a first letter and a first line of its own", async () => {
+  // WPT's select-picker-pseudo-backdrop and -first-letter-first-line
+  const { node } = await render(
+    '<style>body{margin:0}select,select::picker(select){appearance:base-select}' +
+      'select::picker(select)::backdrop{background:#008000}' +
+      'select::picker(select)::first-letter{color:#ff0000}' +
+      'select::picker(select)::first-line{color:#000080}</style>' +
+      '<select id="s"><div>Hello</div><option>one</option></select>',
+  );
+  const el = view(node);
+  const parts = () => {
+    const out: string[] = [];
+    const walk = (box: PartBox): void => {
+      if (box.pseudo === 'backdrop') {
+        out.push(`backdrop ${box.style.backgroundColor}`);
+      }
+      if (box.pseudo === 'first-letter') out.push(`letter ${box.style.color}`);
+      for (const child of box.children) walk(child);
+    };
+    walk((treeOf(el) as { root: PartBox }).root);
+    return out;
+  };
+  assert.deepStrictEqual(parts(), [], 'shut, it has none');
+  const shown = el.interactive!.showPicker(findById(el.document, 's')!);
+  await act();
+  assert.ok(shown);
+  assert.deepStrictEqual(parts(), ['backdrop #008000', 'letter #ff0000']);
+});
+
+interface PartBox {
+  pseudo?: string;
+  style: { color: string; backgroundColor: string };
+  children: PartBox[];
+}

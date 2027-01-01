@@ -1047,6 +1047,16 @@ test('a lazy image in view is asked for whatever its own clip-path cuts, though 
   assert.deepEqual(await logged(page, 1), ['load true']);
 });
 
+test('a lazy image of an empty source hears nothing until it is in the document', async () => {
+  // WPT's empty-src-no-current-request
+  const page = await show(
+    '<script>var i = new Image(); i.src = ""; i.loading = "lazy";' +
+      'i.onerror = function () { log("error " + i.isConnected); };' +
+      'setTimeout(function () { log("waits"); document.body.append(i); }, 0);</script>',
+  );
+  assert.deepEqual(await logged(page, 2), ['waits', 'error true']);
+});
+
 test('loading reads as the keyword it comes to, whatever is written', async () => {
   const page = await show(
     '<script>var i = new Image(); log("[" + i.getAttribute("loading") + "]", i.loading);' +

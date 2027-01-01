@@ -16485,9 +16485,9 @@ export class DomHost {
                   el.attribs.rel ?? '',
                 ) &&
                 // a disabled one has no sheet (HTML 4.6.7), and an
-                // alternate one has one that styles nothing; a module's has
-                // one once it is in
-                el.attribs.disabled === undefined &&
+                // alternate one has one that styles nothing, but none with
+                // no title; a module's has one once it is in
+                linkApplies(el, relTokens(el.attribs.rel)) !== 'no' &&
                 (!isModuleLink(el) || !!moduleSheetOf(el))),
             root.children,
           )

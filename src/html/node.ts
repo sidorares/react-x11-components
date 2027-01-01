@@ -6179,6 +6179,12 @@ export class HtmlViewNode extends Node {
       const named = isSvgImage(el)
         ? (el.attribs.href ?? el.attribs['xlink:href']) !== undefined
         : attr(el, 'src') !== undefined;
+      // a lazy one in no document has selected nothing yet, and is told as
+      // it goes in (WPT's empty-src-no-current-request)
+      if (named && loadsLazily(el) && !elementConnected(el)) {
+        this._imageKeys.delete(el);
+        return;
+      }
       this._tellImage(el, named ? 'error' : 'none');
       return;
     }

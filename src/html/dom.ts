@@ -4158,13 +4158,11 @@ export function linkApplies(
     const essence = type.split(';')[0].trim().toLowerCase();
     if (essence !== '' && essence !== 'text/css') return 'no';
   }
-  if (
-    rel.includes('alternate') &&
-    (attr(el, 'title') ?? '') !== '' &&
-    !ENABLED_LINKS.has(el) &&
-    CHOSEN_SETS.get(rootOf(el)) !== attr(el, 'title')
-  ) {
-    return 'fetch';
+  if (rel.includes('alternate') && !ENABLED_LINKS.has(el)) {
+    const title = attr(el, 'title') ?? '';
+    // one of no set could never be chosen, and is no sheet (WPT's LinkStyle)
+    if (title === '') return 'no';
+    if (CHOSEN_SETS.get(rootOf(el)) !== title) return 'fetch';
   }
   return 'yes';
 }

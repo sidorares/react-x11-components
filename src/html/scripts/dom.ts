@@ -17540,7 +17540,11 @@ export function installDom(
       const visible =
         options === undefined || options === null
           ? undefined
-          : options.focusVisible;
+          : had && options.focusVisible !== undefined
+            ? // what has the focus shows it as it did (WPT's
+              // focusVisible-already-focused)
+              this.matches(':focus-visible')
+            : options.focusVisible;
       call(
         'focus',
         this._id,
@@ -22749,6 +22753,7 @@ export function installDom(
           if (!call('validate', this._id, id, true) || wrong) return;
           const ev = new SubmitEvent('submit', {
             bubbles: true,
+            composed: true,
             cancelable: true,
             submitter: submitter ?? null,
           });
@@ -39817,6 +39822,7 @@ export function installDom(
             if (form.isConnected && !firingSubmission.has(form)) {
               const ev = new SubmitEvent('submit', {
                 bubbles: true,
+                composed: true,
                 cancelable: true,
                 submitter: owner,
               });
@@ -82400,6 +82406,7 @@ export function installDom(
           trusted(
             new SubmitEvent('submit', {
               bubbles: true,
+              composed: true,
               cancelable: true,
               submitter,
             }),

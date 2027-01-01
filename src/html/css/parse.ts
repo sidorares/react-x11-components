@@ -3098,7 +3098,8 @@ const AFTER_PART =
 
 /** The pseudo-elements that may follow `::picker(select)`: those of the
  *  picker's own box, and another picker's (CSS Forms 1). */
-const AFTER_PICKER = /^(?:picker|before|after|marker|placeholder)$/i;
+const AFTER_PICKER =
+  /^(?:picker|before|after|marker|placeholder|backdrop|first-letter|first-line)$/i;
 
 /** The pseudo-elements that may follow `::slotted()`: those of an element's
  *  box, and its `::backdrop` in the top layer, and not the ones of its
