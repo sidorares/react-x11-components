@@ -6404,13 +6404,17 @@ export class HtmlViewNode extends Node {
   imagePixels(
     el: Element,
     wide = false,
-    /** Turned as its EXIF orientation says whatever the element's style. */
-    unstyled = false,
+    /** Turned as its EXIF orientation says whatever the element's style, or
+     *  `'stored'`, as its file has it, whatever it says. */
+    unstyled: boolean | 'stored' = false,
   ): {
     width: number;
     height: number;
     data: Uint8Array | Uint8ClampedArray;
     space?: 'display-p3';
+    /** Whether the image is one its file says to turn: `'stored'` is then
+     *  another picture. */
+    turned?: boolean;
   } | null {
     const url = this._requestOf(el);
     // as its file stores it where the element says `image-orientation:
@@ -6418,7 +6422,10 @@ export class HtmlViewNode extends Node {
     // WPT's image-orientation-none-cross-origin-canvas)
     const style = url && !unstyled ? this._styleOf(el) : null;
     const image = url
-      ? (this._resources.image(url, !!style && storedAsWritten(style)) as {
+      ? (this._resources.image(
+          url,
+          unstyled === 'stored' || (!!style && storedAsWritten(style)),
+        ) as {
           width?: number;
           height?: number;
           data?: Uint8Array;
@@ -6434,12 +6441,14 @@ export class HtmlViewNode extends Node {
     if (!data || !width || !height || data.length !== width * height * 4) {
       return null;
     }
+    const turned =
+      this._resources.image(url!, true) !== this._resources.image(url!);
     // its colours in Display P3, where they went past sRGB (`wideOf`)
     const p3 = wide ? wideOf(image) : null;
     if (p3 && p3.length === data.length) {
-      return { width, height, data: p3, space: 'display-p3' };
+      return { width, height, data: p3, space: 'display-p3', turned };
     }
-    return { width, height, data };
+    return { width, height, data, turned };
   }
 
   /** Whether a page's script has made a canvas, which may draw an `<img>`
