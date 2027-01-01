@@ -25001,7 +25001,73 @@ export function installDom(
     }
     return loc;
   };
+  /** What each `PermissionsPolicy` is of: a document or an `<iframe>`. */
+  const POLICY_OF = new WeakMap<object, Any>();
+  /** A document's policy, or what an `<iframe>`'s attributes would make its
+   *  document's, read as it is asked (Permissions Policy 6). */
+  class PermissionsPolicy {
+    constructor() {
+      if (!makingPolicy) throw new TypeError('Illegal constructor');
+    }
+    allowsFeature(feature: Any, origin?: Any): boolean {
+      const name = str(feature);
+      return (
+        call(
+          'permissionsPolicy',
+          POLICY_OF.get(this)._id,
+          'allows',
+          name,
+          origin === undefined ? undefined : str(origin),
+        ) === true
+      );
+    }
+    features(): string[] {
+      return JSON.parse(
+        call('permissionsPolicy', POLICY_OF.get(this)._id, 'features'),
+      );
+    }
+    allowedFeatures(): string[] {
+      return JSON.parse(
+        call('permissionsPolicy', POLICY_OF.get(this)._id, 'allowed'),
+      );
+    }
+    getAllowlistForFeature(feature: Any): string[] {
+      return JSON.parse(
+        call(
+          'permissionsPolicy',
+          POLICY_OF.get(this)._id,
+          'list',
+          str(feature),
+        ),
+      );
+    }
+  }
+  idlOperations(PermissionsPolicy, {
+    allowsFeature: 1,
+    getAllowlistForFeature: 1,
+  });
+  let makingPolicy = false;
+  const policies = new WeakMap<object, Any>();
+  const policyOf = (of: Any): Any => {
+    // which a prototype has none of, and throws
+    void of._id;
+    let policy = policies.get(of);
+    if (!policy) {
+      makingPolicy = true;
+      try {
+        policy = new PermissionsPolicy();
+      } finally {
+        makingPolicy = false;
+      }
+      POLICY_OF.set(policy, of);
+      policies.set(of, policy);
+    }
+    return policy;
+  };
   class HTMLIFrameElement extends HTMLElement {
+    get permissionsPolicy(): Any {
+      return policyOf(this);
+    }
     get contentDocument(): Any {
       return holdsNavigable(this) ? heldDocumentOf(this) : null;
     }
@@ -28939,6 +29005,8 @@ export function installDom(
             // them: the capitals it writes, which `canvas-text.ts` reads off
             // it, stand for a `fontVariantCaps` put back to `normal`
             this._state.fontVariantCaps = 'normal';
+            // and of the width, as Chrome has it (whatwg/html#8103)
+            this._state.fontStretch = font.stretch ?? 'normal';
           }
           return;
         }
@@ -33193,7 +33261,7 @@ export function installDom(
       // a document `speaker-selection` is not allowed in chooses no output
       // (Audio Output Devices API 2), and the output it plays on already
       // is chosen as it is asked: both settled at once
-      if (call('featureAllowed', 'speaker-selection') === false) {
+      if (call('featureUsed', 'speaker-selection') === false) {
         return Promise.reject(
           new DOMException(
             "Failed to execute 'setSinkId' on 'HTMLMediaElement': Access to the feature \"speaker-selection\" is disallowed by permissions policy.",
@@ -39563,6 +39631,9 @@ export function installDom(
     declare _lastModified?: number;
     _ready = 'loading';
     _current: Any = null;
+    get permissionsPolicy(): Any {
+      return policyOf(this);
+    }
     /** An XML document's content type; null for an HTML one. */
     _type: string | null = null;
     /** What `document.write` has written since `open`, where a page
@@ -44648,7 +44719,7 @@ export function installDom(
    *  (Fullscreen 2, 4): an HTML element, an `<svg>` or a `<math>`, in the
    *  document, and no showing popover or modal dialog, in a document that
    *  may use the feature. */
-  const fullscreenReady = (el: Any): boolean => {
+  const fullscreenReady = (el: Any, again = false): boolean => {
     const ns = el.namespaceURI;
     return (
       (ns === 'http://www.w3.org/1999/xhtml' ||
@@ -44658,7 +44729,11 @@ export function installDom(
       el.isConnected &&
       !popoverShowing(el) &&
       !(el instanceof HTMLDialogElement && isModalDialog(el)) &&
-      call('featureAllowed', 'fullscreen', el.ownerDocument._id) === true &&
+      call(
+        again ? 'featureAllowed' : 'featureUsed',
+        'fullscreen',
+        el.ownerDocument._id,
+      ) === true &&
       !WINDOWS?.pictureInPicture()
     );
   };
@@ -44720,7 +44795,7 @@ export function installDom(
           if (
             el.ownerDocument !== pending ||
             !documentFullyActive(pending) ||
-            !fullscreenReady(el)
+            !fullscreenReady(el, true)
           ) {
             error = true;
           }
@@ -44990,7 +45065,7 @@ export function installDom(
         }
         if (
           call(
-            'featureAllowed',
+            'featureUsed',
             'picture-in-picture',
             doc && doc !== document ? doc._id : undefined,
           ) !== true
@@ -50338,7 +50413,7 @@ export function installDom(
       try {
         // a document its frame's `allow` takes `sync-xhr` from has a
         // network error for every synchronous request (XHR, `send()`)
-        if (call('featureAllowed', 'sync-xhr') === false) {
+        if (call('featureUsed', 'sync-xhr') === false) {
           throw new TypeError('sync-xhr is not allowed here.');
         }
         const href = String(call('resolve', url));
@@ -54973,6 +55048,7 @@ export function installDom(
    *  (`__becomeWorker`). */
   const WINDOW_ONLY = new Set([
     'PaymentManager',
+    'PermissionsPolicy',
     // the DOM's nodes and what is made of them, and what HTML has of a
     // document, a media element, a form and a history: a script tells a
     // worker by asking for one
@@ -62522,6 +62598,8 @@ export function installDom(
    *  a source to give a position. */
   const requestPosition = (request: Any, watchId: number): void => {
     const { doc, error: errorCallback } = request;
+    // asked as the page calls it, which is where a report says its code was
+    const allowed = call('featureUsed', 'geolocation') === true;
     setTimer(
       () => {
         if (watchId && !geoWatches.has(watchId)) return;
@@ -62530,7 +62608,7 @@ export function installDom(
           geoCallBack(errorCallback, 1, 'Only secure origins are allowed.');
           return;
         }
-        if (call('featureAllowed', 'geolocation') !== true) {
+        if (!allowed) {
           geoCallBack(
             errorCallback,
             1,
@@ -62751,7 +62829,7 @@ export function installDom(
     base64OfBytes,
     textOf: (bytes: Uint8Array) => new TextDecoder().decode(bytes),
     hasTransientActivation: () => hasTransientActivation(),
-    allowed: (feature: string) => call('featureAllowed', feature) === true,
+    allowed: (feature: string) => call('featureUsed', feature) === true,
     fullyActive: (doc: Any) => activeToTheTop(doc),
     hasFocus: (doc: Any) => doc.hasFocus(),
     sanitize: (html: string) => sanitizedHtml(html),
@@ -62902,7 +62980,7 @@ export function installDom(
             : activeToTheTop(doc));
         const hidden = (): boolean => doc?.visibilityState === 'hidden';
         if (!active()) throw refused('The document is not fully active.');
-        if (call('featureAllowed', 'screen-wake-lock') !== true) {
+        if (call('featureUsed', 'screen-wake-lock') !== true) {
           throw refused(
             'Access to the feature "screen-wake-lock" is disallowed by permissions policy.',
           );
@@ -68124,7 +68202,10 @@ export function installDom(
         asTrusted(new Event('visibilitychange', { bubbles: true })),
       );
     }
-    dispatchOverridden(target, doc, asTrusted(new Event('unload')));
+    // but where its Permissions Policy has no `unload`
+    if (call('unloadAllowed', doc._id) !== false) {
+      dispatchOverridden(target, doc, asTrusted(new Event('unload')));
+    }
     // a document unloaded lets its screen go (Screen Wake Lock, 8.3)
     releaseWakeLocks(doc);
     // and exits Picture-in-Picture (Picture-in-Picture, 4.3)
@@ -74601,6 +74682,7 @@ export function installDom(
     HTMLFieldSetElement,
     HTMLFormElement,
     HTMLIFrameElement,
+    PermissionsPolicy,
     HTMLCanvasElement,
     HTMLMediaElement,
     MediaError,
@@ -77282,7 +77364,7 @@ export function installDom(
         dispatch(target, event);
       },
       task: (fn: () => void) => setTimer(fn, 0, [], false),
-      allowed: () => call('featureAllowed', 'encrypted-media') !== false,
+      allowed: () => call('featureUsed', 'encrypted-media') !== false,
       canPlay: (type: string) => String(call('canPlayType', type) ?? ''),
       open: (el: Any, keys: string): void => {
         call('mseKeys', el._id, keys);
@@ -77489,9 +77571,9 @@ export function installDom(
       !!doc &&
       !doc._unloaded &&
       (doc === document ? call('fullyActive') !== false : activeToTheTop(doc)),
-    allowed: (feature: string, doc: Any) =>
+    allowed: (feature: string, doc: Any, quiet = false) =>
       call(
-        'featureAllowed',
+        quiet ? 'featureAllowed' : 'featureUsed',
         feature,
         !doc || doc === document ? undefined : idOf(doc),
       ) === true,
@@ -77558,9 +77640,9 @@ export function installDom(
       !!doc &&
       !doc._unloaded &&
       (doc === document ? call('fullyActive') !== false : activeToTheTop(doc)),
-    allowed: (feature: string, doc: Any) =>
+    allowed: (feature: string, doc: Any, quiet = false) =>
       call(
-        'featureAllowed',
+        quiet ? 'featureAllowed' : 'featureUsed',
         feature,
         !doc || doc === document ? undefined : idOf(doc),
       ) === true,
@@ -77648,9 +77730,9 @@ export function installDom(
         (doc === document
           ? call('fullyActive') !== false
           : activeToTheTop(doc)),
-      allowed: (feature: string, doc: Any) =>
+      allowed: (feature: string, doc: Any, quiet = false) =>
         call(
-          'featureAllowed',
+          quiet ? 'featureAllowed' : 'featureUsed',
           feature,
           !doc || doc === document ? undefined : idOf(doc),
         ) === true,
@@ -77805,9 +77887,9 @@ export function installDom(
         (doc === document
           ? call('fullyActive') !== false
           : activeToTheTop(doc)),
-      allowed: (feature: string, doc: Any) =>
+      allowed: (feature: string, doc: Any, quiet = false) =>
         call(
-          'featureAllowed',
+          quiet ? 'featureAllowed' : 'featureUsed',
           feature,
           !doc || doc === document ? undefined : idOf(doc),
         ) === true,
@@ -77892,7 +77974,7 @@ export function installDom(
     askPermission: (name: string, answer: (state: string) => void) => {
       NOTE.ask(name, answer);
     },
-    allowed: (feature: string) => call('featureAllowed', feature) === true,
+    allowed: (feature: string) => call('featureUsed', feature) === true,
     active: () => !document._unloaded && call('fullyActive') !== false,
     hidden: () => !workerGlobal && !!document._hidden,
     timeOrigin: () => Number(G.performance?.timeOrigin) || 0,
@@ -77954,7 +78036,11 @@ export function installDom(
         },
         now: taskNow,
         activated: () => hasTransientActivation(),
-        allowed: () => call('featureAllowed', 'xr-spatial-tracking') === true,
+        allowed: (quiet = false) =>
+          call(
+            quiet ? 'featureAllowed' : 'featureUsed',
+            'xr-spatial-tracking',
+          ) === true,
         report: reportFor,
         gamepad: () => NAV_APIS.gamepad(),
         webgl: WEBGL.xr,
@@ -78007,7 +78093,7 @@ export function installDom(
         async makeXRCompatible(this: Any) {
           const xr = WEBGL.xr as Any;
           if (!xr.is(this)) throw new TypeError('Illegal invocation');
-          if (call('featureAllowed', 'xr-spatial-tracking') !== true) {
+          if (call('featureUsed', 'xr-spatial-tracking') !== true) {
             throw new DOMException(
               'Access to the feature "xr" is disallowed by permissions policy.',
               'SecurityError',
@@ -78093,7 +78179,7 @@ export function installDom(
       const id = setTimer(fn, ms, [], false);
       return () => clearTimer(id);
     },
-    allowed: (feature: string) => call('featureAllowed', feature) === true,
+    allowed: (feature: string) => call('featureUsed', feature) === true,
     active: () =>
       workerGlobal || (!document._unloaded && call('fullyActive') !== false),
     exposing: () =>
@@ -78131,7 +78217,7 @@ export function installDom(
           DOMException,
           idlAttributes,
           idlOperations,
-          allowed: () => call('featureAllowed', 'webnn') === true,
+          allowed: () => call('featureUsed', 'webnn') === true,
           isGPUDevice: (value: Any) =>
             WEBGPU.available &&
             value instanceof (WEBGPU.classes.GPUDevice as Any),
@@ -78197,9 +78283,9 @@ export function installDom(
       !!doc &&
       !doc._unloaded &&
       (doc === document ? call('fullyActive') !== false : activeToTheTop(doc)),
-    allowed: (feature: string, doc: Any) =>
+    allowed: (feature: string, doc: Any, quiet = false) =>
       call(
-        'featureAllowed',
+        quiet ? 'featureAllowed' : 'featureUsed',
         feature,
         !doc || doc === document ? undefined : idOf(doc),
       ) === true,
@@ -78249,7 +78335,7 @@ export function installDom(
     task: (fn: () => void) => {
       setTimer(fn, 0, [], false);
     },
-    allowed: (feature: string) => call('featureAllowed', feature) === true,
+    allowed: (feature: string) => call('featureUsed', feature) === true,
     active: () => !document._unloaded && call('fullyActive') !== false,
     hasTransientActivation: () => hasTransientActivation(),
     consumeActivation: () => consumeActivation(),
@@ -78293,7 +78379,7 @@ export function installDom(
     fire: (target: Any, event: Any) => {
       dispatch(target, asTrusted(event));
     },
-    allowed: (feature: string) => call('featureAllowed', feature) === true,
+    allowed: (feature: string) => call('featureUsed', feature) === true,
     activated: () => stickyActivation,
     hasTransientActivation: () => hasTransientActivation(),
     now: () => Number(G.performance?.now?.()) || 0,

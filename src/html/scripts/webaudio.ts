@@ -3572,7 +3572,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       // (Web Audio 1, 1.2.3, "sink identifier validation")
       if (
         call(
-          'featureAllowed',
+          'featureUsed',
           'speaker-selection',
           c.owner ? c.owner._id : undefined,
         ) === false
