@@ -1848,6 +1848,57 @@ test('a custom property in transition from or to an attr() is attr()-tainted all
   assert.strictEqual(doc.style('a').backgroundImage, null, 'at its end');
 });
 
+test('what an attr() and an animation make stays marked through an animation, a transition to the same value and an image-set()', async (t) => {
+  // CSS Values 5, 8.7.2 and CSS Custom Properties 1, 3; WPT's
+  // attr-security-animation, attr-security-transition-retarget-taint,
+  // attr-security-image-set and ident-function-taint-animation
+  const url = (name: string): string => `url(${name}.png)`;
+  const doc = await holding(
+    t,
+    '<style>@property --n { syntax: "<number>"; inherits: false; initial-value: 0 }' +
+      '@keyframes hold { to { --n: 0 } } @keyframes name { from, to { --s: foo } }' +
+      // what the animation adds nothing to is the element's own
+      '.n { --n: attr(data-n type(<number>)); animation: hold 100s linear paused;' +
+      ` background-image: if(style(--n >= 40): ${url('x')}; else: none) }` +
+      '#b { --n: 42 }' +
+      // to the value it has, by way of an attribute
+      '#c { --n: 42; transition: --n 100s;' +
+      ` background-image: if(style(--n: 42): ${url('x')}; else: none) }` +
+      '#c.on { --n: min(attr(data-n type(<number>)), 42) }' +
+      // an attribute picks no option, and may colour one
+      `#d { background-image: image-set(${url('x')} attr(data-r type(<resolution>)), ${url('y')} 2x) }` +
+      `#e { background-image: image-set(${url('x')} 1x type(attr(data-t)), ${url('y')} 2x) }` +
+      '#f { background-image: image-set(linear-gradient(attr(data-c type(<color>)), black) 1x,' +
+      ` ${url('y')} 2x) }` +
+      // and no animation is named by what one set
+      '#g { animation: name 100s paused both } #h { --d: ident(var(--s)); animation-name: var(--d, none) }' +
+      '#i { --d: foo; animation-name: var(--d, none) }</style>' +
+      '<div id="a" class="n" data-n="42"></div><div id="b" class="n"></div>' +
+      '<div id="c" data-n="99"></div><div id="d" data-r="1x"></div>' +
+      '<div id="e" data-t="image/png"></div><div id="f" data-c="red"></div>' +
+      '<div id="g"><div id="h"></div><div id="i"></div></div>',
+  );
+  const image = (id: string): boolean => !!doc.style(id).backgroundImage;
+  assert.strictEqual(Number(doc.style('a').custom?.get('--n')), 42);
+  assert.deepStrictEqual(
+    [...'abcdef'].map(image),
+    [false, true, true, false, false, true],
+  );
+  const el = findById(doc.el.document, 'c')!;
+  el.attribs.class = 'on';
+  doc.el.touchDocument([
+    { type: 'attributes', target: el, attributeName: 'class', oldValue: '' },
+  ]);
+  await doc.at(32);
+  assert.strictEqual(Number(doc.style('c').custom?.get('--n')), 42);
+  assert.strictEqual(image('c'), false);
+  assert.strictEqual(doc.style('h').custom?.get('--d'), 'foo');
+  assert.deepStrictEqual(
+    ['h', 'i'].map((id) => doc.style(id).animations?.names),
+    [undefined, ['foo']],
+  );
+});
+
 test('an unregistered custom property in a discrete transition from no value holds no value through its first half, where the cascade threw on it', async (t) => {
   // WPT's attr-security-transition-2: an attr() of `type(<url>)` is no
   // value, its guaranteed-invalid value, and a transition from it under

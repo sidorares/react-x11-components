@@ -13160,7 +13160,15 @@ value as or in a `url()`, a `src()`, or the string an `image()` or an
 A tainted value anywhere else stands, beside a URL too:
 `image("a.png", attr(data-c type(<color>)))` is that image, and that colour
 where it does not load.
+Nor may one pick among an `image-set()`'s options, by a resolution or a
+`type()`, though it may colour a gradient in one.
+What an animation or a transition makes of a tainted value is tainted, a frame
+it leaves out being the element's own value.
 A custom property shows what it holds, tainted or not.
+
+A custom property a `@keyframes` rule sets, and one made from it, has no value
+in `animation` and its longhands (CSS Custom Properties 1, 3), where a `var()`
+of it is its fallback.
 
 **`sibling-index()` and `sibling-count()`** (CSS Values 5, 9) are the
 element's place among its parent's element children, from 1, and how many
