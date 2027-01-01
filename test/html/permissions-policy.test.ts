@@ -505,14 +505,15 @@ test("a page reads its document's policy and a frame's, as the frame's attribute
   assert.equal(await said(logs, 'made'), '["TypeError","TypeError"]');
 });
 
-test("'src' of a sandboxed frame is a document of the origin its src names", async () => {
-  // WPT's permissions-policy-opaque-origin-history and
+test("'src' of a sandboxed frame is the document its src names, and no other it goes to", async () => {
+  // WPT's permissions-policy-opaque-origin, its -history and
   // policy-extends-to-sandbox
   const logs = await scene(
     `${LISTENS}
     <iframe allow="fullscreen" sandbox="allow-scripts" src="${OTHER}/boxed"></iframe>
     <iframe sandbox="allow-scripts" src="${OTHER}/silent"></iframe>
-    <iframe allow="fullscreen" sandbox="allow-scripts" src="${OTHER}/moves"></iframe>`,
+    <iframe allow="fullscreen" sandbox="allow-scripts" src="${OTHER}/moves"></iframe>
+    <iframe allow="fullscreen" sandbox="allow-scripts" src="${OTHER}/strolls"></iframe>`,
     {
       [`${OTHER}/boxed`]: reports(
         'boxed',
@@ -522,6 +523,8 @@ test("'src' of a sandboxed frame is a document of the origin its src names", asy
       [`${OTHER}/silent`]: reports('silent'),
       [`${OTHER}/moves`]: `<script>location = 'https://third.test/moved';<\/script>`,
       ['https://third.test/moved']: reports('moved'),
+      [`${OTHER}/strolls`]: `<script>location = '/strolled';<\/script>`,
+      [`${OTHER}/strolled`]: reports('strolled'),
     },
   );
   assert.equal(await said(logs, 'boxed'), 'true');
@@ -529,6 +532,8 @@ test("'src' of a sandboxed frame is a document of the origin its src names", asy
   assert.equal(await said(logs, 'within'), 'false');
   assert.equal(await said(logs, 'silent'), 'false');
   assert.equal(await said(logs, 'moved'), 'false');
+  // another document of the same site is of another opaque origin
+  assert.equal(await said(logs, 'strolled'), 'false');
 });
 
 /** What a page's observer logs, and what its endpoints are sent. */

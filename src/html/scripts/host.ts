@@ -32512,14 +32512,14 @@ export class DomHost {
       this._s.containers.get(doc) ?? parentRealm._containerAttributes(frame);
     // `'src'` of a `data:` URL is the document it brought, which no origin
     // says, and none the frame went to after (WPT's iframe-allow); and of a
-    // sandboxed frame, a document of the origin its `src` names
+    // sandboxed frame, the document its `src` names and no other it goes to
     const at = parentRealm._frameAt.get(frame);
     const src =
       at !== undefined &&
       (container.data !== undefined
         ? at === container.data
         : container.sandboxed !== undefined &&
-          originOf(at) === originOf(container.sandboxed));
+          at.split('#')[0] === container.sandboxed.split('#')[0]);
     const value = parentRealm._containerValue(
       parent,
       feature,
