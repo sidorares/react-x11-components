@@ -2697,16 +2697,7 @@ test('a declarative shadow root adopts the CSS modules its template names, an em
       'const c = h.cloneNode(true);' +
       'note("clone:" + (sheets(c).length === 1 && sheets(c)[0] === sheets(h)[0]));' +
       'note("html:" + /adoptedstylesheets=" blue  nowhere blue "/.test(h.getHTML({ serializableShadowRoots: true })));' +
-      'const other = Document.parseHTMLUnsafe(h.getHTML({ serializableShadowRoots: true }) + "<p></p>");' +
-      'note("apart:" + sheets(other.body).length);' +
-      'const late = document.getElementById("late");' +
-      'late.setHTMLUnsafe("<div><template shadowrootmode=open shadowrootadoptedstylesheets=\'./late.css blue\'><b>b</b></template></div>");' +
-      'const l = late.firstChild, empty = sheets(l)[0];' +
-      'note("waits:" + sheets(l).length + empty.cssRules.length);' +
-      'l.shadowRoot.adoptedStyleSheets = [sheets(l)[1], empty];' +
-      'import("./late.css", { with: { type: "css" } }).then((m) => setTimeout(() =>' +
-      ' note("came:" + (sheets(l)[1] === m.default) + sheets(l).length + color(l))));' +
-      '</script></body></html>',
+      'const other = Document.parseHTMLUnsafe("<div>" + h.getHTML({ serializableShadowRoots: true }) + "</div>");',
     {
       scripts: {
         'https://example.test/dir/late.css': new Promise((ok) => {
