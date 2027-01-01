@@ -8908,6 +8908,8 @@ any block does; only one that scrolls or clips, a multicol container, a clamp
 and an orthogonal flow go to a column whole, as does a box whose only content
 is a float that cannot be cut.
 A forced break after an empty box is a break, which makes a column of it.
+An offset down a containing block that columns break counts a whole column's
+height for each it is in, as in Chrome, though a break ended the flow sooner.
 A line of what is out of the flow goes on whole to the next column where a
 column's foot falls in it, and `orphans` and `widows` hold there as well.
 Content that does not fit a column together with the margin over it starts the

@@ -5156,6 +5156,40 @@ function rowAtFoot(geometry: ColumnGeometry, y: number): number {
 }
 
 /**
+ * The columns as an offset from the start of a containing block counts down
+ * them: a whole column's height each from there, as Blink measures how much
+ * of the block each column took, though a break ended the flow sooner in
+ * one. A box with no offset down is where the flow has it, and one from the
+ * end of a block its content sizes from where that ended.
+ */
+function offsetFrom(
+  box: Box,
+  containing: Box,
+  strip: { geometry: ColumnGeometry; y: number; height: number },
+): ColumnGeometry {
+  const { geometry } = strip;
+  const { tops, height } = geometry;
+  // rows of columns have a height of their own each
+  if (geometry.rowAt || tops.length < 2 || !(height >= 1)) return geometry;
+  const { top, bottom } = box.style;
+  if (top === AUTO && (bottom === AUTO || !heightOwn(containing))) {
+    return geometry;
+  }
+  let c = 0;
+  while (c + 1 < tops.length && tops[c + 1] <= strip.y + EPS) c += 1;
+  const on = tops.map((_, k) => tops[c] + (k - c) * height);
+  if (on.every((at, k) => Math.abs(at - tops[k]) <= EPS)) return geometry;
+  const last = tops.length - 1;
+  return {
+    ...geometry,
+    tops: on,
+    ends: undefined,
+    dy: (k) => geometry.dy(k) + tops[Math.min(k, last)] - on[Math.min(k, last)],
+    all: geometry.all ?? geometry,
+  };
+}
+
+/**
  * The columns a positioned box is cut into: down to the row its containing
  * block ends in, and past that row's last column in more beside it. A
  * spanner ends the row, and what is below it is of blocks the box is not in,
@@ -5173,7 +5207,7 @@ export function throughRow(
   const rows = JOINED.get(geometry);
   if (!rows || rows.length < 2) {
     HELD_ROW.delete(box);
-    return geometry;
+    return offsetFrom(box, containing, strip);
   }
   // the row of the box it is in, where that is a positioned box itself,
   // whose end down the strip is no place in the flow

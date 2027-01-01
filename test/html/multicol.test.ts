@@ -8671,3 +8671,33 @@ test('a line of what is out of the flow is cut by no column, and keeps its orpha
     cases.map(([, said]) => said),
   );
 });
+
+test('an offset down a containing block counts a whole column for each it is in', async () => {
+  // every rectangle is Chrome's, in columns of 20 by 100: a box starts 60px
+  // down, and its first content goes on to the next column, 40px sooner
+  // than the column ends
+  const kid = (height: number) =>
+    `<div class="t" style="contain:size;height:${height}px"></div>`;
+  const cases: [string, string, string][] = [
+    ['top:-10px;height:10px', kid(80) + kid(70), '20,0,80 | 40,0,70 | 0,90,10'],
+    [
+      'top:-10px;height:60px',
+      kid(70) + kid(70) + kid(20) + kid(40),
+      '20,0,70 | 40,0,70 | 40,70,20 | 60,0,40 | 0,90,10 20,0,50',
+    ],
+  ];
+  const found = await piecesIn(
+    cases
+      .map(
+        ([style, kids]) =>
+          '<div class="c" style="columns:5;column-gap:0;column-fill:auto;width:100px;height:100px">' +
+          `<div style="height:60px"></div><div style="position:relative">${kids}` +
+          `<div class="t" style="position:absolute;width:10px;${style}"></div></div></div>`,
+      )
+      .join(''),
+  );
+  assert.deepStrictEqual(
+    found,
+    cases.map(([, , said]) => said),
+  );
+});
