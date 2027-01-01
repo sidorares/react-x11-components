@@ -3740,7 +3740,9 @@ again where the page plays it. It tells `animationstart`,
 `AnimationEvent` on the clock's timeline and on a scroll's alike — on a
 scroll's, its elapsed time is of a timeline a hundred seconds long, as in
 Blink, and the end of its scroller's scroll is in the active phase of one
-that ends there. What a style does to one the page holds is its own at once, where the
+that ends there.
+An element that is `display: none` runs the animations that set `display`, which may show it, and no others; and an animation or a transition whose time is up as its element stops being displayed has ended, and is not cancelled.
+What a style does to one the page holds is its own at once, where the
 page asks it anything (CSS Animations 2, 4.2): new, it is play-pending
 until the paint that first shows it, with no start time; an
 `animation-play-state` that pauses it or plays it again makes it
