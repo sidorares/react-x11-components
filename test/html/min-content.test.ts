@@ -305,7 +305,8 @@ test('a flex basis has a say along a line, and each item is as narrow as it come
     [box('width:max-content', 30), 30],
     [line('width:max-content'), 50],
     [row('flex:0 1 30px', canvas('padding:0 5%;flex:2 1 40px')), 30],
-    [row('', canvas('width:100%;min-width:max-content'), beside), 15],
+    // — which a least width of its widest holds it at, in Chrome from 159
+    [row('', canvas('width:100%;min-width:max-content'), beside), 45],
     [row('', canvas('width:min-content;max-width:100%'), beside), 15],
     [`<div style="min-width:8px">${canvas('padding:0 5%')}</div>`, 30],
     [

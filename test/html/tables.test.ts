@@ -18,6 +18,7 @@ import {
   renderWithBytes,
   view,
   solidPng,
+  damageOf,
 } from './harness.js';
 import type { LaidBox, PaintOp } from './harness.js';
 
@@ -762,6 +763,35 @@ test('a collapsed border takes the colour a cell is restyled to', async () => {
     fills.some((f) => f.style === parseColor('#ffff00')),
     'the new colour drawn',
   );
+});
+
+test('a collapsed border wider than its cells is repainted whole when its colour changes', async () => {
+  // css-tables/collapsed-border-overflow-007: a border 100px wide in a table
+  // of 20, whose middle 10px alone took the new colour
+  const { node } = await render(
+    '<!doctype html><style>body{margin:0} .t{display:table;table-layout:fixed;margin-left:40px;' +
+      'width:20px;border-collapse:collapse;will-change:transform} .r{display:table-row;height:50px} ' +
+      '.c{display:table-cell} .w{border-right:100px solid #ff0000} .done .w{border-right-color:#00ff00}</style>' +
+      '<div style="width:100px;height:100px"><div id="t" class="t"><div class="r"><div class="c w"></div>' +
+      '<div class="c"></div></div></div></div>',
+  );
+  const el = view(node);
+  const t = findById(el.document, 't')!;
+  const damage = (await damageOf(el, () => {
+    t.attribs.class = 't done';
+    el.touchDocument([
+      {
+        type: 'attributes',
+        target: t,
+        attributeName: 'class',
+        oldValue: 't',
+      },
+    ]);
+  })) as { x: number; width: number }[];
+  assert.ok(damage.length > 0, 'repainted');
+  for (const d of damage) {
+    assert.ok(d.x <= 0 && d.x + d.width >= 100, `${d.x} ${d.width}`);
+  }
 });
 
 test('a collapsed border between rows is drawn where the rows part', async () => {

@@ -6286,7 +6286,7 @@ function layoutBoxAt(
       return;
     }
     const height = layoutFlex(box, ctx, contentWidth);
-    finishHeight(box, height);
+    finishHeight(box, emptyHostLine(box, height, ctx.fonts));
     return;
   }
   if (box.kind === 'table') {
@@ -7076,6 +7076,30 @@ function measuredInlineSize(
   ctx: LayoutContext,
   available: number,
 ): number {
+  // a grid whose columns are a `repeat()` of what fits counts them against
+  // the greatest size its root has along them (CSS Grid 1, 7.2.3.2;
+  // `repeatsWithin`), which may be another each time
+  const most =
+    frame.style.grid && frame.style.gridColumns?.repeat
+      ? clampHeight(box, Infinity) - box.verticalExtra
+      : Infinity;
+  if (Number.isFinite(most)) {
+    frame.intrinsicMaxContent = frame.intrinsicMinContent = -1;
+    GREATEST_ACROSS.set(frame, most + frame.horizontalExtra);
+  }
+  try {
+    return inlineSizeMeasured(box, frame, ctx, available);
+  } finally {
+    GREATEST_ACROSS.delete(frame);
+  }
+}
+
+function inlineSizeMeasured(
+  box: Box,
+  frame: Box,
+  ctx: LayoutContext,
+  available: number,
+): number {
   if (frame.intrinsicMaxContent < 0) {
     frame.intrinsicMaxContent = measureIntrinsicWidth(frame, ctx, Infinity);
   }
@@ -7097,10 +7121,9 @@ function measuredInlineSize(
       return clampHeight(box, own + box.verticalExtra) - box.verticalExtra;
     }
   }
+  const named = inlineKeyword(box);
   let size = frame.intrinsicMaxContent;
-  // a `height` of `min-content` is its narrowest here, along its lines
-  const narrowest = box.style.heightKeyword === 'min-content';
-  if (size > available || narrowest) {
+  if (named === 'min-content' || (size > available && !named)) {
     if (frame.intrinsicMinContent < 0) {
       frame.intrinsicMinContent = measureIntrinsicWidth(
         frame,
@@ -7108,12 +7131,27 @@ function measuredInlineSize(
         MIN_CONTENT_PROBE,
       );
     }
-    size = narrowest
+    size = named
       ? frame.intrinsicMinContent
       : Math.max(frame.intrinsicMinContent, available);
   }
   // within its own `min-height` and `max-height`
   return clampHeight(box, size + box.verticalExtra) - box.verticalExtra;
+}
+
+/** The size of its content an orthogonal flow's root names for its height,
+ *  which its lines run down: `height: min-content`, or that for the
+ *  `flex-basis` of an item of a flex box's column (CSS Flexbox 1, 7.2.3);
+ *  null for any other, which fits its content into the room. */
+function inlineKeyword(box: Box): 'min-content' | 'max-content' | null {
+  const column =
+    !box.outOfFlow &&
+    box.parent?.kind === 'flex' &&
+    !box.parent.style.grid &&
+    !box.parent.style.flexDirection.startsWith('row');
+  const named =
+    (column ? box.style.flexBasisKeyword : null) ?? box.style.heightKeyword;
+  return named === 'min-content' || named === 'max-content' ? named : null;
 }
 
 /** The border-box width a vertical table's frame is laid out at where the
@@ -9363,8 +9401,10 @@ function emptyHostLine(
   height: number,
   fonts: FontsLike | null,
 ): number {
-  const el = box.el;
-  if (height !== 0 || !el || !fonts || box.kind !== 'block') return height;
+  if (height !== 0 || !fonts) return height;
+  // a flex box or a grid as much as a block, and the frame of a vertical one
+  const el = box.el ?? (FRAME_ROOTS.has(box) ? box.parent?.el : null);
+  if (!el || (box.kind !== 'block' && box.kind !== 'flex')) return height;
   if (contained(box, CONTAIN_SIZE)) return height;
   for (const child of box.children) {
     if (!emptyInline(child)) return height;
@@ -11011,8 +11051,18 @@ function itemWithin(
   let floor = Math.max(
     edges,
     style.minWidth === AUTO ? 0 : resolve(style.minWidth, 0) + extra,
-    ofContent(style.minWidthKeyword, style.minWidthSize, compressed, 'least') ??
-      0,
+    // — but for its widest, which a percentage takes nothing of (WPT's
+    // css-sizing/replaced-percent-min-width-max-content), a control's aside
+    ofContent(
+      style.minWidthKeyword,
+      style.minWidthSize,
+      compressed &&
+        !(
+          style.minWidthKeyword === 'max-content' &&
+          !COMPRESSED.has(child.replaced)
+        ),
+      'least',
+    ) ?? 0,
   );
   if (table) {
     const narrowest = least();
@@ -11743,7 +11793,7 @@ function wordBound(
       child.kind === 'block' &&
       (any
         ? !hasWidths(style, (width) => width === AUTO)
-        : style.width === AUTO);
+        : style.width === AUTO && style.widthKeyword !== 'max-content');
     if (any && !flow && typeof style.width !== 'number') return Infinity;
     const inner = flow
       ? wordBound(child, fonts, measured, any) + child.horizontalExtra
@@ -12346,7 +12396,16 @@ function sizeReplaced(
   const contentHeight = (): number => {
     if (width !== null && ratio > 0) return heightOf(width);
     if (iw === null && ih === null && ratio > 0) return heightOf(room());
-    return ih ?? (iw !== null && ratio > 0 ? heightOf(iw) : own.height);
+    let out = ih ?? (iw !== null && ratio > 0 ? heightOf(iw) : own.height);
+    if (!(ratio > 0)) return out;
+    // and within its least and greatest widths, as its width is within its
+    // heights (WPT's keyword-sizes-on-replaced-element)
+    const most = style.maxWidth === 'none' ? null : across(style.maxWidth);
+    if (most !== null && Number.isFinite(most))
+      out = Math.min(out, heightOf(most));
+    const least = across(style.minWidth);
+    if (least !== null && least > 0) out = Math.max(out, heightOf(least));
+    return out;
   };
   // a `calc-size()` of `auto` or of a keyword is worked out from the size that
   // gives it (CSS Values 5, 9), its height first, which its width may be of
@@ -12476,7 +12535,18 @@ function sizeReplaced(
         : Math.max(minW, widthOf(minH));
       h = heightOf(w);
     }
-    [w, h] = constrained(w, h, minW, maxW, minH, maxH);
+    // the boxes the ratio is of, whose sides it scales together (WPT's
+    // css-sizing/aspect-ratio/replaced-element-042)
+    [w, h] = constrained(
+      w + ox,
+      h + oy,
+      minW + ox,
+      maxW + ox,
+      minH + oy,
+      maxH + oy,
+    );
+    w = Math.max(0, w - ox);
+    h = Math.max(0, h - oy);
   } else {
     // one axis set, or no ratio: the width, clamped, and then the height
     // from the width that was used (10.3.2's "the rules above are applied
@@ -15028,13 +15098,27 @@ function positionedIn(
         : rtl
           ? cbX + cbWidth - (at.from.x + at.right)
           : at.from.x + at.x - cbX));
+  // aligned about its static position in a block's flow by its own
+  // `justify-self` and `align-self`, in a rectangle as wide as the line, or
+  // a point of one as tall as it is (CSS Position 3, 4.4)
+  const selfAt = at && !at.inside ? staticSelf(box, at.from) : null;
   // one centred about its static position has twice the room there is to
   // the nearer side, and one at its end all there is before it (CSS
   // Position 3, 4.1)
   const along =
     room && left === null && right === null && !alignX
       ? staticRoom(room.x - cbX, room.width, room.across, cbWidth, rtl)
-      : null;
+      : at && selfAt?.across && left === null && right === null && !alignX
+        ? // and one its own `justify-self` aligns in a block's flow (WPT's
+          // css-align/abspos/justify-self-static-position-auto-width)
+          staticRoom(
+            at.from.x + (at.line !== undefined && rtl ? at.right : at.x) - cbX,
+            at.line !== undefined ? 0 : at.right - at.x,
+            selfAt.across.along,
+            cbWidth,
+            rtl,
+          )
+        : null;
   // and down, which the lines of an orthogonal flow run along
   if (framed.any && FRAMES.has(box)) {
     STATIC_GIVES.delete(box);
@@ -15085,7 +15169,7 @@ function positionedIn(
   // its containing block, an `auto` one none — or from its static
   // position, where it has neither (CSS Position 3, 4.1)
   const insetRoom =
-    cbWidth - (left ?? (right === null ? offset : 0)) - (right ?? 0);
+    cbWidth - (left ?? (right === null ? (along ?? offset) : 0)) - (right ?? 0);
   STRETCH_ROOM.set(box, insetRoom);
   let width: number;
   let stretched = NaN;
@@ -15095,7 +15179,7 @@ function positionedIn(
     // what its offsets and margins leave of its containing block — an
     // `auto` offset leaving all it has, but where both are, the start is
     // its static position (CSS Position 3, 4.1)
-    const start = left ?? (right === null ? offset : 0);
+    const start = left ?? (right === null ? (along ?? offset) : 0);
     const room =
       cbWidth - start - (right ?? 0) - box.marginLeft - box.marginRight;
     width = clampWidth(
@@ -15258,11 +15342,7 @@ function positionedIn(
     if (across) STRETCHED_ACROSS.delete(box);
   }
 
-  // aligned about its static position in a block's flow by its own
-  // `justify-self` and `align-self`, in a rectangle as wide as the line, or
-  // a point of one as tall as it is (CSS Position 3, 4.4)
   const tall = at?.line ?? 0;
-  const selfAt = at && !at.inside ? staticSelf(box, at.from) : null;
   const outerWidth = box.width + box.marginLeft + box.marginRight;
   let x: number;
   if (alignX) {
@@ -15691,8 +15771,18 @@ function overflowLimit(
   if (containing.kind === 'inline') return null;
   const position = box.style.position;
   if (position === 'absolute') {
-    if (containing.parent && !isScroller(containing)) return null;
-    const [fromRight, fromBottom] = endOrigins(containing);
+    // a vertical container's frame, which is what places the box, is no
+    // scroller itself: its root is, whose start is on the page and turned
+    // into the frame's axes here (WPT's default-overflow-with-scroll)
+    const root = framed.any ? FRAME_ROOTS.get(containing) : undefined;
+    const port = root ?? containing;
+    if (port.parent && !isScroller(port)) return null;
+    let [fromRight, fromBottom] = endOrigins(port);
+    if (root) {
+      [fromRight, fromBottom] = turnsUp(frameTurn(containing))
+        ? [!fromBottom, fromRight]
+        : [fromBottom, !fromRight];
+    }
     return (down ? fromBottom : fromRight)
       ? { lo: -Infinity, hi: -Infinity }
       : { lo: Infinity, hi: Infinity };

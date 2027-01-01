@@ -12704,7 +12704,7 @@ const LANE_WORDS = new Set([
 /**
  * `grid-lanes` (CSS Grid 3): a track list for the lanes' axis, with an area
  * string before it or after it whose words are the lanes', and the
- * direction before all of it or after it, `column` where it is left out.
+ * direction before, after or between the two, `column` where it is left out.
  * The other axis's template, and every template where it is `none`, is
  * none. Null for anything else.
  */
@@ -12716,24 +12716,41 @@ export function lanesShorthand(
   rows: GridTemplate | null;
   areas: GridAreas | null;
   direction: string;
+  /** The direction with its reversals in the order they were written in. */
+  said: string;
 } | null {
   if (value.trim().toLowerCase() === 'none') {
-    return { columns: null, rows: null, areas: null, direction: 'column' };
+    return {
+      columns: null,
+      rows: null,
+      areas: null,
+      direction: 'column',
+      said: 'column',
+    };
   }
   const parts = trackParts(value);
   if (!parts?.length) return null;
   const isWord = (part: string) => LANE_WORDS.has(part.toLowerCase());
-  let lead = 0;
-  while (lead < parts.length && isWord(parts[lead])) lead += 1;
-  let tail = parts.length;
-  while (tail > lead && isWord(parts[tail - 1])) tail -= 1;
-  if (lead > 0 && tail < parts.length) return null;
-  const words = lead > 0 ? parts.slice(0, lead) : parts.slice(tail);
+  const quoted = (part: string) => /^["']/.test(part);
+  const from = parts.findIndex(isWord);
+  let to = from;
+  while (from >= 0 && to < parts.length && isWord(parts[to])) to += 1;
+  const words = from < 0 ? [] : parts.slice(from, to);
   const direction = words.length ? lanesDirection(words.join(' ')) : 'column';
   if (direction === null) return null;
-  let rest = parts.slice(lead, tail);
+  const before = from < 0 ? parts : parts.slice(0, from);
+  const after = from < 0 ? [] : parts.slice(to);
+  let rest = [...before, ...after];
   if (rest.some(isWord)) return null;
-  const quoted = (part: string) => /^["']/.test(part);
+  // in the middle it stands between the string and the list, each whole
+  if (
+    before.length &&
+    after.length &&
+    !(before.length === 1 && quoted(before[0])) &&
+    !(after.length === 1 && quoted(after[0]))
+  ) {
+    return null;
+  }
   let area: string | null = null;
   if (rest.length && quoted(rest[0])) {
     area = rest[0];
@@ -12766,6 +12783,7 @@ export function lanesShorthand(
     rows: rows ? template : null,
     areas,
     direction,
+    said: words.length ? words.join(' ').toLowerCase() : 'column',
   };
 }
 

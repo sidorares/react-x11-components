@@ -347,6 +347,11 @@ export function interpolateField(
       return typeof a === 'number' && typeof b === 'number'
         ? clamp(a + (b - a) * q, 0, 1)
         : undefined;
+    // no less than nothing (CSS Grid 3), where an easing overshoots
+    case 'fitTolerance': {
+      const len = mix(a, b, q);
+      return typeof len === 'number' ? Math.max(0, len) : len;
+    }
     case 'gridColumns':
     case 'gridRows':
       return interpolateTemplates(
@@ -1263,6 +1268,9 @@ const MIXED_AT_ENDS: ReadonlySet<string> = new Set([
   // a length run to a percentage is `calc(0% + 10px)` at its start
   'borderRadius',
   'borderRadiusY',
+  'gridColumns',
+  'gridRows',
+  'fitTolerance',
   'textDecorationThicknessPct',
   'textUnderlineOffsetPct',
   'letterSpacingPct',

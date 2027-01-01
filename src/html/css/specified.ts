@@ -580,11 +580,12 @@ export function specifiedValue(
   }
   // one that counts the element's siblings is judged where it is one math
   // function, whose `sibling-index()` is a number (`math.ts`), and kept as
-  // written elsewhere
+  // written elsewhere, but in a grid line, whose grammar reads one
   if (
     /(?<![\w-])(?:sibling-index|sibling-count)\(/i.test(value) &&
     !ALIGN_SPECIFIED.has(name) &&
-    !PLAIN_COLOR.test(name)
+    !PLAIN_COLOR.test(name) &&
+    !/^grid-(?:row|column)(?:-start|-end)?$/.test(name)
   ) {
     if (name === 'background-image' && /^-webkit-image-set\(/i.test(value)) {
       return backgroundImageSpecified(value);

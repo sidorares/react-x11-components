@@ -239,6 +239,31 @@ test("embeddingAllowed reads an origin list as CSP's source expressions", () => 
   assert.equal(embeddingAllowed(null, top, top), false);
 });
 
+test('a frame is as small as what its document holds, and measured in the viewport it had first', async () => {
+  const srcdoc = (style: string, held: string) =>
+    'srcdoc="<meta name=responsive-embedded-sizing content=allow-origins=*>' +
+    `<style>*{margin:0}${style}</style>${held}\"`;
+  const page = await scriptedPage(
+    '<style>iframe{border:0;frame-sizing:content-height}#w{frame-sizing:content-width}</style>' +
+      `<iframe id="h" ${srcdoc('', "<div style='height:90px'></div>")}></iframe>` +
+      `<iframe id="w" ${srcdoc(':root{width:200px}', '<p>x</p>')}></iframe>` +
+      `<iframe id="v" ${srcdoc('', "<div style='height:260px'></div>")}></iframe>` +
+      '<script>onload = function () {' +
+      '  var box = function (id) { return document.getElementById(id).getBoundingClientRect(); };' +
+      '  var t = setInterval(function () {' +
+      '    if (box("h").height !== 90 || box("v").height !== 260 || box("w").width !== 200) return;' +
+      '    clearInterval(t);' +
+      '    var v = document.getElementById("v");' +
+      '    v.contentDocument.querySelector("div").style.height = "100vh";' +
+      '    v.contentWindow.requestResize();' +
+      '    console.log("held " + box("v").height);' +
+      '  }, 20);' +
+      '};</script>',
+  );
+  // the 150px it was before it grew to 260, and not those
+  assert.equal(await page.until('held'), '150');
+});
+
 test("requestResize gives a frame its document's size again, and a window in no frame refuses it", async () => {
   const page = await scriptedPage(
     '<style>iframe{border:0;width:100px;frame-sizing:content-height}</style>' +

@@ -27,6 +27,24 @@ declare const URL: new (url: string) => {
  *  CSS pixels. */
 const SIZES = new WeakMap<Element, { width: number; height: number }>();
 
+/** The viewport each document first gave its frame its size in, in CSS
+ *  pixels (its locked embedded ICB size): the document's and not its view's,
+ *  since a frame hidden and shown has another. */
+export const LOCKED_VIEWPORTS = new WeakMap<
+  Document,
+  { width: number; height: number }
+>();
+
+/** The dimension each `<iframe>` was last laid out with its document's
+ *  size in. */
+const AXES = new WeakMap<Element, 'width' | 'height'>();
+
+/** The dimension of an `<iframe>`'s natural size its document gives, or null
+ *  where its `frame-sizing` takes none. */
+export function frameSizedAxis(frame: Element): 'width' | 'height' | null {
+  return AXES.get(frame) ?? null;
+}
+
 /** The view laying out each document, told an `<iframe>` in it has another
  *  internal layout intrinsic size. */
 const WATCHERS = new WeakMap<Document, (frame: Element) => void>();
@@ -71,22 +89,26 @@ export function setFrameContentSize(
 
 /** What a document says to give its frame its size: the `content` of a
  *  `<meta name=responsive-embedded-sizing>` in its `<head>`, which is where
- *  the parser leaves one met before the `<body>` opened, `''` where it has
- *  none, and null where there is no such element. */
+ *  the parser leaves one met before the `<body>` opened, or that a script put
+ *  straight in its `<html>`; `''` where it has none, and null where there is
+ *  no such element. */
 export function respondsToEmbedding(doc: Document): string | null {
-  for (const top of doc.children) {
-    if (top.type !== 'tag' || (top as Element).name !== 'html') continue;
-    for (const part of (top as Element).children) {
-      if (part.type !== 'tag' || (part as Element).name !== 'head') continue;
-      for (const el of (part as Element).children) {
-        if (
-          el.type === 'tag' &&
-          (el as Element).name === 'meta' &&
-          ((el as Element).attribs.name ?? '').toLowerCase() ===
-            'responsive-embedded-sizing'
-        ) {
-          return (el as Element).attribs.content ?? '';
-        }
+  const said = (el: Element): string | null =>
+    el.type === 'tag' &&
+    el.name === 'meta' &&
+    (el.attribs.name ?? '').toLowerCase() === 'responsive-embedded-sizing'
+      ? (el.attribs.content ?? '')
+      : null;
+  for (const top of doc.children as Element[]) {
+    if (top.type !== 'tag' || top.name !== 'html') continue;
+    for (const part of top.children as Element[]) {
+      const held =
+        part.type === 'tag' && part.name === 'head'
+          ? (part.children as Element[])
+          : [part];
+      for (const el of held) {
+        const content = said(el);
+        if (content !== null) return content;
       }
     }
   }
@@ -180,8 +202,7 @@ export function frameSizingIntrinsic(
   let width = 300;
   let height = 150;
   const sizing = style.passive['frame-sizing'];
-  const own = sizing && sizing !== 'auto' ? SIZES.get(frame) : undefined;
-  if (own) {
+  if (sizing && sizing !== 'auto') {
     const vertical = verticalMode(style.writingMode);
     const takes =
       sizing === 'content-width'
@@ -191,8 +212,10 @@ export function frameSizingIntrinsic(
           : (sizing === 'content-block-size') !== vertical
             ? 'height'
             : 'width';
-    if (takes === 'width') width = own.width;
-    else height = own.height;
-  }
+    AXES.set(frame, takes);
+    const own = SIZES.get(frame);
+    if (own && takes === 'width') width = own.width;
+    else if (own) height = own.height;
+  } else AXES.delete(frame);
   return { width: width * scale, height: height * scale };
 }

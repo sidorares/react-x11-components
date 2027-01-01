@@ -1458,6 +1458,34 @@ test('a box placed against the initial containing block follows the viewport', a
   assert.strictEqual(boxOf(el, 'pin').y, 390);
 });
 
+test('a vh a change brings in follows the viewport from there, where it comes to the length it replaced', async () => {
+  const { el, resize } = await renderScrolled(
+    '<body style="margin:0"><div id="a" style="height:40px"></div></body>',
+    300,
+  );
+  // no layout reads this one, so nothing is styled again for it
+  await resize(200);
+  const box = findById(el.document, 'a')!;
+  const set = (style: string) => {
+    const was = box.attribs.style;
+    box.attribs.style = style;
+    el.touchDocument([
+      {
+        type: 'attributes',
+        target: box,
+        attributeName: 'style',
+        oldValue: was,
+      },
+    ]);
+  };
+  set('height:200px');
+  assert.strictEqual(boxOf(el, 'a').height, 200);
+  set('height:100vh');
+  assert.strictEqual(boxOf(el, 'a').height, 200);
+  await resize(300);
+  assert.strictEqual(boxOf(el, 'a').height, 300);
+});
+
 test('a document that reads no viewport height is not laid out for one', async () => {
   // The layout says whether it read the height (a `vh`, the root's
   // percentage, the initial containing block's bottom), and a document that

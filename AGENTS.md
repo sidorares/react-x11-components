@@ -15894,6 +15894,19 @@ takes room along the line.
 `scrolls` says only that it scrolls at all. An automatic least size and a
 baseline ask the axis.
 
+**What a viewport unit was computed at is noted even while nothing reads one**
+(`_styledWidth`, `_styledHeight`): a document with no `vh` keeps its styles
+across a move of the viewport, and they stand for the new height from then on.
+Left at the old one, a `vh` a script set later was taken for the old height's.
+So is what a style read where it came out the same as the one before it, and
+the one before is kept (`Cascade.keepsReads`): `100vh` in place of `260px` in
+a viewport 260 tall is a style that follows the viewport. **Anything new that
+keeps an old style for a new one that equals it calls that.**
+And **a frame's document is measured for its frame in the viewport it had
+first** (`LOCKED_VIEWPORTS`, by the document), by a layout of its own
+(`_tellFrameSize`), so anything new a frame takes from its document goes
+through that.
+
 **A `stretch()` is the length it comes to, in the size's own field**
 (`css/stretch.ts`): its argument less the edges between the margin box and the
 box the size is of, taken off once the style is whole (`settleStretch`), with
@@ -17135,7 +17148,10 @@ union across columns; a row gap a break falls in is drawn in no piece. Grid
 lanes down the page are worked out again in each piece (`LanePart`), since a
 lane breaks on its own account and its items are in no one strip's places;
 lanes across it are the whole box's, whose own rect takes in every column, so
-what they read of a width goes through `LanePart` too. An end
+what they read of a width goes through `LanePart` too. What a break drops of a
+grid's row gap moves the rows after it up, and so the rules along them
+(`droppedGaps`): **anything new that reads a broken grid's tracks for a piece
+takes that off**. An end
 at a break is a cap, a grid's column rule goes on to the break through a gap
 the break cuts, and a flex box's stops where its line does. **A flex box's
 lines are noted as it is laid out, and only where it draws rules**

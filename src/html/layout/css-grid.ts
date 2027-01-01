@@ -1005,7 +1005,9 @@ function layoutGridDown(
     ) {
       tall = rowGap * Math.max(0, heights.length - 1);
       for (const h of heights) tall += h;
-      tall = Math.max(tall, least);
+      // within its greatest height, which it is no taller than (WPT's
+      // grid-percentage-auto-rows-indefinite-height-003)
+      tall = Math.max(Math.min(tall, greatestHeight(box) ?? tall), least);
       heights = sizeRows(tall, tall, 0);
     }
     let height = rowGap * Math.max(0, heights.length - 1);

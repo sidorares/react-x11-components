@@ -53,6 +53,8 @@ import {
   addressOrigin,
   embeddingAllowed,
   respondsToEmbedding,
+  LOCKED_VIEWPORTS,
+  frameSizedAxis,
   setFrameContentSize,
   watchFrameSizes,
 } from './frame-sizing.js';
@@ -8665,6 +8667,7 @@ export class HtmlViewNode extends Node {
   }
 
   private _viewportHeight(): number {
+    if (this._lockedHeight !== null) return this._lockedHeight;
     if (this._isViewless) return this.abs.height;
     // The viewport a `vh` resolves against is the one the document is seen
     // through, not the document — a document taller than it does not make
@@ -8873,33 +8876,64 @@ export class HtmlViewNode extends Node {
     if (!this._props().frameElement || this._embeddingSaid?.doc === doc) return;
     const root = doc.children.find((n) => (n as Element).name === 'html') as
       Element | undefined;
-    if (end || root?.children.some((n) => (n as Element).name === 'body')) {
-      this._embeddingSaid = { doc, said: respondsToEmbedding(doc) };
+    // a `<meta>` the parser met has said it, whatever a script in the head
+    // does to it after
+    const said = respondsToEmbedding(doc);
+    if (
+      end ||
+      said !== null ||
+      root?.children.some((n) => (n as Element).name === 'body')
+    ) {
+      this._embeddingSaid = { doc, said };
     }
   }
-  /** The viewport the document first gave its frame its size in, which
-   *  the layouts after stand on (its locked embedded ICB size). */
-  private _lockedViewport: { width: number; height: number } | null = null;
+  /** The height of the viewport while the document is measured for its
+   *  frame in the one it had first (`LOCKED_VIEWPORTS`), in device pixels. */
+  private _lockedHeight: number | null = null;
 
   /**
    * Give the `<iframe>` the document is shown in its internal layout
-   * intrinsic size: the width and height of the document's scrolling area,
-   * in CSS pixels, the viewport it is laid out in first locked, so that a
-   * frame grown to its document's height does not keep it so when the
-   * document grows shorter (CSS Sizing 4, 5.3.1).
+   * intrinsic size: how wide and tall what the document holds is, in CSS
+   * pixels, laid out in the viewport it had first along the dimension the
+   * frame takes from it, so that a `100vh` in it is of that one and not of
+   * the frame it grew (CSS Sizing 4, 5.3.1).
    */
   private _tellFrameSize(): void {
     const frame = this._props().frameElement;
     if (!frame || !this._sizesFrame) return;
     const s = this._scale;
-    const locked = (this._lockedViewport ??= {
-      width: this.contentBox().width / s,
-      height: this._viewportHeight() / s,
-    });
-    setFrameContentSize(frame, {
-      width: Math.max(locked.width, this._documentWidth / s),
-      height: Math.max(locked.height, this._documentHeight / s),
-    });
+    const doc = this._source.document;
+    const axis = frameSizedAxis(frame);
+    const width = this._width / s;
+    const height = this._viewportHeight() / s;
+    const locked = LOCKED_VIEWPORTS.get(doc) ?? { width, height };
+    LOCKED_VIEWPORTS.set(doc, locked);
+    const wide = axis === 'width' && Math.abs(width - locked.width) > 0.01;
+    const tall = axis === 'height' && Math.abs(height - locked.height) > 0.01;
+    try {
+      if (tall) this._lockedHeight = Math.max(1, locked.height * s);
+      if (wide || tall) this._prepare(wide ? locked.width * s : this._width);
+      setFrameContentSize(frame, {
+        width: this._contentAcross() / s,
+        height: this._documentHeight / s,
+      });
+    } finally {
+      this._lockedHeight = null;
+      if (wide || tall) this._prepare(this._width);
+    }
+  }
+
+  /** How wide what the document holds is: as wide as the document where it
+   *  runs past the viewport, and else its root element's margin box, which a
+   *  root of a width of its own leaves narrower than the viewport. */
+  private _contentAcross(): number {
+    const html = this._tree?.root.children.find(
+      (c) => c.el && isRootElement(c.el),
+    );
+    const wide = this._documentWidth;
+    if (!html || wide > this._laidOutWidth + 0.5) return wide;
+    const edges = Math.max(0, html.marginLeft) + Math.max(0, html.marginRight);
+    return Math.min(wide, html.width + edges);
   }
 
   /** The origin of the document's address, the `baseUrl` prop: what a
@@ -9633,6 +9667,15 @@ export class HtmlViewNode extends Node {
     const sides =
       (this._styledWidth !== target ? VIEWPORT_WIDTH : 0) |
       (this._styledHeight !== viewport ? VIEWPORT_HEIGHT : 0);
+    // where nothing reads a side, every style is as good as computed at it:
+    // kept at the size before, a `vh` a script sets after the viewport moved
+    // was taken for one of that size, and stayed as it was when it came back
+    if (!cascade.readsViewportWidth && !cascade.queriesViewportWidth) {
+      this._styledWidth = target;
+    }
+    if (!cascade.readsViewportHeight && !cascade.queriesViewportHeight) {
+      this._styledHeight = viewport;
+    }
     if (
       (sides & VIEWPORT_WIDTH && cascade.queriesViewportWidth) ||
       (sides & VIEWPORT_HEIGHT && cascade.queriesViewportHeight) ||
@@ -9744,6 +9787,11 @@ export class HtmlViewNode extends Node {
         // placed against: that layout is made again whole, and the
         // Guardian, whose ads are `max-width` in `vw`, paid for two a step.
         if (!laidWhole(tree)) crossing = true;
+      } else {
+        // and where no style holds one any more, each is as good as computed
+        // here
+        this._styledWidth = target;
+        this._styledHeight = viewport;
       }
     }
 
@@ -18775,7 +18823,10 @@ export class HtmlViewNode extends Node {
       // and where columns cut its table, a box a piece
       const parts = column && columned.any ? columnPartPieces(box) : null;
       if (column && parts) {
-        return { first: parts[0], all: column, each: parts };
+        // around all of them: a column whose last row is in fewer pieces than
+        // the first reaches as far as any (WPT's css-break/table/
+        // table-parts-offsets)
+        return { first: parts[0], all: parts.reduce(unionRect), each: parts };
       }
       const rect = column ?? {
         x: box.x,
@@ -20935,7 +20986,7 @@ export class HtmlViewNode extends Node {
           if (diff.fade) fading.add(el);
           if (diff.lends) lending.add(el);
           if (diff.wills || diff.stacks) asked.set(el, diff);
-        }
+        } else cascade.keepsReads(kept.style, made);
       }
       fresh.set(el, style);
       return style;
@@ -28062,6 +28113,7 @@ export class HtmlViewNode extends Node {
         had.inFlex,
       );
       if (hoverChange(had.style, made) !== null) return true;
+      cascade.keepsReads(had.style, made);
       if (pseudoRules !== HOVER_PSEUDO_NONE && generates(el, made)) return true;
       same.add(el);
       return false;

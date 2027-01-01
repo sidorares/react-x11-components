@@ -38,6 +38,7 @@ import {
   translate,
   wholeAgain,
   ratioWidth,
+  transferredWidth,
   quirkHeights,
 } from './block.js';
 import type { LayoutContext } from './block.js';
@@ -433,6 +434,12 @@ function sizeColumns(
       const inner =
         style.boxSizing === 'border-box' ? min - table.horizontalExtra : min;
       room = Math.max(room, inner - gaps);
+    }
+    // and as its ratio makes of its `min-height` (CSS Sizing 4, 5.2; WPT's
+    // css-sizing/aspect-ratio/table-element-002)
+    if (style.aspectRatio) {
+      const through = transferredWidth(table, 0) - table.horizontalExtra;
+      room = Math.max(room, through - gaps);
     }
   }
   // A percentage, a column's or a cell's, is of the table's width less
@@ -1008,9 +1015,13 @@ function placeRows(
     let offset = lift[i];
     const va = cellAlign(cell.box.style);
     const content = natural[i];
-    const room = Math.max(height, inner);
-    if (va === 'middle') offset = Math.max(0, (room - content) / 2);
-    else if (va === 'bottom') offset = Math.max(0, room - content);
+    // — past its top where it is asked to be, `unsafe`, in a cell a collapsed
+    // row left shorter than what it holds (WPT's align-content-table-cell-004)
+    const unsafe = cell.box.style.alignContentText.startsWith('unsafe ');
+    const room = unsafe ? height : Math.max(height, inner);
+    const least = unsafe ? -Infinity : 0;
+    if (va === 'middle') offset = Math.max(least, (room - content) / 2);
+    else if (va === 'bottom') offset = Math.max(least, room - content);
     moveTo(cell.box, placeX, rowTop[cell.row]);
     moveContent(cell.box, offset);
     cell.box.x = boxX;

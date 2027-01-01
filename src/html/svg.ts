@@ -125,7 +125,7 @@ const LENGTH = /^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*([a-z]*)\s*$/i;
  *  a negative one is an error, which is the same. */
 function absoluteLength(
   value: string | undefined,
-  fontSize: number,
+  fontSize: number | null,
 ): number | null {
   if (value === undefined) return null;
   const m = LENGTH.exec(value);
@@ -134,6 +134,7 @@ function absoluteLength(
   const unit = m[2].toLowerCase();
   let px: number;
   if (unit in ABSOLUTE) px = n * ABSOLUTE[unit];
+  else if (fontSize === null) return null;
   else if (unit === 'em') px = n * fontSize;
   else if (unit === 'ex') px = (n * fontSize) / 2;
   else return null;
@@ -172,9 +173,14 @@ function drawsNothing(el: Element): boolean {
  * An SVG root's intrinsic size and ratio (SVG 2, "Intrinsic sizing
  * properties of the viewport of SVG images"): its `width` and `height` where
  * they are absolute, and a ratio from those two, or else from its `viewBox`.
- * `fontSize` is what an `em` in them is, in CSS pixels.
+ * `fontSize` is what an `em` in them is, in CSS pixels, and null for a
+ * drawing in a document, whose lengths in its font are presentation hints
+ * and no natural size (csswg-drafts#14117; WPT's svg-intrinsic-size-012).
  */
-export function svgIntrinsics(el: Element, fontSize = 16): IntrinsicSize {
+export function svgIntrinsics(
+  el: Element,
+  fontSize: number | null = 16,
+): IntrinsicSize {
   const width = absoluteLength(svgAttr(el, 'width'), fontSize);
   let height = absoluteLength(svgAttr(el, 'height'), fontSize);
   let ratio = 0;

@@ -1697,7 +1697,10 @@ function layoutItemAt(
     layoutNaturally(box, ctx, width, containing, laid);
   } else {
     // what is in it takes its percentages of a definite height alone (9.8)
-    const heights = definite !== null ? FLEXED_HEIGHT : USED_HEIGHT;
+    // — and an orthogonal flow's inline size always is, a column's share of
+    // it or not (CSS Writing Modes 4, 7.3; WPT's percentage-heights-003)
+    const heights =
+      definite !== null || orthogonal ? FLEXED_HEIGHT : USED_HEIGHT;
     heights.set(box, tall);
     try {
       layoutAt(box, ctx, width, containing, laid);
@@ -1936,16 +1939,16 @@ function applyItem(
   // and `stretch`'s, a border box: what the item's margins leave of that
   // height (CSS Sizing 4, 6.1), and nothing where it is not definite — but
   // along a row that wraps, what they leave of the item's line, which
-  // `stretchLimitsOnLines` holds it to once the lines are sized
-  if (
-    Number.isFinite(definite) &&
-    !(row && box.parent?.style.flexWrap !== 'nowrap')
-  ) {
+  // `stretchLimitsOnLines` holds it to once the lines are sized: its
+  // greatest is of the box's height until then, so that a line is no taller
+  // for an item that is to be held to it (WPT's stretch-max-block-size-001)
+  if (Number.isFinite(definite)) {
+    const wraps = row && box.parent?.style.flexWrap !== 'nowrap';
     const stretched = Math.max(
       box.verticalExtra,
       definite - box.marginTop - box.marginBottom,
     );
-    if (style.minHeightKeyword === 'stretch') {
+    if (style.minHeightKeyword === 'stretch' && !wraps) {
       leastHeight = stretched;
       node.setMinHeight(leastHeight);
     }
@@ -5545,7 +5548,7 @@ function stretchLimitsOnLines(
         node.setMinHeight(stretched);
         moved = true;
       }
-      if (most && tall > stretched + 0.01) {
+      if (most && Math.abs(tall - stretched) > 0.01) {
         node.setMaxHeight(stretched);
         moved = true;
       }

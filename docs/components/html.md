@@ -8521,7 +8521,7 @@ it, against the viewport's `top` and start side alone.
 A float, an inline-block and an absolute box of `width: auto` shrink to fit
 the room their margins leave, and an absolute box the room its offset or its
 static position leaves: at `left: 50%` it has half the width.
-One centred about its static position has twice the room there is to the nearer side of its containing block.
+One centred about its static position has twice the room there is to the nearer side of its containing block, by its own `justify-self` in a block's flow as by its flex box's or its grid's alignment.
 None is narrower than its longest word.
 An absolute box with both offsets down and `height: auto` has the height they
 leave it as a definite one, so a percentage height in it is of that height, a
@@ -9428,6 +9428,8 @@ goes is known only once the items before it are laid out (3.4); and a
 `repeat(auto-fill, …)` of tracks their content sizes,
 `repeat(auto-fill, auto)`, repeats as many times as tracks as large as its
 hypothetical ones fit (3.1.1).
+With no size of its own, as many as fit its greatest size, or as few as fill
+its least one.
 Each item, in `order`, goes in the lane that leaves it highest: the start
 whose spanned tracks end lowest, or among those within `fit-tolerance` of it —
 `normal` is 1em, `infinite` fills strictly in order — the first at or after
@@ -9470,7 +9472,7 @@ one with a line before one that has its edge for its baseline.
 One with no width of its own and row lanes is as wide as its stacking range.
 An absolutely positioned child's static position turns round with the lanes.
 The `grid-lanes` shorthand sets the lanes' template, an area string and the
-direction.
+direction, which may stand before, after or between the two.
 Beside an auto repetition every track has to be a fixed size, as CSS Grid 2's
 grammar has it, in a grid as much as in grid lanes:
 `max-content repeat(auto-fill, 100px)` is no track list.
@@ -9664,7 +9666,10 @@ the start and `space-around` and `space-evenly` in the middle, and only an
 A `last baseline` is at the end, as in Firefox and Safari, where Chrome does
 not take one, and a block taller than the column it is in keeps its content at
 its start.
-In a vertical writing mode it sets the content across the page.
+In a vertical writing mode it moves the content across the page, floats and
+static positions with it, in the box that turns its flow.
+In a cell, `unsafe` may set the content past the cell's top, which a collapsed
+row can leave too short for it.
 A block that makes a formatting context of its own — an `overflow` that
 scrolls (any but `visible` and `clip`), a table, `display: flow-root`, a list
 item written `flow-root list-item`, or an inline one written
@@ -9755,6 +9760,9 @@ which are the cap's where left out) set them together.
 A percentage is of the size of the gap the end meets, none at the container's
 edge, and `overlap-join` reaches through a junction to the middle of the rule
 crossing it, half the gap and half that rule's width, and is nothing at a cap.
+Where no rule is drawn there it reaches the middle of the gap alone.
+A visited link's rule is in its visited colour, or in its text's where the
+visited rule gives a list of colours.
 `*-rule-visibility-items` draws a grid's rule only beside the areas that hold
 items: `around` beside one on either side, `between` beside one on both, `all`
 and `normal` everywhere; an area it is not drawn beside breaks the rule, as
@@ -10507,6 +10515,12 @@ and as a flex or a grid item, and each is what a box holding it measures.
 An image, a canvas or a form control is worked out from its natural size, or
 from what its ratio makes of its other side, and carries the other side along;
 and `auto` as a least size is, on a box with an `aspect-ratio`, its content.
+Its content's size as a limit one way is what its limits the other way leave
+it: a canvas 100px square, `max-width: 50px; max-height: fit-content`, is 50px
+tall.
+A drawing in the document has no natural size where its `width` or `height` is
+in its font, `1em`, as browsers now have it; one shown in an `<img>` still
+has.
 A flex column whose own height is a `calc-size()` does not shrink its items to
 it.
 
@@ -10564,8 +10578,9 @@ writes them back as those two.
 - `frame-sizing` (CSS Sizing 4, 5.3) on an `<iframe>`: `content-width`,
   `content-height`, `content-block-size` and `content-inline-size`, the last
   two by the frame's own writing mode, take that dimension of the frame's
-  natural size from its document's scrolling area, where the document opted
-  in with `<meta name=responsive-embedded-sizing>` in its `<head>`; the other
+  natural size from what its document holds, smaller than the frame was or
+  larger, where the document opted in with
+  `<meta name=responsive-embedded-sizing>` in its `<head>`; the other
   dimension is HTML's 300 by 150, and a `width` or a `height` of the frame's
   own wins, as it does over any natural size.
   The size is taken at the document's first layout after its parse ends, at
@@ -10574,7 +10589,11 @@ writes them back as those two.
   `NotAllowedError` in a window in no `<iframe>`, or whose document did not
   opt in.
   The viewport the document first gave its size in is locked, as the
-  specification has it, so the size is never less than that.
+  specification has it, and the document is measured in that one: a `100vh`
+  in it is of the frame as it was, and not of the one it grew.
+  A `<meta>` the parser met says so for good, whatever a script does to it.
+  Not done: a frame that goes to another origin keeps the size it had until
+  the new document has said its own.
   The frame learns the size from the view drawing its document, which only
   `<Html scripts>`'s frames tell it: a host that mounts its own view over a
   frame gives it none.

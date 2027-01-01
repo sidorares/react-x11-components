@@ -383,10 +383,20 @@ export function layoutGridLanes(
   // the repetition as many times as the widest span needs, every item at
   // every start it could have, and each entry of it the largest of its
   // copies.
+  // With no size of its own a greatest size is what they may not overflow,
+  // and a least one what as few as fill it (CSS Grid 1, 7.2.3.2), as for
+  // tracks of lengths (`trackList`).
   const repeat = sub ? undefined : source?.repeat;
+  const leastSize = repeat ? leastAlong(box, rows) : 0;
+  const mostSize = repeat ? mostAlong(box, rows) : Infinity;
+  const fits = Number.isFinite(gridSize)
+    ? gridSize
+    : Number.isFinite(mostSize)
+      ? Math.max(mostSize, leastSize)
+      : NaN;
   if (
     repeat &&
-    Number.isFinite(gridSize) &&
+    (Number.isFinite(fits) || leastSize > 0) &&
     repeat.tracks.some((track) => lengthOfTrack(track) === null)
   ) {
     const k = repeat.tracks.length;
@@ -416,9 +426,10 @@ export function layoutGridLanes(
     const outer = source!.tracks.length;
     let each = gridGap * k;
     for (const size of entries) each += size;
-    const room = gridSize - others - gridGap * outer;
-    const count =
-      each > 0 ? Math.max(1, Math.floor((room + gridGap) / each)) : 1;
+    const fill = Number.isFinite(fits) ? Math.floor : Math.ceil;
+    const room =
+      (Number.isFinite(fits) ? fits : leastSize) - others - gridGap * outer;
+    const count = each > 0 ? Math.max(1, fill((room + gridGap) / each)) : 1;
     ({ template, explicit, lines, lead } = lay(count));
     setUpSubgrids(lead + explicit, ledTracks());
     layOutAcross((child) => subgridded[boxes.indexOf(child)]);
