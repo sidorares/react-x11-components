@@ -88,6 +88,9 @@ export function paintScope(scope: {
   /** Each object of the context's a call may name, by its number. */
   const made = new WeakMap<object, number>();
   let count = 0;
+  /** What each `CanvasFilter` was made of, which may be made before the
+   *  painter draws. */
+  const FILTERS = new WeakMap<object, Any>();
   /** An argument as the list has it: a number JSON has none of by its name,
    *  an object of the context's by its number, a value by its text, and any
    *  other object by its members. */
@@ -99,6 +102,8 @@ export function paintScope(scope: {
     if (at !== undefined) return { r: at };
     const text = TEXT.get(v);
     if (text !== undefined) return { v: text };
+    const filter = FILTERS.get(v);
+    if (filter !== undefined) return { f: filter };
     if (typeof v[iterator] === 'function') return Array.from(v, said);
     const o: Any = {};
     for (const key of Object.keys(v)) o[key] = said(v[key]);
@@ -180,6 +185,11 @@ export function paintScope(scope: {
     ];
   };
   const NAMES = ['m11', 'm12', 'm21', 'm22', 'm41', 'm42'];
+  class CanvasFilter {
+    constructor(init: Any) {
+      FILTERS.set(this, said(init));
+    }
+  }
   class CanvasGradient {}
   class CanvasPattern {}
   class Path2D {
@@ -264,6 +274,7 @@ export function paintScope(scope: {
     });
   }
   for (const Class of [
+    CanvasFilter,
     CanvasGradient,
     CanvasPattern,
     Path2D,

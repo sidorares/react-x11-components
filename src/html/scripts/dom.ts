@@ -79590,6 +79590,9 @@ export function installDom(
         };
       },
       Path2D: G.Path2D,
+      get CanvasFilter() {
+        return (canvasFilterMade ??= canvasFilterClass());
+      },
       Matrix: G.DOMMatrix,
       image: (url, loaded) => {
         const image = document.createElement('img');

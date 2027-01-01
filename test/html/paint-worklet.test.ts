@@ -182,3 +182,18 @@ test('a paint() reads back with its name and its arguments alone', async () => {
   );
   assert.equal(await p.until('read|'), 'paint(a)|paint(a, blue)|paint(a, {})');
 });
+
+test('a painter draws through a CanvasFilter, one it made before it drew as well', async () => {
+  // WPT's css-paint-api/paint2d-canvasFilter
+  const p = await scriptedPage(
+    page(
+      '<div style="background: paint(filtered)"></div>',
+      `const redAsGreen = new CanvasFilter({ filter: 'colorMatrix', values: [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0] });
+       registerPaint('filtered', class { paint(ctx) {
+         ctx.filter = redAsGreen; ctx.fillStyle = '#800000'; ctx.fillRect(0, 0, 40, 20); } });`,
+    ),
+    15000,
+  );
+  assert.equal(await p.until('added|'), '');
+  await waitForPixel(p.result.ctx, 20, 10, '#008000');
+});
