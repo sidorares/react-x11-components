@@ -17724,6 +17724,106 @@ test("a click on interactive content in a label is that content's, and one besid
   assert.equal(doc.text('out'), '0 0 0 0 0 0 0 2 2 1', doc.logs.join('\n'));
 });
 
+test('a selectedcontent is updated once, in a microtask, after options are taken out or it is moved, and at once by what puts one in', async () => {
+  // HTML 4.10.7's pending selectedcontent update (WPT's
+  // selectedcontent-queued-update, -movebefore and -subtree-mutations): each
+  // removal and move updated it at the page's next question, and every one
+  // of them again
+  const doc = await hosted(
+    `<p id="out"></p>
+     <select id="a"><button id="ab"><selectedcontent id="c"></selectedcontent></button>
+       <option>one</option><option>two</option><option>three</option><option>four</option></select>
+     <div id="w"><select id="b"><button id="bb"></button><option>five</option></select></div><div id="to"></div>
+     <script>
+       const $ = (id) => document.getElementById(id);
+       const a = $('a'), c = $('c'), r = [];
+       let records = 0;
+       new MutationObserver((l) => { records += l.length; }).observe(c, { childList: true });
+       const tick = () => new Promise((go) => setTimeout(go));
+       (async () => {
+         a.options[0].remove();
+         a.options[0].remove();
+         r.push(c.textContent, a.value);
+         await tick();
+         r.push(c.textContent, records);
+         // a removal's update still pending is made by an option put in
+         a.options[0].remove();
+         a.append(new Option('six'));
+         r.push(c.textContent);
+         await tick();
+         r.push(records);
+         // moved with its select it shows what it did, and into another it
+         // is updated in a microtask
+         const was = c.firstChild;
+         $('to').moveBefore(a, null);
+         await tick();
+         r.push(c.firstChild === was, records);
+         $('bb').moveBefore(c, null);
+         r.push(c.textContent);
+         await tick();
+         r.push(c.textContent, records);
+         $('out').textContent = r.join('|');
+       })();
+     </script>`,
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    'one|three|three|1|four|2|true|2|four|five|3',
+    doc.logs.join('\n'),
+  );
+});
+
+test("a multiple select's selectedcontent holds a copy of each option, whose selectedness follows its option's and which is no option of the select", async () => {
+  // HTML 4.10.17, "clone multiple options into a selectedcontent"
+  const doc = await hosted(
+    `<p id="out"></p>
+     <select id="s" multiple size="1"><button><selectedcontent id="c"></selectedcontent></button>
+       <option selected>one</option>
+       <script>window.while = document.getElementById('c').childNodes.length;</script>
+       <option class="k">two<object>x</object></option></select>
+     <script>
+       const s = document.getElementById('s'), c = document.getElementById('c'), r = [];
+       const said = () => [...c.children].map((o) =>
+         o.localName + ':' + o.innerHTML + ':' + o.matches(':checked') + ':' + getComputedStyle(o).display).join(',');
+       r.push(window.while, said(), s.options.length, c.children[1].className);
+       const kept = [...c.children];
+       s.options[1].selected = true;
+       s.options[0].selected = false;
+       r.push(said(), kept.every((o, i) => o === c.children[i]));
+       s.append(new Option('three'));
+       r.push(c.children.length);
+       setTimeout(() => {
+         r.push(c.children.length);
+         s.options[2].selected = true;
+         s.multiple = false;
+         r.push(c.innerHTML, s.selectedOptions.length);
+         s.multiple = true;
+         r.push(c.children.length);
+         document.getElementById('out').textContent = r.join('|');
+       });
+     </script>`,
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    [
+      0,
+      'option:one:true:block,option:two:false:none',
+      2,
+      'k',
+      'option:one:false:none,option:two:true:block',
+      true,
+      2,
+      3,
+      'two',
+      1,
+      3,
+    ].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
 test("the custom elements a selectedcontent's copies hold run their reactions before what selected the option returns", async () => {
   // WPT's selectedcontent-custom-element-reactions: they waited for a later
   // change to the tree, and the old copy's went first
