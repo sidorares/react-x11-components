@@ -8347,3 +8347,23 @@ test("a visited link's rule is in its text colour where the rule says currentCol
   assert.strictEqual(painted(style('#ff0000', {})), 'rgb(17, 17, 17)');
   assert.strictEqual(painted(style('#ff0000')), 'rgb(255, 0, 0)');
 });
+
+test('a forced break after an empty box is one, and a box kept whole is kept with what its first child avoids a break from', async () => {
+  const { node } = await render(
+    // css-break/forced-break-at-fragmentainer-start-000
+    '<div style="columns:2;column-fill:auto;column-gap:0;width:100px;height:50px">' +
+      '<div style="break-after:column"></div><div id="a" style="height:20px"></div></div>' +
+      // but not at the start of the first box with anything in it
+      '<div style="columns:2;column-fill:auto;column-gap:0;width:100px;height:50px">' +
+      '<span><div style="break-before:column"><div id="b" style="height:20px"></div></div></span></div>' +
+      // break-between-avoid-009
+      '<div style="columns:2;column-fill:auto;column-gap:0;width:100px;height:100px"><div style="height:40px"></div>' +
+      '<div id="c" style="height:40px"></div><div style="break-inside:avoid"><div style="break-before:avoid;height:40px"></div></div></div>' +
+      // flexbox/single-line-column-flex-fragmentation-023
+      '<div style="columns:2;column-fill:auto;column-gap:0;width:100px;height:100px"><div style="display:flex;flex-flow:column;border-bottom:30px solid">' +
+      '<div style="break-inside:avoid;height:40px"></div><div id="d" style="break-inside:avoid;height:40px"></div></div></div>',
+  );
+  const el = view(node);
+  const x = ['a', 'b', 'c', 'd'].map((id) => boxOf(el, id).x);
+  assert.deepStrictEqual(x, [x[1] + 50, x[1], x[1] + 50, x[1] + 50]);
+});

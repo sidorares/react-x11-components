@@ -154,6 +154,9 @@ interface Unit {
   /** Whether a forced break comes before it (CSS Fragmentation 3, 3.1),
    *  and where the column after it starts: above the margin it keeps. */
   forced?: number;
+  /** Whether that break is between two boxes side by side in the flow, where
+   *  it makes a column of the first though that has no height. */
+  parted?: boolean;
   /** Whether a break before it is to be avoided (CSS Fragmentation 3,
    *  3.2): its own `break-before`, or the `break-after` of what is before
    *  it, is `avoid`. */
@@ -254,6 +257,9 @@ interface Group {
   last: number;
   /** Where a forced break before it starts the next column, if one does. */
   forced?: number;
+  /** Whether that break is between two boxes side by side in the flow, where
+   *  it makes a column of the first though that has no height. */
+  parted?: boolean;
   /** The boxes whose room under their content starts with it (`Room`). */
   rooms?: Room[];
   /** Whether a break before it is to be avoided, where another will do. */
@@ -990,7 +996,12 @@ function gather(
     }
     // a break avoided before a box is avoided before its first unit, which
     // is where that break falls, however deep the unit is in it
-    const shun = shunning || avoids(child.style.passive['break-before']);
+    // — and before its first box's, in one that goes whole, which makes no
+    // unit of its own (WPT's css-break/break-between-avoid-009)
+    const shun =
+      shunning ||
+      avoids(child.style.passive['break-before']) ||
+      (keeps(child) && startsWithBreak(child, avoids));
     shunning = false;
     // a forced break before the first unit of a box, which keeps the
     // margin after it (CSS Fragmentation 3, 5.2): the column starts above
@@ -1008,6 +1019,13 @@ function gather(
             ? child.marginTop
             : Math.max(0, child.marginTop));
         unit.forced = Math.min(unit.forced ?? Infinity, at);
+        // a break between two boxes, the first of them empty (CSS
+        // Fragmentation 3, 4.1's class A; WPT's css-break/
+        // forced-break-at-fragmentainer-start-000)
+        unit.parted =
+          box.kind === 'block' &&
+          box.children.indexOf(child) >
+            box.children.findIndex((c) => c.el !== null && flows(c));
       }
       if (
         forces(child.style.passive['break-after']) ||
@@ -1169,7 +1187,14 @@ function gather(
     // it (WPT's multicol-fill-balance-008) — but in a box that clones
     // them, which each piece has
     const foot =
-      child.style.boxDecorationBreak === 'clone' || sizedByItems(child)
+      child.style.boxDecorationBreak === 'clone' ||
+      // — and a column of flex items on one line has its bottom border with
+      // the last of them as a block does (WPT's css-break/flexbox/
+      // single-line-column-flex-fragmentation-023)
+      (sizedByItems(child) &&
+        (!child.style.flexDirection.startsWith('column') ||
+          child.style.grid ||
+          child.style.flexWrap !== 'nowrap'))
         ? 0
         : Math.max(0, child.borderBottom + child.padBottom);
     // and what of that is its last child's bottom margin is a margin a
@@ -1791,6 +1816,15 @@ function endsWithForcedBreak(box: Box): boolean {
  *  that forces one on its first box in the flow, or on that box's first,
  *  and so on down. */
 function startsWithForcedBreak(box: Box): boolean {
+  return startsWithBreak(box, forces);
+}
+
+/** Whether the `break-before` of a box's first box in the flow, or that
+ *  one's first, and so on down, is one `says` takes. */
+function startsWithBreak(
+  box: Box,
+  says: (value: string | undefined) => boolean,
+): boolean {
   let at: Box | undefined = box;
   for (let depth = 0; at && depth < 64; depth += 1) {
     // a line comes first, and a box with layout containment takes none on
@@ -1800,7 +1834,7 @@ function startsWithForcedBreak(box: Box): boolean {
       (c) => flows(c) && c.kind !== 'text' && c.kind !== 'break',
     );
     if (!first) return false;
-    if (forces(first.style.passive['break-before'])) return true;
+    if (says(first.style.passive['break-before'])) return true;
     at = first;
   }
   return false;
@@ -1987,6 +2021,7 @@ function groupsOf(units: Unit[], sets?: Parallel[]): Group[] {
         ? unit.forced
         : undefined,
     avoid: unit.avoid === true && top <= unit.top + EPS,
+    parted: unit.parted === true && top <= unit.top + EPS,
     pinned: top <= unit.top + EPS ? unit.pinned : undefined,
   });
   // what no break may fall inside: what overlaps goes together
@@ -2007,6 +2042,7 @@ function groupsOf(units: Unit[], sets?: Parallel[]): Group[] {
       group.end = Math.max(group.end, unit.end);
       if (unit.forced !== undefined && unit.top <= group.top + EPS) {
         group.forced = Math.min(group.forced ?? Infinity, unit.forced);
+        group.parted ||= unit.parted;
       }
       if (unit.avoid && unit.top <= group.top + EPS) group.avoid = true;
     } else {
@@ -2063,6 +2099,7 @@ function groupsOf(units: Unit[], sets?: Parallel[]): Group[] {
     // a forced break before what stands for it
     if (unit.forced !== undefined && unit.group.top >= unit.top - EPS) {
       unit.group.forced = Math.min(unit.group.forced ?? Infinity, unit.forced);
+      unit.group.parted ||= unit.parted;
     }
     if (unit.avoid && unit.group.top >= unit.top - EPS) unit.group.avoid = true;
     unit.ends = pieces[pieces.length - 1] ?? groupAt(groups, unit.bottom, true);
@@ -2699,7 +2736,7 @@ function fill(
       group.forced !== undefined &&
       i !== head &&
       !flush(i) &&
-      !bare(i, true) &&
+      (group.parted || !bare(i, true)) &&
       starts.length < MOST_COLUMNS
     ) {
       // a forced break: the next column, whatever room is left in this one
