@@ -50,6 +50,7 @@ import { answeredBytes, sriMatches } from '../sri.js';
 import { fireDomEvent } from '../dom-events.js';
 import { preloadCors, scriptTypeOf, tagOf } from '../dom.js';
 import type { ParserCustom } from '../dom.js';
+import { ELEMENT_INITIATORS } from '../resource-timing.js';
 import type { ResourceClock, ResourceContext } from '../resource-timing.js';
 import { HTML_USER_AGENT } from '../network.js';
 import type { HtmlServiceWorkers } from '../service-workers.js';
@@ -133,6 +134,10 @@ function initiatorOf(request: ResourceRequest): string {
   }
   switch (request.kind) {
     case 'image':
+      // the document a `<use>` names an element of
+      if (request.markup) return 'other';
+      // a body's own attribute, and not a style's cursor or background
+      if (tag === 'body' && !namesBackground(request)) return 'css';
       return [
         'img',
         'input',
@@ -149,6 +154,12 @@ function initiatorOf(request: ResourceRequest): string {
     default:
       return 'css';
   }
+}
+
+/** Whether a `<body>`'s `background` attribute names what is asked for. */
+function namesBackground({ element, url }: ResourceRequest): boolean {
+  const own = (element.attribs.background ?? '').trim();
+  return !!own && url.endsWith(own.replace(/^(?:\.*\/)+/, ''));
 }
 
 /** Whether a request is a preload's: a `<link rel=preload>`'s, or what the
@@ -232,9 +243,18 @@ async function timedResource<T>(
     return ask(request);
   }
   const clock: ResourceClock = { start: performance.now(), hops: [] };
+  const initiatorType = initiatorOf(request);
   const context: Omit<ResourceContext, 'origin'> = {
     name: request.url,
-    initiatorType: initiatorOf(request),
+    initiatorType,
+    // an import's importer, what a sheet names the sheet's, and what a
+    // script put in or named the script's
+    initiatorUrl:
+      request.referrer && /^https?:/i.test(request.referrer)
+        ? request.referrer
+        : initiatorType !== 'css' && request.element
+          ? ELEMENT_INITIATORS.get(request.element)
+          : null,
     mode: request.cors ? 'cors' : 'no-cors',
     // a script's own fetch, or a sheet's, and what a sheet imports
     renderBlocking:

@@ -4,6 +4,7 @@
 // it. What is drawn is read back from the bitmap and held to where a
 // `<span>` in the same font says the text is, rather than to another of the
 // context's own answers, which would pass however wrong the two were.
+import { strokeOf } from '../../src/html/text-stroke.js';
 import assert from 'node:assert/strict';
 import { afterEach, test as nodeTest } from 'node:test';
 import { cleanup } from 'react-x11/test';
@@ -343,7 +344,8 @@ test("the context's fontStretch chooses a face as a font-stretch does", async ()
       '  var b = width();' +
       '  x.fillText("iiii", 0, 50); var then = ink(); wipe();' +
       '  var read = x.font;' +
-      // a width `font` wrote gives way to the attribute: two make no font
+      // a `font` brings its width with it, over what the attribute was set
+      // to, as Chrome has it (WPT's fontStretch.change.font)
       '  x.font = "condensed 30px Widths";' +
       '  var c = width();' +
       // and a family of that name is no width
@@ -361,7 +363,7 @@ test("the context's fontStretch chooses a face as a font-stretch does", async ()
     `and it is drawn in it: ${seen}, ${then}`,
   );
   assert.strictEqual(read, '30px Widths', 'and `font` reads as it was set');
-  assert.strictEqual(c, b, 'the attribute wins over a width in `font`');
+  assert.strictEqual(c, a, 'a width in `font` is the context’s');
   assert.strictEqual(e, b, 'and a family that reads like one is a family');
 });
 
@@ -915,4 +917,102 @@ test("a context's inherited language follows the document within a task, and an 
   );
   await p.until('done|');
   assert.deepStrictEqual(seen, ['en', 'tr', 'tr', 'en', 'de']);
+});
+
+/** What a page logged after a word. */
+const said = async (
+  p: Awaited<ReturnType<typeof scriptedPage>>,
+  word: string,
+): Promise<string> => (await p.until(word)).replace(/^\|/, '');
+
+const SHAPED =
+  LOG +
+  'x.font = "20px sans-serif"; var same = function (a, b) { var n = 0; for (var i = 0; i < a.length; i += 1) if (a[i] !== b[i]) n += 1; return n; };' +
+  'var all = function () { return x.getImageData(0, 0, 300, 200).data; };';
+
+test("a string's clusters are as few letters as are set apart, each where the string has it, and drawn one by one they are the string", async () => {
+  // WPT's 2d.text.shape.glyph-clusters-split and fillGlyphRun-align
+  const p = await scriptedPage(
+    '<script>' +
+      SHAPED +
+      'var split = function (t) { return x.shapeText(t).glyphClusters().map(function (c) { return c.start + "-" + c.end; }).join(" "); };' +
+      'log("split", split("ABC \\u263a\\ufe0f\\u2764\\ufe0f"), split("X\\u200dY"), split(""));' +
+      'var out = [];' +
+      '["Test A World", "ab \\u05d0\\u05d1 cd", "  lead and tail  "].forEach(function (t) {' +
+      '  ["left", "center", "right"].forEach(function (align) { [false, true].forEach(function (stroke) {' +
+      '    x.textAlign = align; wipe(); if (stroke) x.strokeText(t, 150, 100); else x.fillText(t, 150, 100); var want = all();' +
+      '    var s = x.shapeText(t), cs = s.glyphClusters();' +
+      '    x.textAlign = "left"; x.font = "44px serif"; wipe();' +
+      '    if (stroke) x.strokeGlyphRuns(cs, 150, 100); else x.fillGlyphRuns(cs, 150, 100); out.push(same(want, all())); wipe();' +
+      '    s.glyphRuns().forEach(function (r) { if (stroke) x.strokeGlyphRun(r, 150, 100); else x.fillGlyphRun(r, 150, 100); });' +
+      '    out.push(same(want, all())); x.font = "20px sans-serif";' +
+      '  }); }); });' +
+      'log("drawn", out.join());' +
+      'x.textAlign = "left"; var m = x.shapeText("Wave"), cs = m.glyphClusters();' +
+      'log("sum", Math.abs(cs.reduce(function (n, c) { return n + c.width; }, 0) - x.measureText("Wave").width) < 0.01, m.width === x.measureText("Wave").width, cs[0].x, cs[3].textMetrics().width === cs[3].width);' +
+      'x.textAlign = "right"; log("anchored", Math.abs(x.shapeText("Wave").glyphClusters()[0].x + m.width) < 0.01);' +
+      '</script>',
+  );
+  assert.equal(await said(p, 'split'), '0-1 1-2 2-3 3-4 4-6 6-8|0-2 2-3|');
+  assert.deepEqual(
+    (await said(p, 'drawn')).split(',').map(Number),
+    new Array(36).fill(0),
+  );
+  assert.equal(await said(p, 'sum'), 'true|true|0|true');
+  assert.equal(await said(p, 'anchored'), 'true');
+});
+
+test('a run of a shaped string is drawn alone, whole where it leans over the letter beside it, and an ink box is its own', async () => {
+  const p = await scriptedPage(
+    '<script>' +
+      SHAPED +
+      'x.font = "60px sans-serif"; var s = x.shapeText("HIH"), cs = s.glyphClusters();' +
+      'x.fillGlyphRun(cs[1], 20, 100); var i = ink(); var b = s.actualBoundingBox(1, 2);' +
+      'log("one", Math.abs(i[0] - 20 - b.left) <= 1, Math.abs(i[2] - 20 - b.right) <= 1, b.left > cs[1].x - 1, b.right < cs[2].x + 1);' +
+      'var w = s.selectionRects(0, 3), m = x.measureText("HIH");' +
+      'log("rects", w.length, w[0].width === s.width, w[0].top === -m.fontBoundingBoxAscent, s.selectionRects(2, 1)[0].width);' +
+      'log("hit", [0, cs[0].width / 2 - 1, cs[0].width / 2 + 1, cs[1].x, s.width + 50, -50].map(function (n) { return s.advanceToPosition(n); }).join());' +
+      'log("edges", [0, 1, 2, 3].every(function (n) { return s.advanceToPosition(s.positionToAdvance(n)) === n; }));' +
+      'var r = x.shapeText("ab \\u05d0\\u05d1").glyphRuns(); log("runs", r.map(function (q) { return q.start + "-" + q.end; }).join(" "));' +
+      'var why = function (f) { try { f(); } catch (e) { return e.name; } };' +
+      'log("throws", why(function () { s.glyphClusters(-1, 1); }), why(function () { s.glyphClusters(3, 3); }), why(function () { s.selectionRects(0, 4); }), why(function () { s.positionToAdvance(4); }), why(function () { x.fillGlyphRun({}, 0, 0); }), why(function () { new GlyphRun(); }));' +
+      '</script>',
+  );
+  assert.equal(await said(p, 'one'), 'true|true|true|true');
+  assert.equal(await said(p, 'rects'), '1|true|true|0');
+  assert.equal(await said(p, 'hit'), '0,0,1,1,3,0');
+  assert.equal(await said(p, 'edges'), 'true');
+  assert.equal(await said(p, 'runs'), '0-3 3-5');
+  assert.equal(
+    await said(p, 'throws'),
+    'TypeError|IndexSizeError|IndexSizeError|IndexSizeError|TypeError|TypeError',
+  );
+});
+
+test('a pen covers all its width along a straight edge, a space an override ends on is measured, and a font brings its width', async () => {
+  // WPT's 2d.text.shape.strokeGlyphRun-range, actualBoundingBox-full-text and
+  // 2d.text.drawing.style.fontStretch.change.font
+  const box = new Uint8Array(40 * 40);
+  for (let y = 10; y < 30; y += 1) box.fill(255, y * 40 + 10, y * 40 + 30);
+  // its top antialiased, as a letter on a fraction of a pixel has it
+  box.fill(100, 9 * 40 + 10, 9 * 40 + 30);
+  const row = [...strokeOf(box, 40, 40, 6).subarray(20 * 40, 20 * 40 + 20)];
+  assert.ok(
+    row.every((v, x) => (x >= 7 && x < 13 ? v > 240 : v < 15)),
+    row.join(),
+  );
+  const p = await scriptedPage(
+    '<script>' +
+      SHAPED +
+      'var of = function (t) { return x.measureText(t).width; };' +
+      'log("space", Math.abs(of("\\u202dab \\u202c") - of("ab ")) < 0.01);' +
+      'var w = ["condensed", "normal", "ultra-expanded"].map(function (s) { x.font = s + " 10px sans-serif"; return x.fontStretch; });' +
+      'x.fontStretch = "expanded"; x.font = "12px serif"; w.push(x.fontStretch); log("width", w.join());' +
+      '</script>',
+  );
+  assert.equal(await said(p, 'space'), 'true');
+  assert.equal(
+    await said(p, 'width'),
+    'condensed,normal,ultra-expanded,normal',
+  );
 });

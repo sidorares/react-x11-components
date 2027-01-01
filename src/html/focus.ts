@@ -516,12 +516,23 @@ export function tabOrder(stops: readonly FocusStop[]): {
   }
   if (!scoped) return { order: stops, skipped: null };
 
+  /** A reading flow container and each of its items are scopes too, which a
+   *  positive tabindex orders nothing outside, and nor does an item's among
+   *  the others (CSS Display 4, 4.1). Where none is positive the stops are
+   *  in that order already. */
+  const inFlow = (el: Element): boolean =>
+    readingFlowContainer(el) || (el.name !== 'slot' && inReadingFlow(el));
+  /** An element's tabindex among what is in its scope. */
+  const indexIn = (el: Element): number => {
+    const index = tabIndexOf(el) ?? 0;
+    return index > 0 && inReadingFlow(el) ? 0 : index;
+  };
   /** The scope an element is in: the nearest owner around it in the flat
    *  tree — a popover being in its own — or the document's, null. */
   const scopeOf = (el: Element): Element | null => {
     if (popovers.has(el)) return el;
     for (let at = flatParentOf(el); at; at = flatParentOf(at)) {
-      if (popovers.has(at) || ownsScope(at)) return at;
+      if (popovers.has(at) || ownsScope(at) || inFlow(at)) return at;
     }
     return null;
   };
@@ -549,7 +560,7 @@ export function tabOrder(stops: readonly FocusStop[]): {
     else items.set(scope, [item]);
   };
   /** Lists an owner in the scope it is in, and the owners around it. */
-  const addOwner = (owner: Element): void => {
+  const addOwner = (owner: Element, first: number): void => {
     for (let at: Element | null = owner; at && !listed.has(at);) {
       listed.add(at);
       const invoker = popovers.get(at);
@@ -581,11 +592,14 @@ export function tabOrder(stops: readonly FocusStop[]): {
       }
       const parent = scopeOf(at);
       if (!rank.has(at)) {
+        // a reading flow's comes where the first stop in it does, which the
+        // tree's order says nothing of
+        const flows = inFlow(at) && !ownsScope(at);
         add(parent, {
           element: at,
           stop: null,
-          index: tabIndexOf(at) ?? 0,
-          place: placeOf(at),
+          index: flows ? Math.max(0, indexIn(at)) : indexIn(at),
+          place: flows ? first - 0.5 : placeOf(at),
         });
       }
       at = parent;
@@ -599,10 +613,10 @@ export function tabOrder(stops: readonly FocusStop[]): {
     add(scope, {
       element: el,
       stop,
-      index: tabIndexOf(el) ?? 0,
+      index: indexIn(el),
       place: popovers.has(el) ? -Infinity : rank.get(el)!,
     });
-    if (scope) addOwner(scope);
+    if (scope) addOwner(scope, rank.get(el)!);
   }
   for (const [scope, list] of items) {
     list.sort((a, b) => {
@@ -655,7 +669,10 @@ export function tabOrder(stops: readonly FocusStop[]): {
         }
         for (const popover of invoked.get(el) ?? []) emit(popover, passing);
       }
-      if (el !== scope && items.has(el)) emit(el, passing || item.index < 0);
+      if (el !== scope && items.has(el)) {
+        const closed = ownsScope(el) || popovers.has(el) || !inFlow(el);
+        emit(el, passing || (closed && item.index < 0));
+      }
     }
   };
   emit(null, false);

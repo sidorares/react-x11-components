@@ -188,6 +188,24 @@ function atNothing(f: FilterFunction): FilterFunction {
 }
 
 /**
+ * Whether what a list is run over comes out as opaque as it went in, so that
+ * it hides what is under it where it did: no colour function changes alpha,
+ * and a `drop-shadow()` draws what it is cast from over the shadow. A
+ * `blur()` fades the edges, an `opacity()` below 1 all of it, and a `url()`
+ * may do anything.
+ */
+export function keepsOpaque(
+  filters: readonly FilterFunction[] | null,
+): boolean {
+  return (
+    !filters ||
+    filters.every((f) =>
+      f.fn === 'opacity' ? f.amount >= 1 : f.fn !== 'blur' && f.fn !== 'url',
+    )
+  );
+}
+
+/**
  * The list `q` of the way from `a` to `b` (Filter Effects 1, 10.4): function
  * by function where the two are alike in the order they are written, the
  * shorter filled out with the longer's functions at nothing, and `none` a

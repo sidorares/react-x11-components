@@ -24,10 +24,10 @@ import type {
   LibAVBuild,
   ToCodecThread,
 } from './media-codecs.js';
-import { nodeModule } from './scripts/platform.js';
+import { builtinModule } from './scripts/platform.js';
 import type { WorkerThreadsModule } from './scripts/platform.js';
 
-const { parentPort } = await nodeModule<WorkerThreadsModule>('worker_threads');
+const { parentPort } = builtinModule<WorkerThreadsModule>('worker_threads');
 const port = parentPort!;
 
 type LibAV = NonNullable<Awaited<ReturnType<typeof loadLibAV>>>;

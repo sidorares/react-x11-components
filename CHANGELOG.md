@@ -1,5 +1,54 @@
 # Changelog
 
+## [0.90.1](https://github.com/sidorares/react-x11-components/compare/v0.90.0...v0.90.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **browser:** bradawl lays a page out while its window is resized on macOS ([#4846](https://github.com/sidorares/react-x11-components/issues/4846)) ([0c334db](https://github.com/sidorares/react-x11-components/commit/0c334db159d4651ad2cda9c1d9f7a369cd86c808))
+* **html:** an XMLHttpRequest's text is decoded as it is read, not at every chunk ([#4847](https://github.com/sidorares/react-x11-components/issues/4847)) ([5ebc7a7](https://github.com/sidorares/react-x11-components/commit/5ebc7a7aadb287ca90b4ad4194118dfd1d9d0153))
+
+## [0.90.0](https://github.com/sidorares/react-x11-components/compare/v0.89.0...v0.90.0) (2026-12-31)
+
+
+### Features
+
+* **browser:** publish the example browser to npm as bradawl ([#4836](https://github.com/sidorares/react-x11-components/issues/4836)) ([b818588](https://github.com/sidorares/react-x11-components/commit/b81858812dabc08e4c9c98a0c66e7e21d59a4b7c))
+* **tabs:** outline tabs have feet that curve into the panel, as a browser's do ([#4837](https://github.com/sidorares/react-x11-components/issues/4837)) ([6d19b52](https://github.com/sidorares/react-x11-components/commit/6d19b5298635db085fad19012e2485d164c9404a))
+* the example browser's tabs sit in the title bar on macOS, with react-x11 ^3.21.1 ([#4843](https://github.com/sidorares/react-x11-components/issues/4843)) ([b06e8bd](https://github.com/sidorares/react-x11-components/commit/b06e8bd66415b1cb3c3b8e320da9d0bfa842d963))
+
+
+### Bug Fixes
+
+* **browser:** the new tab page shows what the browser runs now ([#4844](https://github.com/sidorares/react-x11-components/issues/4844)) ([06d48f0](https://github.com/sidorares/react-x11-components/commit/06d48f0bbe8c5ada02ba3321eba6dac4e077b0e6))
+* **html:** a box painted over a tilted panel no longer cuts away what it does not hide ([#4833](https://github.com/sidorares/react-x11-components/issues/4833)) ([fafb443](https://github.com/sidorares/react-x11-components/commit/fafb44351372b92af6e775146a75d64c1d12ac0b))
+* **html:** a canvas is set in the web font face it asks for ([#4831](https://github.com/sidorares/react-x11-components/issues/4831)) ([6bce078](https://github.com/sidorares/react-x11-components/commit/6bce07814ab8f8d0bbfc0d5f490fce5d9420dfee))
+* **html:** a media element's bar shows in a horizontal block of a vertical flow ([#4832](https://github.com/sidorares/react-x11-components/issues/4832)) ([6b769de](https://github.com/sidorares/react-x11-components/commit/6b769deffd61534a7bd9408bec206bd9d78455d4))
+* **html:** a page a service worker controls keeps its fonts and video on a return visit ([#4821](https://github.com/sidorares/react-x11-components/issues/4821)) ([b929449](https://github.com/sidorares/react-x11-components/commit/b929449be5993131c8172e837cb438a8bcbdd15f))
+* **html:** a process that ends while a worker's thread loads is not aborted ([#4845](https://github.com/sidorares/react-x11-components/issues/4845)) ([bf6ff51](https://github.com/sidorares/react-x11-components/commit/bf6ff5166e0c7c644a32ee5dd7daa643f4531a3e))
+* **html:** a script's oblique font face is matched by its angle ([6bce078](https://github.com/sidorares/react-x11-components/commit/6bce07814ab8f8d0bbfc0d5f490fce5d9420dfee))
+* **html:** a theme made again with the same values restyles nothing ([#4829](https://github.com/sidorares/react-x11-components/issues/4829)) ([02b7204](https://github.com/sidorares/react-x11-components/commit/02b720420c83e572475f85fc67c940529706c21d))
+* **html:** a video in a picture-in-picture window shows whole under a fixed header ([#4815](https://github.com/sidorares/react-x11-components/issues/4815)) ([5ce6ba0](https://github.com/sidorares/react-x11-components/commit/5ce6ba0db62fa3defdce162e7f65005b4e61ac9b))
+* **html:** a window stopped before its host shows it keeps its about:blank ([#4818](https://github.com/sidorares/react-x11-components/issues/4818)) ([8a7de79](https://github.com/sidorares/react-x11-components/commit/8a7de79a5edd2e5ff510b3ee6eefc2d958e42f93))
+* **html:** a worker's canvas uses its own font faces' widths and weights ([6bce078](https://github.com/sidorares/react-x11-components/commit/6bce07814ab8f8d0bbfc0d5f490fce5d9420dfee))
+* **html:** an import map written into a frame holds for the scripts after it, whether or not the frame is drawn yet ([#4819](https://github.com/sidorares/react-x11-components/issues/4819)) ([3e4ebcf](https://github.com/sidorares/react-x11-components/commit/3e4ebcfbd9ea8be05a67c4ea08fcf22f8ef85266))
+* **html:** an oblique goes to a steeper face before one of 0 degrees ([ef2dfa8](https://github.com/sidorares/react-x11-components/commit/ef2dfa8753d0599b48ccb3b3d4e570cb6d9ef4f7))
+* **html:** oblique faces of a family are told apart by their angles ([ef2dfa8](https://github.com/sidorares/react-x11-components/commit/ef2dfa8753d0599b48ccb3b3d4e570cb6d9ef4f7))
+* **html:** text is set again as a page changes a font face it added ([6bce078](https://github.com/sidorares/react-x11-components/commit/6bce07814ab8f8d0bbfc0d5f490fce5d9420dfee))
+* **html:** text waits for its own web font face in the next family ([#4820](https://github.com/sidorares/react-x11-components/issues/4820)) ([ef2dfa8](https://github.com/sidorares/react-x11-components/commit/ef2dfa8753d0599b48ccb3b3d4e570cb6d9ef4f7))
+* react-x11 ^3.20.1, so a long line in a variable font keeps its font's rules on macOS ([#4823](https://github.com/sidorares/react-x11-components/issues/4823)) ([cd73e19](https://github.com/sidorares/react-x11-components/commit/cd73e19cfbfec5b02d3a11a365f38276bd968299))
+
+
+### Performance Improvements
+
+* **html:** a box that swaps its background image is repainted in place, and a script's ticks are restyled once a task ([#4826](https://github.com/sidorares/react-x11-components/issues/4826)) ([3aaa47d](https://github.com/sidorares/react-x11-components/commit/3aaa47d5c98f239995a168d41dd9fadce7b8d373))
+* **html:** a layer that holds still is painted no further than what shows of it ([#4840](https://github.com/sidorares/react-x11-components/issues/4840)) ([99ce8b9](https://github.com/sidorares/react-x11-components/commit/99ce8b9751184cd22183d837ceab96c38f4dd4bc))
+* **html:** a transition waiting out its delay keeps nothing off a layer ([#4842](https://github.com/sidorares/react-x11-components/issues/4842)) ([83f9927](https://github.com/sidorares/react-x11-components/commit/83f9927e6d1230cbdca3f3500b8605ef99fb584a))
+* **html:** an animation of a length or an indent lays its boxes out again in place ([#4838](https://github.com/sidorares/react-x11-components/issues/4838)) ([bed629a](https://github.com/sidorares/react-x11-components/commit/bed629a4c5e50aa49f78b41fbda56479092817a8))
+* **html:** an element under transition: all is restyled in half the time in its transitions ([#4830](https://github.com/sidorares/react-x11-components/issues/4830)) ([9f54319](https://github.com/sidorares/react-x11-components/commit/9f543194b83fb9123277bfab6272849c1a7fd575))
+* **html:** an image a long list shows repaints the list as it arrives, not the whole window ([#4827](https://github.com/sidorares/react-x11-components/issues/4827)) ([94c2ecd](https://github.com/sidorares/react-x11-components/commit/94c2ecd0d9539ca0a17f3446f80f5ff3a015cf20))
+* **html:** ticking a checkbox lists no focus stops again, where it walked every focusable area of the page ([#4825](https://github.com/sidorares/react-x11-components/issues/4825)) ([c748369](https://github.com/sidorares/react-x11-components/commit/c748369ab946faa0bd768b4a03ae6fb5b51de94d))
+
 ## [0.89.0](https://github.com/sidorares/react-x11-components/compare/v0.88.0...v0.89.0) (2026-12-30)
 
 

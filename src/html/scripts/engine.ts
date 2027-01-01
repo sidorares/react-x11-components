@@ -45,7 +45,7 @@
 // PRD's threat model says what is: the process, which is a weak one today.
 // This is why scripts are off unless a switch turns them on.
 import { installDom } from './dom.js';
-import { isBun, nodeModule, runtimeProcess } from './platform.js';
+import { isBun, builtinModule, runtimeProcess } from './platform.js';
 import type {
   SetTimeout,
   UrlClass,
@@ -84,8 +84,10 @@ import { installWebGPU } from './webgpu.js';
 import { installIdbKeys } from './idb-codec.js';
 import { installMediaCapabilities } from './media-capabilities.js';
 import { installBackgroundApis } from './background.js';
+import { installObservable } from './observable.js';
 import { installNavigatorApis } from './navigator-apis.js';
 import { installMachineApis } from './machine-apis.js';
+import { installShapedText } from './shaped-text.js';
 import { installPeripheralApis } from './peripheral-apis.js';
 import { installUsbApis } from './usb-apis.js';
 import { installSensors } from './sensors.js';
@@ -139,8 +141,8 @@ export const taskClock = {
 
 // The runtime's `vm` and `util`, loaded as this module is: it is reached
 // only once a document's scripts are turned on (`./load.ts`).
-const vm = await nodeModule<VmModule>('vm');
-const { types } = await nodeModule<UtilModule>('util');
+const vm = builtinModule<VmModule>('vm');
+const { types } = builtinModule<UtilModule>('util');
 
 /** The runtime's promise hooks, where it has them: Node's `v8` does, and
  *  Bun's has none. What tells a promise the page handled in its own
@@ -150,10 +152,8 @@ interface PromiseHooksLike {
 }
 const promiseHooks = isBun()
   ? null
-  : await nodeModule<{ promiseHooks?: PromiseHooksLike }>('v8').then(
-      (v8) => v8.promiseHooks ?? null,
-      () => null,
-    );
+  : (builtinModule<{ promiseHooks?: PromiseHooksLike }>('v8').promiseHooks ??
+    null);
 
 /**
  * WebAssembly's JavaScript Promise Integration (`WebAssembly.Suspending`
@@ -164,14 +164,12 @@ const promiseHooks = isBun()
  * nothing else. Only where the runtime has the flag and not the API; Bun's
  * JavaScriptCore has neither.
  */
-async function enableJspi(): Promise<void> {
+function enableJspi(): void {
   const wasm = (globalThis as { WebAssembly?: { Suspending?: unknown } })
     .WebAssembly;
   if (!wasm || typeof wasm.Suspending === 'function' || isBun()) return;
   try {
-    const v8 = await nodeModule<{ setFlagsFromString(flags: string): void }>(
-      'v8',
-    );
+    const v8 = builtinModule<{ setFlagsFromString(flags: string): void }>('v8');
     v8.setFlagsFromString('--experimental-wasm-jspi');
     // Node 20's and 22's V8 have an earlier proposal behind the flag —
     // `WebAssembly.Function` and a `Suspender` — which no browser ships and
@@ -187,7 +185,7 @@ async function enableJspi(): Promise<void> {
     // a runtime with no such flag runs pages without it
   }
 }
-await enableJspi();
+enableJspi();
 
 /**
  * V8 keeps what an indirect `eval` and the `Function` constructors compile by
@@ -207,12 +205,10 @@ await enableJspi();
  * worker's thread is an isolate of its own, which shares no cache with its
  * page. Bun's JavaScriptCore keeps none, and is left alone.
  */
-async function keepCompiledApart(): Promise<void> {
+function keepCompiledApart(): void {
   if (isBun()) return;
   try {
-    const v8 = await nodeModule<{ setFlagsFromString(flags: string): void }>(
-      'v8',
-    );
+    const v8 = builtinModule<{ setFlagsFromString(flags: string): void }>('v8');
     v8.setFlagsFromString('--no-compilation-cache');
     // and a regular expression that goes back over its text for ever, a
     // page's or a field's `pattern`, is finished by V8's other engine, as
@@ -224,7 +220,7 @@ async function keepCompiledApart(): Promise<void> {
     // a runtime with no such flag has no such cache to turn off
   }
 }
-await keepCompiledApart();
+keepCompiledApart();
 
 /**
  * The scheduling state a page's task runs with, carried to what descends
@@ -249,13 +245,12 @@ interface AsyncStore<T> {
   getStore(): T | undefined;
   enterWith(store: T | undefined): void;
 }
-const schedulingStore = await nodeModule<{
+const { AsyncLocalStorage } = builtinModule<{
   AsyncLocalStorage?: new <T>() => AsyncStore<T>;
-}>('async_hooks').then(
-  (hooks) =>
-    hooks.AsyncLocalStorage ? new hooks.AsyncLocalStorage<string>() : null,
-  () => null,
-);
+}>('async_hooks');
+const schedulingStore = AsyncLocalStorage
+  ? new AsyncLocalStorage<string>()
+  : null;
 
 export interface EngineOptions {
   /** How long the page's own code may run in one task — an entry, and
@@ -571,6 +566,7 @@ const INSTALL = `(function () {
   const navigatorApis = (${installNavigatorApis.toString()});
   const peripheralApis = (${installPeripheralApis.toString()});
   const machineApis = (${installMachineApis.toString()});
+  const shapedText = (${installShapedText.toString()});
   const usbApis = (${installUsbApis.toString()});
   const sensors = (${installSensors.toString()});
   const pressure = (${installPressure.toString()});
@@ -580,6 +576,7 @@ const INSTALL = `(function () {
   const speech = (${installSpeech.toString()});
   const background = (${installBackgroundApis.toString()});
   const privateTokens = (${installPrivateTokens.toString()});
+  const observable = (${installObservable.toString()});
   const webnn = (${installWebNN.toString()});
   const webnnOps = (${webnnOperations.toString()});
   const bridge = globalThis.__bridge;
@@ -588,7 +585,7 @@ const INSTALL = `(function () {
   delete globalThis.__bridge;
   delete globalThis.__named;
   delete globalThis.__worker;
-  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, trackStreams, textTracks, csp, smil, storageManager, pathData, worklets, paintImages, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, navigatorApis, peripheralApis, machineApis, usbApis, sensors, pressure, mediaRecorder, credentials, payment, speech, background, privateTokens, webnn, webnnOps, named, worker, stackNatives);
+  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, trackStreams, textTracks, csp, smil, storageManager, pathData, worklets, paintImages, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, navigatorApis, peripheralApis, machineApis, shapedText, usbApis, sensors, pressure, mediaRecorder, credentials, payment, speech, background, privateTokens, observable, webnn, webnnOps, named, worker, stackNatives);
 })()`;
 
 /**
@@ -1064,6 +1061,11 @@ export class ScriptEngine {
    *  `CSSStyleSheet`, a worker's. */
   private readonly _makeSheet:
     ((text: string, baseURL: string) => unknown) | null;
+  private readonly _handSheet: ((slot: number, sheet: unknown) => void) | null;
+  /** Each CSS module's sheet, by its key in the module map, once it is
+   *  there. */
+  private readonly _sheets = new Map<string, unknown>();
+  private _sheetSlots = 0;
   /** `import.meta.resolve` for a module at a base URL, made in the page's
    *  realm (HTML 8.1.6.4): it hands the specifier and the base over as
    *  strings, and throws its own `TypeError`. */
@@ -1188,6 +1190,16 @@ export class ScriptEngine {
       })()`,
       FACADE,
     ) as ((text: string) => unknown) | null;
+    // what hands the facade a module's sheet, which no entry's input can
+    this._handSheet = run(
+      `(() => {
+        const entry = globalThis.__adoptDeclared;
+        const hand = entry?.hand ?? null;
+        if (hand) delete entry.hand;
+        return hand;
+      })()`,
+      FACADE,
+    ) as ((slot: number, sheet: unknown) => void) | null;
     ENGINES.set(this._promises, this);
     watchRejections();
   }
@@ -1577,6 +1589,70 @@ export class ScriptEngine {
   }
 
   /**
+   * The CSS modules a declarative shadow root adopts
+   * (`shadowrootadoptedstylesheets`), in order: each that is in the module
+   * map, or that `now` has the text of, at once, and an empty sheet for each
+   * other, which its own takes the place of as it comes, wherever the page
+   * has it by then. A specifier that resolves to nothing adopts nothing, and
+   * one that does not come leaves the empty sheet.
+   */
+  adoptModules(
+    root: number,
+    specifiers: readonly string[],
+    base: string,
+    at: {
+      options: unknown;
+      now: (url: string) => string | null;
+      live: () => boolean;
+    },
+  ): void {
+    const hand = this._handSheet;
+    if (!hand) return;
+    const first = this._sheetSlots + 1;
+    const coming: [number, string][] = [];
+    for (const specifier of specifiers) {
+      let url: string;
+      try {
+        url = resolveSpecifier(
+          specifier,
+          base,
+          this._importMap,
+          this._resolved,
+        );
+      } catch {
+        continue;
+      }
+      const key = `css ${url}`;
+      if (!this._modules.has(key)) {
+        const text = at.now(url);
+        if (text !== null) {
+          this._modules.set(
+            key,
+            Promise.resolve(this._synthetic(text, url, 'css')),
+          );
+        }
+      }
+      const slot = (this._sheetSlots += 1);
+      const sheet = this._sheets.get(key);
+      if (sheet) hand(slot, sheet);
+      else coming.push([slot, url]);
+    }
+    if (this._sheetSlots < first) return;
+    this.call('__adoptDeclared', [root, first, this._sheetSlots]);
+    for (const [slot, url] of coming) {
+      const done = (): void => {
+        const sheet = at.live() ? this._sheets.get(`css ${url}`) : undefined;
+        if (sheet) hand(slot, sheet);
+        this.call('__adoptedModule', [slot]);
+      };
+      this._fetch(url, 'css', false, { url: '', options: at.options }).then(
+        done,
+        done,
+      );
+    }
+  }
+
+  /**
    * Whether the module at a URL came, where the module map has it or it is
    * on its way there, and null where it has not been asked for: a `<script
    * type=module src>` of it is that module, with no request of its own
@@ -1652,7 +1728,9 @@ export class ScriptEngine {
         'TypeError',
       );
     }
-    return this._makeSheet(code, base);
+    const sheet = this._makeSheet(code, base);
+    this._sheets.set(`css ${url}`, sheet);
+    return sheet;
   }
 
   /**
@@ -2320,6 +2398,8 @@ export class ScriptEngine {
       const entered = began ? taskClock.now() : 0;
       if (muted) this._ranMuted = true;
       if (muted) quiet(true);
+      const outer = this.scriptUrl;
+      this.scriptUrl = String(url);
       try {
         // what it completes with is the page's, and never read
         compiled.runInContext(this._context, {
@@ -2333,6 +2413,7 @@ export class ScriptEngine {
         if (muted) this._mutedFault(error);
         else this._fault(error);
       } finally {
+        this.scriptUrl = outer;
         if (!mark.depth && this._options.notesRuns?.()) {
           // how long another origin's script took to compile is not told
           const from = began || this._taskFrom;
@@ -2603,6 +2684,9 @@ export class ScriptEngine {
     }
     return by._adder;
   }
+
+  /** The classic script running at its top level, by its URL (`exec`). */
+  scriptUrl: string | null = null;
 
   /** Whether the page's code is running: an entry under way, inside which
    *  the host is in one of its ops, or in what the page called. */

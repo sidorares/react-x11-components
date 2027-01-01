@@ -31,7 +31,7 @@ import {
   type EmbedderReporting,
 } from './coop.js';
 import { reportEndpointsOf } from './csp-host.js';
-import { nodeModule, threadEntry } from './platform.js';
+import { builtinModule, threadEntry } from './platform.js';
 import type {
   AbortControllerClass,
   AbortSignalLike,
@@ -106,7 +106,7 @@ declare const AbortController: AbortControllerClass;
 type AbortController = InstanceType<AbortControllerClass>;
 
 const { MessageChannel, Worker: Thread } =
-  await nodeModule<WorkerThreadsModule>('worker_threads');
+  builtinModule<WorkerThreadsModule>('worker_threads');
 
 /** What a page's workers are given by the page they are the workers of. */
 export interface PageWorkersSeams {
@@ -456,7 +456,16 @@ export type TextAsk =
   | ['now']
   | ['font', string]
   | ['measure', string, string, TextSetting]
-  | ['raster', string, string, number, TextSetting, number]
+  | ['shape', string, string, TextSetting]
+  | [
+      'raster',
+      string,
+      string,
+      number,
+      TextSetting,
+      number,
+      (readonly [number, number][])?,
+    ]
   | ['face', number, string, FontFaceInit, Uint8Array | null];
 
 /** What a text ask comes to, for the thread asleep on it. */
@@ -1519,6 +1528,7 @@ export class PageWorkers implements PageWorkersLike {
          *  response names. */
         reporting?: EmbedderReporting;
         endpoints?: [string, string][];
+        permissions?: [string, string][];
         /** Where it came from, after its redirects. */
         url?: string;
         status?: number;
@@ -1609,6 +1619,9 @@ export class PageWorkers implements PageWorkersLike {
               /^(content-security-policy|connection-allowlist)(-report-only)?$/i.test(
                 k,
               ),
+            ),
+            permissions: response.headers.filter(
+              ([k]) => k.toLowerCase() === 'permissions-policy',
             ),
             // and its embedder policy, a worker's own (HTML 7.1.4)
             embedder: embedderPolicyOf(
@@ -1831,9 +1844,11 @@ export class PageWorkers implements PageWorkersLike {
           return { value: fonts.font(ask[1], null) };
         case 'measure':
           return { value: fonts.measure(ask[1], ask[2], ask[3]) };
+        case 'shape':
+          return { value: fonts.shape(ask[1], ask[2], ask[3]) };
         case 'raster':
           return {
-            value: fonts.raster(ask[1], ask[2], ask[3], ask[4], ask[5]),
+            value: fonts.raster(ask[1], ask[2], ask[3], ask[4], ask[5], ask[6]),
           };
       }
     } catch (error) {

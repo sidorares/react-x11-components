@@ -230,3 +230,20 @@ export function nodeModule<T>(name: string): Promise<T> {
   const specifier = `node:${name}`;
   return import(/* @vite-ignore */ specifier) as Promise<T>;
 }
+
+/**
+ * A `node:` module, at once: what every module of the engine's loads at its
+ * top level, where `await nodeModule()` made it an async module.
+ *
+ * **No module a thread imports may be one.** V8 (Node 22, 24 and 26) fails a
+ * check, and ends the process, where a thread is stopped while a module runs
+ * that waited for an async one — by `terminate()`, or as the process exits,
+ * which waits for no thread it does not hold open. A thread's entry may
+ * await, since nothing waits for it. Node has it from 20.16, and Bun.
+ */
+export function builtinModule<T>(name: string): T {
+  const { process } = globalThis as unknown as {
+    process: { getBuiltinModule(id: string): unknown };
+  };
+  return process.getBuiltinModule(`node:${name}`) as T;
+}

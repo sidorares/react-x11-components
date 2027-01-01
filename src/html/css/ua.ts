@@ -279,7 +279,7 @@ q::after { content: close-quote; }
    pointer moves, and a rule that changes nothing (the link is already
    underlined) would make every plain document pay that. An 'a' with no
    'href' is an anchor, not a link, and is drawn as the text around it. */
-a[href] { color: ${inScheme(look.linkColor, 'link')}; text-decoration: underline; cursor: pointer; }
+a[href], ::scroll-marker { color: ${inScheme(look.linkColor, 'link')}; text-decoration: underline; cursor: pointer; }
 
 /* HTML's rendering of a rule (15.3.11): a grey box an inset border's
    height, of no content, beside the floats around it as anything that hides
@@ -534,6 +534,14 @@ option:-rx-base-option:disabled {
   color: color-mix(currentColor 50%, transparent);
 }
 option:-rx-base-option::checkmark { content: '\\2713' / ''; }
+/* The copies a \`<selectedcontent>\` holds of the options of a select that
+   takes many are no options of it: a plain block each, and the selected
+   ones alone (HTML 15.3.13). */
+selectedcontent > option {
+  padding: 0; min-block-size: 0; white-space: inherit;
+  background-color: transparent;
+}
+select selectedcontent > option:not(:checked) { display: none; }
 /* A customizable drop-down: its own \`<button>\`, where it starts with one,
    is its button's content and nothing of a button's own; its icon is a
    disclosure triangle at the end of its row; its picker is a framed box of
@@ -685,6 +693,9 @@ html|*[popover] {
   background-color: Canvas;
 }
 dialog:popover-open { display: block; }
+/* a button that shows interest is held and lingered on, which would select
+   its text (Interest Invokers) */
+button[interestfor] { user-select: none; }
 html|*[popover]:not(:popover-open):not(dialog[open]) { display: none; }
 :popover-open::backdrop {
   pointer-events: none !important;

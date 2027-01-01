@@ -437,8 +437,8 @@ imports — `react-x11` itself plus `/host`, `/node`, `/style`, `/keysyms`,
 `/ntk`, `/yoga`, `/jsx-runtime`, and `/test` and `/debug` from the suite.
 Both specs are ordinary registry ranges:
 
-- `peerDependencies.react-x11` is `^3.20.1` — what a consumer must supply.
-- `devDependencies.react-x11` is `^3.20.1` — what the suite runs against.
+- `peerDependencies.react-x11` is `^3.21.1` — what a consumer must supply.
+- `devDependencies.react-x11` is `^3.21.1` — what the suite runs against.
 
 Keep them the same range. They are one decision written twice, and a
 devDependency that drifts above the peer range means the suite passes
@@ -1073,6 +1073,13 @@ it up. **The floor is a running one and moves often** — every move since
   that is a picture and asks `capturedCursorAt` (react-x11#1159), which
   `<Html>` had asked for at run time (#4813), and 3.20.1 takes the bridges
   and ntk that show one on a Mac and on Windows (react-x11#1161).
+- `^3.21.1` — `<window titleBar="overlay">`, `useTitleBar()` and the
+  `windowDrag` style (react-x11#1164, over windowkit/appkit#175), with which
+  the example browser's tab strip is the window's title bar on macOS. No
+  component reads them: the floor moves for the example, which is typechecked
+  against these ranges and published as `bradawl` with them. 3.21.0 has the
+  API and asks for a bridge without the verbs, so a window there keeps the
+  system's bar (react-x11#1166).
 
 Do not reach back for a `github:` spec to get at unreleased core — cut a core
 release instead.
@@ -2779,6 +2786,17 @@ its body, and the document whose view heard it hears nothing (`_keyedFrame`).
 Esc is a close request in the focused document's window so, where it was the
 window of whichever view held core's focus.
 
+**A reading flow container and each of its items are focus scopes as well**
+(`inFlow` in `tabOrder`, CSS Display 4, 4.1), so a positive `tabindex` in one
+orders nothing outside it and no item among the others.
+But they hold no focus back: a negative `tabindex` on one passes over what it
+holds only where it is a scope for another reason.
+What order its items go in is `itemOrder`'s (`reading.ts`), which reads the
+layout's tracks and never the boxes' rects, since columns may have cut those;
+a grid lanes item's place is `stack.seen`.
+An element of `display: contents` is read as one unit, but a slot, whose
+assigned elements are the container's items.
+
 **A radio button group is one stop for Tab** (`radiosPassed`, HTML
 4.10.5.1.18): its checked button where that is a focusable area, else its
 first in tree order, whichever way Tab goes, as Chromium and Gecko have it.
@@ -2839,25 +2857,34 @@ which drew a list box's first row selected and no option a `<div>` wraps.
 through `optionChecked`.**
 
 **A `<selectedcontent>` is a copy the host and the parser make by one rule**
-(`selectedcontent.ts`, HTML 4.10.17). The parser updates a select's as it
-inserts an option or a selectedcontent and as an option leaves the stack of
-open elements (`_optionParsed`, the adoption agency's `removeOpen` as much as
-an end tag), and says what it replaced (`takeReplaced`, which a host asks
-before `takeMade`), so a page's observers hear it among the nodes it made.
-The host updates them as a script sets a select's `value` or `selectedIndex`,
-an option's `selected`, a reset, and what resets selectedness (`size`,
-`multiple`, `disabled`); a tree change updates them only where it brought a
-selectedcontent or moved which option is selected (`selectionMoved`), and a
-removal waits for the page's next op (`_selectedPending`), which stands in
-for HTML's microtask. An insert's update is at the post-connection steps of
-what brought it, the selectedcontent or else the option (`_selectedAtSteps`,
-run in `_connected`'s loop), so a script put in before it reads the copy as
-it was: **an insert path that calls `_childList` sets `_selectedAtSteps`
-before it and calls `_connected` after**, or the copy is made before any
-script in it runs. **Anything new that changes which option is selected
-updates them through `_selectedUpdate` or `_selectedChanged`**, or the button
-of a customizable select shows the option before. None of it runs before a
-`<selectedcontent>` is made in the process (`anySelectedContent`).
+(`selectedcontent.ts`, HTML 4.10.17).
+The parser updates a select's as it inserts an option or a selectedcontent
+and as an option leaves the stack of open elements (`_optionParsed`, the
+adoption agency's `removeOpen` as much as an end tag), and says what it
+replaced (`takeReplaced`, which a host asks before `takeMade`), so a page's
+observers hear it among the nodes it made.
+The host updates them at once as a script sets a select's `value` or
+`selectedIndex`, an option's `selected`, a reset, and what resets selectedness
+(`size`, `multiple`, `disabled`).
+A tree change queues an update instead (`_selectedQueue`, one pending a
+select), and only where it brought a selectedcontent or moved which option is
+selected (`selectionMoved`): a microtask of the page's makes it
+(`__selectedQueue`), unless the post-connection steps of an option or a
+selectedcontent an insert brought made it first (`_selectedSteps`, in
+`_connected`'s loop), so a script put in before it reads the copy as it was.
+A move runs no such steps, and is judged once the node is where it goes
+(`_selectedMoved`), since one within its select, or with it, changes nothing.
+**Anything new that changes which option is selected updates them through
+`_selectedUpdate` or `_selectedChanged`**, or the button of a customizable
+select shows the option before.
+**A select that takes many is the other way round**: it holds a copy of every
+option, made whole as its list changes (`cloneSelectedOptions`, once the
+parser has all of it), and a change of selectedness only marks the copies
+(`SOURCES`). Those copies are no options of the select, so **anything new that
+finds an option's select, or a select's options, stops at a
+`selectedcontent`**, as `OPTIONS_NOT_IN` does, in `form.ts` and in the facade.
+None of it runs before a `<selectedcontent>` is made in the process
+(`anySelectedContent`).
 
 **A pseudo-class that is a function and a name both is two to css-select**
 (`HEADING_PSEUDOS`, `headingBare`). css-select checks a function's arity
@@ -2954,7 +2981,10 @@ across the page, and everything here compares rectangles on it** (`onPage`,
 every flow's turn around it, or a box it is nowhere near hides it. **What is
 translucent, or wholly inside the field, does not count**: a veil would
 take every field under a dimmed page away, and an icon a page sets in a
-field would take the field. And **anything new that can put a box over a
+field would take the field. A filter counts as translucent only where it can
+fade what it is run over (`keepsOpaque`): taken for that whatever it was, a
+`drop-shadow()` speech bubble had a field's placeholder drawn over it. And
+**anything new that can put a box over a
 control without a layout reports the controls again**, as a restyle in
 place that shows, hides, fades in or grounds a box does (`coverChange`),
 a scroll that moves a fixed box does at paint (`_controlsShift`), and one
@@ -6174,6 +6204,15 @@ as its own style comes to an `overlay` of `none` (`leftTopLayer`), since
 nothing styles a backdrop that has no box, and one run out kept a frame
 asked for at every turn for as long as the document stood.
 
+**What an interest invoker shows interest in is the host's to hold, and what
+it waits for is the realm's** (`setInterest` in `dom.ts`, `interestMoved` in
+the facade). The host takes it from what leaves the document, unsaid, and
+`:interest-source` and `:interest-target` read it; the realm has the timers,
+and asks `interestHeld` before it believes its own table. **Anything new that
+moves the focus or what the pointer is over ends in `interestMoved`**, and
+anything that gives the focus back, and is no interest of the user's, sets
+`interestQuiet` around it, or the popover that just hid shows again.
+
 **A fullscreen request or exit takes effect at the next rendering update**
 (`atFullscreenFrame`, Fullscreen 2): what is checked as it is asked is
 checked again there, the element made fullscreen or let go of then, and its
@@ -6675,6 +6714,19 @@ response it is of** (`__resourceTiming` ahead of `__fetched`, and of
 `getEntriesByName` once its `fetch` settled reads it there. Anything new
 that sends a page's request goes through `_stamped`, or it makes no entry.
 
+**What asked for a resource is read off the stack as its source is set**
+(`_noteInitiator`, `callingScript`), never as it is fetched: a fetch `<Html>`
+makes runs in a layout or a microtask, where no page code is on the stack.
+It is the outermost frame of the page's, so a library that sets a `src` for
+a page's script is not it, and a timer keeps the script that armed it
+(`_timerBy`).
+What a sheet or a module names is theirs, by the request's `referrer`.
+So **anything new that gives an element a source to fetch joins
+`SOURCE_ELEMENTS` and `NAMES_SOURCE`**, or its entry says the document asked.
+And a `cors` response of another origin that no
+`Access-Control-Allow-Origin` lets through says nothing of itself
+(`corsAllowed`), so a test's CORS fixture has the header.
+
 **What a worker fetches outside `_fetchFor` is timed where it is asked
 for**: a dedicated worker's own script is an entry of the document that made
 it, a classic one's `other` and a module's `script` (`_workerFetch`, on the
@@ -6824,6 +6876,17 @@ laid out Speedometer's documents a toggle at a time. **The user's first press, k
 ends it** (`LCP_ENDS`, in `DomHost.dispatch`), and a script's scroll does
 not. And **its entries are no timeline's** (`lcpEntries`): an observer's
 `buffered` reads them, and `getEntries()` does not.
+
+**A container's timing is that walk's too** (`containerRootsOf`,
+`ContainerTiming`): the walk hands over what of each image and text under a
+`containertiming` element the viewport shows, and the host adds the ground up
+by container, as rectangles that meet nowhere.
+A document with no such element pays a look up the tree a candidate, and the
+host nothing (`_containers` is null).
+So **anything new the walk counts as painted content says its `timed` rect
+where `containerRootsOf` names any**, or a container is short of it; and a
+background the canvas is painted with is no container's, since it is not
+painted in the element's box.
 
 **A long task, a timed element and a layout shift are each found where
 something is looked at already, and a page that observes none pays nothing
@@ -7427,6 +7490,9 @@ A worker is held to it by its owner, whatever its own address
 `data:` or a blob URL asked for `http:` at a redirect and was let through.
 **Anything new a worker inherits of its owner's settings travels in
 `WorkerInit`.**
+So a WebSocket asks `prohibitsMixedContent`, not its realm's address, which a
+`data:` worker's or frame's says nothing by: **anything new that holds a
+connection to Mixed Content asks the host that**.
 
 **What a fetched stylesheet names is referred by the sheet** (CSS Values 4,
 "fetch a style resource"; `_sheetNamed`, `_noteSheet`): an image, a font or
@@ -7502,7 +7568,7 @@ tab's (`SavedTab.title`) and the strip shows it until the page says one.
 **`<Html scripts>` runs a page's scripts in a context of their own, and
 what keeps them there is a few rules** (`src/html/scripts/`,
 docs/prd-html-scripts.md). The engine is a `node:vm` context a document —
-the example browser's, which runs it behind the toolbar's JS switch, and
+the example browser's, which runs it behind Develop › JavaScript, and
 which moved here so that a document's scripts are one prop. Each rule
 closes a way out a DOM binding opens by accident:
 
@@ -8709,6 +8775,13 @@ closes a way out a DOM binding opens by accident:
   hanging and ideographic baselines of its BASE table, read off the fontkit
   font an ntk face carries; an engine whose faces carry none goes on with
   its own metrics and the guesses.
+  **A part of a string is the whole string's layout with the other glyphs left
+  out** (`shapeText`, `CanvasText.raster`'s `only`, over `onlyOf` in
+  `text-cut.ts`), never the part laid out alone, which would be kerned and
+  joined otherwise and start at another fraction of a pixel. So **anything new
+  that draws some of a string hands `_drawSet` its ranges**. What a page holds
+  is a slot of `shaped-text.ts`, source text a realm compiles as a page first
+  shapes one.
 - **A canvas's pixels are the page realm's** (`CanvasState` in `dom.ts`),
   and the host is told what changed once a task (`markCanvas`,
   `canvasPut`). **So no pixel a page may not read ever enters the realm**:
@@ -8769,11 +8842,12 @@ closes a way out a DOM binding opens by accident:
   the copy that reads. A P3 canvas is written to a file in P3 with a
   `cICP` that says so (`encodePng`'s `p3`).
   **A draw under a context's `filter` is painted on a layer of its own**
-  (`_paintFiltered`, HTML 4.12.5.1.22's drawing model): at an alpha of 1,
+  (`_paintFiltered`, HTML 4.12.5.1.22's drawing model): at the context's
+  alpha, which Chrome has before the filter and the specification after it,
   `source-over`, no clip and no shadow, the filter run over what it covers
   and as far as the filter reaches past it, on the host by `<Html>`'s own
   filter pass (`canvasFilterRun`), and the layer composited as an image
-  with the context's alpha, operator, shadow and clip, which come after
+  with the context's operator, shadow and clip, which come after
   the filter. So **anything new that draws through `_paint` gets the
   filter**, and one that must not — `clearRect` — says so (`unfiltered`);
   a fast path that writes pixels itself, as `fillRect`'s does, steps aside
@@ -8788,6 +8862,13 @@ closes a way out a DOM binding opens by accident:
   it drew would tell where the user has been; the run says so with its
   answer (`'!'`), and anything new a filter can read of a link's state
   taints the same way.
+  **A context's `filter` may be a `CanvasFilter`**, an object whose text is
+  kept beside it (`CANVAS_FILTERS`), so anything that runs it or asks what it
+  is reads `_filterText()`, and only the getter reads `_state.filter`. One
+  that draws where nothing was, a turbulence, is run over the whole canvas at
+  each draw (`drawsFromNothing`). And a canvas on the host's context goes on
+  in the realm at its first filtered draw (`_guard`), which that context was
+  handed with no filter at all.
   **A layer (`beginLayer`, Chromium's canvas layers) is `state.data` swapped
   for a bitmap of its own**, the canvas's own kept as `state.base`, so every
   draw reaches it with no change of its own, and `markCanvas` shows nothing
@@ -8941,6 +9022,14 @@ closes a way out a DOM binding opens by accident:
   `responseXML` answer the same object, a failure's `null` as much as a
   document, until the next `open()` or answer. **Anything that sets
   `_response` clears `_made`**, or a read answers the last request's object.
+- **And its text is decoded as it is read, never as its bytes come**
+  (`_text`, `_textSoFar`). While it loads, its chunks are kept, a read of
+  `responseText` decodes the ones no read has, and the whole is joined and
+  decoded once, at the end. Joined and decoded at each chunk, a body cost
+  its own length times its chunks: a Doom page's 6 MB game, read as
+  `x-user-defined`, which the host decodes, held its tab past the 15 s a
+  `<Frame>` pane is ended at. **Anything new that reads a body while it
+  loads takes what is new in it**, never all of it again.
 - **A request's header names go on the wire in the case the page gave
   them** (`HEADER_CASE`, `casedHeaders` in `network.ts`; `_asSent` on the
   facade's `Headers`). HTTP/1.1 keeps the case it is sent in and a server
@@ -10547,6 +10636,19 @@ a `DataCloneError`.
   the realm is captured before a page can have replaced it. WPT's mocks of these are the runner's (`fake-devices.ts`), and
   tell it what a test set by a line on the console, which is heard before
   the page's next statement.
+- **What a document deferred is sent as it goes, kept or not**
+  (`sendDeferred`, after its `unload` or as it is hidden). Its quota is the
+  host's to say (`deferFetch`), since the documents of a page share it
+  whichever realm runs them: **anything new that ends a document without
+  `unloadOne` or `hideTree` calls `sendDeferred`**, or what it deferred is
+  lost.
+- **An observable's source is run once for all that subscribe to it while its
+  subscriber is active** (`observable.ts`), and an operator here observes its
+  source as a page does, through `subscribe()` with an internal observer: none
+  of its steps throws, and what a page's callback throws goes through
+  `attempt`, `visiting` or `tell`. An `EventTarget` a frame's window of this
+  realm made is that window's (`targetOwners`), so **anything new that asks
+  whether a target's document is active asks `listenersRun`**.
 - **WebUSB's devices are the host's, and everything a browser decides about
   them is the host half's** (`scripts/usb.ts` over `HtmlDevices.usb`, the
   page's classes in `usb-apis.ts`). The seam says which devices are attached,
@@ -11270,6 +11372,22 @@ connection meets that first.
   own through the `featureAllowed` op: read from the frame alone, a frame of
   the page's origin took no `'none'`, and one of another origin took any
   naming of a feature for leave to use it.
+- **A feature is asked for in two ways, and only one is a use of it**
+  (`featureUsed` and `featureAllowed`, `_featureUsed`): a use reports what a
+  policy refuses or would, to the observers and the endpoint, and a question
+  reports nothing. **Anything new a page does with a policy-controlled feature
+  asks `featureUsed`**, in the op the page called, so that the report says where
+  its code was; an attribute that says whether it may, and an event held back,
+  ask `featureAllowed`. A feature that comes to be used here leaves `UNUSED` in
+  `permissions-policy.ts`, or `features()` goes on saying it is not supported.
+  And what is asked of a document whose frame may be out already passes `gone`
+  (`unloadAllowed`), or a frame taken out has no feature and is told no
+  `unload`.
+- **A page's `focus()` is the calling document's to make** (`_mayFocus`, HTML's
+  allow focus steps): `runningHost()`, and not the document focused, is asked
+  for `focus-without-user-activation`, a user's activation or the focus itself.
+  **Anything new that moves the focus for a page's script asks it**, and what
+  the user agent does of itself goes through the handle and is not asked.
 - **`Notification` is there with no seam, and a seam's origin is the host's**
   (`notifications.ts` twice: the seam in `src/html/`, the page's in `scripts/`).
   Leaving it out would send a page down a path no browser takes, so a host with
@@ -11492,10 +11610,15 @@ and hears no `load` and no `pageshow`. Three more things:
 
 - **The engine's Node is written out** (`scripts/platform.ts`): `node:vm`,
   `node:util` and `node:worker_threads` are loaded with a specifier the
-  compiler cannot see, at the top of the module that needs them — top-level
-  `await`, which only the lazy chunk has — and the globals each module
+  compiler cannot see, at the top of the module that needs them
+  (`builtinModule`, which is at once), and the globals each module
   uses are `declare const` in that module, never in a declaration file,
   which would declare them for every component the build compiles.
+  **No module a thread's entry imports has a top-level `await`**: V8 ends the
+  process where a thread is stopped while a module runs that waited for an
+  async one, and a process that exits stops the threads it does not hold
+  open, a spare still loading among them. The entry itself may await, since
+  nothing waits for it, and `test/treeshake.test.ts` holds the rest to it.
 - **`dom.ts`, `raster.ts` and `webgl.ts` declare page globals, not host
   ones**: they run in the page's context by `toString()`, so a
   `queueMicrotask` or a `DOMException` there is the context's, and an
@@ -13613,11 +13736,18 @@ timeline holds a CSS animation it has not drawn yet at its start
 mounts it, the paint came 240 ms after, and a fade of 100 ms was over
 before the menu was drawn. It is paced as one that plays, so frames keep
 coming while it waits, and one no paint shows for `PAINT_WAIT_MS` starts
-at a frame. Where nothing waits to be painted it starts at once
-(`_claimsPainted`, in `_scheduleFrame`): one whose first frame is what the
-window shows already — a colour from the element's own, on a hover —
+at a frame. Where nothing waits to be painted it starts with
+no paint (`_claimsPainted`, in `_scheduleFrame`): one whose first frame is
+what the window shows already — a colour from the element's own, on a hover —
 changes nothing a paint would draw, and waited for a paint that was not
-coming. A transition waits the same way (`Transit.pending`, a
+coming. Two things are load-bearing. **Where a page can tell** (`eventsHeard`)
+**only a frame starts it**, never the read or the change that made it
+(`_startsAtFrame`), after which the page still finds it `pending`; anywhere
+else it starts at once, or a hover's answer is a frame late. And **what asks
+for a frame and repaints nothing is taken off `_claims`**, as a compared
+build's ask is (`_comparedClaims`): counted, an animation of a box that draws
+nothing waited `PAINT_WAIT_MS` for a paint nobody owed.
+A transition waits the same way (`Transit.pending`, a
 `CSSTransition` being an animation): it is made again at the clock's time
 each time it is sampled while it waits (`beginAt`), its delay with it, so
 whatever reads its times — the lifts, `getAnimations()` — finds one only
@@ -14978,7 +15108,11 @@ transition does. A transition is never changed but replaced, and its
 `serial` is the track's id, so one turned back is a new animation on the
 layer from where the old one had come to. The restyle that turns it back
 is in place: the opacity is named in `will-change` on both sides of 1, and
-the paint order is what it was (`hoverChange`).
+the paint order is what it was (`hoverChange`). One on a field no layer
+carries, still in its delay, keeps nothing off a layer where it begins no
+sooner than every track ends: the render server's word that they ended has
+the element offered again, and turned down for the field, before the field
+moves. A `visibility` that jumps at the end of a delay is one of these.
 
 **A box's shadows in transition go on a layer of their own, and the box
 stays the document's** (`shadowLiftOf`, `shadowPartOf`, react-x11's
@@ -15059,6 +15193,19 @@ inside a lifted part claims nothing of the document's — its ink is a hole
 **Anything new that builds the boxes again and can say what it changed
 records it the same way**, or every part on a layer is painted again with
 each build.
+
+**A still part's raster holds what of it can show** (`croppedPart`). Zen
+Garden 219's tilted sidebar reached a thousand device pixels above the window,
+with its art at the top, and was painted and copied whole at every frame of its
+marquees. The crop is the clip taken back through the part's matrix, out to a
+grid, and it is part of the raster's version: core paints a raster again only
+for a new version or size, and a change of the matrix alone moves what shows.
+Three things are load-bearing. **The pane is a clip only where it has nothing
+to scroll**, or a part cropped to it would be painted again at every step.
+**Only a part with no animation and nothing in its layer is cropped**: an
+animation takes it elsewhere, and a part inside it is held to its raster.
+And **the clip is the one the document's boxes make where the pane scrolls**,
+not the one the pane already cut it to (`uncut`).
 
 **A part the clock runs is asked about where what it draws can go, and what
 is painted over it goes on layers too** (`inkPieces`, `turningDisc`, the
@@ -15284,6 +15431,15 @@ root of its chain the style says `palette`, and `paintSelection` fills the
 palette's band there, where a style with no background drew none. **Anything
 that reads a selection's colours where its style is not null asks
 `palette` first.**
+A highlight's colour of null is `currentColor`, its initial value, and that is
+the colour of the layer under it (3.6.3), which changes along the text: so the
+cascade leaves what waits for it waiting, the background, the lines and the
+shadow's colour, and `selectionPieces` cuts the text where a layer under it
+starts or ends and works each out (`inkUnder`, `withInk`). **Anything new a
+highlight draws in its text's colour joins `needsInk` and `withInk`.** The
+order is the text's own shadows, every layer's background, the highlights'
+shadows, and the text; and the text's own lines are drawn twice, clipped to
+where nothing recolours it and then in the highlight's colour (`paintRules`).
 
 **`::target-text` is a highlight like the page's, and the fragment
 directive is nobody's URL.** The text a `#:~:text=…` names
@@ -15693,6 +15849,13 @@ no declarations, so what follows it is the run before it still; an `@page`'s
 declarations are read past its margin rules and any other at-rule the same
 way (`pageDeclarations`).
 
+**A counter style's name in a value is read through `counterStyleName`, and a
+rule's own through `ruleName`** (`counter-styles.ts`): a predefined name is
+lower-cased in both, and a legacy alias (`japanese-informal`) is the name it is
+of in a value alone, since an `@counter-style` rule defines the name it says.
+The W3C's ready-made styles are `ready-made-counters.ts`, which
+`scripts/counter-styles.mjs` writes and nobody edits by hand.
+
 **A `CSSCounterStyleRule` reads its descriptors by the OM's grammar, and
 the cascade by the renderer's** (`counterStyleDescriptorText`,
 `counterStyleRule`). The two differ on purpose: an image is a `<symbol>`, so
@@ -15712,6 +15875,17 @@ reads back are as written, with only the text the cascade is handed resolved
 (the `cssAbsolute` op). So **anything new that hands the host a constructed
 sheet's rules goes through `hostSheetText`**, or its images are looked for
 beside the page.
+
+**What a declarative shadow root adopts by name is asked for once the page is
+told of what the parser made** (`_adoptDeclared`), and not as the template is
+read: only the realm has the import map and makes a sheet.
+It walks the document only where a root has named any since (`adoptsDeclared`),
+and no further than an import map nothing has registered yet.
+So **anything new that parses declarative roots outside the document's parser,
+or copies one, calls `_adoptDeclared` with what it made**, or the root adopts
+nothing until the next script.
+A module's sheet reaches the facade by `hand`, a slot each, since an entry is
+handed text alone.
 
 **A sheet a shadow root adopts is the tree's last sheet, and the host has it
 once.** `root.adoptedStyleSheets` is the document's array (`adoptedArray`,
@@ -16554,7 +16728,8 @@ lines under the first column with it.
 **A gap's rules are worked out in one place and drawn in another**
 (`src/html/gap-rules.ts`, `paintGapRules`; CSS Gap Decorations 1). What a
 container's layout left — a grid's `GRID_TRACKS`, a grid lanes container's
-`lanes.stack`, a multicol container's `COLUMN_BOXES`, a flex box's items —
+`lanes.stack`, a multicol container's `COLUMN_BOXES`, a flex box's
+`FLEX_LINES` —
 comes to `RuleSegment`s: a piece of a gap, which gap of how many it is, and
 what each end meets, a junction with a gap across that is drawn there or a
 cap, with that gap's size. Paint reads the rule's lists by the gap, moves the
@@ -16577,7 +16752,26 @@ after placement keeps that record true. And **a box columns broke draws its
 rules a piece at a time** (`pieceRules`): a grid's from its tracks, which
 are the whole box's, a flex box's from its items put back through the piece
 each stands in, at its first piece's size, since a broken item's rect is a
-union across columns; a row gap a break falls in is drawn in no piece.
+union across columns; a row gap a break falls in is drawn in no piece. An end
+at a break is a cap, a grid's column rule goes on to the break through a gap
+the break cuts, and a flex box's stops where its line does. **A flex box's
+lines are noted as it is laid out, and only where it draws rules**
+(`noteRuledLines`): a line is as large as `align-content` made it, which its
+items do not say. So a restyle that gives a flex box its first rule lays it
+out (`hoverChange`), and anything new that moves a flex box's lines after
+`layoutFlex` moves `FLEX_LINES` too, as `reflectFrame` does.
+**A gap rule's list reads back as it was written** (`RuleList.written`): its
+`repeat(3, …)` is expanded for the gaps and kept beside for a page, and every
+name of the family, the insets' eight longhands and their shorthands among
+them, is in `gap-rule-specified.ts`, which `el.style` and
+`getComputedStyle` both compose from.
+**A gap a break falls in is dropped in every lane of a grid**
+(`Parallel.gaps`): the rows after it start the next column, whatever item
+goes on beside them through the gap, and are as tall there as that item makes
+them (`growToRow`). A grid's empty rows and a subgrid's are rooms of their own
+(`gridRooms`), so neither is cut through a gap as one box. A subgrid is as
+short as its rows come to, and the rows around it are as tall as though
+nothing in it were dropped (`LanePlace.within` and `reach`).
 And **a child that moves, comes or goes moves the rules its container
 draws** (`drawsGapRules`), which are where the items are and no part of
 the child's ink: both claims, an owed layout's (`_claimLaidOut`) and a
@@ -17044,6 +17238,14 @@ groups themselves are kept until the tree, its nodes or its styles change
 scroll asks at every step, so chrome.dev's two walks were some 7 ms of each
 frame. **Anything new that changes which boxes are a group without a
 restyle or a build calls `_stylesMoved`.**
+What a page's or a marker's scroll brought into view is the scroller's aim
+(`_aims`, CSS Overflow 5, 3.1.6), which names the active one over where the
+scroll is for as long as the scroller stays where that left it: **anything new
+that scrolls for an element says so through `_aimAt`**, or a slide the scroller
+cannot bring to its start never lights its marker. And **a marker's text is
+its slide's element's in the box tree, ahead of the slide where the group is
+`before`**, so anything that finds an element's box by walking the tree passes
+over a `scroll-marker-group`, as `_firstBoxesOf` does.
 
 **`float` and `clear` of `inline-start` and `inline-end` keep the keyword
 for a page and the side for layout** (CSS Logical Properties 1, 2.1):
@@ -18593,6 +18795,16 @@ says `.ts`: a `*thread*.ts` is picked up by name, and anything else joins
 joins `packages/browser/package.json`**, as `"*"`. And **nothing bundles it**,
 since threads are found beside the module that starts them. The script fails on
 the first two, and CI installs the tarball and runs it.
+
+**`packages/browser/bin.js` asks for react-x11's worker by name on macOS**
+(`react-x11/cocoa-main`), ahead of the browser. react-x11 moves an app off the
+main thread by itself only where the entry imports it statically, and the
+launcher reads its options first: left to that, `npx bradawl` ran on the main
+thread, which AppKit holds while a window's edge is dragged, and a page was
+stretched until the mouse was let go, while `bun examples/browser/browser.tsx`
+laid it out at every step. So **a fault seen in the package and not from a
+clone starts at the launcher**, and anything new that starts the browser by an
+`import()` asks for the worker first.
 
 It runs in **manifest mode**: the strategy is in `release-please-config.json`
 and the current version in `.release-please-manifest.json`, not in the

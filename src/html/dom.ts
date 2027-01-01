@@ -38,11 +38,18 @@ import { asciiLower, sheetConditions } from './css/parse.js';
 import type { MediaCondition } from './css/parse.js';
 import { isXmlType, readProlog } from './xml-prolog.js';
 import { corsKeyed } from './url.js';
-import { selectOf, selectedOptions } from './form.js';
+import {
+  copySelectedness,
+  isMultiple,
+  selectOf,
+  selectedOptions,
+} from './form.js';
 import {
   anySelectedContent,
+  cloneSelectedOptions,
   selectedContentMade,
   selectedContentSelect,
+  selectionMoved,
   updateSelectedContents,
 } from './selectedcontent.js';
 import type { CorsMode } from './url.js';
@@ -1705,6 +1712,12 @@ export class ShadowRoot extends DomDocument {
    *  element registry is null until a page's script initializes one
    *  (HTML 4.13.4, scoped registries), where any other is the document's. */
   registryNull = false;
+  /** `shadowrootadoptedstylesheets`, as written: the CSS modules a
+   *  declarative root adopts, by their specifiers, or null where it names
+   *  none. */
+  adopts: string | null = null;
+  /** Whether they are still to be asked for (`adoptsDeclared`). */
+  adoptsOwed = false;
   /** `clonable` and `serializable` (DOM 4.2.2.4, 4.9): whether a clone of
    *  the host takes a copy of this tree, and whether `getHTML()` writes
    *  it. A declarative root is clonable where its template said so. */
@@ -1885,6 +1898,20 @@ export function markParsedRegistry(el: Element): void {
  *  element with `customelementregistry` or a root with
  *  `shadowrootcustomelementregistry` — in any document. */
 let nullRegistriesParsed = false;
+/** How many roots have been made that adopt what their template named
+ *  (`shadowrootadoptedstylesheets`), in any document: what asks for them
+ *  looks again only once this has moved. */
+let adoptsMade = 0;
+export function adoptsDeclared(): number {
+  return adoptsMade;
+}
+/** A root adopts the CSS modules its template, or the root it is a copy of,
+ *  named. */
+export function declareAdopts(root: ShadowRoot, names: string): void {
+  root.adopts = names;
+  root.adoptsOwed = true;
+  adoptsMade += 1;
+}
 export function parsedNullRegistries(): boolean {
   return nullRegistriesParsed;
 }
@@ -2245,6 +2272,52 @@ export function inActiveTransition(
   return !types || types.some((t) => active.has(t));
 }
 
+/** What each interest invoker shows interest in (Interest Invokers:
+ *  `interestfor`), by the invoker, and how many show it in an element. */
+const INTERESTS = new Map<Element, Element>();
+/** Whether anything has been given an `interestfor`, by the parser or a
+ *  script: until something is, no move of the pointer looks for one. */
+let interestSeen = false;
+export function noteInterest(): void {
+  interestSeen = true;
+}
+export function anyInterest(): boolean {
+  return interestSeen;
+}
+/** An invoker shows interest in `target`, or in nothing. What it showed it
+ *  in before, or null. */
+export function setInterest(
+  invoker: Element,
+  target: Element | null,
+): Element | null {
+  const was = INTERESTS.get(invoker) ?? null;
+  if (target) INTERESTS.set(invoker, target);
+  else INTERESTS.delete(invoker);
+  return was;
+}
+/** Whether `:interest-source` matches: an invoker that shows interest. */
+export function isInterestSource(el: Element): boolean {
+  return INTERESTS.has(el);
+}
+/** Whether `:interest-target` matches: what an invoker shows interest in. */
+export function isInterestTarget(el: Element): boolean {
+  if (!INTERESTS.size) return false;
+  for (const target of INTERESTS.values()) if (target === el) return true;
+  return false;
+}
+/** The invokers showing interest that are in `nodes`, or whose target is. */
+export function interestsIn(nodes: readonly AnyNode[]): Element[] {
+  if (!INTERESTS.size) return [];
+  const held = (at: AnyNode | null): boolean => {
+    for (; at; at = flatlessParent(at)) if (nodes.includes(at)) return true;
+    return false;
+  };
+  return [...INTERESTS].filter(([a, b]) => held(a) || held(b)).map(([a]) => a);
+}
+/** A node's parent, past a shadow root its host. */
+const flatlessParent = (node: AnyNode): AnyNode | null =>
+  node.parent ?? (node instanceof ShadowRoot ? node.host : null);
+
 /** Whether `:popover-open` matches an element: one shown as a popover and
  *  not hidden or taken out of the document since. */
 export function isPopoverOpen(el: Element): boolean {
@@ -2350,6 +2423,7 @@ export function baseSelectOf(el: Element): Element | null {
       case 'datalist':
       case 'option':
       case 'hr':
+      case 'selectedcontent':
         return null;
     }
   }
@@ -2595,6 +2669,38 @@ export function setCustomStates(
 /** Whether `:state(name)` matches an element. */
 export function hasCustomState(el: Element, name: string): boolean {
   return CUSTOM_STATES.get(el)?.has(name) ?? false;
+}
+
+/** The clonable shadow roots of a node, and of what it holds, copied to a
+ *  copy of it (DOM 4.4, "clone a node", step 7). */
+function copyShadows(node: AnyNode, copy: AnyNode, deep: boolean): void {
+  if (node instanceof Element && copy instanceof Element) {
+    const root = shadowRootOf(node);
+    const made =
+      root?.clonable && !shadowRootOf(copy)
+        ? attachShadow(copy, {
+            mode: root.mode,
+            delegatesFocus: root.delegatesFocus,
+            clonable: root.clonable,
+            serializable: root.serializable,
+            slotAssignment: root.slotAssignment,
+          })
+        : null;
+    if (root && made) {
+      made.registryNull = root.registryNull;
+      for (const kid of root.children) {
+        const inner = kid.cloneNode(true) as ChildNode;
+        copyShadows(kid, inner, true);
+        putNode(made, inner, null);
+      }
+    }
+  }
+  if (!deep) return;
+  const from = (node as { children?: AnyNode[] }).children ?? [];
+  const to = (copy as { children?: AnyNode[] }).children ?? [];
+  for (let i = 0; i < from.length && i < to.length; i += 1) {
+    copyShadows(from[i], to[i], true);
+  }
 }
 
 /**
@@ -4573,6 +4679,7 @@ class Handler extends TreeHandler {
         opened.namespace = namespace;
       }
     }
+    if (attribs.interestfor !== undefined) interestSeen = true;
     if (attribs.customelementregistry !== undefined) {
       NULL_REGISTRY.add(opened);
       nullRegistriesParsed = true;
@@ -4596,10 +4703,12 @@ class Handler extends TreeHandler {
     if (name === 'selectedcontent') {
       selectedContentMade();
       const select = selectedContentSelect(opened);
-      if (select) this._updateSelectedContents(select);
+      if (select && !isMultiple(select)) this._updateSelectedContents(select);
     } else if (name === 'option' && anySelectedContent()) {
       const select = selectOf(opened);
-      if (select) this._updateSelectedContents(select);
+      if (select && !isMultiple(select) && selectionMoved(select)) {
+        this._updateSelectedContents(select);
+      }
     }
     // in the tree, its connectedCallback runs before anything is put in it
     // (HTML 13.2.6.1, "insert an element at the adjusted insertion
@@ -4634,13 +4743,23 @@ class Handler extends TreeHandler {
   }
 
   /** A select's selectedcontent elements made to hold copies of what its
-   *  selected option holds (`updateSelectedContents`). */
+   *  selected option holds (`updateSelectedContents`), or of all its options
+   *  where it takes many (`cloneSelectedOptions`). */
   private _updateSelectedContents(select: Element): void {
-    updateSelectedContents(
-      select,
-      (option) =>
-        option.children.map((kid) => kid.cloneNode(true) as ChildNode),
-      (target, nodes) => {
+    const update = isMultiple(select)
+      ? cloneSelectedOptions
+      : updateSelectedContents;
+    update(select, {
+      copy: (node, deep) => {
+        const copy = node.cloneNode(deep) as ChildNode;
+        if (node instanceof Element) {
+          copySelectedness(node, copy as Element);
+          copyShadows(node, copy, deep);
+        }
+        return copy;
+      },
+      told: () => {},
+      replace: (target, nodes) => {
         const removed = target.children.slice();
         if (!removed.length && !nodes.length) return;
         for (const kid of removed) {
@@ -4658,7 +4777,7 @@ class Handler extends TreeHandler {
           added: nodes,
         });
       },
-    );
+    });
   }
 
   /** An element made for what the adoption agency or a reconstruction of
@@ -4713,6 +4832,8 @@ class Handler extends TreeHandler {
     if (attribs.shadowrootslotassignment?.toLowerCase() === 'manual') {
       root.slotAssignment = 'manual';
     }
+    const adopts = attribs.shadowrootadoptedstylesheets;
+    if (adopts !== undefined) declareAdopts(root, adopts);
     root.declarative = true;
     SHADOW_ROOTS.set(host, root);
     treesChanged();
@@ -4770,15 +4891,15 @@ class Handler extends TreeHandler {
    *  4.10.10): where it is selected, its select's selectedcontent elements
    *  hold copies of them. */
   private _optionParsed(node: ParentNode | undefined): void {
-    if (
-      !(node instanceof Element) ||
-      node.name !== 'option' ||
-      !anySelectedContent()
-    ) {
+    if (!(node instanceof Element) || !anySelectedContent()) return;
+    // one that takes many copies them all once, with all it holds parsed
+    if (node.name === 'select' && isMultiple(node)) {
+      this._updateSelectedContents(node);
       return;
     }
+    if (node.name !== 'option') return;
     const select = selectOf(node);
-    if (select && selectedOptions(select)[0] === node) {
+    if (select && !isMultiple(select) && selectedOptions(select)[0] === node) {
       this._updateSelectedContents(select);
     }
   }

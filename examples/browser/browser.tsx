@@ -82,6 +82,7 @@ import {
   useFileDialog,
   useSupports,
   useTheme,
+  useTitleBar,
   useWindowState,
 } from 'react-x11';
 import type {
@@ -1576,6 +1577,11 @@ function useChrome(fullscreen: boolean) {
 /** How long the chrome stays after the pointer leaves it in full screen. */
 const CHROME_LINGER_MS = 400;
 
+/** The title bar the window asks for, where the tab strip is in it (macOS).
+ *  The window buttons are centred in it, and the labels of the tabs are 3px
+ *  below the middle of their 40px strip, which hangs 6px from the top. */
+const TITLE_BAR = 46;
+
 export function Browser({
   start = HOME,
   colorScheme = 'system',
@@ -1686,6 +1692,8 @@ export function Browser({
 
   const windowRef = useRef<NtkWindow | null>(null);
   const { fullscreen } = useWindowState(windowRef);
+  // the strip draws in the title bar where it can, past the window buttons
+  const titleBar = useTitleBar(windowRef);
   const chrome = useChrome(fullscreen);
   // a tab that opens on its address bar shows the bar to type in
   const chromeShown = chrome.shown || active.focusAddress;
@@ -2187,6 +2195,8 @@ export function Browser({
       title={title}
       width={windowSize.width}
       height={windowSize.height}
+      titleBar="overlay"
+      titleBarHeight={TITLE_BAR}
       onKeyDown={onKeyDown}
     >
       <ThemeProvider
@@ -2221,10 +2231,18 @@ export function Browser({
             // the strip and the toolbar; the page below takes the rest
             style={{ flexGrow: 0, flexShrink: 0 }}
           >
+            {/* The window's title bar where it can be: its empty stretch
+                moves the window, and the tabs keep their presses. */}
             <TabsList
               style={{
-                paddingLeft: 6,
-                paddingRight: 6,
+                // past the window buttons; elsewhere the strip's own room
+                // for the feet of the tabs at its ends
+                ...(titleBar.insetLeft > 0 && {
+                  paddingLeft: titleBar.insetLeft,
+                }),
+                ...(titleBar.insetRight > 0 && {
+                  paddingRight: titleBar.insetRight,
+                }),
                 paddingTop: 6,
                 backgroundColor: '$surfaceHover',
               }}

@@ -16,7 +16,7 @@ import {
   pngProfile,
   toSrgb,
 } from '../png-colour.js';
-import { nodeModule } from './platform.js';
+import { builtinModule } from './platform.js';
 
 interface ZlibModule {
   deflateSync(data: Uint8Array, options?: { level?: number }): Uint8Array;
@@ -27,7 +27,7 @@ interface ZlibModule {
   constants?: { Z_SYNC_FLUSH?: number };
 }
 
-const zlib = await nodeModule<ZlibModule>('zlib');
+const zlib = builtinModule<ZlibModule>('zlib');
 const { deflateSync } = zlib;
 
 /**
@@ -176,7 +176,7 @@ type JpegEncode = (
   quality: number,
 ) => { data: Uint8Array };
 
-const moduleApi = await nodeModule<{
+const moduleApi = builtinModule<{
   createRequire(url: string): (id: string) => unknown;
 }>('module');
 

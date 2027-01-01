@@ -268,7 +268,8 @@ when:
     against the base: under `<base href="other.html">`, `#x` names nothing
     here and blocks nothing.
   - **What takes it out:** an expect link leaves when the element its
-    `href` names is in the tree (by `id`, or an `<a name>`), or when the
+    `href` names is in the tree (by `id`, or an `<a name>`) and the parser
+    has met its end tag, or when the
     parse ends without it, and stays out if that element is renamed. A
     script, a sheet or a `<style>` leaves at its `load` or `error`. An inline
     module leaves once its imports have run. Any of them leaves when it is
@@ -354,6 +355,12 @@ when:
     render-blocking set, and for a `<style>` the parser made anywhere, as
     Chromium has it. What it imports is its fetch's, and a preload a
     blocking sheet or script took up is theirs.
+  - **`initiatorUrl` is what asked for it**: the script whose code set an
+    element's source, called `fetch()` or armed the timer that did, the
+    stylesheet or the module that named it, and the document for what its
+    markup names.
+    A callback a worker hands `scheduler.postTask()` is the worker's own
+    script's.
   - **What a stylesheet of another origin asks for makes no entry** — its
     imports, its fonts and its images (`ResourceRequest.opaqueSheet`).
   - **Not yet:** a frame's document, and an `<object>`'s or an `<embed>`'s
@@ -363,6 +370,14 @@ when:
   by whose it was to it (`self`, `same-origin-descendant`), `element`, the first
   time an element with an `elementtiming` attribute shows its image or its text,
   and `layout-shift`, how much of the viewport moved from one paint to the next.
+  - **Container timing** (`container`): how much of an element with a
+    `containertiming` attribute has been painted, told for each frame that
+    shows an image or a text of it over ground none of it had covered, with
+    the area and the rectangle so far and the largest element the frame
+    brought.
+    An element with `containertimingignore` in it hands on nothing, one whose
+    attribute a script sets starts from there, and the user's first press, key
+    or wheel ends it.
   - **Layout shifts are looked for from the first observer on.**
     A page that observes none has none of its boxes looked at, so `buffered`
     answers what came since a page first observed them, where a browser has
@@ -1428,6 +1443,22 @@ or held by a reader is no body. A keepalive request's body counts against
 `User-Agent` is its own, a GET or a HEAD of its own origin carries no
 `Origin`, and a body of bytes goes with no `Content-Type` it did not set.
 
+**`fetchLater()` keeps a request until its document goes** (Fetch 4.12),
+unloaded or put in the back-forward cache, or for `activateAfter`
+milliseconds, and then sends it as any `keepalive` request of the page's.
+An aborted one is never sent.
+A window in a secure context has it, and no worker.
+A document and its frames of one origin may keep 64 KiB for each origin and
+512 KiB in all, counted over the URL, the referrer, the headers and the
+body, and a request over that is a `QuotaExceededError` which says how much
+was left.
+A frame of another origin has 8 KiB of its own, or 64 of the page's where
+its `allow` names `deferred-fetch`.
+What a frame is given is worked out as it is asked for, from where its
+parent's markup sent it.
+Nothing is sent early because the page is in the background, which
+Fetch allows.
+
 **A body is a byte stream, and `bodyUsed` is whether it has been read.**
 A `Request`'s and a `Response`'s body is Fetch's: a stream, and the source
 it was made of, where it was made of one. The stream is a readable byte
@@ -2283,9 +2314,31 @@ them, and to another peer the host can reach.
   resizes the element once a frame of that size is shown.
   A canvas transferred to a worker keeps the `lang` and `direction` its
   element had, for a context's `lang = 'inherit'` and `direction = 'inherit'`.
+- **Text shaped once and drawn in parts** (`ctx.shapeText()`), in a page and a
+  worker: a `ShapedText`, whose `glyphRuns()` and `glyphClusters()` are
+  measured and drawn one by one (`fillGlyphRun()`, `strokeGlyphRuns()`), each
+  where the whole string has it, in the font and direction it was shaped in.
+  It says which letter a point is nearest (`advanceToPosition()`), and what a
+  selection of a range covers (`selectionRects()`).
+  The names these had first, `TextMetrics`' `getTextClusters()` and its kin
+  with `fillTextCluster()`, are not there: Chromium has dropped them.
+  Two letters that share a pixel, drawn apart, cover it a little less than
+  drawn together. An engine that hands over no glyphs, CoreText's among them,
+  draws a letter cut at its own edges, without what leans past them.
+- **A context's `font` sets its `fontStretch`**, as Chrome does
+  (whatwg/html#8103): a width named in it, or `normal`.
 - **A canvas filter's colours are CSS's** (`ctx.filter`): a `drop-shadow()` in
   a system colour or a `light-dark()` is the canvas's own, where the whole
   list was ignored.
+- **A filter of objects** (`CanvasFilter`): made from
+  `{ name: 'gaussianBlur', stdDeviation: 4 }`, or a list of such objects, it is
+  a value `ctx.filter` takes and reads back, in a page and a worker.
+  The names are the ones a layer's `filter` takes: `gaussianBlur`,
+  `dropShadow`, `colorMatrix`, `componentTransfer`, `convolveMatrix` and
+  `turbulence`.
+  One it does not know does nothing.
+- **A filter runs over what `globalAlpha` drew**, as in Chrome, where HTML has
+  the alpha after the filter.
 - **A context's colours are CSS's** (`css/color.ts`, through the host's
   `color` and `canvasColor` ops): what the cascade refuses a context
   ignores, `currentColor` is the canvas's `color` as it is set and black
@@ -3480,8 +3533,7 @@ instead, and never unloads (below). While it unloads, and after, it goes nowhere
 address assigned is dropped, and `navigation`'s methods are refused with an
 `InvalidStateError`, after the URL and the state they are handed are
 checked, as a detached frame's are. Its scripts stop with its engine, so a
-timer it sets as it goes never fires. Not yet: `navigator.sendBeacon`,
-whose request would have to outlive the document, and a page in a tab the
+timer it sets as it goes never fires. Not yet: a page in a tab the
 host puts behind another, which stays `visible`.
 
 **A step back to a document made again, or a reload of it, puts back
@@ -4408,6 +4460,26 @@ method="dialog">`, or a submitter whose `formmethod` is `dialog`, closes the
 dialog it is in** once its `submit` went on, the submitter's `value` its
 `returnValue`; an image button's would be the point it was pressed at, which
 only the host knows, so it leaves the return value as it was.
+
+**A button, a link or an area shows interest in what its `interestfor`
+names** (Interest Invokers, as Chrome has it).
+Once the pointer or the focus has stayed on one for its
+`interest-delay-start`, half a second by default, the element is told
+`interest`, and is shown where it is a popover, anchored to the invoker.
+Once both have been off it for its `interest-delay-end`, a quarter of a second
+by default, the element is told `loseinterest`, and a popover hides.
+The page may cancel either event, whose `source` is the invoker.
+The interest stays while the pointer or the focus is in the element, or in
+what an invoker in it shows interest in.
+One invoker at a time shows interest in an element, and Escape loses all of it
+at once, before it closes anything.
+`:interest-source` and `:interest-target` match the two while it lasts, and
+`interestForElement` reflects the attribute.
+A disabled button and a link with no `href` invoke nothing.
+Where no script runs, an `interestfor` does nothing.
+There is no `::interest-button` yet, which Chrome draws beside an invoker
+where the pointer is a finger, and a long press shows no interest.
+
 What is in the top layer computes to `overlay: auto`, and all else to
 `none`, a page's own `overlay` read back where it is `auto` or `none` and
 doing nothing (CSS Position 4, 3.2). A transition of `overlay` with
@@ -4441,6 +4513,8 @@ reaches each, and a change builds the host and what it holds and leaves the
 rest of the document as it was.
 A frame's document keeps its own the same way, and a document or a shadow
 root takes only the sheets its own window's `CSSStyleSheet` made.
+A declarative root adopts the CSS modules its `<template shadowrootadoptedstylesheets>` names, by specifier and through the page's import map.
+One that is in already, or is a `data:` URL, is there at once; any other has an empty sheet in its place until it comes, and keeps it where it does not.
 
 Four decisions that look like gaps and are not:
 
@@ -4576,6 +4650,14 @@ not know is a `TypeError`. `scheduler.postTask`, `scheduler.yield` and
 `TaskController`
 are the Prioritized Task Scheduling API: one task to a turn, the highest
 priority first, a continuation ahead of a task of the same one.
+
+**`Observable` and `EventTarget.when()` are the WICG's Observable API**
+(`src/html/scripts/observable.ts`), in a page and in a worker, with every
+operator it has and `Observable.from()` of an iterable, an async one and a
+promise. Subscriptions to one observable share its subscriber while that is
+active, and a document that is gone is told nothing. None of it is made in a
+page that touches none of it.
+
 **`innerText` is what the document draws as text** (HTML 3.2.7,
 `src/html/inner-text.ts`): each text node's text with its white space
 collapsed and its `text-transform` applied, as the boxes have it, a line feed
@@ -5402,12 +5484,42 @@ frame handed a feature hands it on by default to the frames of its own origin
 it holds.
 What `allow` says is read as the frame's navigation begins, so a page that
 changes it after changes nothing of the document that navigation brought.
-An opaque origin is held by `*` alone: `'src'` of a sandboxed frame is no
-document's, where Chromium's holds the sandbox's first document.
+An opaque origin is held by `*` alone, but for `'src'`, which holds the
+document of the `data:` URL a frame's `src` names and, in a sandbox, one of the
+origin it names.
+A header may name a scheme (`https:`), or an origin with a `*` for its host, the
+start of its host or its port.
 `document.fullscreenEnabled` and `requestFullscreen()` ask it, beside every
 permission a policy-controlled feature decides (`navigator.permissions`,
 geolocation, the camera and microphone, wake locks, storage access) and a
 synchronous `XMLHttpRequest`.
+A document whose policy has no `unload` is told `pagehide` and no `unload` as it
+goes.
+
+A page reads its policy in `document.permissionsPolicy`, and what an `<iframe>`'s
+attributes would make of its document's in `iframe.permissionsPolicy`.
+`features()` leaves out the features nothing here uses, such as
+`browsing-topics`, since a page takes one in the list for the feature itself.
+A feature the page uses against its policy is a `permissions-policy-violation`
+report, to its `ReportingObserver`s and to the endpoint the header's `report-to`
+names, or the `default` one.
+`Permissions-Policy-Report-Only` refuses nothing and reports what it would.
+An `allow` that hands on what the page may not use is a
+`potential-permissions-policy-violation`.
+Asking whether a feature is allowed, as `document.fullscreenEnabled` does, is no
+use of it and reports nothing, and a worker reports nothing.
+
+`focus-without-user-activation` taken from a frame, by its `allow` or its own
+header, keeps its scripts' `focus()` and `window.focus()` from moving the focus
+unless it has it already, in it or in a frame under it, or a user's press or key
+is behind the call. The document whose code calls is asked, and not the one the
+focus would go to. Its `autofocus` does nothing either.
+`vertical-scroll` taken from a frame keeps a `scrollIntoView()` in it.
+
+`new Worker(url, { allow })` and `new SharedWorker(url, { allow })` say what the
+worker may use. One handed a feature its page may not use, or may not hand to the
+opaque origin of a `data:` URL, hears `error` and never runs. A worker script's
+own `Permissions-Policy` takes from that.
 
 **A frame whose document is a network error shows an error page of no
 origin** — a connection that failed, a response the runtime's HTTP parser
@@ -5931,6 +6043,10 @@ shown, hidden or faded in over it, and as a scroll moves a fixed or sticky
 box over it. A translucent veil leaves the widget whole, drawn over it
 rather than seen through it, and so does a box wholly inside the field — an
 icon the page sets in it, which is drawn under the widget.
+A `filter` that leaves a box as opaque as it was — `drop-shadow()`, as a
+speech bubble casts, or a colour function — covers as the box does.
+One that fades it, `blur()`, an `opacity()` below 1 or a `url()`, leaves the
+widget whole.
 A label that a negative margin pulls back over the control before it on its
 line covers it the same way.
 In a vertical flow a widget is placed and cut where the page draws its box.
@@ -7565,6 +7681,8 @@ lines and along each from the start of the line, in a `row-reverse` row
 right to left as drawn; `flex-flow`, along its flex flow, by `order`;
 `grid-rows` and `grid-columns`, a grid's by the row and then the column
 each is placed in, or the other way round; `grid-order`, a grid's by
+`order`; `grid-lanes-track`, a grid lanes container's a lane after another,
+`grid-lanes-flow`, across its lanes in rows, and `grid-lanes-order`, by
 `order`; and `source-order`, a flex, grid or block container's in the
 markup's order — and under any of them, `reading-order` on an item puts it
 before those of a higher one, its equals keeping that order. What an item
@@ -8343,8 +8461,10 @@ An `inline list-item` counts too, and has its marker inside it, at the start
 of its text, whatever `list-style-position` says.
 A `list-style-type` is any counter style of CSS Counter Styles 3 — the numeric
 ones of twenty-odd scripts, the kana, the Chinese, Japanese and Korean
-longhands to 10¹⁶, `ethiopic-numeric` — one an `@counter-style` rule defines, over
-them or extending them, or `symbols()`; the marker is the style's prefix,
+longhands to 10¹⁶, `ethiopic-numeric`, `nko-ordinal` — one of the W3C's
+[Ready-made Counter Styles](https://w3c.github.io/predefined-counter-styles/),
+134 more for the scripts and languages of the world, one an `@counter-style`
+rule defines, over them or extending them, or `symbols()`; the marker is the style's prefix,
 number and suffix, set off by the suffix's space in its own face, or against
 the text where the suffix has none, as `、` does, and its direction is its own.
 A `@counter-style`'s integers may be calculations, a relative length in one of
@@ -9437,6 +9557,8 @@ gaps the values before and after it leave; with no auto repeat the gaps take
 the list in turn, over and over, and a flex container counts its gaps on
 through every line.
 The shorthand's list is of whole rules.
+`getComputedStyle` reads each list as it was written, its repeats as they
+were, and a shorthand where its longhands' lists have one shape.
 They are painted just above the container's border and under what it holds,
 cut to its padding box where it clips its overflow and moved with its content
 as it scrolls, each on its gap's middle as wide as it says whatever the gap's
@@ -9515,6 +9637,11 @@ A grid, a flex container or a multicol container that columns break has its
 rules drawn in each piece, as the whole box has them, where its pieces stand;
 a row gap a break falls in has no rule (3.6), and nor has one a piece starts
 or ends with, since a break comes straight before or after it.
+A rule's end at a break is a cap.
+A grid's column rule runs on to the break through a gap the break falls in,
+and a flex container's ends where its line does.
+An empty grid, a grid's empty rows and a subgrid break between their rows, as
+rows with something in them do, and the gap at the break is dropped.
 A piece that clones its edges has its part of the rules inside them, where
 what the box holds stands in it.
 Not here: a grid lanes container that columns break, a container in a vertical
@@ -10801,7 +10928,11 @@ compositor:
   delay — a transition goes over in its delay as well, its layer holding
   where it starts, as the transition does — so a fade and a turn on one
   element go over as two animations on its layer, each with its own
-  timing. An element and its pseudo-elements each go on a layer of their
+  timing.
+  A transition on something else still in its delay keeps nothing off a
+  layer, where it begins no sooner than those on the layer end: the element
+  is the document's again by then. Zen Garden 219's sidebar turns flat on a
+  layer in a second, and the document then moves it down by its `top`. An element and its pseudo-elements each go on a layer of their
   own, a `::before`'s or an `::after`'s inside its element's where both
   animate: a button that pulses with a spinner drawn by its `::before` is
   two layers;
@@ -10951,6 +11082,10 @@ is under it is the document's until it stops.
 A layer's raster is painted again only where what it holds changed: a frame of
 an animation that lays out again a box laid out apart — 219's marquees, moved
 by `text-indent` — paints again the layer that box is in, and no other.
+A box held still on a layer is painted no further than what of it can show,
+where the pane around the document has nothing to scroll and no other layer is
+inside its own: 219's sidebar, its cable art far above the window, was
+painted a thousand device pixels taller than anything that showed.
 
 A box whose outer `box-shadow` is in transition, beside what no layer carries
 — a colour, a border — puts its shadows alone on a layer, as a part that is
@@ -12354,7 +12489,12 @@ a `<span>` in a `div::selection { background: red }` is selected in red, and a
 A rule that sets one of the two leaves the other at none, so
 `::selection { color: blue }` draws no band, and text no rule reaches is drawn
 in `selectionColor`.
-Selected text keeps its own decorations and shadows.
+Selected text keeps its own shadows, under the band, and its own lines, in the
+selection's colour where it has one; a `text-shadow` of the `::selection`'s own
+is cast over the band.
+`currentColor` in it is the colour the text has under it, a custom highlight's
+where one lights the text there (3.6.3).
+A visited link's is styled with `:visited` matching, as its text is.
 A selection over glyphs taller than their line covers them, and one over a
 tall line fills it.
 An image in the selection is lit in the same colour, an opaque one at half its
@@ -13187,7 +13327,8 @@ sides' shorthands, `scroll-margin` and
 flow has, `border` and its eight edges, `outline`, `overflow`, `gap`,
 `grid-gap`, `border-spacing`, `flex`, `flex-flow`, `place-content`,
 `place-items`, `place-self`, `grid-row`, `grid-column`, `grid-area`,
-`list-style`, `background`, `columns`, `column-rule`, `row-rule`, `rule`,
+`list-style`, `background`, `columns`, `column-rule`, `row-rule`, `rule` and
+their `-break`, `-visibility-items` and `-inset` families,
 `transition`, `animation`, `animation-range`, `scroll-timeline`,
 `view-timeline`, `position-try`, `container`, `text-wrap`, `text-box`,
 `text-decoration`, `font-variant` and `font`.
@@ -14227,7 +14368,7 @@ and under what is painted after it, a box positioned over its edge among it.
 A container in a positioned box that is no stacking context is painted with
 that box, and its bars with it, over the box's flow.
 
-**Scroll markers are built in phases: so far their boxes, where they go, which is active, and what a click on a marker or a button does** (CSS
+**A carousel's scroll markers and scroll buttons are boxes the page styles, and work with no script** (CSS
 Overflow 5, 3). A scroll container whose `scroll-marker-group` says `before`
 or `after` has a `::scroll-marker-group` box, its sibling before or after it,
 styled by the rules for it, made whether or not one reaches it, and
@@ -14235,14 +14376,21 @@ blockified, and the containing block of its markers positioned out of the
 flow, `fixed` ones as well; in it is the `::scroll-marker` of
 each element the scroller holds, in the order of the tree, where a rule gives
 the marker a `content`, an item of the group where the group is a flex box
-or a grid. A marker draws its box and no text yet: `content: ""` is all
-these read.
+or a grid, holding what its `content` says, text, counters and images, in a
+link's colour and underlined, as Chrome has one.
+A slide positioned from outside the scroller is not in it, and has no marker.
+A group is layout contained whatever the page says, so its markers are painted
+over what is in the flow, and size contained as well unless it is `absolute` or
+`fixed`, so one in the flow with no height of its own takes no room, as Chrome
+computes it.
+The root element's group and buttons are in its own box, and scroll the
+viewport.
 The group and the buttons are the scroller's, and outside it: a build of
 what is in a scroller with a group widens to the scroller, which makes the
 group again, and a tail of what holds the scroller starts after them. An element's `::scroll-button()`s are boxes too (4): one for
 each direction a rule gives a `content`, `*` naming all four and `up`,
-`left`, `right` and `down` the logical ones as a horizontal flow from left
-to right has them, siblings after the element and its `::after` and before
+`left`, `right` and `down` the logical ones in the scroller's writing mode
+and direction, siblings after the element and its `::after` and before
 a group placed after it, in the order block-start, inline-start,
 inline-end, block-end, and items blockified where what holds them is a flex
 box or a grid, each holding what its `content` says, text, counters and
@@ -14267,16 +14415,26 @@ is the marker's, kept apart from its element's own, so a slide that is an
 A click on a marker scrolls its element into view, `start` on both axes,
 in the scroller its group is of, lined up as a snap area where the scroller
 snaps (3.1.5; `activateScrollControlAt`).
-A click on an enabled button scrolls its element a page its way, as Page
-Down does, seven eighths of the scrollport, and on a disabled one does
-nothing (4); a button's direction is read as a horizontal flow from left
-to right has it.
+A click on an enabled button scrolls its element a page its way, 85% of the
+scrollport as in Chrome, at once unless its `scroll-behavior` is `smooth`,
+and on a disabled one does nothing (4).
+It takes the focus, and follows no link around the scroller; a button of an
+element that scrolls nothing is no control, and the click is the link's.
+`:hover` and `:active` after a marker, a button or the group are the
+pointer's over it, the group's over its markers as well, in an `:is()`, a
+`:where()` or a `:not()` too.
+`getComputedStyle` answers for each, whether or not it has a box: a button by
+any direction that comes to it, and nothing for the marker of an element in no
+group.
+A size query for the group or a button looks past the scroller, which it is
+beside.
 The page hears the click on the element the marker or the button is of,
 and cancelling it scrolls nothing.
 A marker takes the focus (3.1.4, 7): in `links` mode Tab reaches every
 marker of a group, and in `tabs` mode only the active one, or the first
 where none is, the left and up arrows moving the focus to the marker
-before it and the right and down ones to the one after it, round the group,
+before it and the right and down ones to the one after it, as the scroller's
+writing mode and direction run, round the group,
 each scrolling to its slide.
 Enter and Space on a focused marker scroll to its slide, and a click on a
 marker in `tabs` mode leaves the focus on it, where in `links` mode Tab goes
@@ -14306,8 +14464,9 @@ scroll-button-disabled-no-focus has it.
 Enter and Space on a focused button scroll a page its way, and the button is
 `:focus`, and `:focus-visible` where the focus shows; the page hears the
 focus at the scroller, as for a marker.
-Not yet: what is in a slide that is not active hidden from an assistive
-technology, and text `content`, such as a `counter()` or an `attr()`.
+Not yet: `::column` and its markers, a group that scrolls to keep its active
+marker in view, `interactivity`, and what is in a slide that is not active
+hidden from an assistive technology.
 
 **A scroll marker group of links lights the one scrolled to** (CSS Overflow
 5, 3.1.2 and 3.1.7):
@@ -14326,17 +14485,18 @@ them all, a target in a scroll container of its own reached through that
 container, each target's place the scroll that brings it to the scrollport's
 start, the places no scroll reaches spread through the first and last
 eighth of the scrollport, and the last at or before the scroll, or one whose
-start is in the first half of the scrollport where the one before it is
-more than half a scrollport behind.
+start is in the first half of the scrollport and nearer the scroll than the
+one before it.
+What the last scroll brought into view, a marker's slide or a
+`scrollIntoView()`'s target, is the active one wherever that left it, until
+the scroller is anywhere else (3.1.6).
 The view works it out after each layout and each scroll, the pane's
 included, and tells a change as one of `-rx-scroll-marker`, an attribute
 nothing has (`noteScrollMarkers`), and only a document with a rule that
 tests one of the three pays for it. The ids and the names a fragment finds
 are indexed once a tree, each hash link keeps the element it named, and a
 scroll that moved nothing the markers read leaves them as they were.
-Not here: the scroller's current scroll target, so a link pressed is active
-where its target ends up rather than at once, a smooth scroll's eventual
-place, and the axes of a vertical writing mode, which are read as the page
+Not here: a smooth scroll's eventual place, and the axes of a vertical writing mode, which are read as the page
 has them.
 Pressing a link scrolls to its target where the page's scripts run, which
 scroll every container around it into view; where none run, that is the
@@ -14880,6 +15040,8 @@ Its button is the page's own `<button>`, where its first child is one, which
 the UA sheet makes `display: contents` and a press on which is a press on
 the select, a `<selectedcontent>` in it showing a copy of the selected
 option; or else the selected option's label.
+In a select that takes many a `<selectedcontent>` holds a copy of every
+option, and shows those selected.
 A press opens its picker as the button goes down, and so do an arrow key,
 Enter and Space while it has the focus: a box in the top layer anchored to it, below it and as wide
 at least by `position-area` and its fallbacks, framed, holding its options
@@ -16094,7 +16256,7 @@ a step of the history that Reload sends again. A tab shows the page's
 `<title>` and its icon; Ctrl+T (⌘T on macOS) opens one. It is where the
 component's policy — nothing fetched, nothing
 run — meets an application's: the browser fetches what a page asks for, and
-runs a page's scripts only where its toolbar's **JS** switch is on for the
+runs a page's scripts only where **Develop › JavaScript** is on for the
 site, every site with `BROWSER_SCRIPTS=1` — `<Html scripts>`, with the
 browser's own seams for each of [Scripts](#scripts)' defaults it fills in:
 its network, its history, its title and its chords. Its network is

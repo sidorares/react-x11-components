@@ -59,11 +59,14 @@ import { matrix4Of, matrixOf, outOfPlane } from './css/transform.js';
 import type { Matrix } from './css/transform.js';
 import {
   facesAway,
+  invertProjection,
   lift as lift4,
   multiply4,
+  projectRect,
+  projectionOf,
   translate4,
 } from './css/transform3d.js';
-import type { Mat4 } from './css/transform3d.js';
+import type { Mat4, Projection } from './css/transform3d.js';
 import { inkColor, resolve } from './css/values.js';
 import {
   perspectiveAround,
@@ -335,7 +338,7 @@ export function liftOf(
       transform: moves,
     });
   }
-  // the earliest `visibility` jump a transition makes after a delay
+  // the earliest start of a transition no layer carries, still in its delay
   let jumps = Infinity;
   // A transition is one iteration from where it starts to where it ends,
   // holding its start through its delay, as the layer does while it waits
@@ -352,18 +355,25 @@ export function liftOf(
       // nor one a page gave an effect, which the document draws
       if (run.effect !== undefined) return null;
       if (host.now >= run.start + run.duration) continue;
-      // A `visibility` that jumps at the end of a delay, as a fade out that
-      // hides what it faded says it does (`transition: opacity .4s,
-      // visibility 0s .6s`), is the document's to make once the layer is
-      // given back: allowed where it jumps no sooner than every track
-      // ends. A deck's slide going out was turned down for it, and painted
-      // by the document at every frame of its slide and fade.
-      if (field === 'visibility' && !(run.duration > 0)) {
+      // One on what a layer does not carry, still in its delay, is the
+      // document's to run once the layer is given back, which the render
+      // server's word that every track ended brings: allowed where it
+      // begins no sooner than they do. The box holds where it starts until
+      // then, as the raster draws it. A fade out that hides what it faded
+      // says so (`transition: opacity .4s, visibility 0s .6s`), and a
+      // deck's slide going out was painted by the document at every frame;
+      // Zen Garden 219's sidebar flattens in a second and then moves down,
+      // and was drawn in perspective tiles for all of it.
+      if (
+        !LIFTABLE.has(field) ||
+        (field === 'visibility' && !(run.duration > 0))
+      ) {
+        if (host.now >= run.start) return null;
         jumps = Math.min(jumps, run.start);
         continue;
       }
       // a jump at the end of a delay has no frames to run
-      if (!LIFTABLE.has(field) || !(run.duration > 0)) return null;
+      if (!(run.duration > 0)) return null;
       if (field === 'opacity') (fade ??= []).push([field, run]);
       else (turn ??= []).push([field, run]);
     }
@@ -1682,6 +1692,59 @@ export function coveredAfter(
   const over = graze(part.over);
   const fixedOver = part.fixedOver && graze(part.fixedOver);
   return paintedAfter(box, over, fixedOver, above) ?? crowded(tree, box, over);
+}
+
+/** The grid a cropped part's raster is cut on, in device pixels: a clip
+ *  that moves a little keeps the raster it has. */
+const CROP_GRID = 64;
+
+/**
+ * `part` with its raster held to what its matrix takes into `clip`, in the
+ * space of its rect, out to whole `CROP_GRID`s of its reach: a layer cut to
+ * `clip` shows no more of it. Null where there is little to save, or no
+ * saying: a part that moves, which an animation takes elsewhere, and one a
+ * scroll or the viewport drives. Zen Garden 219's sidebar, tilted, reached
+ * a thousand device pixels above the window with the art at its top, and
+ * was painted and copied whole at every frame of the marquees in it.
+ */
+export function croppedPart(part: Part, clip: Rect): Part | null {
+  if (part.lift.id !== 'still' || part.animations.length) return null;
+  const { reach, origin, transform: m } = part;
+  const projection: Projection =
+    m.length === 16
+      ? projectionOf(m as Mat4)
+      : [m[0], m[2], m[4], m[1], m[3], m[5], 0, 0, 1];
+  const inverse = invertProjection(projection);
+  if (!inverse) return null;
+  // what of the clip it draws in: past that, a clip may reach beyond the
+  // vanishing line of a turned part, whose points come back from all of it
+  const drawn = mapRect(reach, m, origin.x, origin.y);
+  const region = drawn ? meet(clip, drawn) : null;
+  if (!region) return null;
+  const back = projectRect(
+    inverse,
+    region.x - origin.x,
+    region.y - origin.y,
+    region.width,
+    region.height,
+  );
+  if (!Number.isFinite(back.x) || !Number.isFinite(back.y)) return null;
+  if (!(back.width > 0 && back.height > 0)) return null;
+  // a pixel round it, which its edge is sampled from, and out to the grid
+  const down = (at: number) => Math.floor((at - 1) / CROP_GRID) * CROP_GRID;
+  const up = (at: number) => Math.ceil((at + 1) / CROP_GRID) * CROP_GRID;
+  const x = down(back.x + origin.x);
+  const y = down(back.y + origin.y);
+  const seen = meet(reach, {
+    x,
+    y,
+    width: up(back.x + back.width + origin.x) - x,
+    height: up(back.y + back.height + origin.y) - y,
+  });
+  if (!seen) return null;
+  return seen.width * seen.height < 0.9 * reach.width * reach.height
+    ? { ...part, reach: seen }
+    : null;
 }
 
 /** How far into what a part shows something painted after it may reach

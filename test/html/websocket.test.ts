@@ -351,6 +351,26 @@ test('a socket is held to the document’s connect-src, a secure page’s ws: en
   await q.until('plain|open|');
 });
 
+test(
+  'a data: worker of a secure page opens no ws: socket, though its own address says nothing of how it came',
+  { timeout: 60_000 },
+  async () => {
+    const sockets = new FakeSockets((c) => c.open());
+    const worker = `
+      const ws = new WebSocket('ws://insecure.test/');
+      ws.onopen = () => postMessage('open');
+      ws.onclose = (e) => postMessage('close ' + e.code);`;
+    const p = await page(
+      LOG +
+        `var w = new Worker('data:text/javascript,' + encodeURIComponent(${JSON.stringify(worker)}));` +
+        'w.onmessage = function (e) { log("worker", e.data); };',
+      { webSocket: sockets },
+    );
+    assert.equal(await p.until('worker|'), 'close 1006');
+    assert.equal(sockets.connections.length, 0);
+  },
+);
+
 test('a secure page’s ws: endpoint its connect-src refuses is told as a connect-src violation, as every engine asks the policy before Mixed Content', async () => {
   const sockets = new FakeSockets((c) => c.open());
   const p = await page(

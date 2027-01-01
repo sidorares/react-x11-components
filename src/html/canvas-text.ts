@@ -10,6 +10,7 @@
 // a pixel and through any matrix (`canvasRaster` in `dom.ts`).
 
 import { canvasFontText } from './computed.js';
+import { stretchKeyword } from './css/values.js';
 import { scriptFontFace } from './css/parse.js';
 import type { FontFaceInit } from './css/parse.js';
 import { fontQuery } from './css/style.js';
@@ -24,6 +25,7 @@ import { fontAxes } from './layout/axes.js';
 import { SMALL_CAPS_SCALE, fontOf, hasSmallCaps } from './layout/inline.js';
 import { openTypeLanguage } from './layout/opentype-language.js';
 import type { FontsLike } from './layout/inline.js';
+import { onlyOf } from './text-cut.js';
 import { strokeOf } from './text-stroke.js';
 
 /** What the element a canvas is drawn by lends it. */
@@ -128,18 +130,58 @@ export interface TextRaster extends FontLengths {
 export interface CanvasFont {
   text: string;
   size: number;
+  /** The width it names, by its keyword. */
+  stretch: string;
+}
+
+/** A string shaped (`CanvasText.shape`): how far it advances, and its
+ *  clusters in the string's order. */
+export interface ShapedString {
+  width: number;
+  /** Each its start and its end in the string, in UTF-16 units, its left
+   *  edge from the string's own and its width, both in the font's size, and
+   *  its bidi level. */
+  clusters: [number, number, number, number, number][];
+}
+
+/** A stretch of a layout's text, and where across it is set. */
+interface Extent {
+  from: number;
+  to: number;
+  left: number;
+  right: number;
+}
+
+/** A run of a layout's line: ntk's has its glyphs. */
+interface CoveredRun {
+  start: number;
+  end: number;
+  x: number;
+  width: number;
+  run?: {
+    direction?: string;
+    glyphs?: readonly { ax: number; codePoints: readonly number[] }[];
+  };
 }
 
 /** The slice of a text layout this reads. Structural, as ever. */
 interface CoveredLayout {
   width: number;
-  lines?: readonly { baseline: number }[];
+  lines?: readonly {
+    x?: number;
+    baseline: number;
+    runs?: readonly CoveredRun[];
+  }[];
+  caretPosition?(index: number): { x: number };
   coverage?(options: { pad: number }): {
     width: number;
     height: number;
     data: Uint8Array;
   } | null;
 }
+
+/** A string that ends on white space, whatever closes an override after it. */
+const ENDS_ON_SPACE = /\s[\u200e\u200f\u202a-\u202e\u2066-\u2069]*$/;
 
 /** As many fonts as a chart or a page of a document uses, and a bound on a
  *  page that makes a new one for each string. */
@@ -185,7 +227,11 @@ export class CanvasText {
     const root = parent && top ? this._host.styleOf(top) : null;
     const style = cascade.canvasFont(value, parent, this._host.families, root);
     if (!style) return null;
-    return { text: canvasFontText(style), size: style.fontSize };
+    return {
+      text: canvasFontText(style),
+      size: style.fontSize,
+      stretch: stretchKeyword(style.fontStretch) ?? 'normal',
+    };
   }
 
   /** What a font a context holds comes to now, which a face landing moves,
@@ -381,7 +427,7 @@ export class CanvasText {
     size: number,
     setting: TextSetting,
   ): number {
-    if (text.length === text.trimEnd().length) return layout.width;
+    if (!ENDS_ON_SPACE.test(text)) return layout.width;
     const whole = this._layout(fonts, style, `${text}.`, size, setting);
     const dot = this._layout(fonts, style, '.', size, setting);
     return Math.max(layout.width, whole.width - dot.width);
@@ -438,8 +484,9 @@ export class CanvasText {
 
   /**
    * A string's coverage set at `size`, which is in the raster's pixels, or
-   * its stroke's where `stroke` is a pen's width in them. Null where the
-   * engine sets no coverage.
+   * its stroke's where `stroke` is a pen's width in them; or, `only` given,
+   * of those ranges of the string, each glyph where the whole string has it.
+   * Null where the engine sets no coverage.
    */
   raster(
     font: string,
@@ -447,39 +494,47 @@ export class CanvasText {
     size: number,
     setting: TextSetting,
     stroke: number,
+    only: readonly [number, number][] | null = null,
   ): TextRaster | null {
-    const pieces = onOneLine(text);
-    if (pieces.length > 1) {
-      if (setting.direction === 'rtl') pieces.reverse();
-      const alike = pieces.map((piece) => ({ text: piece, setting }));
-      return this._rasters(font, alike, size, stroke);
-    }
     // each run of one direction is set from an origin of its own: in one
     // raster those after the first were set at the fraction of its pixel
     // the ones before came to
-    const runs = directionalRuns(text, setting.direction);
-    if (runs) {
-      const each = runs.map(({ text, direction }) => ({
-        text,
-        setting: { ...setting, direction },
-      }));
-      return this._rasters(font, each, size, stroke);
+    const pieces = piecesOf(text, setting);
+    if (pieces.length > 1) {
+      return this._rasters(font, pieces, size, stroke, only);
     }
+    return this._raster(font, pieces[0], size, stroke, only);
+  }
+
+  /** The raster of one of a string's pieces. */
+  private _raster(
+    font: string,
+    piece: TextPiece,
+    size: number,
+    stroke: number,
+    only: readonly [number, number][] | null,
+  ): TextRaster | null {
+    const { text, setting } = piece;
     // a face that is in as it is asked for sets this very string
     this._want(font, text);
     const fonts = this._host.fonts();
     const style = this._style(font);
     if (!fonts || !style) return null;
     const layout = this._layout(fonts, style, text, size, setting);
+    const shown = only && stretchesOf(piece, only);
+    const inked = shown ? partOf(layout, shown) : layout;
     let pad = Math.ceil(size / 2 + stroke) + 2;
-    let covered = layout.coverage?.({ pad });
+    let covered = inked.coverage?.({ pad });
     if (!covered) return null;
     // a glyph that reaches past half an em of its line, as WPT's CanvasTest
     // `D` reaches a whole em before its origin, is set again with room for
     // it, or its ink is cut at the raster's edge
     if (touchesEdge(covered.data, covered.width, covered.height)) {
       pad = Math.ceil(size * 2 + stroke) + 2;
-      covered = layout.coverage?.({ pad }) ?? covered;
+      covered = inked.coverage?.({ pad }) ?? covered;
+    }
+    if (shown && inked === layout) {
+      covered = { ...covered, data: columnsOf(covered, pad, layout, shown) };
     }
     const lengths = this._lengths(fonts, style, size);
     const advance = this._advance(fonts, style, layout, text, size, setting);
@@ -499,17 +554,100 @@ export class CanvasText {
     };
   }
 
-  /** The rasters of a string's pieces (`onOneLine`, `directionalRuns`) side
-   *  by side on their baseline, from the left. */
+  /**
+   * What `shapeText` reads of a string: its clusters, each as few letters as
+   * can be set apart — a grapheme, or a ligature's all — and where each is.
+   * Null where there is no text engine.
+   */
+  shape(font: string, text: string, setting: TextSetting): ShapedString | null {
+    this._want(font, text);
+    const fonts = this._host.fonts();
+    const style = this._style(font);
+    if (!fonts || !style) return null;
+    const size = style.fontSize;
+    const extents: Extent[] = [];
+    let at = 0;
+    for (const piece of text ? piecesOf(text, setting) : []) {
+      // an engine leaves the spaces a line ends on out of its runs, so they
+      // are set with a letter after them, which is left out here
+      const spaces = piece.text !== piece.text.trimEnd();
+      const set = spaces ? `${piece.text}.` : piece.text;
+      const layout = this._layout(fonts, style, set, size, piece.setting);
+      const own = extentsOf(layout, set).filter(
+        (e) => e.from < piece.text.length,
+      );
+      const start = spaces ? Math.min(...own.map((e) => e.left)) : 0;
+      for (const { from, to, left, right } of own) {
+        // a control the piece is held to its direction by is no letter
+        const units = piece.at.slice(from, to).filter((unit) => unit >= 0);
+        if (!units.length) continue;
+        extents.push({
+          from: Math.min(...units),
+          to: Math.max(...units) + 1,
+          left: at + left - start,
+          right: at + right - start,
+        });
+      }
+      const alone = spaces
+        ? this._layout(fonts, style, piece.text, size, piece.setting)
+        : layout;
+      at += this._advance(fonts, style, alone, piece.text, size, piece.setting);
+    }
+    extents.sort((a, b) => a.from - b.from);
+    const levels =
+      setting.direction === 'rtl' || TURNS.test(text)
+        ? embeddingLevelsOf(text, setting.direction)
+        : null;
+    const clusters: ShapedString['clusters'] = [];
+    let end = 0;
+    let next = 0;
+    for (const { index, segment } of new Intl.Segmenter().segment(text)) {
+      // the rest of a ligature: its glyph is the cluster's before
+      const joined = index < end;
+      let left = Infinity;
+      let right = -Infinity;
+      const to = Math.max(end, index + segment.length);
+      while (next < extents.length && extents[next].from < to) {
+        const e = extents[next++];
+        left = Math.min(left, e.left);
+        right = Math.max(right, e.right);
+        end = Math.max(end, e.to);
+      }
+      const last = clusters[clusters.length - 1];
+      const known = right >= left;
+      if (joined) {
+        last[1] = Math.max(end, to);
+        if (known) {
+          const far = Math.max(last[2] + last[3], right);
+          last[2] = Math.min(last[2], left);
+          last[3] = far - last[2];
+        }
+      } else {
+        clusters.push([
+          index,
+          Math.max(end, to),
+          known ? left : last ? last[2] + last[3] : 0,
+          known ? right - left : 0,
+          levels ? levels[index] : 0,
+        ]);
+      }
+      end = Math.max(end, to);
+    }
+    return { width: at, clusters };
+  }
+
+  /** The rasters of a string's pieces (`piecesOf`) side by side on their
+   *  baseline, from the left. */
   private _rasters(
     font: string,
-    pieces: readonly { text: string; setting: TextSetting }[],
+    pieces: readonly TextPiece[],
     size: number,
     stroke: number,
+    only: readonly [number, number][] | null,
   ): TextRaster | null {
     const parts: TextRaster[] = [];
-    for (const { text, setting } of pieces) {
-      const part = this.raster(font, text, size, setting, stroke);
+    for (const piece of pieces) {
+      const part = this._raster(font, piece, size, stroke, only);
       if (!part) return null;
       parts.push(part);
     }
@@ -601,6 +739,150 @@ function onOneLine(text: string): string[] {
   return MANDATORY.test(text) ? text.split(AFTER_MANDATORY) : [text];
 }
 
+/** A piece of a string set as one layout. */
+interface TextPiece {
+  text: string;
+  setting: TextSetting;
+  /** Where each unit of `text` is in the string: -1 for a control of ours. */
+  at: number[];
+}
+
+/** The pieces a string is set in, from the left (`onOneLine`,
+ *  `directionalRuns`). */
+function piecesOf(text: string, setting: TextSetting): TextPiece[] {
+  const out: TextPiece[] = [];
+  let from = 0;
+  const lines = onOneLine(text).map((line) => {
+    const at = from;
+    from += line.length;
+    return { line, at };
+  });
+  if (setting.direction === 'rtl') lines.reverse();
+  for (const { line, at } of lines) {
+    const runs = directionalRuns(line, setting.direction);
+    if (!runs) {
+      out.push({
+        text: line,
+        setting,
+        at: Array.from({ length: line.length }, (_, i) => at + i),
+      });
+      continue;
+    }
+    for (const run of runs) {
+      out.push({
+        text: run.text,
+        setting: { ...setting, direction: run.direction },
+        at: run.at.map((unit) => (unit < 0 ? -1 : at + unit)),
+      });
+    }
+  }
+  return out;
+}
+
+/** The stretches of a piece's text that are in some ranges of the string. */
+function stretchesOf(
+  piece: TextPiece,
+  only: readonly [number, number][],
+): { from: number; to: number }[] {
+  const out: { from: number; to: number }[] = [];
+  piece.at.forEach((unit, i) => {
+    if (!only.some(([from, to]) => unit >= from && unit < to)) return;
+    const last = out[out.length - 1];
+    if (last?.to === i) last.to = i + 1;
+    else out.push({ from: i, to: i + 1 });
+  });
+  return out;
+}
+
+/** A layout with only the glyphs of some stretches of its text, or itself
+ *  where it hands over no glyphs (CoreText's, DirectWrite's). */
+function partOf(
+  layout: CoveredLayout,
+  stretches: readonly { from: number; to: number }[],
+): CoveredLayout {
+  const runs = layout.lines?.[0]?.runs;
+  if (!runs?.every((r) => r.run?.glyphs)) return layout;
+  return onlyOf(layout as never, stretches) as unknown as CoveredLayout;
+}
+
+/** The coverage of a layout that hands over no glyphs with nothing but the
+ *  columns some stretches of its text are set in. */
+function columnsOf(
+  covered: { width: number; height: number; data: Uint8Array },
+  pad: number,
+  layout: CoveredLayout,
+  stretches: readonly { from: number; to: number }[],
+): Uint8Array {
+  const { width, height, data } = covered;
+  const out = new Uint8Array(data.length);
+  const text = layout.lines?.[0]?.runs?.reduce((n, r) => Math.max(n, r.end), 0);
+  for (const e of extentsOf(layout, 'x'.repeat(text ?? 0))) {
+    if (!stretches.some((s) => s.from < e.to && s.to > e.from)) continue;
+    const from = Math.max(0, Math.round(pad + e.left));
+    const to = Math.min(width, Math.round(pad + e.right));
+    for (let row = 0; row < height; row += 1) {
+      const at = row * width;
+      out.set(data.subarray(at + from, at + to), at + from);
+    }
+  }
+  return out;
+}
+
+/** Where across its line each glyph of a layout is, with the text it draws;
+ *  or each character, where the layout hands over no glyphs. */
+function extentsOf(layout: CoveredLayout, text: string): Extent[] {
+  const out: Extent[] = [];
+  const line = layout.lines?.[0];
+  const from = line?.x ?? 0;
+  for (const r of line?.runs ?? []) {
+    const rtl = r.run?.direction === 'rtl';
+    const glyphs = r.run?.glyphs;
+    if (glyphs) {
+      let at = rtl ? r.end : r.start;
+      let x = from + r.x;
+      for (const g of glyphs) {
+        let units = 0;
+        for (const cp of g.codePoints) units += cp > 0xffff ? 2 : 1;
+        const right = x + g.ax;
+        if (units) {
+          if (rtl) at -= units;
+          out.push({ from: at, to: at + units, left: x, right });
+          if (!rtl) at += units;
+        } else if (out.length) {
+          // a glyph more of the character before, a mark's
+          const last = out[out.length - 1];
+          last.right = Math.max(last.right, right);
+        }
+        x = right;
+      }
+      continue;
+    }
+    // a caret's index is in code points, and at a run's ends the run's own
+    // edge is the character's: a caret there may be the next run's
+    let index = [...text.slice(0, r.start)].length;
+    let at = r.start;
+    let edge: number | null = null;
+    for (const ch of text.slice(r.start, r.end)) {
+      const to = at + ch.length;
+      index += 1;
+      const near: number = edge ?? from + (rtl ? r.x + r.width : r.x);
+      const far: number =
+        to >= r.end
+          ? from + (rtl ? r.x : r.x + r.width)
+          : (layout.caretPosition?.(index).x ?? near);
+      out.push({
+        from: at,
+        to,
+        left: Math.min(near, far),
+        right: Math.max(near, far),
+      });
+      edge = far;
+      at = to;
+    }
+  }
+  return out;
+}
+
 /** What may turn a text about: a letter of a script that reads from right
  *  to left, or a control of the bidi algorithm's. */
 const TURNS =
@@ -619,10 +901,10 @@ const BIDI_CONTROL = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 function directionalRuns(
   text: string,
   direction: 'ltr' | 'rtl',
-): { text: string; direction: 'ltr' | 'rtl' }[] | null {
+): { text: string; direction: 'ltr' | 'rtl'; at: number[] }[] | null {
   if (!TURNS.test(text)) return null;
   const levels = embeddingLevelsOf(text, direction);
-  const runs: { text: string; level: number }[] = [];
+  const runs: { text: string; level: number; at: number[] }[] = [];
   let held = false;
   for (let i = 0; i < text.length; i += 1) {
     if (BIDI_CONTROL.test(text[i])) {
@@ -630,8 +912,10 @@ function directionalRuns(
       continue;
     }
     const last = runs[runs.length - 1];
-    if (last && last.level === levels[i]) last.text += text[i];
-    else runs.push({ text: text[i], level: levels[i] });
+    if (last && last.level === levels[i]) {
+      last.text += text[i];
+      last.at.push(i);
+    } else runs.push({ text: text[i], level: levels[i], at: [i] });
   }
   if (runs.length < 2) return null;
   for (let at = Math.max(...runs.map((r) => r.level)); at > 0; at -= 1) {
@@ -644,22 +928,33 @@ function directionalRuns(
       i = Math.max(i, end);
     }
   }
-  return runs.map(({ text, level }) => {
+  return runs.map(({ text, level, at }) => {
     const rtl = level % 2 === 1;
     const own = rtl ? 'rtl' : 'ltr';
     if (
       !held ||
       embeddingLevelsOf(text, own).every((at) => (at % 2 === 1) === rtl)
     ) {
-      return { text, direction: own };
+      return { text, direction: own, at };
     }
     // letters turned about are the same letters from the other end
     if (rtl && !HELD_TOGETHER.test(text)) {
-      return { text: [...text].reverse().join(''), direction: 'ltr' };
+      const units: number[] = [];
+      let from = text.length;
+      for (const ch of [...text].reverse()) {
+        from -= ch.length;
+        units.push(...at.slice(from, from + ch.length));
+      }
+      return {
+        text: [...text].reverse().join(''),
+        direction: 'ltr',
+        at: units,
+      };
     }
     return {
       text: `${rtl ? '\u202e' : '\u202d'}${text}\u202c`,
       direction: own,
+      at: [-1, ...at, -1],
     };
   });
 }

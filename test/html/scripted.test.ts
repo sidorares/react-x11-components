@@ -330,20 +330,35 @@ test('a page that adopted a sheet hands the element the same sheets as its scrip
   // element restyles the whole document when its `stylesheet` is another
   // array: merged afresh at every render, GitHub's pages, which adopt the
   // popover polyfill's sheet, were styled whole at each class a script set
+  let go: (() => void) | null = null;
   const page = await shown(
     '<style>.a { color: rgb(0, 0, 0) }</style>' +
       '<p id="z" class="a">z</p><p id="out"></p><script>' +
       'var sheet = new CSSStyleSheet(); sheet.replaceSync(".b { color: rgb(1, 2, 3) }");' +
       'document.adoptedStyleSheets = [sheet];' +
       'var z = document.getElementById("z"), out = document.getElementById("out");' +
-      'setTimeout(function () { z.className = "b"; out.textContent = "b";' +
-      '  setTimeout(function () { z.className = "a"; out.textContent = "a";' +
-      '    setTimeout(function () { sheet.insertRule(".a { color: rgb(4, 5, 6) }", 1);' +
-      '      out.textContent = "edited"; }, 200);' +
-      '  }, 200);' +
-      '}, 200);' +
+      // each step waits for the test, which reads what the one before left
+      'fetch("b").then(function () { z.className = "b"; out.textContent = "b"; return fetch("a"); })' +
+      '.then(function () { z.className = "a"; out.textContent = "a"; return fetch("edited"); })' +
+      '.then(function () { sheet.insertRule(".a { color: rgb(4, 5, 6) }", 1);' +
+      '  out.textContent = "edited"; });' +
       '</script>',
-    { scripts: true },
+    {
+      scripts: {
+        fetch: (request) =>
+          new Promise((answer) => {
+            go = () =>
+              answer({
+                url: request.url,
+                status: 200,
+                statusText: 'OK',
+                redirected: false,
+                headers: [],
+                body: '',
+              });
+          }),
+      },
+    },
   );
   const view = (
     page.handle as unknown as {
@@ -351,22 +366,34 @@ test('a page that adopted a sheet hands the element the same sheets as its scrip
     }
   ).ref.current;
   const z = () => findById(page.handle.document, 'z')!;
-  const rest = () => act(() => new Promise((r) => setTimeout(r, 30)));
-  await until(page, 'out', (s) => s === 'b');
-  await rest();
+  /** The page's next step, once it waits for it, and `<Html>` rendered
+   *  again for what it changed, with sheets that `are` as they are to be. */
+  const step = async (name: string, are: (sheets: unknown) => boolean) => {
+    const end = Date.now() + 5000;
+    const turn = () => act(() => new Promise((r) => setTimeout(r, 1)));
+    while (!go && Date.now() < end) await turn();
+    assert.ok(go, `the page waits for its step ${name}`);
+    const [before, answer] = [view.props, go];
+    go = null;
+    answer();
+    const rendered = () => view.props !== before && are(view.props.stylesheet);
+    while (!(page.text('out') === name && rendered()) && Date.now() < end) {
+      await turn();
+    }
+    assert.equal(page.text('out'), name);
+    assert.ok(rendered(), `<Html> is rendered after step ${name}`);
+  };
+  await step('b', Array.isArray);
   assert.equal(page.handle.computedStyle(z())?.color, 'rgb(1, 2, 3)');
   const sheets = view.props.stylesheet;
-  assert.ok(Array.isArray(sheets), 'the adopted sheet reaches the element');
-  await until(page, 'out', (s) => s === 'a');
-  await rest();
+  await step('a', () => true);
   assert.equal(page.handle.computedStyle(z())?.color, 'rgb(0, 0, 0)');
   assert.ok(
     view.props.stylesheet === sheets,
     'the same array after the refresh rendered <Html> again',
   );
   // and a sheet the page edits is another sheet
-  await until(page, 'out', (s) => s === 'edited');
-  await rest();
+  await step('edited', (now) => now !== sheets);
   assert.equal(page.handle.computedStyle(z())?.color, 'rgb(4, 5, 6)');
 });
 

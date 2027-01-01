@@ -225,7 +225,8 @@ because borders here are all-edges and these marks each have to sit on one
 side. The `outline` tab is one `<canvas>` drawn behind the label: no box style
 says a corner that curves the other way, and the feet reach past the trigger.
 Two things follow. The strip keeps the `radius` clear at each end for the first
-and last tab's feet, which a `paddingLeft` or `paddingRight` of yours replaces.
+and last tab's feet, which a `paddingLeft` or `paddingRight` of yours replaces;
+one smaller than the radius cuts a foot off.
 And the selected trigger is raised over its neighbours, so hovering the next
 tab cannot paint over a foot. Two more consequences are deliberate:
 
