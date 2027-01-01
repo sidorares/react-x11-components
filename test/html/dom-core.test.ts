@@ -2825,3 +2825,59 @@ test('a click a page dispatches ticks a disabled box, and one on what a box hold
   );
   assert.deepEqual(out, [true, [true], false, false, true, false, false, true]);
 });
+
+test('a link has its sheet once it is in, and a default-style pragma chooses the alternates of its title', async () => {
+  // CSSOM 6.3 and HTML 4.2.5.3; WPT dom/nodes/insertion-removing-steps
+  const sheet = 'https://example.com/late.css';
+  const page = await scriptedPage(
+    `<link rel="alternate stylesheet" title="alt" href="https://example.com/alt.css">
+     <div id="box">x</div><script>
+     addEventListener('load', function () {
+       var seen = [];
+       var link = document.createElement('link');
+       link.rel = 'stylesheet';
+       link.href = '${sheet}';
+       var before = document.styleSheets.length;
+       link.onload = function () {
+         seen.push(link.sheet !== null, document.styleSheets.length - before);
+         // another of the address that is in already has none of its own yet
+         var twin = link.cloneNode();
+         document.head.append(twin);
+         seen.push(twin.sheet);
+         twin.remove();
+         window.shown = [];
+         var ask = 'shown.push(getComputedStyle(box).display)';
+         var early = document.createElement('script');
+         early.textContent = ask;
+         var late = document.createElement('script');
+         late.textContent = ask;
+         var meta = document.createElement('meta');
+         meta.httpEquiv = 'default-style';
+         meta.content = 'alt';
+         document.head.append(early, meta, late);
+         console.log('out ' + JSON.stringify(seen.concat(shown)));
+       };
+       document.head.append(link);
+       seen.push(link.sheet, document.styleSheets.length - before);
+     });
+     </script>`,
+    5000,
+    {},
+    1,
+    undefined,
+    {
+      [sheet]: 'p{color:red}',
+      'https://example.com/alt.css': '#box{display:none}',
+    },
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    null,
+    0,
+    true,
+    1,
+    null,
+    'block',
+    'none',
+  ]);
+  page.result.unmount();
+});

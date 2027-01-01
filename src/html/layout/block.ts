@@ -229,6 +229,7 @@ import {
   CLAMPED,
   isBlank,
   unclampBox,
+  FIT_FACTORS,
 } from './boxes.js';
 import type {
   BoxTree,
@@ -259,6 +260,7 @@ import {
   EMPTY_BASE_BASELINES,
   faceExtentOf,
   edgeMetric,
+  fittedStyle,
   featuresOf,
   isButton,
   joinsBefore,
@@ -7639,7 +7641,9 @@ function roomPast(
   style: ComputedStyle,
   over: boolean,
 ): number {
-  const metric = edgeMetric(fonts, style, over);
+  // at the size `text-fit` set the line in
+  const f = FIT_FACTORS.get(line) ?? 1;
+  const metric = edgeMetric(fonts, fittedStyle(style, f), over);
   return over ? line.baseline - metric : line.height - line.baseline - metric;
 }
 

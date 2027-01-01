@@ -501,7 +501,6 @@ import {
   anonymousMade,
   awaitedIntrinsics,
   columned,
-  fittedFace,
   intrinsicsOf,
   hasGround,
   laidApart,
@@ -761,6 +760,7 @@ import type { SurfaceLike } from './surfaces.js';
 import {
   bidiControls,
   contentAreaOf,
+  fittedOn,
   faceExtentOf,
   faceLineHeight,
   fadeRun,
@@ -856,6 +856,7 @@ import {
   paintCover,
   recolouredRuns,
   imageObjectPainter,
+  drawsPaint,
   paintDocument,
   rootScheme,
   paintLiftedBox,
@@ -6205,11 +6206,22 @@ export class HtmlViewNode extends Node {
     return null;
   }
 
-  /** Whether a `<link>`'s stylesheet has yet to come, where it has none for
-   *  a page to read. */
+  /** Whether a `<link>`'s sheet is still to come, asked for or about to be:
+   *  until it is in, a page finds no sheet on it (HTML 4.6.7.12). */
   sheetPending(el: Element): boolean {
-    const state = this._resources.state(attr(el, 'href') ?? '');
-    return state === 'pending' || state === null;
+    // as the scan has it, which what was read is kept by
+    const href = attr(el, 'href');
+    if (!href || linkApplies(el, relTokens(attr(el, 'rel'))) === 'no') {
+      return false;
+    }
+    const state = this._resources.state(href);
+    if (state === 'failed') return false;
+    // one the parser made has what is in already as it is made, as Chrome
+    // has it (WPT's HTMLLinkElement-load-event)
+    if (state === 'ready' && this._parserMade(el)) return false;
+    // by the element, since another's of the same address may be in; and one
+    // that had a sheet keeps it until the next its `href` names is in
+    return !this._sheetsInForce.has(el) && !this._sheetTold.has(el);
   }
 
   /**
@@ -34931,6 +34943,7 @@ export class HtmlViewNode extends Node {
         else void Promise.resolve().then(ask);
       },
       imageFailed: (url) => this._resources.state(url) === 'failed',
+      imageWaits: (url) => this._resources.state(url) === 'pending',
       imageReadable: (url) => this._resources.readable(url),
       surface: (width, height) => this._surface(width, height),
       tilesKept: (key, width, height, draw) =>
@@ -38056,7 +38069,6 @@ function fragmentHeights(box: Box, bands: Rect[], fonts: FontsLike): void {
   let block = box.parent;
   while (block && !block.lines) block = block.parent;
   if (!block?.lines?.length) return;
-  const face = contentAreaOf(fonts, box.style);
   const byTop = new Map<number, LineBox>();
   for (const line of block.lines) byTop.set(line.y, line);
   for (let i = 0; i < bands.length; i += 1) {
@@ -38068,7 +38080,7 @@ function fragmentHeights(box: Box, bands: Rect[], fonts: FontsLike): void {
     // with nothing on the line to say it of
     const raised = !band.width || SHIFTED_LINES.has(line);
     const baseline = line.y + line.baseline - (raised ? raiseOn(line, box) : 0);
-    const fitted = fittedFace(face, line);
+    const fitted = contentAreaOf(fonts, fittedOn(box.style, line));
     const top = baseline - fitted.ascent - box.padTop - box.borderTop;
     const bottom = baseline + fitted.descent + box.padBottom + box.borderBottom;
     bands[i] = { x: band.x, y: top, width: band.width, height: bottom - top };
@@ -39154,7 +39166,7 @@ function fragmentRows(
   line: LineBox,
   fonts: FontsLike,
 ): { top: number; bottom: number } {
-  const face = fittedFace(faceExtentOf(fonts, box.style), line);
+  const face = faceExtentOf(fonts, fittedOn(box.style, line));
   const raise = SHIFTED_LINES.has(line) ? raiseOn(line, box) : 0;
   const baseline = line.y + line.baseline - raise;
   return {
@@ -39979,8 +39991,9 @@ function inShadowTree(node: AnyNode): boolean {
 
 /**
  * Whether a `<meta>` is one the cascade reads (`metaColorScheme`,
- * `pragmaLanguage`): a `name="color-scheme"` or an `http-equiv=
- * "content-language"` — as it is, or with `name` read as `value`, as it
+ * `pragmaLanguage`): a `name="color-scheme"`, or an `http-equiv=
+ * "content-language"` or `"default-style"` — as it is, or with `name` read
+ * as `value`, as it
  * was before a change of that attribute. Any other is an element like any:
  * the Guardian's scripts, Next.js's and npm's put in the `<meta>`s of a
  * page's social cards and referrer policy, and each restyled the whole
@@ -39992,7 +40005,9 @@ function pragmaMeta(el: Element, name?: string, value?: string): boolean {
       ? value!
       : (attr(el, attribute) ?? '').trim().toLowerCase();
   return (
-    read('name') === 'color-scheme' || read('http-equiv') === 'content-language'
+    read('name') === 'color-scheme' ||
+    read('http-equiv') === 'content-language' ||
+    read('http-equiv') === 'default-style'
   );
 }
 
@@ -41311,21 +41326,6 @@ function withRepeats(box: Box, ink: Rect): Rect {
     }
   }
   return out;
-}
-
-/** Whether a style draws a `paint()` image, whose painter may read any of
- *  its properties. */
-function drawsPaint(style: ComputedStyle): boolean {
-  const draws = (image: Parameters<typeof urlOf>[0]): boolean => {
-    const url = urlOf(image);
-    return url !== null && paintOf(url) !== null;
-  };
-  return (
-    draws(style.backgroundImage) ||
-    !!style.backgroundImages?.some(draws) ||
-    draws(style.borderImage.source) ||
-    style.mask.images.some(draws)
-  );
 }
 
 function hoverChange(

@@ -1937,6 +1937,8 @@ export class ScriptRunner {
 
   private _add(request: ScriptRequest): void {
     if (this._disposed || this.host.inert.has(request.element)) return;
+    // one an insert under way has yet to reach is that insert's to start
+    if (this.host.scriptsPending.has(request.element)) return;
     // a classic one the parser of a written document made is that
     // parser's to run, in its order (`_frameDrive`): a view of the document
     // reports it too, and taken here it was marked started and fetched
