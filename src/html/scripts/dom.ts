@@ -613,6 +613,7 @@ export function installDom(
     'cssEventsHeard',
     'selectionHeard',
     'slotsHeard',
+    'focusResets',
     'signalSlots',
     'ceIs',
     'parent',
@@ -2834,6 +2835,7 @@ export function installDom(
   /** Whether a page listens for `slotchange`, which has the host watch
    *  slot assignment (`_slotsMoved`) from then on. */
   let slotsHeard = false;
+  let focusResetHeard = false;
   /** Whether a script has attached a shadow root, from which the host
    *  watches slot assignment too (`attachShadow`): what is signalled is
    *  taken at each microtask, and dispatched where a listener is there to
@@ -2856,6 +2858,10 @@ export function installDom(
     if (type === 'slotchange' && !slotsHeard) {
       slotsHeard = true;
       call('slotsHeard');
+    }
+    if (type === 'focusreset' && !focusResetHeard) {
+      focusResetHeard = true;
+      call('focusResets', 1);
     }
     if (
       !cssEventsHeard &&
@@ -45459,6 +45465,7 @@ export function installDom(
     enumerable: true,
   });
   handlerProperty(Document.prototype, 'readystatechange');
+  handlerProperty(Document.prototype, 'focusreset');
   // Fullscreen 2's handlers are Element's and Document's, and no window's,
   // each checking what it is called on
   for (const type of ['fullscreenchange', 'fullscreenerror']) {
@@ -63328,7 +63335,9 @@ export function installDom(
       // (DOM 4.3, "notify mutation observers", steps 2 and 3)
       const signalled =
         slotsHeard || slotsTracked ? idList(call('signalSlots')) : [];
-      for (const id of observing.size ? idList(call('observed')) : []) {
+      for (const id of observing.size || focusResetHeard
+        ? idList(call('observed'))
+        : []) {
         const observer = observing.get(id);
         if (!observer) continue;
         const records = observer.takeRecords();
@@ -63342,6 +63351,11 @@ export function installDom(
       // a slot nobody listens for hears nothing, and costs no path
       for (const id of slotsHeard ? signalled : []) {
         dispatch(wrap(id), trusted(new Event('slotchange', { bubbles: true })));
+      }
+      // a document whose focused element was taken out, with no focus given
+      // since, hears so in the same microtask (whatwg/html#11995)
+      for (const id of focusResetHeard ? idList(call('focusResets')) : []) {
+        dispatch(wrap(id), trusted(new Event('focusreset')));
       }
     });
   };
@@ -81238,7 +81252,7 @@ export function installDom(
   // the host queued a record for an observer of this realm's, or observes
   // a removed node for one: the mutation observer microtask, queued now
   entry('__moQueued', () => {
-    if (observing.size) notifyObservers();
+    if (observing.size || focusResetHeard) notifyObservers();
     return true;
   });
   // the parser put nodes in the document since a script ran — the host
