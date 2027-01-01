@@ -9077,6 +9077,18 @@ const AT_HEIGHT = new WeakMap<
 >();
 
 /**
+ * A `calc-size()` of `auto` as a least size, which on a box with a ratio is
+ * worked out from its automatic minimum (CSS Values 5, 9; CSS Sizing 4, 5.2):
+ * null where the least size is none of it.
+ */
+function autoLeast(
+  keyword: ContentSize | null,
+  sized: SizeOf | null,
+): SizeOf | null {
+  return !keyword && sized && (sized.calc || sized.size !== 0) ? sized : null;
+}
+
+/**
  * A width its ratio gave a box, no narrower than its content at its
  * narrowest where its least width is `auto` and it shows what overflows
  * it — the automatic minimum of a box with a ratio (5.2) — though no
@@ -9089,9 +9101,10 @@ function ratioMinimum(
   ctx?: LayoutContext,
 ): number {
   const style = box.style;
+  const sized = autoLeast(style.minWidthKeyword, style.minWidthSize);
   if (
     !ctx ||
-    style.minWidth !== AUTO ||
+    (style.minWidth !== AUTO && !sized) ||
     style.minWidthKeyword ||
     scrolls(style)
   ) {
@@ -9112,7 +9125,13 @@ function ratioMinimum(
       ? Infinity
       : (resolveOrNull(style.maxWidth, containingWidth) ?? Infinity) +
         (style.boxSizing === 'border-box' ? 0 : box.setExtraX);
-  return Math.max(width, Math.min(box.intrinsicMinContent, max));
+  const least = Math.min(box.intrinsicMinContent, max);
+  return Math.max(
+    width,
+    sized
+      ? sizedBy(sized, least, box.setExtraX, style.boxSizing, containingWidth)
+      : least,
+  );
 }
 
 /** A table cell's height as its content came to, border box, apart from a
@@ -9215,11 +9234,23 @@ export function finishHeight(box: Box, contentHeight: number): void {
       // the ratio's height, grown to what the box holds unless it clips it
       // or has a least height of its own (5.2: the automatic minimum of a
       // box with a ratio is its content, and `min-height: 0` is none)
+      const { style } = box;
+      const sizedLeast = autoLeast(style.minHeightKeyword, style.minHeightSize);
       const automatic =
-        box.style.minHeight === AUTO &&
-        box.style.minHeightKeyword === null &&
-        !scrolls(box.style);
-      contentHeight = automatic ? Math.max(ratio, contentHeight) : ratio;
+        (style.minHeight === AUTO || sizedLeast !== null) &&
+        style.minHeightKeyword === null &&
+        !scrolls(style);
+      const least =
+        automatic && sizedLeast
+          ? sizedBy(
+              sizedLeast,
+              contentHeight + extra,
+              box.setExtraY,
+              style.boxSizing,
+              box.percentHeightBase,
+            ) - extra
+          : contentHeight;
+      contentHeight = automatic ? Math.max(ratio, least) : ratio;
       // and a keyword for a limit is the height the ratio makes of the
       // width, where only the automatic minimum is the content's (CSS
       // Sizing 4, 5.1, w3c/csswg-drafts#5032)
@@ -9496,7 +9527,8 @@ function blockWidth(
     // a width its height gives it through its ratio
     const fromRatio = ratioWidth(box);
     if (fromRatio !== null) {
-      const clamped = clampWidth(box, fromRatio, percentBase, ctx);
+      const width = sizedWidth(box, fromRatio, percentBase);
+      const clamped = clampWidth(box, width, percentBase, ctx);
       return ratioMinimum(box, clamped, percentBase, ctx);
     }
     const room = Math.max(0, available);
@@ -10081,7 +10113,8 @@ function shrinkToFitWidth(
   // a width its height gives it through its ratio, as a block's
   const fromRatio = ratioWidth(box);
   if (fromRatio !== null) {
-    const clamped = clampWidth(box, fromRatio, available, ctx);
+    const width = sizedWidth(box, fromRatio, available);
+    const clamped = clampWidth(box, width, available, ctx);
     return ratioMinimum(box, clamped, available, ctx);
   }
   // `fit-content` is what shrink-to-fit is; the other two are not bounded
@@ -10678,10 +10711,20 @@ function itemWithin(
   // and greatest heights is
   size = compressed ? edges : own ? size : transferred(size);
   const held = heldAtItsContent(style);
-  if (through !== null && held && child.kind !== 'replaced') {
+  const sizedLeast = autoLeast(style.minWidthKeyword, style.minWidthSize);
+  if (
+    through !== null &&
+    (held || (sizedLeast && !scrolls(style))) &&
+    child.kind !== 'replaced'
+  ) {
     const narrowest = least();
     if (narrowest === null) return null;
-    size = Math.max(size, narrowest);
+    size = Math.max(
+      size,
+      sizedLeast
+        ? sizedBy(sizedLeast, narrowest, child.setExtraX, style.boxSizing, NaN)
+        : narrowest,
+    );
   }
   const before = size;
   if (basis !== null) {
@@ -11966,11 +12009,11 @@ function sizeReplaced(
         stretchRoom - box.marginLeft - box.marginRight - box.horizontalExtra,
       )
     : null;
-  const width =
+  let width =
     style.widthKeyword === 'stretch' && stretchedWidth !== null
       ? stretchedWidth
       : across(style.width);
-  const height =
+  let height =
     stretchedHeight !== null
       ? Math.max(0, stretchedHeight - box.verticalExtra)
       : down(style.height);
@@ -12007,7 +12050,7 @@ function sizeReplaced(
   // a limit that is its content's: what its ratio makes of the size it has the
   // other way, and else its natural one (CSS Sizing 3, 5.1), narrowest and
   // widest alike
-  const tall =
+  const heldDown = (height: number | null): number | null =>
     height === null
       ? null
       : Math.max(
@@ -12019,6 +12062,7 @@ function sizeReplaced(
               : (down(style.maxHeight) ?? Infinity),
           ),
         );
+  let tall = heldDown(height);
   const contentWidth = (none: number): number => {
     if (tall !== null && ratio > 0) return widthOf(tall);
     // one of a ratio alone is as wide as its room, which is no limit
@@ -12043,6 +12087,31 @@ function sizeReplaced(
     if (iw === null && ih === null && ratio > 0) return heightOf(room());
     return ih ?? (iw !== null && ratio > 0 ? heightOf(iw) : own.height);
   };
+  // a `calc-size()` of `auto` or of a keyword is worked out from the size that
+  // gives it (CSS Values 5, 9), its height first, which its width may be of
+  const sizedDown = (sized: SizeOf, of: number): number =>
+    sizedBy(
+      sized,
+      of + box.verticalExtra,
+      box.setExtraY,
+      style.boxSizing,
+      base,
+    ) - box.verticalExtra;
+  const sizedAcross = (sized: SizeOf, of: number): number =>
+    sizedBy(
+      sized,
+      of + box.horizontalExtra,
+      box.setExtraX,
+      style.boxSizing,
+      containingWidth,
+    ) - box.horizontalExtra;
+  if (style.heightSize && style.height === AUTO) {
+    height = sizedDown(style.heightSize, height ?? contentHeight());
+    tall = heldDown(height);
+  }
+  if (style.widthSize && style.width === AUTO) {
+    width = sizedAcross(style.widthSize, width ?? contentWidth(room()));
+  }
   // A control is compressed along its line by a percentage of a size, so it
   // has no narrowest and what fits its room is no more than that (CSS Sizing
   // 3, 5.2.2); and a range has no least size across it, as in Chrome

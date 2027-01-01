@@ -96,6 +96,56 @@ test('calc-size() sizes a box from the size its keyword would give it', async ()
   assert.strictEqual(boxOf(el, 'j').height, 20);
 });
 
+test('calc-size() sizes a canvas, a column flex item and a box with a ratio from what auto or a keyword gives each', async () => {
+  // WPT's css-values/calc-size/calc-size-replaced-element, -flex-basis-on-
+  // column and -aspect-ratio-001 to -005
+  const canvas = (id: string, style: string) =>
+    `<canvas id="${id}" width="60" height="20" style="display:block;${style}"></canvas>`;
+  const { node } = await render(
+    '<style>body{margin:0}.w{width:150px}.h{height:150px}</style>' +
+      canvas('a', 'width:calc-size(max-content, size * 2)') +
+      canvas('b', 'width:calc-size(auto, size / 2)') +
+      canvas('c', 'height:calc-size(min-content, size + 10px)') +
+      canvas('d', 'width:30px;height:calc-size(auto, size * 2)') +
+      canvas(
+        'e',
+        'box-sizing:border-box;padding:10px;width:calc-size(auto, size * 2)',
+      ) +
+      '<div style="display:flex;flex-direction:column;height:200px">' +
+      '<div id="f" style="flex:0 0 calc-size(auto, size * 1.6 + 23px);height:50px"></div>' +
+      '<div id="g" style="flex:0 0 calc-size(stretch, size * 2 - 10%)"></div></div>' +
+      '<div id="h" style="aspect-ratio:1/2;height:100px;width:calc-size(auto, size + 50px)"></div>' +
+      '<div id="i" style="aspect-ratio:2/1;width:100px;min-height:calc-size(auto, size - 50px)">' +
+      '<div class="h"></div></div>' +
+      '<div id="j" style="aspect-ratio:1/2;height:100px;min-width:calc-size(auto, size - 50px)">' +
+      '<div class="w"></div></div>' +
+      '<div id="k" style="width:fit-content">' +
+      '<div style="aspect-ratio:1/2;height:100px;min-width:calc-size(auto, size - 50px)">' +
+      '<div class="w"></div></div></div>',
+    400,
+  );
+  const el = view(node);
+  const sizes = [...'abcdefghijk'].map((id) => {
+    const { width, height } = boxOf(el, id);
+    return `${id} ${Math.round(width)}x${Math.round(height)}`;
+  });
+  assert.deepStrictEqual(sizes, [
+    'a 120x40',
+    'b 30x10',
+    'c 90x30',
+    // of the height its ratio makes of its width
+    'd 30x20',
+    // twice its border box, and its content box through the ratio
+    'e 160x67',
+    'f 400x103',
+    'g 400x380',
+    'h 100x100',
+    'i 100x100',
+    'j 100x100',
+    'k 100x100',
+  ]);
+});
+
 test('margins of both signs collapse to the largest and the most negative of all', async () => {
   // 2, -4, 0, 14, -4 and 2 are 14 less 4: taken two at a time they came
   // to 8, and the block after them stood two pixels high (CSS 2.1 8.3.1)

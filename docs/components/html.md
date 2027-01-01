@@ -10343,6 +10343,11 @@ A percentage of a height that is not there is none, where `height: 10%` is
 `auto`; of a basis, which all of it waits for, it is `auto` as well.
 Every kind of box is sized so, in a block's flow, as a float, out of the flow,
 and as a flex or a grid item, and each is what a box holding it measures.
+An image, a canvas or a form control is worked out from its natural size, or
+from what its ratio makes of its other side, and carries the other side along;
+and `auto` as a least size is, on a box with an `aspect-ratio`, its content.
+A flex column whose own height is a `calc-size()` does not shrink its items to
+it.
 
 A page reads what it wrote, canonically and with its lengths resolved,
 wherever the size reads as computed: `calc-size(fit-content, size + 10px)`
