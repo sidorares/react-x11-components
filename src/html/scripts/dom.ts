@@ -25911,7 +25911,9 @@ export function installDom(
       const scale = Math.max(Math.hypot(a, b), Math.hypot(c, d));
       reach += (most + shift) * (Number.isFinite(scale) ? scale : 1);
     }
-    if (ctxFilter && ctxFilter !== 'none') reach += cssReach(ctxFilter);
+    if (ctxFilter.startsWith('<')) {
+      reach += layerReach(ctxFilter, 'none', em, IDENTITY);
+    } else if (ctxFilter !== 'none') reach += cssReach(ctxFilter);
     reach = Math.ceil(reach);
     return reach > 0 && reach <= 1024 ? reach : 0;
   };
@@ -25924,14 +25926,15 @@ export function installDom(
     state.height -= 2 * room;
     state.room = 0;
   };
-  const layerFilterOf = (filter: Any): string | null => {
+  const layerFilterOf = (
+    filter: Any,
+    where = "Failed to execute 'beginLayer' on 'CanvasRenderingContext2D'",
+  ): string | null => {
     if (filter === undefined || filter === null) return null;
     if (typeof filter !== 'object' && typeof filter !== 'function') {
       const text = String(filter);
       return text ? text : null;
     }
-    const where =
-      "Failed to execute 'beginLayer' on 'CanvasRenderingContext2D'";
     const fail = (what: string): never => {
       throw new TypeError(`${where}: ${what}`);
     };
@@ -26121,6 +26124,42 @@ export function installDom(
       ? `<filter x="-100%" y="-100%" width="300%" height="300%" color-interpolation-filters="sRGB">${markup}</filter>`
       : null;
   };
+
+  /**
+   * `new CanvasFilter(…)`, the filter objects a layer takes made into a value
+   * a context's `filter` is set to and reads back: what each comes to, a CSS
+   * filter or the markup of an SVG `<filter>`, `none` where it names nothing
+   * it knows.
+   */
+  const CANVAS_FILTERS = new WeakMap<object, string>();
+  const canvasFilterClass = (): Any =>
+    class CanvasFilter {
+      get [Symbol.toStringTag](): string {
+        return 'CanvasFilter';
+      }
+      constructor(...given: Any[]) {
+        const where = "Failed to construct 'CanvasFilter'";
+        if (!given.length) {
+          throw new TypeError(
+            `${where}: 1 argument required, but only 0 present.`,
+          );
+        }
+        const text = layerFilterOf(given[0], where) ?? 'none';
+        CANVAS_FILTERS.set(
+          this,
+          text.startsWith('<') || call('canvasFilter', text) === true
+            ? text
+            : 'none',
+        );
+      }
+    };
+  /** Whether a `<filter>` draws where nothing was: the noise of a turbulence,
+   *  an alpha made of none. Such a one is run over the whole canvas. */
+  const drawsFromNothing = (markup: string): boolean =>
+    /<fe(?:Turbulence|FuncA)|\bbias="/.test(markup) ||
+    [...markup.matchAll(/type="matrix" values="([^"]*)"/g)].some(
+      (m) => Number(m[1].split(' ')[19]) > 0,
+    );
 
   const CONTEXT_STATE = {
     fillStyle: '#000000',
@@ -26545,7 +26584,7 @@ export function installDom(
       const state = canvasState(this._canvas);
       if (state.rec) nativeBail(this._canvas, state);
       const how = this._howOf();
-      const ctxFilter = this._state.filter;
+      const ctxFilter = this._filterText();
       this.save();
       const entry = this._stack[this._stack.length - 1];
       const [a, b, c, d] = this._matrix;
@@ -26861,6 +26900,7 @@ export function installDom(
         (colourOf(st.shadowColor)?.[3] ?? 0) > 0;
       if (
         shadowed ||
+        st.filter !== 'none' ||
         NATIVE_JS_OPS.has(st.globalCompositeOperation) ||
         (style !== undefined &&
           typeof style !== 'string' &&
@@ -27730,11 +27770,24 @@ export function installDom(
             : null,
       };
     }
+    /** The context's filter, a `CanvasFilter` as what it comes to. */
+    _filterText(): string {
+      const filter = this._state.filter;
+      return typeof filter === 'string'
+        ? filter
+        : (CANVAS_FILTERS.get(filter) ?? 'none');
+    }
     /** How far past what a draw paints the context's filter reaches, or
      *  null where there is none, or it does nothing (HTML 4.12.5.1.21). */
     _filterReach(): number[] | null {
-      const filter = this._state.filter;
+      const filter = this._filterText();
       if (filter === 'none') return null;
+      if (filter.startsWith('<')) {
+        const far = drawsFromNothing(filter)
+          ? 1e7
+          : layerReach(filter, 'none', this._state[FONT_SIZE], IDENTITY);
+        return [far, far, far, far];
+      }
       const key = `${this._state[FONT_SIZE]}|${filter}`;
       let reach = FILTER_REACHES.get(key);
       if (reach === undefined) {
@@ -27785,14 +27838,18 @@ export function installDom(
         const from = ((y0 + y) * width + x0) * 4;
         part.set(layer.data.subarray(from, from + w * 4), y * w * 4);
       }
+      const filter = this._filterText();
       const raw = call(
         'canvasFilterRun',
-        this._state.filter,
+        filter,
         // and where the layer is on which canvas, for a `url()`'s
         // `<filter>`: an `OffscreenCanvas` is in no document to have one
         `${w},${h},${this._state[FONT_SIZE]},${
           this._canvas instanceof HTMLCanvasElement ? this._canvas._id : 0
-        },${x0},${y0},${width},${height}`,
+        },${x0},${y0},${width},${height}${
+          // a `<filter>` of a page's objects is in the canvas's pixels
+          filter.startsWith('<') ? `,1,0,0,1,${-x0},${-y0}` : ''
+        }`,
         base64OfBytes(new Uint8Array(part.buffer)),
       );
       // what it drew tells what no page may read, so the canvas is no
@@ -28523,6 +28580,10 @@ export function installDom(
         // a filter list or `none`, kept as it was written; anything else,
         // a CSS-wide keyword among them, is ignored
         if (name === 'filter') {
+          if (v && typeof v === 'object' && CANVAS_FILTERS.has(v)) {
+            this._state.filter = v;
+            return;
+          }
           if (call('canvasFilter', str(v)) === true)
             this._state.filter = str(v);
           return;
@@ -77397,6 +77458,11 @@ export function installDom(
     'USBIsochronousInTransferResult',
     'USBIsochronousOutTransferResult',
   ];
+  let canvasFilterMade: Any = null;
+  lateInterfaces(['CanvasFilter'], () => ({
+    CanvasFilter: (canvasFilterMade ??= canvasFilterClass()),
+  }));
+
   /** `navigator.usb` and its interfaces, a secure context's alone, which a
    *  service worker has none of. */
   const placeUsbApis = (service = false): void => {

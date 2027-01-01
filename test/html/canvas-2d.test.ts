@@ -1225,3 +1225,40 @@ test("getContext('2d') converts its options each time, whether or not there is a
     'TypeError',
   ]);
 });
+
+test('a CanvasFilter is a filter of objects, which a context reads back, runs over each draw and takes from another', async () => {
+  // WPT's 2d.filter.canvasFilterObject.*: `CanvasFilter` was not defined
+  const out = await inPage(
+    `var seen = [];
+     var why = function (f) { try { f(); } catch (e) { return e.name; } };
+     seen.push(why(function () { new CanvasFilter(); }), why(function () { new CanvasFilter({ name: 'gaussianBlur' }); }));
+     var red = new CanvasFilter({ name: 'componentTransfer', funcR: { type: 'linear', slope: 0, intercept: 1 } });
+     x.filter = red; seen.push(x.filter === red, String(x.filter));
+     x.filter = 'no filter'; seen.push(x.filter === red);
+     x.fillStyle = '#000'; x.fillRect(5, 5, 10, 10); seen.push(at(10, 10), at(20, 10));
+     x.save(); x.filter = 'none'; x.fillRect(20, 5, 10, 10); seen.push(at(25, 10)); x.restore();
+     x.fillRect(35, 5, 10, 10); seen.push(at(40, 10));
+     x.filter = new CanvasFilter([{ name: 'dropShadow', dx: 15, dy: 10, stdDeviation: 0, floodColor: '#0f0' }, { name: 'nothing known' }]);
+     x.fillRect(60, 5, 10, 10); seen.push(at(65, 10), at(80, 20));
+     x.filter = new CanvasFilter({ name: 'nothing known' }); x.fillRect(90, 5, 5, 5); seen.push(at(92, 7));
+     var o = new OffscreenCanvas(40, 40).getContext('2d');
+     o.filter = new CanvasFilter({ name: 'turbulence', baseFrequency: 0.1, type: 'fractalNoise' }); o.fillRect(0, 0, 1, 1);
+     seen.push(o.getImageData(35, 35, 1, 1).data[3] > 0);
+     return seen;`,
+  );
+  assert.deepEqual(out, [
+    'TypeError',
+    'TypeError',
+    true,
+    '[object CanvasFilter]',
+    true,
+    [255, 0, 0, 255],
+    [0, 0, 0, 0],
+    [0, 0, 0, 255],
+    [255, 0, 0, 255],
+    [0, 0, 0, 255],
+    [0, 255, 0, 255],
+    [0, 0, 0, 255],
+    true,
+  ]);
+});

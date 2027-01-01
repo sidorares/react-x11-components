@@ -2283,6 +2283,12 @@ them, and to another peer the host can reach.
   resizes the element once a frame of that size is shown.
   A canvas transferred to a worker keeps the `lang` and `direction` its
   element had, for a context's `lang = 'inherit'` and `direction = 'inherit'`.
+- **A filter of objects**: `new CanvasFilter({ name: 'gaussianBlur',
+  stdDeviation: 4 })`, or a list of them, is a value `ctx.filter` takes and
+  reads back, in a page and a worker. The names are the ones a layer's
+  `filter` takes: `gaussianBlur`, `dropShadow`, `colorMatrix`,
+  `componentTransfer`, `convolveMatrix` and `turbulence`.
+  One it does not know does nothing.
 - **A canvas filter's colours are CSS's** (`ctx.filter`): a `drop-shadow()` in
   a system colour or a `light-dark()` is the canvas's own, where the whole
   list was ignored.

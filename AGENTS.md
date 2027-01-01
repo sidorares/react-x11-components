@@ -8790,6 +8790,13 @@ closes a way out a DOM binding opens by accident:
   it drew would tell where the user has been; the run says so with its
   answer (`'!'`), and anything new a filter can read of a link's state
   taints the same way.
+  **A context's `filter` may be a `CanvasFilter`**, an object whose text is
+  kept beside it (`CANVAS_FILTERS`), so anything that runs it or asks what it
+  is reads `_filterText()`, and only the getter reads `_state.filter`. One
+  that draws where nothing was, a turbulence, is run over the whole canvas at
+  each draw (`drawsFromNothing`). And a canvas on the host's context goes on
+  in the realm at its first filtered draw (`_guard`), which that context was
+  handed with no filter at all.
   **A layer (`beginLayer`, Chromium's canvas layers) is `state.data` swapped
   for a bitmap of its own**, the canvas's own kept as `state.base`, so every
   draw reaches it with no change of its own, and `markCanvas` shows nothing
