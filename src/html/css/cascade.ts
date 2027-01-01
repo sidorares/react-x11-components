@@ -11033,11 +11033,7 @@ export class Cascade {
     // and so does an `if()`'s `style()`, which compares in its units
     let queries = false;
     for (const value of own.values()) queries ||= STYLE_QUERY.test(value);
-    if (
-      queries ||
-      trees ||
-      (this._registered && this._setsRegistered(own))
-    ) {
+    if (queries || trees || (this._registered && this._setsRegistered(own))) {
       DECLARED.set(made, {
         own,
         parent,
