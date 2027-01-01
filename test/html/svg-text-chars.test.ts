@@ -497,6 +497,9 @@ test("an SVG text's stroke is drawn, in paint-order's place, and its shadows are
   );
   assert.equal(cast.red, plain.red);
   assert.ok(cast.green > 50 && cast.blue > 50, `${cast.green} ${cast.blue}`);
+  // as opaque as what casts it
+  const faint = await shown('fill:rgba(255,0,0,.5);text-shadow:50px 0 #00f');
+  assert.ok(faint.blue === 0 && faint.inked > plain.inked, `${faint.blue}`);
   // one a rule gives the drawing is its text's, in the text's own size
   const inherited = await shown(
     'fill:none;stroke:#f00;stroke-width:4px',

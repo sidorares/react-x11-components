@@ -67,7 +67,7 @@ import type { FontFamilies } from './fonts.js';
 import type { FilterFunction } from './css/filter.js';
 import { parseFilter } from './css/filter.js';
 import { parseMath } from './css/calc.js';
-import { LIGHT_DARK, lightDark, rgbaOf } from './css/color.js';
+import { LIGHT_DARK, fadeColor, lightDark, rgbaOf } from './css/color.js';
 import {
   AUTO,
   inkColor,
@@ -5628,7 +5628,11 @@ function copyTree(
       onlyPaint(shape(own, what === 'stroke'), what, colour);
     const layers: Element[] = [];
     for (const [i, cast] of [...(shadow ?? []).entries()].reverse()) {
-      const colour = inkColor(cast.color, ink);
+      // as opaque as what casts it
+      const colour = fadeColor(
+        inkColor(cast.color, ink),
+        paintAlpha(paintIn(attribs, paints[0])),
+      );
       let made = drawn(paints[0], colour);
       if (cast.blur > 0 && (filtering ??= drawsForeignObjects())) {
         made = stood(
@@ -6970,6 +6974,12 @@ function inOrder(
         ),
     ),
   );
+}
+
+/** How opaque a paint is: a colour's alpha, and 1 for any other. */
+function paintAlpha(paint: string): number {
+  const color = parseColor(paint);
+  return (color && rgbaOf(color)?.[3]) ?? 1;
 }
 
 /** A copy of a text, and of all in it, that paints one of the two things it
