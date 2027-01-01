@@ -1443,6 +1443,22 @@ or held by a reader is no body. A keepalive request's body counts against
 `User-Agent` is its own, a GET or a HEAD of its own origin carries no
 `Origin`, and a body of bytes goes with no `Content-Type` it did not set.
 
+**`fetchLater()` keeps a request until its document goes** (Fetch 4.12),
+unloaded or put in the back-forward cache, or for `activateAfter`
+milliseconds, and then sends it as any `keepalive` request of the page's.
+An aborted one is never sent.
+A window in a secure context has it, and no worker.
+A document and its frames of one origin may keep 64 KiB for each origin and
+512 KiB in all, counted over the URL, the referrer, the headers and the
+body, and a request over that is a `QuotaExceededError` which says how much
+was left.
+A frame of another origin has 8 KiB of its own, or 64 of the page's where
+its `allow` names `deferred-fetch`.
+What a frame is given is worked out as it is asked for, from where its
+parent's markup sent it.
+Nothing is sent early because the page is in the background, which
+Fetch allows.
+
 **A body is a byte stream, and `bodyUsed` is whether it has been read.**
 A `Request`'s and a `Response`'s body is Fetch's: a stream, and the source
 it was made of, where it was made of one. The stream is a readable byte
@@ -3517,8 +3533,7 @@ instead, and never unloads (below). While it unloads, and after, it goes nowhere
 address assigned is dropped, and `navigation`'s methods are refused with an
 `InvalidStateError`, after the URL and the state they are handed are
 checked, as a detached frame's are. Its scripts stop with its engine, so a
-timer it sets as it goes never fires. Not yet: `navigator.sendBeacon`,
-whose request would have to outlive the document, and a page in a tab the
+timer it sets as it goes never fires. Not yet: a page in a tab the
 host puts behind another, which stays `visible`.
 
 **A step back to a document made again, or a reload of it, puts back

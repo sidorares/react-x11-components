@@ -868,6 +868,9 @@ export interface FetchRequest {
    * runtime's `fetch` such a body as a stream, which it sends once.
    */
   streamedBody?: boolean;
+  /** Whether no service worker hears it (Fetch 2.2.5, a request's
+   *  service-workers mode of "none"): a `fetchLater()`'s. */
+  noWorker?: boolean;
   /** Whether the caller takes the response's body as it arrives
    *  (`FetchResponse.chunks`), as a page's `fetch` does. A host may answer
    *  it whole all the same. */
@@ -4616,6 +4619,14 @@ function shadowIncludingRoot(node: AnyNode): AnyNode {
   }
 }
 
+/** The deferred-fetch quotas, in bytes (Fetch 4.12.1): a top-level
+ *  document's, what it keeps for `deferred-fetch-minimal`, and the two a
+ *  frame may be given. */
+const DEFERRED_TOTAL = 640 * 1024;
+const DEFERRED_KEPT = 128 * 1024;
+const DEFERRED_NORMAL = 64 * 1024;
+const DEFERRED_MINIMAL = 8 * 1024;
+
 export { trustworthy };
 
 /** Whether a URL is one Mixed Content holds back from a secure document:
@@ -5515,6 +5526,14 @@ export class DomShared {
    *  changes nothing of it. */
   readonly startedFramePolicies = new WeakMap<Element, string>();
   readonly framePolicies = new WeakMap<Document, string>();
+  /** The `fetchLater()` requests not yet sent, by number, whichever realm of
+   *  the tree asked: the documents of an origin share a quota
+   *  (`DomHost._deferredQuota`). */
+  readonly deferredFetches = new Map<
+    number,
+    { readonly doc: Document; readonly origin: string; readonly size: number }
+  >();
+  deferredSeq = 0;
   /** Each document's inherited policy (Permissions Policy 9.5), a feature
    *  at a time as it is first asked, and its declared policy (9.6). */
   readonly inheritedPolicies = new WeakMap<Document, Map<string, boolean>>();
@@ -10626,6 +10645,8 @@ export class DomHost {
     }
     this._fetches.clear();
     this._keepalive.clear();
+    for (const id of this._deferredIds) this._s.deferredFetches.delete(id);
+    this._deferredIds.clear();
     for (const fetch of this._mediaFetches.values()) fetch.abort();
     this._mediaFetches.clear();
     this._clips.dispose();
@@ -21443,6 +21464,34 @@ export class DomHost {
         if (b === undefined || b === null) return this._featureAllowed(text(a));
         const doc = this._node(b);
         return doc instanceof Document && this._featureAllowed(text(a), doc);
+      },
+    ],
+    // a `fetchLater()` request held against its document's quota: its
+    // number, 0 for a URL that is not potentially trustworthy, and where it
+    // is over the quota, -1 less what the quota has left
+    [
+      'deferFetch',
+      function (op, a, b, c, d) {
+        const doc = this._node(a);
+        const url = text(b);
+        if (!(doc instanceof Document) || !trustworthy(url)) return 0;
+        const origin = originOf(url);
+        const size = Number(c);
+        const left = this._deferredQuota(doc, origin);
+        if (!(size <= left)) return -1 - left;
+        const id = ++this._s.deferredSeq;
+        this._s.deferredFetches.set(id, { doc, origin, size });
+        this._deferredIds.add(id);
+        return id;
+      },
+    ],
+    // and sent, or aborted
+    [
+      'deferredDone',
+      function (op, a, b, c, d) {
+        const id = Number(a);
+        if (this._deferredIds.delete(id)) this._s.deferredFetches.delete(id);
+        return true;
       },
     ],
     // the same as the page uses it, which reports what a policy refuses
@@ -32811,6 +32860,105 @@ export class DomHost {
     return value;
   }
 
+  /** The numbers of this realm's `fetchLater()` requests not yet sent, which
+   *  give back their quota as the realm goes. */
+  private readonly _deferredIds = new Set<number>();
+
+  /** The document whose quota a document's deferred fetches count against
+   *  (Fetch 4.12.1, "deferred-fetch control document"): itself, or the
+   *  furthest up of an unbroken run of its origin. */
+  private _deferredControl(doc: Document): Document {
+    const origin = this._docOrigin(doc);
+    if (origin === 'null') return doc;
+    for (let at = doc; ;) {
+      const parent = this._frameParent(at);
+      if (!parent || this._docOrigin(parent) !== origin) return at;
+      at = parent;
+    }
+  }
+
+  /**
+   * The deferred-fetch quota a control document has in all, before what is
+   * held against it, and what it reserves for each frame under it that is
+   * sent to another origin (Fetch 4.12.1): 640 KiB for a top-level document,
+   * 128 of them kept for frames by `deferred-fetch-minimal`, and for a frame
+   * what the document around it reserved.
+   *
+   * Worked out as a page asks, from where the document around each frame
+   * sent it, where Fetch reserves as each frame is navigated: a page that
+   * defers no fetch has nothing worked out. The frames are taken in the
+   * order they were made.
+   */
+  private _deferredShare(control: Document): {
+    quota: number;
+    frames: Map<Element, number>;
+  } {
+    const frame = this._s.frameOf.get(control);
+    const allowed = this._featureAllowed('deferred-fetch', control);
+    const minimal = this._featureAllowed('deferred-fetch-minimal', control);
+    let quota = 0;
+    if (!frame) {
+      quota = !allowed
+        ? 0
+        : minimal
+          ? DEFERRED_TOTAL - DEFERRED_KEPT
+          : DEFERRED_TOTAL;
+    } else {
+      const parent = this._frameParent(control);
+      const reserved = parent
+        ? (this._deferredShare(this._deferredControl(parent)).frames.get(
+            frame,
+          ) ?? 0)
+        : 0;
+      if (
+        (allowed && reserved === DEFERRED_NORMAL) ||
+        (minimal && reserved === DEFERRED_MINIMAL)
+      ) {
+        quota = reserved;
+      }
+    }
+    const frames = new Map<Element, number>();
+    let left = DEFERRED_KEPT / DEFERRED_MINIMAL;
+    for (const child of this._s.frameList) {
+      const doc = this._s.frames.get(child);
+      const parent = doc && this._frameParent(doc);
+      if (!parent || this._deferredControl(parent) !== control) continue;
+      const realm = this._realmOf(parent);
+      if (!realm) continue;
+      const container =
+        this._s.containers.get(doc) ?? realm._containerAttributes(child);
+      const sent = container.declared;
+      // one of its own origin shares what its parent has
+      if (sent !== 'null' && sent === this._docOrigin(parent)) continue;
+      const policy = containerPolicy(container, realm._docOrigin(parent));
+      const hands = (feature: string): boolean =>
+        // `'src'` is the very document asked about: where the frame was sent
+        realm._containerValue(parent, feature, sent, policy, true);
+      if (quota >= DEFERRED_NORMAL && hands('deferred-fetch')) {
+        frames.set(child, DEFERRED_NORMAL);
+        quota -= DEFERRED_NORMAL;
+      } else if (!frame && left > 0 && hands('deferred-fetch-minimal')) {
+        frames.set(child, DEFERRED_MINIMAL);
+        left -= 1;
+      }
+    }
+    return { quota, frames };
+  }
+
+  /** What a document may still defer to an origin, in bytes (Fetch 4.12.1,
+   *  "available deferred-fetch quota"). */
+  private _deferredQuota(doc: Document, origin: string): number {
+    const control = this._deferredControl(doc);
+    let { quota } = this._deferredShare(control);
+    let toOrigin = DEFERRED_NORMAL;
+    for (const held of this._s.deferredFetches.values()) {
+      if (this._deferredControl(held.doc) !== control) continue;
+      quota -= held.size;
+      if (held.origin === origin) toOrigin -= held.size;
+    }
+    return Math.max(0, Math.min(quota, toOrigin));
+  }
+
   /** What a document hands the frame its container policy is of, for an
    *  origin: nothing it may not use itself or for that origin, else what the
    *  policy says, else the feature's default. */
@@ -33861,6 +34009,7 @@ export class DomHost {
       ...(raw.stream === true ? { stream: true } : {}),
       ...(agent ? { uaHeaders: agent } : {}),
       ...(raw.streamedBody === true ? { streamedBody: true } : {}),
+      ...(raw.noWorker === true ? { noWorker: true } : {}),
       ...(typeof (raw as { base64?: unknown }).base64 === 'string'
         ? {
             bytes: new Uint8Array(
@@ -34700,7 +34849,11 @@ export class DomHost {
     }
     // a controlled client's request goes to its worker before CORS asks
     // anything of it (Fetch 4.3, "HTTP fetch")
-    if (this.serviceClient?.controlled && /^https?:/i.test(request.url)) {
+    if (
+      this.serviceClient?.controlled &&
+      !request.noWorker &&
+      /^https?:/i.test(request.url)
+    ) {
       if (clock) clock.worker = performance.now();
       // held to the document's policies before a worker hears of it, as at
       // each hop after (Fetch 4.1, "main fetch", step 7)

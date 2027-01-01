@@ -10616,6 +10616,12 @@ a `DataCloneError`.
   the realm is captured before a page can have replaced it. WPT's mocks of these are the runner's (`fake-devices.ts`), and
   tell it what a test set by a line on the console, which is heard before
   the page's next statement.
+- **What a document deferred is sent as it goes, kept or not**
+  (`sendDeferred`, after its `unload` or as it is hidden). Its quota is the
+  host's to say (`deferFetch`), since the documents of a page share it
+  whichever realm runs them: **anything new that ends a document without
+  `unloadOne` or `hideTree` calls `sendDeferred`**, or what it deferred is
+  lost.
 - **An observable's source is run once for all that subscribe to it while its
   subscriber is active** (`observable.ts`), and an operator here observes its
   source as a page does, through `subscribe()` with an internal observer: none
