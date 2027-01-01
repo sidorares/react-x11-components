@@ -772,7 +772,9 @@ test(
     ];
     assert.deepEqual(
       await answered(
-        '<style>#h::part(--p) { width: attr(data-w type(<length>), 1px);' +
+        // a `revert-rule` ahead of them, which styles the part once more
+        '<style>#h::part(--p) { color: revert-rule;' +
+          ' width: attr(data-w type(<length>), 1px);' +
           ' order: sibling-index() }</style><img id="i">' +
           '<div id="h" data-w="30px"><template shadowrootmode="open">' +
           '<i></i><b part="--p" data-w="5px"></b></template></div>',

@@ -15329,6 +15329,7 @@ export class Cascade {
     let back = styles.get(key);
     if (!back) {
       const styling = this._styling;
+      const hosts = this._partHosts;
       const root = this._root;
       back = this._cascadeStyle(
         roll.el,
@@ -15339,6 +15340,7 @@ export class Cascade {
         roll,
       );
       this._styling = styling;
+      this._partHosts = hosts;
       // it is no root's font for the rest of the document
       this._root = root;
       styles.set(key, back);
@@ -15720,9 +15722,11 @@ export class Cascade {
     const parentStyle =
       parent && isTag(parent) ? this._styleAt(parent) : this.initial;
     const styling = this._styling;
+    const hosts = this._partHosts;
     const root = this._root;
     const style = this.styleFor(el, parentStyle, false, false);
     this._styling = styling;
+    this._partHosts = hosts;
     this._root = root;
     return style;
   }
