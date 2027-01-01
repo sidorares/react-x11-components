@@ -1088,8 +1088,8 @@ test('a shaped corner’s shadow and outline follow it however far they are move
   const { node } = await render(
     '<style>body{margin:0}div{position:absolute;left:40px;top:40px;' +
       'box-sizing:border-box}</style>' +
-      // WPT corner-shape-box-shadow-spread-bevel: each corner's cut moved
-      // out along its normal, to (36.5, 25), its radius of 8 under the 15
+      // each corner's cut moved out, its radius of 8 by less than the 15
+      // it is under (CSS Borders 4, 3)
       '<div style="width:80px;height:80px;background:#ff0000;' +
       'box-shadow:0 0 0 15px #008000;border-radius:8px/30px;' +
       'corner-shape:bevel"></div>' +
@@ -1111,6 +1111,21 @@ test('a shaped corner’s shadow and outline follow it however far they are move
   ] as const) {
     assert.notStrictEqual(ink(x, y), blue, `${x},${y}`);
   }
+});
+
+test('a shadow spread past a small shaped corner keeps the corner sharp', async () => {
+  // CSS Borders 4's outset-adjusted radius: 20 of 50, where the whole
+  // spread would be 55 (WPT render-corner-shape, border-radius=5)
+  const { node } = await render(
+    '<style>body{margin:0}</style><div style="position:absolute;left:60px;' +
+      'top:60px;width:50px;height:30px;border-radius:5px;' +
+      'corner-shape:squircle;box-shadow:0 0 0 50px #008000"></div>',
+  );
+  const ink = await inkAt(view(node), { x: 0, y: 0, width: 180, height: 160 });
+  const green = parseColor('#008000');
+  assert.strictEqual(ink(15, 15), green);
+  assert.strictEqual(ink(154, 134), green);
+  assert.notStrictEqual(ink(10, 10), green, 'and not square');
 });
 
 test('a motion path along a box goes round its shaped corners', () => {

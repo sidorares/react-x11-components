@@ -41,6 +41,24 @@ test("a rule's colours, and a style attribute's, read back in their canonical fo
   ]);
 });
 
+test("a block with every radius writes border-radius, and a side's where it has only those", async () => {
+  const out = await inPage(
+    '<div id="e"></div>',
+    `var s = document.getElementById('e').style, out = [];
+     s.borderRadius = '10px'; out.push(s.cssText);
+     s.borderTopLeftRadius = '20px'; out.push(s.cssText);
+     s.cssText = 'border-top-radius: 5px'; out.push(s.cssText);
+     s.cssText = 'corner: bevel 5px'; out.push(s.cssText);
+     return out;`,
+  );
+  assert.deepEqual(out, [
+    'border-radius: 10px;',
+    'border-radius: 20px 10px 10px;',
+    'border-top-radius: 5px;',
+    'corner: bevel 5px;',
+  ]);
+});
+
 test('a value kept as written serializes its numbers, strings and urls as CSSOM does', async () => {
   const cases = [
     ['background-position', '.5% -.5%'],

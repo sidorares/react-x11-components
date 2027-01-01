@@ -325,6 +325,7 @@ import { BOX_SHORTHANDS, BOX_SPECIFIED } from '../css/box-specified.js';
 import { GRID_SHORTHANDS, GRID_SPECIFIED } from '../css/grid-specified.js';
 import {
   borderDeclared,
+  borderComposed,
   collapseBorders,
   colorRead,
 } from '../css/borders-specified.js';
@@ -4062,6 +4063,23 @@ function listedLonghands(
 /** The longhands of the shorthands a block writes back. */
 const SHORTHAND_LONGHAND = new Set(Object.values(READ_SHORTHANDS).flat());
 
+/** Whether a block's radii come to one `border-radius`. */
+const RADII = ['top-left', 'top-right', 'bottom-right', 'bottom-left'].map(
+  (corner) => `border-${corner}-radius`,
+);
+function wholeRadius(
+  decls: readonly { prop: string; value: string; important: boolean }[],
+): boolean {
+  const of = RADII.map((n) => decls.find((d) => d.prop === n));
+  return (
+    of.every((d) => d && d.important === of[0]!.important) &&
+    !!borderComposed(
+      'border-radius',
+      (n) => of[RADII.indexOf(n)]?.value ?? null,
+    )
+  );
+}
+
 /** A block's declarations with the alignment, gap and flex shorthands
  *  said where the block has all of a shorthand's longhands, each as
  *  important as the rest, and their value makes one (CSSOM 6.7.2,
@@ -4089,6 +4107,11 @@ function withAlignShorthands(
       const names = table[shorthand];
       const parts = names.map((n) => decls.find((e) => e.prop === n));
       if (!parts.every((p) => p && p.important === d.important)) return false;
+      // `border-radius` has more of them than a side's radii, and is
+      // written by `collapseBorders`, after this
+      if (names.every((n) => RADII.includes(n)) && wholeRadius(decls)) {
+        return false;
+      }
       // nor where a declaration between its first longhand and its last is
       // of their logical property group and the other mapping logic: the
       // shorthand would put it before what it was set after (CSSOM 6.7.2)

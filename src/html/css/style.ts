@@ -9792,12 +9792,12 @@ function filteredImageOf(
   const end = closingParen(text, 7);
   if (end < 0 || end < text.length - 1) return undefined;
   const args = splitCommas(text.slice(7, end));
-  if (args.length < 2) return undefined;
+  // `filter( <image>, <filter-value-list> )`, whose list is no `none`
+  if (args.length !== 2) return undefined;
   const image = backgroundImageOf(args[0], ctx);
   if (!image) return undefined;
-  const list = parseFilter(args.slice(1).join(','), ctx);
-  if (list === undefined) return undefined;
-  if (list === null) return image;
+  const list = parseFilter(args[1], ctx);
+  if (!list) return undefined;
   // an image's pixels are filtered as it is drawn (`filteredImage`)
   if (typeof image === 'string')
     return { url: image, density: 1, filter: list };
