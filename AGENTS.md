@@ -6683,6 +6683,19 @@ response it is of** (`__resourceTiming` ahead of `__fetched`, and of
 `getEntriesByName` once its `fetch` settled reads it there. Anything new
 that sends a page's request goes through `_stamped`, or it makes no entry.
 
+**What asked for a resource is read off the stack as its source is set**
+(`_noteInitiator`, `callingScript`), never as it is fetched: a fetch `<Html>`
+makes runs in a layout or a microtask, where no page code is on the stack.
+It is the outermost frame of the page's, so a library that sets a `src` for
+a page's script is not it, and a timer keeps the script that armed it
+(`_timerBy`).
+What a sheet or a module names is theirs, by the request's `referrer`.
+So **anything new that gives an element a source to fetch joins
+`SOURCE_ELEMENTS` and `NAMES_SOURCE`**, or its entry says the document asked.
+And a `cors` response of another origin that no
+`Access-Control-Allow-Origin` lets through says nothing of itself
+(`corsAllowed`), so a test's CORS fixture has the header.
+
 **What a worker fetches outside `_fetchFor` is timed where it is asked
 for**: a dedicated worker's own script is an entry of the document that made
 it, a classic one's `other` and a module's `script` (`_workerFetch`, on the
@@ -6832,6 +6845,17 @@ laid out Speedometer's documents a toggle at a time. **The user's first press, k
 ends it** (`LCP_ENDS`, in `DomHost.dispatch`), and a script's scroll does
 not. And **its entries are no timeline's** (`lcpEntries`): an observer's
 `buffered` reads them, and `getEntries()` does not.
+
+**A container's timing is that walk's too** (`containerRootsOf`,
+`ContainerTiming`): the walk hands over what of each image and text under a
+`containertiming` element the viewport shows, and the host adds the ground up
+by container, as rectangles that meet nowhere.
+A document with no such element pays a look up the tree a candidate, and the
+host nothing (`_containers` is null).
+So **anything new the walk counts as painted content says its `timed` rect
+where `containerRootsOf` names any**, or a container is short of it; and a
+background the canvas is painted with is no container's, since it is not
+painted in the element's box.
 
 **A long task, a timed element and a layout shift are each found where
 something is looked at already, and a page that observes none pays nothing
@@ -11296,6 +11320,17 @@ connection meets that first.
   own through the `featureAllowed` op: read from the frame alone, a frame of
   the page's origin took no `'none'`, and one of another origin took any
   naming of a feature for leave to use it.
+- **A feature is asked for in two ways, and only one is a use of it**
+  (`featureUsed` and `featureAllowed`, `_featureUsed`): a use reports what a
+  policy refuses or would, to the observers and the endpoint, and a question
+  reports nothing. **Anything new a page does with a policy-controlled feature
+  asks `featureUsed`**, in the op the page called, so that the report says where
+  its code was; an attribute that says whether it may, and an event held back,
+  ask `featureAllowed`. A feature that comes to be used here leaves `UNUSED` in
+  `permissions-policy.ts`, or `features()` goes on saying it is not supported.
+  And what is asked of a document whose frame may be out already passes `gone`
+  (`unloadAllowed`), or a frame taken out has no feature and is told no
+  `unload`.
 - **`Notification` is there with no seam, and a seam's origin is the host's**
   (`notifications.ts` twice: the seam in `src/html/`, the page's in `scripts/`).
   Leaving it out would send a page down a path no browser takes, so a host with

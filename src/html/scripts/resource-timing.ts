@@ -108,6 +108,17 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       url: string;
       element: () => unknown;
     }): unknown;
+    /** A Container Timing entry: what an element with a `containertiming`
+     *  attribute has painted so far, its elements as `largestPaint`'s are. */
+    containerTiming(record: {
+      startTime: number;
+      firstRenderTime: number;
+      identifier: string;
+      size: number;
+      intersectionRect: unknown;
+      rootElement: () => unknown;
+      lastPaintedElement: () => unknown;
+    }): unknown;
     /** A Long Tasks entry: `name` whose task it was to this document, and
      *  the element that holds the frame it was of, where that is this
      *  document's to know. */
@@ -147,6 +158,10 @@ export function installResourceTiming(D: ResourceTimingDeps): {
   const KEY = Symbol('made');
   const illegal = (): never => {
     throw new TypeError('Illegal constructor');
+  };
+  /** What a member called on something else throws (Web IDL 3.7.6). */
+  const notOne = (): never => {
+    throw new TypeError('Illegal invocation');
   };
   /** Each entry's attributes, kept where no page reaches them. */
   const slots = new WeakMap<object, Record<string, Any>>();
@@ -261,6 +276,7 @@ export function installResourceTiming(D: ResourceTimingDeps): {
     'renderBlockingStatus',
     'contentType',
     'contentEncoding',
+    'initiatorUrl',
   ];
 
   class PerformanceResourceTiming extends PerformanceEntry {
@@ -273,13 +289,17 @@ export function installResourceTiming(D: ResourceTimingDeps): {
     override toJSON(this: Any): Any {
       const json = super.toJSON();
       for (const name of RESOURCE) json[name] = this[name];
+      json.serverTiming = this.serverTiming;
       return json;
     }
   }
   reader(PerformanceResourceTiming.prototype, RESOURCE);
-  Object.defineProperty(PerformanceResourceTiming.prototype, 'serverTiming', {
-    enumerable: true,
-  });
+  for (const name of ['serverTiming', 'toJSON']) {
+    Object.defineProperty(PerformanceResourceTiming.prototype, name, {
+      enumerable: true,
+    });
+  }
+  Object.defineProperty(PerformanceResourceTiming, 'length', { value: 0 });
   tag(PerformanceResourceTiming.prototype, 'PerformanceResourceTiming');
 
   /** Server Timing's one metric. */
@@ -300,6 +320,10 @@ export function installResourceTiming(D: ResourceTimingDeps): {
     'duration',
     'description',
   ]);
+  Object.defineProperty(PerformanceServerTiming.prototype, 'toJSON', {
+    enumerable: true,
+  });
+  Object.defineProperty(PerformanceServerTiming, 'length', { value: 0 });
   tag(PerformanceServerTiming.prototype, 'PerformanceServerTiming');
 
   // --- the resource timing buffer (Resource Timing 2, 4.4) -------------------
@@ -569,6 +593,41 @@ export function installResourceTiming(D: ResourceTimingDeps): {
     for (const name of jsonFields.get(proto)!) json[name] = self[name];
     return json;
   };
+
+  /** Container Timing: what an element with a `containertiming` attribute
+   *  has painted, once for each frame that painted more of it. */
+  class PerformanceContainerTiming extends PerformanceEntry {
+    constructor(token?: Any) {
+      super(token);
+    }
+    get rootElement(): Any {
+      return slotOf(this, 'rootElement').rootElement();
+    }
+    get lastPaintedElement(): Any {
+      return slotOf(this, 'lastPaintedElement').lastPaintedElement();
+    }
+    override toJSON(this: Any): Any {
+      const json = super.toJSON();
+      delete json.id;
+      return withFields(PerformanceContainerTiming.prototype, this, json);
+    }
+  }
+  entryInterface(
+    PerformanceContainerTiming,
+    'PerformanceContainerTiming',
+    [
+      'identifier',
+      'intersectionRect',
+      'size',
+      'firstRenderTime',
+      'rootElement',
+      'lastPaintedElement',
+      'renderTime',
+      'paintTime',
+      'presentationTime',
+    ],
+    ['rootElement', 'lastPaintedElement'],
+  );
 
   /** Element Timing 1: when an element with an `elementtiming` attribute
    *  first showed its image or its text. Its times are the
@@ -841,9 +900,11 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       super();
     }
     clearResourceTimings(): void {
+      if (!(this instanceof Performance)) notOne();
       primary.length = 0;
     }
     setResourceTimingBufferSize(maxSize: Any): void {
+      if (!(this instanceof Performance)) notOne();
       if (arguments.length < 1) {
         throw new TypeError(
           "Failed to execute 'setResourceTimingBufferSize' on 'Performance': 1 argument required, but only 0 present.",
@@ -957,9 +1018,11 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       clearOf('measure', measureName);
     }
     get onresourcetimingbufferfull(): Any {
+      if (!(this instanceof Performance)) notOne();
       return D.getHandler(this, 'resourcetimingbufferfull');
     }
     set onresourcetimingbufferfull(value: Any) {
+      if (!(this instanceof Performance)) notOne();
       D.setHandler(this, 'resourcetimingbufferfull', value);
     }
   }
@@ -972,6 +1035,7 @@ export function installResourceTiming(D: ResourceTimingDeps): {
     'clearMeasures',
     'clearResourceTimings',
     'setResourceTimingBufferSize',
+    'onresourcetimingbufferfull',
   ]) {
     Object.defineProperty(Performance.prototype, name, { enumerable: true });
   }
@@ -1001,6 +1065,7 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       VisibilityStateEntry,
       LargestContentfulPaint,
       PerformanceElementTiming,
+      PerformanceContainerTiming,
       PerformanceLongTaskTiming,
       TaskAttributionTiming,
       PerformanceLongAnimationFrameTiming,
@@ -1075,6 +1140,19 @@ export function installResourceTiming(D: ResourceTimingDeps): {
           startTime: record.renderTime,
           duration: 0,
           paintTime: record.renderTime,
+          presentationTime: null,
+        });
+        return entry;
+      },
+      containerTiming(record) {
+        const entry = new PerformanceContainerTiming(KEY);
+        slots.set(entry, {
+          ...record,
+          name: '',
+          entryType: 'container',
+          duration: 0,
+          renderTime: record.startTime,
+          paintTime: record.startTime,
           presentationTime: null,
         });
         return entry;

@@ -75,7 +75,7 @@ export interface NavigatorApiDeps {
   /** Whether a document is fully active. */
   active(doc: unknown): boolean;
   /** Whether a document may use a policy-controlled feature. */
-  allowed(feature: string, doc: unknown): boolean;
+  allowed(feature: string, doc: unknown, quiet?: boolean): boolean;
   /** A URL against a document's base, or null where it is none. */
   resolve(url: string, doc: unknown): string | null;
   isMediaElement(value: unknown): boolean;
@@ -1001,7 +1001,7 @@ export function installNavigatorApis(
     // what Web IDL refuses is thrown, before anything is asked
     const read = shareData(data);
     if (!doc || !active(doc)) return false;
-    if (!allowed('web-share', doc)) return false;
+    if (!allowed('web-share', doc, true)) return false;
     return validShare(read, doc) !== null;
   }
   function share(this: Any, data: Any = undefined): Any {
