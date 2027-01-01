@@ -58,7 +58,10 @@ import {
 import { INTRINSIC_AUTO, REMEMBERING, forget } from './layout/remembered.js';
 import { rememberSize } from './layout/block.js';
 import type { ImageOutcome } from './parsed.js';
-import { connected as elementConnected } from './layout/boxes.js';
+import {
+  connected as elementConnected,
+  DRAWING_FRAMES,
+} from './layout/boxes.js';
 import { mathTableOf } from './math-table.js';
 import {
   PLAYING_AUDIO,
@@ -881,6 +884,8 @@ import {
   svgDraws,
   topLayerBoxes,
   glyphRunOf,
+  framedDrawingRect,
+  framePort,
 } from './paint.js';
 import { cornersOf as boxCorners } from './paint.js';
 import { cutByCorner } from './css/corner-shape.js';
@@ -6697,16 +6702,11 @@ export class HtmlViewNode extends Node {
       if (list !== null) {
         this._resources.request({ url: list, kind: 'image', element }, true);
       }
-      const border = urlOf(box.style.borderImage.source);
-      if (border !== null) {
-        this._resources.request(
-          {
-            url: border,
-            kind: 'image',
-            element,
-          },
-          true,
-        );
+      const { borderImage, maskBorder } = box.style;
+      for (const { source } of [borderImage, maskBorder]) {
+        const url = urlOf(source);
+        if (url === null) continue;
+        this._resources.request({ url, kind: 'image', element }, true);
       }
       // and a float's shape's, which its lines are laid out around: its
       // arrival lays the document out again (`_imageArrived`)
@@ -16252,16 +16252,7 @@ export class HtmlViewNode extends Node {
       // a frame's viewport is its content box, a scrollport the scroll
       // margin grows as any other's
       if (!placed && box.replaced === 'frame') {
-        const port = grownBy(
-          {
-            x: box.contentX,
-            y: box.contentY,
-            width: box.contentWidth,
-            height: box.contentHeight,
-          },
-          margin,
-          this._scale,
-        );
+        const port = grownBy(framePort(box), margin, this._scale);
         const at = throughTransforms(port, box);
         const inside = this._cutBy(
           this._moveToViewport(box, at, shift),
@@ -28712,6 +28703,24 @@ export class HtmlViewNode extends Node {
    *  has no style. */
   effectiveZoomOf(element: Element): number {
     return this._styleOf(element)?.effectiveZoom ?? 1;
+  }
+
+  /** Where `object-fit` has the drawing's document an `<object>` or an
+   *  `<embed>` shows (`framedDrawingRect`), from the corner of its content box, in
+   *  CSS pixels; null for a frame whose document fills its content box. */
+  frameFitOf(element: Element): Rect | null {
+    this._prepare(this._width);
+    const tree = this._tree;
+    const box = tree && this._boxOf(tree, element);
+    if (!box || !DRAWING_FRAMES.has(box)) return null;
+    const at = framedDrawingRect(box);
+    const unit = this._scale * box.style.effectiveZoom;
+    return {
+      x: (at.x - box.contentX) / unit,
+      y: (at.y - box.contentY) / unit,
+      width: at.w / unit,
+      height: at.h / unit,
+    };
   }
 
   /** The room an element's classic scrollbars take inside its border, top

@@ -5877,7 +5877,8 @@ export function installDom(
   };
   /** The properties whose computed value is a value a side, or an axis,
    *  however few it is written with, which Typed OM 1 has no class for. */
-  const COMPUTED_SIDES = /^border-image-(?:outset|repeat|slice|width)$/;
+  const COMPUTED_SIDES =
+    /^(?:border-image|mask-border)-(?:outset|repeat|slice|width)$/;
   /** A value's top-level comma-separated parts. */
   const commaParts = (text: string): string[] => {
     const out: string[] = [];
@@ -16699,12 +16700,18 @@ export function installDom(
       const moved = (r: number[] | null): number[] | null => {
         if (r && part) {
           const cs = getComputedStyle(this);
+          const fit = String(call('frameFit', this._id) ?? '').split(',');
           r = [
             r[0] +
               this.clientLeft +
               (parseFloat(cs.paddingLeft) || 0) +
+              (Number(fit[0]) || 0) +
               part[0],
-            r[1] + this.clientTop + (parseFloat(cs.paddingTop) || 0) + part[1],
+            r[1] +
+              this.clientTop +
+              (parseFloat(cs.paddingTop) || 0) +
+              (Number(fit[1]) || 0) +
+              part[1],
             part[2],
             part[3],
           ];
@@ -34559,10 +34566,24 @@ export function installDom(
       outputDefaults.set(this, null);
     }
   }
+  /** The drawings in an `<object>` or an `<embed>` the page has reached,
+   *  which the host shows as documents from then on (`frameReached`). */
+  const drawingsReached = new WeakSet<object>();
+  const reachedDrawing = (doc: Any): Any => {
+    if (
+      doc &&
+      !drawingsReached.has(doc) &&
+      doc.contentType === 'image/svg+xml'
+    ) {
+      drawingsReached.add(doc);
+      call('frameReached', doc._id);
+    }
+    return doc;
+  };
   class HTMLObjectElement extends HTMLElement {
     get contentDocument(): Any {
       return this.hasAttribute('data') && this.isConnected
-        ? heldDocumentOf(this)
+        ? reachedDrawing(heldDocumentOf(this))
         : null;
     }
     getSVGDocument(): Any {
@@ -34651,7 +34672,9 @@ export function installDom(
     getSVGDocument(): Any {
       if (!this.hasAttribute('src') || !this.isConnected) return null;
       const held = heldDocumentOf(this);
-      return held?.contentType === 'image/svg+xml' ? held : null;
+      return held?.contentType === 'image/svg+xml'
+        ? reachedDrawing(held)
+        : null;
     }
   }
   class HTMLSlotElement extends HTMLElement {

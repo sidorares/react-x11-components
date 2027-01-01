@@ -91,6 +91,7 @@ import type {
   RadialGradient,
   ConicGradient,
   RepeatMode,
+  BorderImage,
 } from './css/style.js';
 import {
   drawnShadows,
@@ -111,6 +112,7 @@ import {
   WILL_STACK,
   WILL_STACK_BOX,
   WILL_STACK_Z,
+  NO_MASK,
 } from './css/style.js';
 import { LARGEST } from './css/calc.js';
 import { gradientInInk, lineAngle, stopOffsets } from './css/style.js';
@@ -265,6 +267,7 @@ import {
   TRANSITION_KEYS,
   inlineFade,
   textFade,
+  DRAWING_FRAMES,
 } from './layout/boxes.js';
 import type {
   TextLayoutLike,
@@ -8282,7 +8285,8 @@ function pushOwnClips(
 ): number {
   const style = box.style;
   // nothing is shown while the document its `<clipPath>` is in is on its way
-  const doc = style.clipPath?.url?.doc;
+  const url = style.clipPath?.url;
+  const doc = url?.id ? url.doc : undefined;
   if (
     doc &&
     pathClips(box) &&
@@ -8778,6 +8782,60 @@ function maskLayersOf(style: ComputedStyle): ComputedStyle[] {
   return layers;
 }
 
+const MASK_BORDERS = new WeakMap<
+  BorderImage,
+  { layer: ComputedStyle; spec: BorderImage }
+>();
+
+/** The image a `mask-border` cuts a box by (CSS Masking 1, 8), as a mask
+ *  layer's — what says whether its pixels are in, and makes a luminance's
+ *  alpha — and what draws it as a border's is; null for none. */
+function maskBorderOf(
+  style: ComputedStyle,
+): { layer: ComputedStyle; spec: BorderImage } | null {
+  const own = style.maskBorder;
+  if (!own.source) return null;
+  let made = MASK_BORDERS.get(own);
+  if (!made) {
+    const layer = Object.create(style) as ComputedStyle;
+    layer.backgroundImage = urlImageOf(own.source);
+    layer.backgroundGradient = gradientOf(own.source);
+    let { source } = own;
+    if (own.mode === 'luminance') {
+      LUMINANCE_LAYERS.add(layer);
+      if (layer.backgroundGradient) {
+        source = layer.backgroundGradient = luminanceGradient(
+          layer.backgroundGradient,
+          style.color,
+        );
+      }
+    }
+    made = { layer, spec: { ...own, source } };
+    MASK_BORDERS.set(own, made);
+  }
+  return made;
+}
+
+/** The area a `mask-border`'s image covers, its border box grown by its
+ *  outset, in the document's coordinates. */
+function maskBorderArea(box: Box, spec: BorderImage): Rect {
+  const borders = [
+    box.borderTop,
+    box.borderRight,
+    box.borderBottom,
+    box.borderLeft,
+  ];
+  const [t, r, b, l] = spec.outset.map((o, i) =>
+    typeof o === 'number' ? o : o.times * borders[i],
+  );
+  return {
+    x: box.x - l,
+    y: frameY(box) - t,
+    width: box.width + l + r,
+    height: frameHeight(box) + t + b,
+  };
+}
+
 /**
  * Where a masked box shows anything of itself and what it holds, in the
  * document's coordinates (CSS Masking 1, 7): the mask painting area, its
@@ -8817,7 +8875,29 @@ export function maskShows(box: Box): Rect | null {
   let y1 = -Infinity;
   // a layer that clips nothing shows as far as the box draws
   let reach: Rect = { x: box.x, y: top, width: box.width, height };
-  for (const layer of maskLayersOf(style)) {
+  const border = maskBorderOf(style);
+  if (border) {
+    const at = maskBorderArea(box, border.spec);
+    reach = union(reach, at);
+    x0 = at.x;
+    y0 = at.y;
+    x1 = at.x + at.width;
+    y1 = at.y + at.height;
+  }
+  // layers that are all intersected show only where every one of them does
+  const layers = maskLayersOf(style);
+  const { composites } = style.mask;
+  const all =
+    !border &&
+    layers.length > 1 &&
+    layers
+      .slice(0, -1)
+      .every((_, i) => composites[i % composites.length] === 'intersect');
+  for (const layer of layers) {
+    if (!layer.backgroundImage && !layer.backgroundGradient) {
+      if (all) return { x: box.x, y: top, width: 0, height: 0 };
+      continue;
+    }
     const unclipped = UNCLIPPED_LAYERS.has(layer);
     if (unclipped) reach = union(reach, inkRect(box));
     const clip = unclipped ? inkRect(box) : area(layer.backgroundClip);
@@ -8825,7 +8905,10 @@ export function maskShows(box: Box): Rect | null {
     const shows = gradient
       ? gradientLayerReach(layer, gradient, area(layer.backgroundOrigin), clip)
       : clip;
-    if (!shows || !(shows.width > 0 && shows.height > 0)) continue;
+    if (!shows || !(shows.width > 0 && shows.height > 0)) {
+      if (all) return { x: box.x, y: top, width: 0, height: 0 };
+      continue;
+    }
     x0 = Math.min(x0, shows.x);
     y0 = Math.min(y0, shows.y);
     x1 = Math.max(x1, shows.x + shows.width);
@@ -9033,29 +9116,35 @@ function paintMaskedAs(
   bounds: Rect,
   paint: (on: PaintContext, options: PaintOptions) => void,
 ): boolean {
-  const layers = masked(box.style) ? maskLayersOf(box.style) : [];
+  const layers =
+    box.style.mask !== NO_MASK && masked(box.style)
+      ? maskLayersOf(box.style)
+      : [];
+  const border = maskBorderOf(box.style);
   // a `<clipPath>` no outline here says is a layer over all of them
   const clip = clipImage(box, options);
-  if (!layers.length && !clip) return false;
-  const drawable = layers.some((layer) => {
+  if (!layers.length && !clip && !border) return false;
+  const all = border ? [...layers, border.layer] : layers;
+  const drawable = all.some((layer) => {
     if (layer.backgroundGradient) return true;
     const url = urlOf(layer.backgroundImage);
     const images = maskLayerOptions(box, layer, options).backgroundImageFor;
     return url !== null && !!images?.(url, painting);
   });
-  if (!drawable && layers.length) return true;
+  if (!drawable && all.length) return true;
   // nor is any of it shown while an image of its mask is on its way, as
   // Chrome has it: what the others alone show is no step on the way
-  if (layers.some((layer) => maskWaits(box, layer, options))) return true;
+  if (all.some((layer) => maskWaits(box, layer, options))) return true;
   if (!options.surface || !ctx.drawImage) return false;
   // a layer that clips nothing reaches as far as the box and what it
   // holds draw, so the group does too
-  if (!layers.length || layers.some((layer) => UNCLIPPED_LAYERS.has(layer))) {
+  if (!all.length || layers.some((layer) => UNCLIPPED_LAYERS.has(layer))) {
     bounds = union(bounds, inkRect(box));
   } else if (box.kind !== 'inline') {
     // and no further than where a layer shows anything
     bounds = meet(bounds, maskShows(box)!) ?? NO_DAMAGE;
   }
+  if (border) bounds = union(bounds, maskBorderArea(box, border.spec));
   let x0 = Math.floor(bounds.x + options.originX);
   let y0 = Math.floor(bounds.y + options.originY);
   let x1 = Math.ceil(bounds.x + bounds.width + options.originX);
@@ -9124,6 +9213,11 @@ function paintMaskedAs(
         one.destroy?.();
       }
     }
+    // over the layers, as WebKit has it where a box has both
+    if (border) {
+      const lon = maskLayerOptions(box, border.layer, on);
+      paintBorderImage(mctx, box, lon, border.spec);
+    }
     if (clip) {
       const draw = (to: PaintContext): void =>
         drawSvg(
@@ -9138,7 +9232,7 @@ function paintMaskedAs(
           // says
           clip.image.hasText() ? { ...on, drawingKept: undefined } : on,
         );
-      if (!layers.length) draw(mctx);
+      if (!all.length) draw(mctx);
       else {
         const one = options.surface(w, h);
         if (!one) return false;
@@ -11757,10 +11851,9 @@ function paintShadows(
     }
     if (!ctx.clip || !ctx.save || !ctx.rect) continue;
     const { x, y, width, height } = area.rect;
-    ctx.save();
-    ctx.beginPath();
-    roundedRect(ctx, x, y, width, height, area.corners);
-    ctx.clip();
+    if (!pushClip(ctx, { x, y, w: width, h: height }, area.corners)) continue;
+    // a hole whose corners meet is filled where two of them both cut it
+    const meets = !!hole && cornersMeet(hole.rect, hole.corners);
     // a frame around the hole, as wide as the blur and the offset reach
     const reach = shadowReach(s.blur) + Math.abs(s.x) + Math.abs(s.y) + 1;
     const frame = {
@@ -11777,12 +11870,14 @@ function paintShadows(
       (mx, my) => {
         ctx.rect!(frame.x + mx, frame.y + my, frame.width, frame.height);
         if (hole) {
-          const { rect: r } = hole;
-          shadowShape(ctx, r.x + mx, r.y + my, r.width, r.height, hole.corners);
+          const { x: hx, y: hy, width: w, height: h } = hole.rect;
+          if (meets) {
+            roundedRect(ctx, hx + mx, hy + my, w, h, hole.corners, true, true);
+          } else shadowShape(ctx, hx + mx, hy + my, w, h, hole.corners);
         }
       },
       frame,
-      'evenodd',
+      meets ? 'nonzero' : 'evenodd',
     );
     ctx.restore();
   }
@@ -12140,21 +12235,31 @@ function fillRing(
   // still taken from it, and out past the outer curve it is not drawn
   if (
     curves &&
-    ctx.save &&
     ctx.restore &&
-    ctx.clip &&
-    ctx.rect &&
-    cornersMeet(inner, innerCorners)
+    (cornersMeet(inner, innerCorners) || cornersMeet(outer, outerCorners)) &&
+    // and an outside whose corners do is cut by one after the other: an
+    // outline moved in past where a notched box has anything to go round
+    pushClip(
+      ctx,
+      { x: outer.x, y: outer.y, w: outer.width, h: outer.height },
+      outerCorners,
+    )
   ) {
-    ctx.save();
     ctx.beginPath!();
-    const { x, y, width, height } = outer;
-    roundedRect(ctx, x, y, width, height, outerCorners, true);
-    ctx.clip();
-    ctx.beginPath!();
-    ctx.rect(x, y, width, height);
+    ctx.rect!(outer.x, outer.y, outer.width, outer.height);
     const at = inner;
-    roundedRect(ctx, at.x, at.y, at.width, at.height, innerCorners, true, true);
+    if (at.width > 0 && at.height > 0) {
+      roundedRect(
+        ctx,
+        at.x,
+        at.y,
+        at.width,
+        at.height,
+        innerCorners,
+        true,
+        true,
+      );
+    }
     ctx.fill!('nonzero');
     ctx.restore();
     return;
@@ -13299,17 +13404,21 @@ export function spreadCorners(
   }
   if (!rounded) return null;
   if (!c.shape) return { x, y };
-  // the edge moved as far as each round corner's radius would be
+  // the edge moved as far as each round corner's radius would be, and out
+  // by all of it: a shaped one is its curve moved along its normals however
+  // small its radii are (WPT's corner-shape-box-shadow-spread-bevel)
   const ax = [0, 1, 2, 3].map((i) => {
     if (!(c.x[i] > 0 && c.y[i] > 0)) return 0;
     const across = i === 0 || i === 3 ? left : right;
     const coverage = 2 * Math.min(c.x[i] / width, c.y[i] / height);
+    if (across > 0) return -across;
     return c.x[i] - spreadRadius(c.x[i], across, coverage);
   });
   const ay = [0, 1, 2, 3].map((i) => {
     if (!(c.x[i] > 0 && c.y[i] > 0)) return 0;
     const down = i < 2 ? top : bottom;
     const coverage = 2 * Math.min(c.x[i] / width, c.y[i] / height);
+    if (down > 0) return -down;
     return c.y[i] - spreadRadius(c.y[i], down, coverage);
   });
   return { x, y, shape: c.shape, edge: movedEdge(c, ax, ay) };
@@ -15451,7 +15560,7 @@ export function drawnClipOf(box: Box): ClipSource | null {
  *  and the document's to read, asked for where it is not in. */
 function externalClipOf(box: Box, options: PaintOptions): ClipSource | null {
   const url = box.style.clipPath?.url;
-  if (!url?.doc) return null;
+  if (!url?.doc || !url.id) return null;
   const loaded = options.backgroundImageFor?.(url.doc, box);
   if (!(loaded?.image instanceof SvgDrawing)) {
     if (!loaded && !options.imageFailed?.(url.doc)) {
@@ -15677,7 +15786,8 @@ export function inClip(box: Box, x: number, y: number): boolean {
  * containing block is, and a fixed one outside them all. And every
  * `clip-path` from the box up, its own among them: a path cuts all its
  * element holds, whatever that is positioned from (CSS Masking 1, 5.1) —
- * to the rectangle a path's shape is, its corners left square. A rectangle
+ * to the rectangle a path's shape is, its corners left square — and every
+ * mask, to where it shows anything (`maskShows`). A rectangle
  * of no area where none of it shows. Painting cuts what it draws as it
  * walks down; this is for what is not painted here and has to be cut all
  * the same, a control's widget (`controlRectsOf`). On the page, which a
@@ -15714,6 +15824,12 @@ export function clipAround(box: Box, scale = 1): Rect | null {
   // up to a box in the top layer, which nothing around it cuts
   for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
     if (pathClips(at)) under(at, clipPathOf(at, space).rect);
+    // and by a mask, which cuts all its element holds too, as far as a
+    // rectangle can: to where it shows anything
+    const shows = maskShows(at);
+    if (shows) {
+      under(at, { x: shows.x, y: shows.y, w: shows.width, h: shows.height });
+    }
   }
   if (!cut) return null;
   return {
@@ -21918,8 +22034,9 @@ function paintBorderImage(
   ctx: PaintContext,
   box: Box,
   options: PaintOptions,
+  /** The border's image, or the one a `mask-border` cuts the box by. */
+  spec: BorderImage = box.style.borderImage,
 ): boolean {
-  const spec = box.style.borderImage;
   const source = spec.source;
   if (!source || !ctx.drawImage) return false;
   // a `filter()`'s image is drawn filtered in a background alone: a
@@ -24175,17 +24292,48 @@ function paintFramePicture(
   options: PaintOptions,
   draw: (ctx: PaintContext, x: number, y: number) => void,
 ): void {
-  const x = Math.round(box.contentX + options.originX);
-  const y = Math.round(box.contentY + options.originY);
-  const w = Math.round(box.contentX + options.originX + box.contentWidth) - x;
-  const h = Math.round(box.contentY + options.originY + box.contentHeight) - y;
+  const at = framedDrawingRect(box);
+  const x = Math.round(at.x + options.originX);
+  const y = Math.round(at.y + options.originY);
+  const w = Math.round(at.x + options.originX + at.w) - x;
+  const h = Math.round(at.y + options.originY + at.h) - y;
   if (w <= 0 || h <= 0 || !ctx.save || !ctx.rect || !ctx.clip) return;
   ctx.save();
   try {
+    if (at.cut) {
+      const left = Math.round(box.contentX + options.originX);
+      const top = Math.round(box.contentY + options.originY);
+      ctx.beginPath?.();
+      ctx.rect(
+        left,
+        top,
+        Math.round(box.contentX + options.originX + box.contentWidth) - left,
+        Math.round(box.contentY + options.originY + box.contentHeight) - top,
+      );
+      ctx.clip();
+    }
     ctx.beginPath?.();
     ctx.rect(x, y, w, h);
     ctx.clip();
-    draw(ctx, x, y);
+    // and by the element's corners, as an image is
+    const corners = contentCorners(box);
+    if (corners) {
+      pushClip(
+        ctx,
+        {
+          x: box.contentX + options.originX,
+          y: box.contentY + options.originY,
+          w: box.contentWidth,
+          h: box.contentHeight,
+        },
+        corners,
+      );
+      try {
+        draw(ctx, x, y);
+      } finally {
+        ctx.restore!();
+      }
+    } else draw(ctx, x, y);
   } finally {
     ctx.restore!();
   }
@@ -24304,6 +24452,57 @@ function fitted(
   return fittedTo(box, box.intrinsic, x, y, w, h);
 }
 
+/**
+ * Where a frame's document is, in the document's coordinates: in the
+ * element's content box, or for a drawing an `<object>` or an `<embed>`
+ * shows as a document (`DRAWING_FRAMES`), where `object-fit` fits it, which
+ * is its viewport, and `cut` whether the content box cuts it there.
+ */
+export function framedDrawingRect(box: Box): {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  cut: boolean;
+} {
+  const x = box.contentX;
+  const y = box.contentY;
+  const w = box.contentWidth;
+  const h = box.contentHeight;
+  if (
+    !DRAWING_FRAMES.has(box) ||
+    (box.style.objectFit === 'fill' && !box.style.objectViewBox) ||
+    !(w > 0 && h > 0)
+  ) {
+    return { x, y, w, h, cut: false };
+  }
+  const at = fitted(box, x, y, w, h);
+  return {
+    ...at,
+    cut:
+      !showsReplacedOverflow(box) &&
+      (at.x < x - 0.01 ||
+        at.y < y - 0.01 ||
+        at.x + at.w > x + w + 0.01 ||
+        at.y + at.h > y + h + 0.01),
+  };
+}
+
+/** What a frame's document shows in: its content box, but for a fitted
+ *  drawing's that shows past it (`framedDrawingRect`). */
+export function framePort(box: Box): Rect {
+  const at = framedDrawingRect(box);
+  if (!at.cut && DRAWING_FRAMES.has(box)) {
+    return { x: at.x, y: at.y, width: at.w, height: at.h };
+  }
+  return {
+    x: box.contentX,
+    y: box.contentY,
+    width: box.contentWidth,
+    height: box.contentHeight,
+  };
+}
+
 /** `fitted` for content of the natural size `own`. */
 function fittedTo(
   box: Box,
@@ -24352,7 +24551,11 @@ function fittedTo(
   if (fit === 'contain') [dw, dh] = within;
   else if (fit === 'cover') [dw, dh] = over;
   else if (fit === 'none') [dw, dh] = natural();
-  else if (fit === 'scale-down') {
+  // as large as `cover`, and no larger than its own size (CSS Images 4, 5.5)
+  else if (fit === 'cover scale-down') {
+    const n = natural();
+    [dw, dh] = n[0] * n[1] <= over[0] * over[1] ? n : over;
+  } else if (fit === 'scale-down') {
     const n = natural();
     [dw, dh] = n[0] * n[1] <= within[0] * within[1] ? n : within;
   }

@@ -416,7 +416,8 @@ function renderVideo(
   const style: Style = {
     width,
     height,
-    objectFit: rect.fit,
+    // `cover scale-down`, which core has no word for, is the larger of its two
+    objectFit: rect.fit === 'cover scale-down' ? 'cover' : rect.fit,
     ...(rect.controls && { cursor: 'default' }),
     // the bars beside a fullscreen picture are the player's to fill: left to
     // what is under it, a repaint of part of one showed the window's ground
