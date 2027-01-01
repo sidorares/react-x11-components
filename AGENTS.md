@@ -17535,6 +17535,17 @@ A smooth `scrollBy()`'s steps go that way too, though only the last snaps
 (`step`), and the window's place is noted as moved all the same, since what is
 snapped and stuck is asked again by that.
 
+**A scroll container may be a pseudo-element's box** (`pseudoScrolls`): a
+`::before`, an `::after` and a `::scroll-marker-group`, which have no element
+of their own. Its offset, its gestures and its bars are kept by a stand-in, one
+for each element and pseudo-element (`pseudoScrollElement`), as a picker's are.
+So **anything that reaches a scroll container's key goes through
+`scrollElementOf`, never `box.el`**, anything that finds the box from a key goes
+through `_scrollerOf`, and what the page hears is told at the element it is of
+(`pseudoScrollOf`). And a fieldset's legend is outside what its `overflow`
+clips, as a table's caption is (`outsideClip`), and is no part of what it
+scrolls.
+
 **A scroll marker group's active link is worked out where a scroll button's
 state is** (`scroll-target-group.ts`, `_noteScrollMarkers`): after each
 layout, each `_scrollBox` and each move of the pane (`_followViewport`), and

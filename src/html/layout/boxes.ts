@@ -85,7 +85,7 @@ import {
   upperIn,
 } from '../css/text-transform.js';
 import { renderedLegend } from './fieldset.js';
-import { FRAME_ROOTS, frameOf, holdsTurnBack, makeFrame } from './writing.js';
+import { FRAMES, frameOf, holdsTurnBack, makeFrame } from './writing.js';
 import { GUTTERS, gutters } from './gutters.js';
 import type { ClassicBars } from './gutters.js';
 import type {
