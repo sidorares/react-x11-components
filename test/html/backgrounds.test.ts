@@ -24,7 +24,7 @@ import { parseColor } from '../../src/html/css/values.js';
 import { specifiedValue } from '../../src/html/css/specified.js';
 import { absoluteImageText } from '../../src/html/css/image-text.js';
 import { backgroundImageText, cssomStyle } from '../../src/html/computed.js';
-import { blend, mixIn } from '../../src/html/css/color.js';
+import { blend, mixIn, rgbaOf } from '../../src/html/css/color.js';
 import type { ComputedStyle } from '../../src/html/css/style.js';
 import { SvgDrawing } from '../../src/html/svg.js';
 import { gradientLinesOn } from '../../src/html/paint.js';
@@ -4804,7 +4804,7 @@ test('a conic stop is at what its calculation comes to, and a component a stop l
   // half red up to the stop, and white's red from it on
   const reds = stops('c').map((s) => [
     s.at?.pct ?? null,
-    parseInt(s.color.slice(1, 3), 16),
+    Math.round(rgbaOf(s.color)![0] * 255),
   ]);
   const middle = reds.filter(([pct]) => pct === 50).map(([, red]) => red);
   assert.deepEqual(middle, [128, 255], JSON.stringify(reds));

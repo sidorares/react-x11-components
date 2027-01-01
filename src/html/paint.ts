@@ -25395,8 +25395,12 @@ export const paintCrossFade: FadePainter = (
   try {
     const sctx = sum.getContext('2d');
     // half a level goes up in one and down in the next, or two halves of
-    // white rounded down each are a level short of it
-    let nudge = -1 / 2048;
+    // white rounded down each are a level short of it; a translucent colour's
+    // levels are few, and go as they come
+    const solid = faded.parts.every(
+      ({ part }) => !part.color || (rgbaOf(part.color)?.[3] ?? 1) === 1,
+    );
+    let nudge = solid ? -1 / 2048 : 0;
     for (const { part, image, share } of faded.parts) {
       nudge = -nudge;
       const gradient = gradientOf(part.image);
