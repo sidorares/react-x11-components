@@ -11291,6 +11291,11 @@ connection meets that first.
   And what is asked of a document whose frame may be out already passes `gone`
   (`unloadAllowed`), or a frame taken out has no feature and is told no
   `unload`.
+- **A page's `focus()` is the calling document's to make** (`_mayFocus`, HTML's
+  allow focus steps): `runningHost()`, and not the document focused, is asked
+  for `focus-without-user-activation`, a user's activation or the focus itself.
+  **Anything new that moves the focus for a page's script asks it**, and what
+  the user agent does of itself goes through the handle and is not asked.
 - **`Notification` is there with no seam, and a seam's origin is the host's**
   (`notifications.ts` twice: the seam in `src/html/`, the page's in `scripts/`).
   Leaving it out would send a page down a path no browser takes, so a host with

@@ -16377,6 +16377,10 @@ export function installDom(
       // of the element (CSSOM View 7.1, "scroll a target into view")
       const onward = (sx: number, sy: number): void => {
         if (nearest || fragmentKeepsIn) return;
+        // `vertical-scroll` taken from a frame keeps its scrolls in it
+        if (call('featureAllowed', 'vertical-scroll', own._id) === false) {
+          return;
+        }
         const frame =
           own === document
             ? frameElementNow()
@@ -55071,6 +55075,7 @@ export function installDom(
         'classic',
         'WorkerType',
       );
+      const allow = named.allow === undefined ? '' : str(named.allow);
       const { resolved, source } = workerScript(url, 'Worker');
       const id = call(
         'workerStart',
@@ -55079,6 +55084,7 @@ export function installDom(
           type,
           name,
           ...(credentials && { credentials }),
+          ...(allow && { allow }),
         }),
         source,
       );
@@ -55224,12 +55230,19 @@ export function installDom(
           'SecurityError',
         );
       }
+      const allow = named.allow === undefined ? '' : str(named.allow);
       const extendedLifetime = !!named.extendedLifetime;
       const optionsKey = JSON.stringify([
         type,
         credentials,
         extendedLifetime,
         sameSiteCookies,
+        // what it may use, whatever order it was said in
+        allow
+          .split(';')
+          .map((entry) => entry.trim().split(/\s+/).join(' '))
+          .filter(Boolean)
+          .sort(),
       ]);
       // one that runs already is found by its URL, which another window of
       // the page made the blob of, or has let go since (HTML 10.2.6.4, by
@@ -55262,6 +55275,7 @@ export function installDom(
               credentials,
               shared: true,
               sharedOptions: optionsKey,
+              ...(allow && { allow }),
               ...(extendedLifetime && { extended: true }),
               ...(sameSiteCookies === 'none' && { sameSiteCookies }),
             }),

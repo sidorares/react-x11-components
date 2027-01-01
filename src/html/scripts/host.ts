@@ -692,6 +692,7 @@ import {
   delegates,
   containerPolicy,
   defaultAllowlist,
+  parseAllowAttribute,
   parsePermissionsPolicy,
   supportedFeatures,
 } from '../permissions-policy.js';
@@ -1024,6 +1025,8 @@ export interface WorkerInit {
    *  owner's document may not: a dedicated worker's policy is its owner's
    *  (Permissions Policy, 9.10). */
   refused?: string[];
+  /** What the page has the worker allowed (`WorkerOptions.allow`). */
+  allow?: string;
   /** A shared worker's (HTML 10.2.6.4), whose global takes connections
    *  rather than messages of its own. */
   shared?: boolean;
@@ -14743,6 +14746,17 @@ export class DomHost {
             return id;
           }
         }
+        // and so is one handed a feature this document may not use, or not
+        // hand on (`WorkerOptions.allow`)
+        const handed = this._workerPolicy(init.allow ?? '', String(init.url));
+        if (handed.beyond) {
+          const id = this.workers.refuse?.() ?? -1;
+          setTimeout(() => {
+            if (this._disposed) return;
+            this.entries?.call('__workerError', [id, '', '', 0, 0, true]);
+          }, 0);
+          return id;
+        }
         return this.workers.start({
           ...init,
           source: typeof b === 'string' ? b : null,
@@ -14768,9 +14782,11 @@ export class DomHost {
           ...(this.csp.upgrades && { upgrades: true }),
           ...(this.prohibitsMixedContent() && { mixed: true }),
           embedder: this.embedderPolicy,
-          ...(!init.shared && {
-            refused: WORKER_FEATURES.filter((f) => !this._featureAllowed(f)),
-          }),
+          refused: init.shared
+            ? handed.withheld
+            : WORKER_FEATURES.filter(
+                (f) => !this._featureAllowed(f) || handed.withheld.includes(f),
+              ),
         });
       },
     ],
@@ -18901,6 +18917,7 @@ export class DomHost {
         // the focusing steps leave the focus where it was (HTML 6.6.3, 6.3)
         if (!this._isDocument(shadowIncludingRoot(el))) return null;
         if (isInert(el)) return null;
+        if (!this._mayFocus()) return null;
         this.focusedFrame = el.name === 'iframe' ? el : null;
         // a frame focused hands the focus to its document (HTML 6.6.3, the
         // focusing steps' "navigable container"), and anything else has it
@@ -19825,6 +19842,7 @@ export class DomHost {
     [
       'windowFocus',
       function (op, a, b, c, d) {
+        if (!this._mayFocus()) return null;
         this.windows?.focus(Number(a));
         if (!Number(a)) this.focusWindowOf(this.document);
         return null;
@@ -19836,7 +19854,7 @@ export class DomHost {
       'focusDocument',
       function (op, a, b, c, d) {
         const doc = this._s.frames.get(this._element(a));
-        if (doc) this.focusWindowOf(doc);
+        if (doc && this._mayFocus()) this.focusWindowOf(doc);
         return null;
       },
     ],
@@ -28055,6 +28073,9 @@ export class DomHost {
    *  to this one, with no target element in it or in a document between. */
   private _autofocusIn(doc: Document): boolean {
     if (this._topOf(doc) !== this.document) return false;
+    if (!this._featureValue(doc, 'focus-without-user-activation', null)) {
+      return false;
+    }
     for (
       let at: Document | null = doc;
       at && at !== this.document;
@@ -32295,6 +32316,49 @@ export class DomHost {
             : null;
       if (disposition) this._policyReport(doc, feature, disposition, at);
     }
+  }
+
+  /** What a worker's `allow` comes to: the features it says the worker has
+   *  not, and whether it hands one over this document may not use, or whose
+   *  declared allowlist has none for a `data:` URL's opaque origin. */
+  private _workerPolicy(
+    allow: string,
+    url: string,
+  ): { withheld: string[]; beyond: boolean } {
+    const withheld: string[] = [];
+    if (!allow) return { withheld, beyond: false };
+    const own = this._docOrigin(this.document);
+    const apart = /^data:/i.test(url);
+    const origin = apart ? 'null' : own;
+    let beyond = false;
+    for (const [feature, list] of parseAllowAttribute(allow, own, origin)) {
+      // `'src'`, and a feature with no allowlist, are the worker itself
+      if (list.src === null && !allowlistMatches(list, origin, !apart)) {
+        withheld.push(feature);
+      } else if (
+        !this._featureAllowed(feature) ||
+        (apart && !this._featureValue(this.document, feature, origin))
+      ) {
+        beyond = true;
+      }
+    }
+    return { withheld, beyond };
+  }
+
+  /**
+   * HTML 6.6.3, "allow focus steps", of a `focus()` the page calls, by the
+   * document whose code calls it and not the one focused: it has the
+   * `focus-without-user-activation` feature, or a user's activation, or the
+   * focus already, in it or in a frame under it.
+   */
+  private _mayFocus(): boolean {
+    const by = runningHost() ?? this;
+    return (
+      by._disposed ||
+      by._featureAllowed('focus-without-user-activation') ||
+      by._transientlyActive() ||
+      by._holdsFocus(by.document)
+    );
   }
 
   /** One of those two reports. */
