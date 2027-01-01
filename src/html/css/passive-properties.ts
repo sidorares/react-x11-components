@@ -945,7 +945,11 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     ),
     // whether an annotation wider than its base may hang over the spaces
     // beside its ruby (CSS Ruby 1, 4.2), which `rubyOverhang` reads
-    'ruby-overhang': inherited('auto', keyword('auto', 'none', 'spaces')),
+    // and `none` is an old name of `spaces`
+    'ruby-overhang': inherited('auto', (value) => {
+      const v = keyword('auto', 'none', 'spaces')(value);
+      return v === 'none' ? 'spaces' : v;
+    }),
     'ruby-position': inherited('alternate', (v) => {
       const words = wordsOf(v);
       if (words.length === 1 && words[0] === 'inter-character') {
