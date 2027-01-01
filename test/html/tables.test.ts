@@ -8,6 +8,7 @@ import {
   RED_PNG,
   boxOf,
   clipsAround,
+  fillsIn,
   fillsOf,
   findById,
   linesOf,
@@ -3768,49 +3769,40 @@ test("a table's height past its rows' goes to its bodies, and not to a header or
 });
 
 test('no collapsed border is drawn inside a cell another overlaps', async () => {
-  // a cell spanning three rows and one spanning two columns share a slot,
-  // and the rows' and the columns' own borders cross both of them (WPT's
+  // cells spanning rows and cells spanning columns share slots, and the
+  // rows' and the columns' own borders cross both of them (WPT's
   // css-tables/tentative/border-collapse-spanning-cells-004)
-  const { node } = await render(
-    '<style>body{margin:0}table{border-collapse:collapse}' +
-      'tr,col{border:4px solid #ff0000}' +
-      'td{padding:0;width:20px;height:20px;border:4px solid #008000}' +
-      'td[rowspan],td[colspan]{border:none}</style>' +
-      '<table><col><col><tr><td></td><td rowspan="2"></td></tr>' +
-      '<tr><td colspan="2" id="a"></td></tr></table>',
-  );
-  const el = view(node);
-  const a = boxOf(el, 'a');
-  const red = (await fillsOf(el)).filter(
-    (f) =>
-      f.style === parseColor('#ff0000') &&
-      f.x + f.w > a.x + 4 &&
-      f.x < a.x + a.width - 4 &&
-      f.y + f.h > a.y + 4 &&
-      f.y < a.y + a.height - 4,
+  const red = await fillsIn(
+    '<style>table{border-collapse:collapse;border:30px solid #008000}' +
+      'tr,col{border:20px solid #ff0000}' +
+      'td{padding:0;border:20px solid #008000}' +
+      'td[rowspan],td[colspan]{border:none}i{display:block;height:20px}' +
+      '.w{width:20px}</style><table><col><col><col><col>' +
+      '<tr><td><i class="w"></i></td><td rowspan="4"><i class="w"></i></td>' +
+      '<td><i class="w"></i></td><td rowspan="4"><i class="w"></i></td></tr>' +
+      '<tr><td colspan="4"><i></i></td></tr>' +
+      '<tr><td><i></i></td><td><i></i></td></tr>' +
+      '<tr><td colspan="4"><i></i></td></tr></table>',
+    '#ff0000',
   );
   assert.deepStrictEqual(red, []);
 });
 
 test('a collapsed border wider than its rows is drawn past the table', async () => {
-  // WPT's css-tables/collapsed-border-overflow-005, across the page: the
-  // table is a layer of its own, which was drawn no larger than its box
+  // WPT's css-tables/collapsed-border-overflow-005: a layer of its own, the
+  // table was drawn no larger than its box
   const { result, node } = await render(
-    '<style>body{margin:0}.t{display:table;table-layout:fixed;' +
-      'margin-left:40px;width:20px;border-collapse:collapse;' +
-      'will-change:transform}.r{display:table-row}' +
-      '.c{display:table-cell;height:20px}.w{border-right:60px solid #008000}' +
-      '</style><div class="t"><div class="r"><div class="c w"></div>' +
-      '<div class="c"></div></div></div>',
+    '<style>html{background:#fff}body{margin:0}.t{display:table;' +
+      'table-layout:fixed;writing-mode:vertical-rl;margin-top:40px;' +
+      'height:20px;border-collapse:collapse;will-change:transform}' +
+      '.r{display:table-row;width:50px}.c{display:table-cell}' +
+      '.w{border-bottom:100px solid #008000}</style>' +
+      '<div style="display:flow-root;width:100px;height:100px">' +
+      '<div class="t"><div class="r"><div class="c w"></div>' +
+      '<div class="c"></div></div><div class="r"><div class="c w"></div>' +
+      '<div class="c"></div></div></div></div>',
   );
-  const el = view(node);
-  const table = findById(el.document, 'none');
-  assert.strictEqual(table, null);
-  const green = (await fillsOf(el)).filter(
-    (f) => f.style === parseColor('#008000'),
-  );
-  const left = Math.min(...green.map((f) => f.x));
-  const { abs } = el;
-  await expectPixel(result.ctx, abs.x + left + 2, abs.y + 10, '#008000');
-  await expectPixel(result.ctx, abs.x + left + 57, abs.y + 10, '#008000');
+  const { abs } = view(node);
+  await expectPixel(result.ctx, abs.x + 50, abs.y + 3, '#008000');
+  await expectPixel(result.ctx, abs.x + 50, abs.y + 97, '#008000');
 });
