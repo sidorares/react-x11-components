@@ -2516,3 +2516,23 @@ test('the CSSOM’s interfaces ask what they are called on, and a block says as 
     true,
   ]);
 });
+
+test('font-variant beside a system font is what the page set of it, and nothing where it set none', async () => {
+  // WPT's css-fonts/parsing/font-variant-serialization
+  const out = await inPage(
+    '<p id="t"></p>',
+    `var s = document.getElementById('t').style, out = [];
+     s.font = 'menu'; out.push(s.fontVariant);
+     s.fontVariantNumeric = 'tabular-nums'; out.push(s.fontVariant);
+     s.fontVariant = s.fontVariant; out.push(s.fontVariant);
+     s.font = 'menu'; s.fontVariantCaps = 'small-caps';
+     s.fontVariantNumeric = 'tabular-nums'; out.push(s.fontVariant);
+     return out;`,
+  );
+  assert.deepEqual(out, [
+    '',
+    'tabular-nums',
+    'tabular-nums',
+    'small-caps tabular-nums',
+  ]);
+});
