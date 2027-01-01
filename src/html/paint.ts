@@ -118,7 +118,12 @@ import { PaintedImage } from './painted.js';
 export { lineAngle, stopOffsets };
 import { svgTransformMatrix } from './css/shape-animations.js';
 import { passiveValue, storedAsWritten } from './css/passive-properties.js';
-import { cornerInset, cornerReach, halfCorner } from './css/corner-shape.js';
+import {
+  cornerInset,
+  cornerReach,
+  halfCorner,
+  oppositeScale,
+} from './css/corner-shape.js';
 import {
   pathPolygons,
   shapeEllipse,
@@ -131,7 +136,6 @@ import {
   shapeRoundedRect,
   insetRoundedPoints,
 } from './css/basic-shape.js';
-import { oppositeScale } from './css/corner-curves.js';
 import type { HeldPicture } from './transition.js';
 import type { FillRule, RoundedRect } from './css/basic-shape.js';
 import {

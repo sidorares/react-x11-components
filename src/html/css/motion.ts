@@ -23,7 +23,7 @@
 
 import type { Len } from './values.js';
 import { resolve } from './values.js';
-import { cornerCurve, oppositeScale } from './corner-curves.js';
+import { cornerCurve, oppositeScale } from './corner-shape.js';
 import type { CornerShapes } from './style.js';
 import type { BasicShape } from './basic-shape.js';
 import { polygonAt, shapeEllipse, shapeRoundedRect } from './basic-shape.js';

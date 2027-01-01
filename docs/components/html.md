@@ -10008,9 +10008,11 @@ their spread, the outline, and what `overflow` clips.
 A shape animates by where its curve crosses the corner's diagonal, as the
 specification has it, so a corner runs from a bevel to round through the
 curves between.
-Not done: radii reduced where two opposite concave corners would meet, which
-the specification asks for and a box of `scoop` corners near half its size
-shows; a box with shaped corners is not lifted onto a layer, and a video, a
+Where two opposite corners would meet, one of them curving in, every radius is
+reduced until they touch, as round ones are along a side.
+A press or a hover on what a corner cuts off is not on the box, and an
+`offset-path` along the box goes round its corners as they are shaped.
+Not done: a box with shaped corners is not lifted onto a layer, and a video, a
 frame or an embed with shaped corners is not mounted — a video keeps its
 poster — since a layer's clip and a mount's corners are circles; and a dotted,
 dashed or double side on one is drawn straight, as on a rounded box.
@@ -10026,7 +10028,8 @@ first of the block-start, inline-start, block-end and inline-end sides whose
 style is not `none`, the inline sides following `direction`.
 Two shapes are the area between them, filled in that colour, the first on the
 border box and the second on the padding box unless named.
-The background is cut to the shape, or to the inner one of two, or, under
+The background is cut to the border's outer edge, or under a `background-clip`
+of `padding-box` or `content-box` to its inner one, or, under
 `border-area`, to the border's own area, the stroke's band or the area between
 the two shapes, past the border box where they reach; outer shadows are cast from
 the outer edge, grown by their spread and by half a stroke, or moved in by a
@@ -10047,10 +10050,12 @@ The stroke's corners are mitred out to ten halves of its width, and bevelled
 past that.
 `getComputedStyle` reads each shape and leaves out a box that is its default,
 and two values with their shapes in the same boxes run shape by shape.
-Not done: a stroke's style, which is always solid, and an outline's style
-round any other shape but `dashed`, `dotted` and `double`, which is solid; and
-a box with a shaped border is not cut by a layer's clip, so what animates inside one
-that clips is not lifted.
+A single shape's stroke takes its side's style: dashed and dotted along it, two
+lines for `double`, and, with no top or bottom for the light to fall on, one
+shade all round for `inset` and `outset` and two for `groove` and `ridge`.
+Its outline takes all of them too.
+Not done: a box with a shaped border is not cut by a layer's clip, so what
+animates inside one that clips is not lifted.
 
 Two solid sides of different colours share their corner on its diagonal, from
 its outer point to its inner one (CSS Backgrounds 3, 4.4), so each is a
