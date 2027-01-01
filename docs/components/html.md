@@ -842,7 +842,7 @@ Not yet: an `@import` and a `@font-face` `src` read no modifiers.
 
 A JPEG is drawn turned as its EXIF Orientation says, and is as large as it
 is turned: `image-orientation: from-image`, the initial value. So is a PNG
-whose `eXIf` chunk comes before its image data; one that comes after is
+whose `eXIf` chunk, or the `zTXt` chunk older tools wrote one in, comes before its image data; one that comes after is
 ignored, as a browser ignores it. Under
 `image-orientation: none` (CSS Images 3, 5.3), which inherits, an image is
 drawn as its file stores it and is as large as that, on its side for the
