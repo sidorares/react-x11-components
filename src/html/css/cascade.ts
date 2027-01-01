@@ -17052,6 +17052,7 @@ const TREE_SCOPED = new Set([
   'animation-timeline',
   'view-transition-name',
   'view-transition-class',
+  'view-transition-group',
   'anchor-name',
   'position-anchor',
   'anchor-scope',
@@ -17129,6 +17130,9 @@ function noteTree(
       if (style.viewTransitionName !== 'none') {
         style.viewTransitionNameTree = tree;
       }
+      return;
+    case 'view-transition-group':
+      style.viewTransitionGroupTree = tree;
       return;
     case 'view-transition-class':
       style.viewTransitionClassTree = tree;

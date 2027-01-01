@@ -684,7 +684,9 @@ import {
   animationsEnd,
   captureClasses,
   captureClipRect,
+  captureGroup,
   captureName,
+  namingTrees,
   containingGroups,
   groupTransform,
   nestedMatrix,
@@ -32069,16 +32071,20 @@ export class HtmlViewNode extends Node {
     return this._resources.stylesheet(url)?.text ?? null;
   }
 
-  transitionCaptureOld(scope: Element | null = null): string {
+  transitionCaptureOld(
+    scope: Element | null = null,
+    /** The shadow roots the page named (`ViewTransitionRun.roots`). */
+    roots: readonly object[] = [],
+  ): string {
     this.transitionEnd(scope);
     this._prepare(this._width);
     const tree = this._tree;
     if (!tree) return '';
     const scopeBox = scope ? this._firstBoxesOf(tree).get(scope) : null;
     if (scope && !canScope(scope, scopeBox)) return NOT_RENDERED;
-    const named = this._namedElements(tree, scope);
+    const named = this._namedElements(tree, scope, roots);
     if (typeof named === 'string') return named;
-    const run = new ViewTransitionRun(scope);
+    const run = new ViewTransitionRun(scope, roots);
     const parents = containingGroups(named, flatParentOf);
     const boxes = new Set(named.map((n) => n.box));
     const drawn = this._capturedBoxes(tree);
@@ -32227,7 +32233,7 @@ export class HtmlViewNode extends Node {
       this.transitionEnd(scope);
       return NOT_RENDERED;
     }
-    const named = this._namedElements(tree, scope);
+    const named = this._namedElements(tree, scope, run.roots);
     if (typeof named === 'string') {
       this.transitionEnd(scope);
       return named;
@@ -32467,6 +32473,7 @@ export class HtmlViewNode extends Node {
   private _namedElements(
     tree: BoxTree,
     scope: Element | null = null,
+    roots: readonly object[] = [],
   ):
     | {
         name: string;
@@ -32487,9 +32494,7 @@ export class HtmlViewNode extends Node {
       group: string;
     }[] = [];
     const seen = new Set<string>();
-    // the tree whose sheets name what it captures: the scope's, where it
-    // was started on an element, and the document's otherwise
-    const names = scope ? shadowRootAround(scope) : null;
+    const names = namingTrees(scope, roots);
     for (const [el, { style }] of tree.styles) {
       // in the transition's scope, and in no scope inside it: an element
       // with `view-transition-scope: all` keeps its names, its own among
@@ -32513,7 +32518,7 @@ export class HtmlViewNode extends Node {
             // a scope that clips holds the groups of what is in it, as
             // Chromium has it, so that they are cut as what they show is
             group:
-              style.viewTransitionGroup ||
+              captureGroup(style, names) ||
               (el === scope && cutsGroups(style) ? 'contain' : 'normal'),
           });
         }
@@ -32534,7 +32539,7 @@ export class HtmlViewNode extends Node {
         pseudo: 'backdrop',
         box: backdrop,
         classes: captureClasses(backdrop.style, names),
-        group: backdrop.style.viewTransitionGroup || 'normal',
+        group: captureGroup(backdrop.style, names) || 'normal',
       });
     }
     return capturesInPaintOrder(out);

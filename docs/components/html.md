@@ -4054,6 +4054,10 @@ pseudo-elements are there.
   included, and what the host mounted over it shows nothing until the
   transition is over, since the transition is drawn over everything; it
   still takes the input that reaches it, as a browser's frames do.
+  A name, a class or a group a shadow tree's rule gives counts where the page
+  lists the tree, `startViewTransition({ shadowRoots: [root] })`, and an
+  element in one pairs with one outside it. A name an element's identity or
+  `id` made reads back as `match-element` in an effect's `pseudoElement`.
 - **The tree.** `::view-transition`, in the top layer over everything, holds
   a group for each name, in the order the names were found: the old
   state's, the root's first, then the new state's, each state's in the

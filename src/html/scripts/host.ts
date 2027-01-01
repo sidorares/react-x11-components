@@ -1645,7 +1645,10 @@ export interface HandleInternals {
    *  an element, as the focusing steps for it do whether or not it takes
    *  the focus (`HtmlViewNode.startAt`). */
   focusStartAt(element: Element | null): void;
-  transitionCaptureOld(scope?: Element | null): string;
+  transitionCaptureOld(
+    scope?: Element | null,
+    roots?: readonly object[],
+  ): string;
   /** The document's old state, captured for a cross-document view
    *  transition, handed out as the document goes: a number the view that
    *  draws the document shown in its place takes it by
@@ -17080,12 +17083,14 @@ export class DomHost {
             : 0;
           return left === null ? -2 : left === Infinity ? -1 : left;
         }
-        const capture =
-          op === 'vtOld'
-            ? handle?.transitionCaptureOld
-            : handle?.transitionCaptureNew;
-        return capture
-          ? capture.call(handle, scope)
+        if (op === 'vtOld' && handle?.transitionCaptureOld) {
+          const roots = (JSON.parse(text(c) || '[]') as number[]).map((id) =>
+            this._node(id),
+          );
+          return handle.transitionCaptureOld(scope, roots);
+        }
+        return op === 'vtNew' && handle?.transitionCaptureNew
+          ? handle.transitionCaptureNew(scope)
           : this._op('transitionNames', null, null, null, null);
       },
     ],

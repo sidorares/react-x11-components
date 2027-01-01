@@ -30715,6 +30715,26 @@ test("view-transition-group nests a group in its container's group-children, pla
   );
 });
 
+test('startViewTransition({ shadowRoots }) captures by the names the trees it lists give, paired across trees, and by no other tree', async () => {
+  // WPT's css-view-transitions/scoped/shadow-roots-*
+  const doc = await hosted(
+    '<style>:root { view-transition-name: none } .b, #h, #o { width: 20px; height: 20px } #h, #o { contain: layout } ::view-transition-group(*) { animation-duration: 300s } html::view-transition-group(.k) { outline: 3px solid }</style>' +
+      '<div class="b" id="light" style="view-transition-name: hero"></div><div id="h"></div><div id="o"></div><p id="out"></p><script>' +
+      'const tree = (host, css) => { const r = host.attachShadow({ mode: "closed" }); r.innerHTML = "<style>div { width: 30px; height: 30px }" + css + "</style><div id=x></div><div id=y></div>"; return r };' +
+      'const inner = tree(h, "#x { view-transition-name: seen; view-transition-class: k } #y { view-transition-name: auto }"), other = tree(o, "#x { view-transition-name: unseen }");' +
+      'const groups = () => [...new Set(document.getAnimations().map((a) => a.effect.pseudoElement.replace(/^.*\\(|\\)$/g, "")))].sort().join(",");' +
+      'const wrong = [null, 1, "x", {}, [h]].filter((v) => { try { document.startViewTransition({ shadowRoots: v }); return true } catch (e) { return !(e instanceof TypeError) } }).length;' +
+      '(async () => { const r = [wrong]; let vt = document.startViewTransition(); await vt.ready; r.push(groups()); vt.skipTransition(); await vt.finished;' +
+      'const list = new Set([inner]); vt = document.startViewTransition({ shadowRoots: list, update() { list.clear(); light.remove(); inner.getElementById("y").style.viewTransitionName = "hero" } });' +
+      'await vt.ready; r.push(groups(), getComputedStyle(document.documentElement, "::view-transition-group(seen)").outlineStyle, document.getAnimations().find((a) => a.effect.pseudoElement === "::view-transition-group(hero)").effect.getKeyframes()[0].width);' +
+      'vt.skipTransition(); out.textContent = r.join(" ") })()</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '0 hero hero,match-element,seen solid 20px',
+  );
+});
+
 test("a view transition's name is read unescaped, and a shadow tree's top element is no root of it", async () => {
   const doc = await hosted(
     '<!DOCTYPE html><html><head><style>' +
