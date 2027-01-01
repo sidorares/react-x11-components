@@ -860,7 +860,12 @@ function placeRows(
     let total = 0;
     for (const h of rowHeight) total += h;
     const extra = inner - total - rowSpacing * (rows.length + 1);
-    if (extra > 0) growRows(rowHeight, rowSizing(rows, cells), extra, inner);
+    if (extra > 0) {
+      const sizing = rowSizing(rows, cells);
+      if (!growGroups(rowHeight, sizing, groups, extra, inner, rowSpacing)) {
+        growRows(rowHeight, sizing, extra, inner);
+      }
+    }
   }
 
   // And a row it takes out has sized the columns with the rest, and is as
@@ -2097,6 +2102,95 @@ function growRows(
   } else if (empty.length && empty.length + setFull === last - first + 1) {
     grow(nothingSetEmpty.length ? nothingSetEmpty : empty, true);
   } else grow(full, false);
+}
+
+/**
+ * The height a table of several row groups has past its rows' given out to
+ * the groups first, and each group's share to its rows (`growRows`), as
+ * Blink gives it (`DistributeTableBlockSizeToSections`; WPT's css-tables/
+ * tentative/table-height-redistribution): to each group a percentage sizes,
+ * up to it, and the rest to the bodies nothing sizes, else to those a length
+ * does, else to any body, in proportion to their heights — so a header and a
+ * footer stay as tall as what is in them while there is a body to take it,
+ * where a table `height: 100%` had its header grow with its rows. False for
+ * one with no group or one alone, or with a row a percentage of the table
+ * sizes, whose rows take it together.
+ */
+function growGroups(
+  heights: number[],
+  sizing: RowSizing[],
+  groups: readonly (Box | null)[],
+  extra: number,
+  inner: number,
+  spacing: number,
+): boolean {
+  const parts: {
+    first: number;
+    last: number;
+    size: number;
+    give: number;
+    percent: number | null;
+    set: boolean;
+    body: boolean;
+  }[] = [];
+  for (let r = 0; r < heights.length; r += 1) {
+    if (sizing[r].percent !== null) return false;
+    const group = groups[r];
+    const at = parts.at(-1);
+    if (at && r > 0 && groups[r - 1] === group) {
+      at.last = r;
+      at.size += heights[r] + spacing;
+      continue;
+    }
+    const height = group?.style.height ?? AUTO;
+    const display = group?.style.display;
+    parts.push({
+      first: r,
+      last: r,
+      size: heights[r],
+      give: 0,
+      percent: height !== AUTO && isPct(height) ? height.pct : null,
+      set: typeof height === 'number',
+      body:
+        display !== 'table-header-group' && display !== 'table-footer-group',
+    });
+  }
+  if (parts.length < 2) return false;
+  let left = extra;
+  let owed = 0;
+  for (const part of parts) {
+    if (part.percent === null) continue;
+    part.give = Math.max(0, (part.percent / 100) * inner - part.size);
+    owed += part.give;
+  }
+  if (owed > left) {
+    for (const part of parts) part.give *= left / owed;
+    left = 0;
+  } else left -= owed;
+  if (left > 0) {
+    const free = parts.filter((p) => p.percent === null);
+    const bodies = free.filter((p) => p.body);
+    const takers = [
+      bodies.filter((p) => !p.set),
+      bodies,
+      parts.filter((p) => p.body),
+      free.filter((p) => !p.set),
+      free,
+      parts,
+    ].find((list) => list.length)!;
+    let sum = 0;
+    for (const part of takers) sum += part.size + part.give;
+    for (const part of takers) {
+      part.give +=
+        sum > 0 ? (left * (part.size + part.give)) / sum : left / takers.length;
+    }
+  }
+  for (const part of parts) {
+    if (part.give > 0) {
+      growRows(heights, sizing, part.give, null, part.first, part.last);
+    }
+  }
+  return true;
 }
 
 /** `vertical-align` as a cell takes it (CSS 2.1 17.5.3): `top`, `middle`

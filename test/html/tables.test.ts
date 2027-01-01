@@ -3747,3 +3747,22 @@ test('a table with a width of its own is as wide as its widest caption can be, w
   );
   assert.deepStrictEqual(widths, [100, 100, 100, 150, 120, 80, 48, 48]);
 });
+
+test("a table's height past its rows' goes to its bodies, and not to a header or a footer", async () => {
+  // WPT's css-tables/tentative/table-height-redistribution
+  const cell = (id: string, height = 10) =>
+    `<tr id="${id}"><td style="padding:0"><div style="height:${height}px"></div></td></tr>`;
+  const { node } = await render(
+    '<style>table{border-spacing:0;height:100px}</style>' +
+      `<table><thead>${cell('a')}</thead><tbody>${cell('b')}${cell('c', 30)}</tbody><tfoot>${cell('d')}</tfoot></table>` +
+      `<table><tbody style="height:40%">${cell('e')}</tbody><tbody>${cell('f')}</tbody></table>` +
+      `<table><tbody style="height:40px">${cell('g')}</tbody><tbody>${cell('h')}</tbody></table>` +
+      `<table><thead>${cell('i')}</thead><tfoot>${cell('j')}</tfoot></table>`,
+    400,
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    [...'abcdefghij'].map((id) => boxOf(el, id).height),
+    [10, 20, 60, 10, 40, 60, 40, 60, 50, 50],
+  );
+});
