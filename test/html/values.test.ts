@@ -1102,7 +1102,9 @@ test('a @function rule is parsed with its parameters, types, defaults and body',
   assert.strictEqual(f.readsMedia, true);
   // `color` is no descriptor of a function's, and goes
   assert.deepStrictEqual(
-    f.body.map((item) => (item.kind === 'media' ? '@media' : item.name)),
+    f.body.map((item) =>
+      item.kind === 'descriptor' ? item.name : `@${item.kind}`,
+    ),
     ['--local', 'result', '@media'],
   );
   // a resize across the body's media query restyles
@@ -1111,7 +1113,7 @@ test('a @function rule is parsed with its parameters, types, defaults and body',
   const env = {
     media: () => false,
     supports: () => false,
-    fn: () => ({ params: [], returns: null, body: [] }),
+    fn: () => ({ fn: { params: [], returns: null, body: [] }, tree: null }),
   };
   assert.strictEqual(
     substitute('"--f(1px)" a--f(1px)', null, env),

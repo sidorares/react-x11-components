@@ -17,7 +17,7 @@
 import type { Element } from 'domhandler';
 
 import { parseMath, parseMathNumberWith } from './calc.js';
-import { hasRandom, validRandoms } from './random.js';
+import { hasRandom, representative, validRandoms } from './random.js';
 import { specifiedValue, unescapeIdent } from './specified.js';
 import { requestKeyed, resolveUrl } from '../url.js';
 import { parseContainerPrelude } from './containers.js';
@@ -2123,7 +2123,10 @@ function parseFunctionParam(raw: string): FunctionParam | null {
     fallback !== null &&
     syntax !== null &&
     !hasVar(fallback) &&
-    !matchesSyntax(fallback, syntax)
+    !matchesSyntax(
+      hasRandom(fallback) ? (representative(fallback) ?? '') : fallback,
+      syntax,
+    )
   ) {
     return null;
   }

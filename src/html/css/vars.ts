@@ -1490,9 +1490,23 @@ function callFunctionIn(
   const args = splitArguments(inner);
   if (args.length > fn.params.length) return null;
   const within = [...calls, key];
-  /** A value as a type computes it, null where it is none of it. */
-  const typed = (v: string | null, syntax: string | null): string | null => {
+  /** A value as a type computes it, null where it is none of it: its
+   *  `random()`s keyed by the function and `of`, what of it the value is. */
+  const typed = (
+    v: string | null,
+    syntax: string | null,
+    of: string,
+  ): string | null => {
     if (v === null || syntax === null) return v;
+    if (env!.asker?.settle) {
+      const randomsEarly = { n: 0 };
+      v = env!.asker.settle(v, {
+        ...env!,
+        property: `${name}-${of}`,
+        randomsEarly,
+      });
+      if (v === null) return null;
+    }
     if (env!.matches && !env!.matches(v, syntax)) return null;
     return env!.asker?.compute?.(v, syntax) ?? v;
   };
@@ -1503,8 +1517,8 @@ function callFunctionIn(
     return value.v ?? undefined;
   };
   const params = new Map(fn.params.map((p) => [p.name, p]));
-  // the arguments as the caller sees them; null is one that is no value or
-  // not of its type, for which the default stands
+  // the arguments as the caller sees them, one that is no value or not of
+  // its type null
   const given = new Map<string, FrameValue>();
   for (let k = 0; k < fn.params.length; k += 1) {
     const param = fn.params[k];
@@ -1516,9 +1530,10 @@ function callFunctionIn(
       typed(
         hasVar(args[k]) ? substitute(args[k], get, env, calls) : args[k],
         param.syntax,
+        param.name,
       ),
     );
-    if (arg.v !== null || param.fallback === null) given.set(param.name, arg);
+    given.set(param.name, arg);
   }
   // the body is of the tree its rule is in, and what is around it is what
   // the call is in
@@ -1581,7 +1596,7 @@ function callFunctionIn(
       let v = hasVar(raw) ? substitute(raw, lookup, body, within) : raw;
       const keyword = v && WIDE_KEYWORD.exec(v)?.[1].toLowerCase();
       if (keyword) v = (keyword === 'initial' ? initial() : get(n)) ?? null;
-      return typed(v, params.get(n)?.syntax ?? null);
+      return typed(v, params.get(n)?.syntax ?? null, n);
     });
     stack.pop();
     if (cyclic.has(id)) value.v = null;
@@ -1594,7 +1609,11 @@ function callFunctionIn(
     own(`param ${n}`, n, params.get(n)!.fallback!, paramOf, () => undefined);
   const paramOf = (n: string): string | undefined => {
     if (!params.has(n)) return get(n);
-    return read(given.get(n) ?? defaultOf(n));
+    const arg = read(given.get(n));
+    // the default stands for one that is no value, marked as it was
+    return arg === undefined && params.get(n)!.fallback !== null
+      ? read(defaultOf(n))
+      : arg;
   };
   // and the body's locals over them, an `initial` one the parameter's
   const localOf = (n: string): FrameValue | undefined =>
@@ -1616,8 +1635,8 @@ function callFunctionIn(
     ? substitute(written, scope, body, within)
     : written;
   if (callCycles!.has(key)) return null;
-  // a keyword is whatever the call stands in's to read
-  return out !== null && WIDE_KEYWORD.test(out) ? out : typed(out, fn.returns);
+  // a keyword one of no type comes to is the property's it is called for
+  return typed(out, fn.returns, 'result');
 }
 
 /** A call's arguments: its value cut at each comma outside brackets, an
