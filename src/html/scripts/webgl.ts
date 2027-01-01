@@ -27,7 +27,13 @@
  *  canvas's context of a kind. */
 export interface WebGLInstall {
   classes: Record<string, unknown>;
-  context(canvas: unknown, kind: 'webgl' | 'webgl2', options: unknown): unknown;
+  /** Attributes a page asked for, read (`context`). */
+  attributes(options: unknown): unknown;
+  context(
+    canvas: unknown,
+    kind: 'webgl' | 'webgl2',
+    attributes: unknown,
+  ): unknown;
   /** The canvas took a new size, which is its drawing buffer's. */
   resized(context: unknown): void;
   /** The drawing buffer as an image: top down and straight, or null where
@@ -2389,18 +2395,23 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
       WebGL2RenderingContext,
       WebGLContextEvent,
     },
-    context(canvas: Any, kind: 'webgl' | 'webgl2', options: Any) {
-      const two = kind === 'webgl2';
-      const gl = make(two ? WebGL2RenderingContext : WebGLRenderingContext);
-      // the attributes asked for, each as its kind, over the defaults
+    /** A `WebGLContextAttributes` read as Web IDL reads a dictionary: each
+     *  asked for, as its kind, over the defaults. */
+    attributes(options: Any): Any {
       const attributes: Any = { ...ATTRIBUTES };
-      if (options && typeof options === 'object') {
+      if (options) {
         for (const key of Object.keys(ATTRIBUTES)) {
           const v = options[key];
           if (v === undefined) continue;
           attributes[key] = key === 'powerPreference' ? String(v) : !!v;
         }
       }
+      return attributes;
+    },
+    /** A canvas's context, of attributes `attributes` read. */
+    context(canvas: Any, kind: 'webgl' | 'webgl2', attributes: Any) {
+      const two = kind === 'webgl2';
+      const gl = make(two ? WebGL2RenderingContext : WebGLRenderingContext);
       if (attributes.xrCompatible)
         attributes.xrCompatible = host.xrCompatible();
       // a context's state starts at what its canvas measures then, and what

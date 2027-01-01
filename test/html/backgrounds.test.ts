@@ -55,6 +55,7 @@ import {
   treeOf,
   view,
   windingAt,
+  drawnApart,
 } from './harness.js';
 import type { Fill, PaintOp } from './harness.js';
 import { Html } from '../../src/index.js';
@@ -4904,5 +4905,32 @@ metric(
     assert.ok(!green(10, 60) && green(30, 60), 'the right half');
     assert.ok(green(10, 100) && !green(30, 100), 'the light half');
     assert.ok(green(20, 140), 'set back by mask');
+  },
+);
+
+metric(
+  'background-clip: text takes the text’s decorations and its emphasis marks with it',
+  async () => {
+    // CSS Backgrounds 4, 2.7 (WPT's clip-text-text-decorations and
+    // clip-text-text-emphasis): transparent, they are holes the background
+    // shows through, and it stopped at the letters
+    const text = (style: string) =>
+      `<div style="font:40px/2 sans-serif;${style}">AAAA</div>`;
+    const clipped =
+      'color:transparent;background-color:#008000;background-clip:text;';
+    for (const line of ['underline', 'line-through', 'overline']) {
+      const rule = `text-decoration:${line};text-decoration-thickness:20px`;
+      // but for an edge of a glyph on the line, composited twice over
+      const apart = await drawnApart(
+        text(clipped + rule),
+        text(`color:#008000;${rule}`),
+      );
+      assert.ok(apart < 10, `${line}: ${apart}`);
+    }
+    const marks = await drawnApart(
+      text(`${clipped}text-emphasis:filled dot transparent`),
+      text('color:#008000;text-emphasis:filled dot #008000'),
+    );
+    assert.ok(marks < 10, `the marks: ${marks}`);
   },
 );

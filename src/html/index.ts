@@ -1032,6 +1032,7 @@ export type HighlightPseudo =
   | 'target-text'
   | 'spelling-error'
   | 'grammar-error'
+  | 'search-text'
   | `highlight(${string})`;
 
 /** What an application holds to read or change the document it rendered. */
@@ -2391,6 +2392,7 @@ export function makeHtmlHandle(
     imagePixelsAt: (element, width, height) =>
       nodeRef.current?.imagePixelsAt(element, width, height) ?? null,
     sheetResponse: (element) => nodeRef.current?.sheetResponse(element) ?? null,
+    sheetFailed: (element) => nodeRef.current?.sheetFailed(element) ?? false,
     sheetPending: (element) => nodeRef.current?.sheetPending(element) ?? false,
     imageCame: (element, run) => {
       if (nodeRef.current) nodeRef.current.imageCame(element, run);
@@ -2724,7 +2726,8 @@ export function makeHtmlHandle(
     scriptFontSet: (id: number, family: string, init: FontFaceInit) =>
       nodeRef.current?.scriptFontSet(id, family, init),
     svgMeasure: () => nodeRef.current?.svgMeasure() ?? null,
-    svgComputed: (el: Element) => nodeRef.current?.svgComputed(el) ?? null,
+    svgComputed: (el: Element, computed?: boolean) =>
+      nodeRef.current?.svgComputed(el, computed) ?? null,
     visitedSets: (el: Element, props: readonly string[]) =>
       nodeRef.current?.visitedSets(el, props) ?? false,
     canvasText: () => nodeRef.current?.canvasText() ?? null,

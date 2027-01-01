@@ -76,6 +76,7 @@ import {
   VIEWPORT_AUTO,
   languageOf,
   metaColorScheme,
+  highlightVars,
   overflowGivenToViewport,
 } from '../css/cascade.js';
 import { outOfPlane, transformed } from '../css/transform.js';
@@ -5483,22 +5484,9 @@ class Builder {
   private _selectionStyler(): SelectionStyler {
     const cascade = this._options.cascade;
     const styles = this._styles;
-    const known = new Map<Element, SelectionStyle | null>();
-    const of = (el: Element): SelectionStyle | null => {
-      let found = known.get(el);
-      if (found !== undefined) return found;
-      // the parser keeps a document to 256 elements deep (`dom.ts`)
-      const parent = isElement(el.parent) ? of(el.parent) : null;
-      const own = styles.get(el)?.style;
-      found = own ? cascade.selectionStyle(el, own, parent) : parent;
-      known.set(el, found);
-      return found;
-    };
-    return (box) => {
-      let at = box;
-      while (at && !at.el) at = at.parent;
-      return at?.el ? of(at.el) : null;
-    };
+    return styledDown(styles, (el, own, parent) =>
+      cascade.selectionStyle(el, own, parent),
+    );
   }
 
   /** `BoxTree.highlightStyler`, over this build's cascade: a styler for
@@ -5517,21 +5505,9 @@ class Builder {
       }
       let styler = byName.get(name);
       if (styler) return styler;
-      const known = new Map<Element, SelectionStyle | null>();
-      const of = (el: Element): SelectionStyle | null => {
-        let found = known.get(el);
-        if (found !== undefined) return found;
-        const parent = isElement(el.parent) ? of(el.parent) : null;
-        const own = styles.get(el)?.style;
-        found = own ? cascade.highlightStyle(el, own, name, parent) : parent;
-        known.set(el, found);
-        return found;
-      };
-      styler = (box) => {
-        let at = box;
-        while (at && !at.el) at = at.parent;
-        return at?.el ? of(at.el) : null;
-      };
+      styler = styledDown(styles, (el, own, parent) =>
+        cascade.highlightStyle(el, own, name, parent),
+      );
       byName.set(name, styler);
       return styler;
     };
@@ -6384,20 +6360,7 @@ class Builder {
       gradient?: Gradient;
     } | null = null;
     let insideImage: NonNullable<Marker['image']> | null = null;
-    const listImage = isItemStyle(style) ? urlOf(style.listStyleImage) : null;
-    if (listImage !== null) {
-      // asked for as generated content's images are, and the tree built
-      // again when it arrives; until it has, and where it never does, the
-      // item's marker is its `list-style-type`'s. One an `image-set()`
-      // chose is its pixels over its density across.
-      const url = listImage;
-      const size = this._options.urlSize?.(url, style) ?? null;
-      this._contentImages.push({ url, element: el, sized: !!size });
-      if (size) {
-        const density = densityOf(style.listStyleImage);
-        markerImage = { url, size: atDensity(size, density) };
-      }
-    }
+    markerImage = this._listImage(style, el);
     // a gradient, an image of no size of its own, which is ready at once;
     // an outside marker's, since an inside one is an image of the line,
     // which draws a url's pixels and no gradient
@@ -7767,6 +7730,27 @@ class Builder {
         .join('');
       flush = true;
     }
+    // or its `list-style-image`, as an element's is where that is in
+    const image =
+      written && !markerContent && !marksInside(style)
+        ? this._listImage(style, el)
+        : null;
+    if (image) {
+      const [width, height] = this._markerImageSize(
+        image.size,
+        markerStyle ?? style,
+      );
+      const gap = MARKER_IMAGE_GAP * (this._options.scale ?? 1);
+      box.marker = {
+        text: '',
+        layout: null,
+        x: 0,
+        y: 0,
+        style: markerStyle,
+        image: { url: image.url, width, height, gap },
+      };
+      marker = '';
+    }
     if (marker && !marksInside(style)) {
       box.marker = {
         text: markerStyle
@@ -7830,6 +7814,24 @@ class Builder {
     this._lettered = letteredAfterFlow(flow, this._lettered, aroundWord);
   }
 
+  /** A list item's `list-style-image` where it is in, for its marker. */
+  private _listImage(
+    style: ComputedStyle,
+    el: Element,
+  ): { url: string; size: IntrinsicSize } | null {
+    const url = isItemStyle(style) ? urlOf(style.listStyleImage) : null;
+    if (url === null) return null;
+    // asked for as generated content's images are, and the tree built
+    // again when it arrives; until it has, and where it never does, the
+    // item's marker is its `list-style-type`'s. One an `image-set()`
+    // chose is its pixels over its density across.
+    const size = this._options.urlSize?.(url, style) ?? null;
+    this._contentImages.push({ url, element: el, sized: !!size });
+    return (
+      size && { url, size: atDensity(size, densityOf(style.listStyleImage)) }
+    );
+  }
+
   /**
    * An `inside` list marker: an inline box at the start of the item, the
    * marker and a space, which takes its room on the first line as a
@@ -7858,6 +7860,11 @@ class Builder {
     // and its digits, as wide as one another
     style.fontVariantNumeric =
       markerStyle?.fontVariantNumeric ?? MARKER_NUMERIC;
+    if (symbolMarker(itemStyle, markerStyle)) {
+      style.letterSpacing = style.letterSpacingPct = 0;
+      style.wordSpacing = style.wordSpacingPct = 0;
+      style.letterSpacingFixed = style.wordSpacingFixed = 0;
+    }
     const box = new Box('inline', null, style);
     box.pseudo = 'before';
     into.append(box);
@@ -8388,6 +8395,15 @@ class Builder {
           owner ? languageOf(owner) : languageIn(into),
         )
       : null;
+    // a break before it puts it on the second line (WPT's css-pseudo/
+    // first-letter-with-preceding-new-line)
+    const before = search && (letter ? text.slice(0, letter[0]) : text);
+    if (search && before!.includes('\n')) {
+      this._firstLetter = null;
+      giveBack(search);
+      this._textBox(text, into, style, owner);
+      return;
+    }
     if (!search || !letter) {
       const punctuation = search ? PUNCTUATION_ONLY.exec(text) : null;
       if (!search || !punctuation) {
@@ -10059,6 +10075,56 @@ function markerFor(
     text: prefix + text + (spaced ? suffix.trimEnd() : suffix),
     flush: !spaced,
   };
+}
+
+/**
+ * A highlight's styler: an element's look over its parent's, each worked
+ * out once, by the style it was worked out from. A restyle in place that
+ * moves a custom property the highlight's rules read gives the element
+ * another style, and it is worked out again there and below.
+ */
+function styledDown(
+  styles: ReadonlyMap<Element, StyleEntry>,
+  make: (
+    el: Element,
+    own: ComputedStyle,
+    parent: SelectionStyle | null,
+  ) => SelectionStyle | null,
+): SelectionStyler {
+  interface Kept {
+    own: ComputedStyle | undefined;
+    parent: SelectionStyle | null;
+    found: SelectionStyle | null;
+  }
+  const known = new Map<Element, Kept>();
+  const of = (el: Element): SelectionStyle | null => {
+    const kept = known.get(el);
+    if (kept && !highlightVars.seen) return kept.found;
+    // the parser keeps a document to 256 elements deep (`dom.ts`)
+    const parent = isElement(el.parent) ? of(el.parent) : null;
+    const own = styles.get(el)?.style;
+    if (kept && kept.own === own && kept.parent === parent) return kept.found;
+    const found = own ? make(el, own, parent) : parent;
+    known.set(el, { own, parent, found });
+    return found;
+  };
+  return (box) => {
+    let at: Box | null = box;
+    while (at && !at.el) at = at.parent;
+    return at?.el ? of(at.el) : null;
+  };
+}
+
+/** Whether an item's marker is a symbol, a bullet or a disclosure triangle,
+ *  which is no text and takes no spacing (WPT's css-pseudo/marker-letter-
+ *  spacing). */
+export function symbolMarker(
+  style: ComputedStyle,
+  marker: ComputedStyle | null,
+): boolean {
+  return (
+    SYMBOL_MARKERS.has(style.listStyleType) && !Array.isArray(marker?.content)
+  );
 }
 
 /** The marker styles that are one symbol whatever an item's number,

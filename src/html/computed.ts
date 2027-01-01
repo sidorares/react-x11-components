@@ -131,7 +131,11 @@ import { CORNER_SIDE_NAMES, cornerSideComposed } from './css/corner-sides.js';
 import { listText, mapList } from './css/gap-rule.js';
 import { gradientText } from './css/image-text.js';
 import { listStyleText } from './css/list-specified.js';
-import { legacyAlpha, webkitRadiusText } from './css/borders-specified.js';
+import {
+  borderImageText,
+  legacyAlpha,
+  webkitRadiusText,
+} from './css/borders-specified.js';
 
 /** What a layout made of an element's principal box, in device pixels:
  *  its border box's size, and its margins, borders and padding. */
@@ -1762,6 +1766,9 @@ export function computedOver(
     'column-height',
     style.columnHeight === null ? 'auto' : px(style.columnHeight, at),
   );
+  // as far as it was worked out, which a page's text rounds
+  const turn = style.passive['offset-rotate'];
+  if (turn) set('offset-rotate', turn);
   const stretch = Object.keys(STRETCHES).find(
     (name) => STRETCHES[name] === style.fontStretch,
   );
@@ -3231,6 +3238,18 @@ function borderImageReads(
 }
 
 const SHORTHANDS: Record<string, Composer> = {
+  'border-image': (all) =>
+    all['border-image-source'] === ''
+      ? ''
+      : borderImageText(
+          all['border-image-source'],
+          all['border-image-slice'],
+          all['border-image-width'],
+          all['border-image-outset'] === '0px'
+            ? '0'
+            : all['border-image-outset'],
+          all['border-image-repeat'],
+        ),
   // CSS Overflow 4's line clamp and flow-relative overflow, which no box
   // reads from here and few pages ask for, composed as they are read
   // rather than kept in every record
@@ -3723,6 +3742,9 @@ const COMPOSED: object = Object.create(
             if (parsed !== null) {
               return cssomColor(parsed, value, style.color, style.colorSource);
             }
+          }
+          if (name === 'offset-rotate') {
+            return value.replace(/[\d.e+-]+(?=deg$)/, (d) => num(Number(d)));
           }
           return value;
         },

@@ -1781,6 +1781,20 @@ export async function snapshot(
   );
 }
 
+/** How many bytes the pictures of two documents differ in, each drawn in
+ *  a window of its own with no margins. */
+export async function drawnApart(a: string, b: string, width = 300) {
+  const pictures: Uint8ClampedArray[] = [];
+  for (const source of [a, b]) {
+    const { result, node } = await render(
+      `<style>html{background:#fff}body{margin:0}</style>${source}`,
+      width,
+    );
+    pictures.push(await snapshot(result, view(node)));
+  }
+  return bytesApart(pictures[0], pictures[1]);
+}
+
 /** What a document built again from its sheets draws: what a change made
  *  in place has to come to. */
 export async function rebuilt(
