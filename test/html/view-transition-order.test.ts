@@ -863,3 +863,16 @@ test("a scope's transition holds the groups of what is in it, cut on each axis t
       'contain clip clip, normal, normal visible visible, normal',
   );
 });
+
+test('an update callback of a frame’s window that is gone is not run, and ends its transition with an AbortError', async () => {
+  // WPT's transition-skipped-callback-from-detached-iframe
+  const page = await scriptedPage(
+    '<iframe id="f"></iframe><script>onload = async function () {' +
+      ' var fn = f.contentWindow.Function("window.ran = true"); f.remove();' +
+      ' var t = document.startViewTransition(fn); t.skipTransition();' +
+      ' t.ready.catch(function () {}); t.updateCallbackDone.catch(function () {});' +
+      ' var e = await t.finished.then(function () { return {} }, function (x) { return x });' +
+      ' console.log("is " + [e.name, !!window.ran]) }</script>',
+  );
+  assert.equal(await page.until('is'), 'AbortError,false');
+});

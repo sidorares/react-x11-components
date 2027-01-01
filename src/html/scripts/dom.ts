@@ -44318,6 +44318,14 @@ export function installDom(
     if (vt._phase !== 'done') vt._phase = 'update-callback-called';
     let promise: Any;
     try {
+      // one of a document no longer fully active cannot be run (Web IDL
+      // 3.11), and the update fails for it, as in Chromium
+      if (vt._callback && !callbackRuns(vt._callback)) {
+        throw new DOMException(
+          "The update callback's document is not active",
+          'AbortError',
+        );
+      }
       // invoked with no `this` (Web IDL, "invoke a callback
       // function"), not as a method of the transition
       promise = Promise.resolve(
