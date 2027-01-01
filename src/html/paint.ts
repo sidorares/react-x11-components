@@ -191,6 +191,7 @@ import {
   containingParent,
   cutClipColumns,
   REPEATED,
+  repeatsOf,
 } from './layout/multicol.js';
 import {
   LEGEND_PLACE,
@@ -12617,7 +12618,7 @@ function paintFlow(
   const tables = [...(pass.repeats ?? [])];
   if (columned.any && part !== CAPTIONS && REPEATED.has(box)) tables.push(box);
   for (const table of tables) {
-    for (const { group, dx, dy } of REPEATED.get(table) ?? []) {
+    for (const { group, dx, dy } of repeatsOf(table)) {
       const there = {
         ...options,
         originX: options.originX + dx,

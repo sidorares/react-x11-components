@@ -13,7 +13,7 @@ import {
   columned,
 } from '../../src/html/layout/boxes.js';
 import type { Box } from '../../src/html/layout/boxes.js';
-import { REPEATED, stripReach } from '../../src/html/layout/multicol.js';
+import { repeatsOf, stripReach } from '../../src/html/layout/multicol.js';
 import { gapSegments } from '../../src/html/gap-rules.js';
 import { resolvedInsets } from '../../src/html/layout/block.js';
 import {
@@ -6885,7 +6885,7 @@ test('a table repeats its header group at the head of each column it breaks into
     'the body between the header and the footer in each column',
   );
   assert.strictEqual(
-    REPEATED.get(boxOf(el, 't') as never)?.length,
+    repeatsOf(boxOf(el, 't') as never).length,
     6,
     'three headers and three footers drawn again',
   );
@@ -8346,4 +8346,110 @@ test("a visited link's rule is in its text colour where the rule says currentCol
   assert.strictEqual(painted(style('currentColor')), 'rgb(17, 17, 17)');
   assert.strictEqual(painted(style('#ff0000', {})), 'rgb(17, 17, 17)');
   assert.strictEqual(painted(style('#ff0000')), 'rgb(255, 0, 0)');
+});
+
+test('a forced break after an empty box is one, and a box kept whole is kept with what its first child avoids a break from', async () => {
+  const { node } = await render(
+    // css-break/forced-break-at-fragmentainer-start-000
+    '<div style="columns:2;column-fill:auto;column-gap:0;width:100px;height:50px">' +
+      '<div style="break-after:column"></div><div id="a" style="height:20px"></div></div>' +
+      // but not at the start of the first box with anything in it
+      '<div style="columns:2;column-fill:auto;column-gap:0;width:100px;height:50px">' +
+      '<span><div style="break-before:column"><div id="b" style="height:20px"></div></div></span></div>' +
+      // break-between-avoid-009
+      '<div style="columns:2;column-fill:auto;column-gap:0;width:100px;height:100px"><div style="height:40px"></div>' +
+      '<div id="c" style="height:40px"></div><div style="break-inside:avoid"><div style="break-before:avoid;height:40px"></div></div></div>' +
+      // flexbox/single-line-column-flex-fragmentation-023
+      '<div style="columns:2;column-fill:auto;column-gap:0;width:100px;height:100px"><div style="display:flex;flex-flow:column;border-bottom:30px solid">' +
+      '<div style="break-inside:avoid;height:40px"></div><div id="d" style="break-inside:avoid;height:40px"></div></div></div>',
+  );
+  const el = view(node);
+  const x = ['a', 'b', 'c', 'd'].map((id) => boxOf(el, id).x);
+  assert.deepStrictEqual(x, [x[1] + 50, x[1], x[1] + 50, x[1] + 50]);
+});
+
+test('a repeated header and footer are in no column of a caption alone', async () => {
+  // css-break/table/repeated-section/captions.tentative: 150 of caption, a
+  // header, a row and a footer, and 150 of caption
+  const { node } = await render(
+    '<div style="columns:4;column-fill:auto;gap:0;width:100px;height:100px"><div id="t" style="display:table">' +
+      '<div style="display:table-caption;height:150px"></div>' +
+      '<div id="h" style="display:table-header-group;break-inside:avoid"><div style="height:20px"></div></div>' +
+      '<div style="width:25px;height:20px"></div>' +
+      '<div id="f" style="display:table-footer-group;break-inside:avoid"><div style="height:20px"></div></div>' +
+      '<div style="display:table-caption;caption-side:bottom;height:150px"></div></div></div>',
+  );
+  const el = view(node);
+  const t = boxOf(el, 't');
+  const [h, f] = [boxOf(el, 'h'), boxOf(el, 'f')];
+  // the header again at the head of the third column, and the footer, which
+  // is in the third, at the foot of the second
+  assert.deepStrictEqual(
+    repeatsOf(t as never).map(({ group, dx, dy }) => [
+      group === (h as never),
+      group.x + dx - t.x,
+      group.y + dy - t.y,
+    ]),
+    [
+      [false, 25, 80],
+      [true, 50, 0],
+    ],
+  );
+  assert.strictEqual(f.x - t.x, 50);
+});
+
+test('a box a break cuts short of its column has its bottom border in its last piece alone', async () => {
+  // 20 and 34 of a column of 90, and 36 left: two pixels of the border were
+  // drawn at its foot
+  const { node, result } = await render(
+    '<body style="margin:0"><div style="columns:2;column-fill:auto;column-gap:0;width:100px;height:90px"><div style="height:20px"></div>' +
+      '<div style="border-bottom:20px solid #ff0000"><div style="break-inside:avoid;height:34px"></div>' +
+      '<div style="break-inside:avoid;height:34px"></div></div></div></body>',
+  );
+  const at = async (x: number, y: number) => {
+    const rect = { x: node.abs.x + x, y: node.abs.y + y, width: 1, height: 1 };
+    return [...(await pixelsIn(result.ctx, rect))].slice(0, 3);
+  };
+  assert.notDeepStrictEqual(await at(20, 89), [255, 0, 0]);
+  assert.deepStrictEqual(await at(70, 44), [255, 0, 0]);
+});
+
+test('and one whose content alone goes on has it where it ends', async () => {
+  // css-break/flexbox/flex-item-content-overflow-001a
+  const { node } = await render(
+    '<div style="columns:2;column-fill:auto;column-gap:0;width:100px;height:80px">' +
+      '<div style="display:flex;height:50px"><div id="a" style="flex:1;border:10px solid;height:50px;box-sizing:border-box">' +
+      '<div style="height:140px"></div></div></div></div>',
+  );
+  const pieces = COLUMN_PIECES.get(boxOf(view(node), 'a') as never) ?? [];
+  assert.deepStrictEqual(
+    pieces.filter((p) => p.height > 0).map((p) => p.wholeHeight - p.height),
+    pieces.length ? [0] : [],
+  );
+});
+
+test('a document with a ruby in it leaves the columns of the next as they were', async () => {
+  // css-break/flexbox/multi-line-row-flex-fragmentation-093
+  const columns =
+    '<div style="columns:2;width:100px;height:100px;column-gap:0;column-fill:auto">' +
+    '<div style="display:flex;flex-wrap:wrap"><div style="width:25px"></div>' +
+    '<div style="width:25px;height:50px"><div id="c" style="height:210px"></div></div>' +
+    '<div id="a" style="width:25px;height:100px"></div><div id="b" style="width:25px;height:50px"></div></div></div>';
+  const set = async () => {
+    const { node } = await render(columns);
+    const el = view(node);
+    const at = ['a', 'b', 'c'].map((id) =>
+      (COLUMN_PIECES.get(boxOf(el, id) as never) ?? []).map((p) => [
+        p.x,
+        p.y,
+        p.height,
+      ]),
+    );
+    await cleanup();
+    return at;
+  };
+  const before = await set();
+  await render('<ruby>a<rt>b</rt></ruby>');
+  await cleanup();
+  assert.deepStrictEqual(await set(), before);
 });

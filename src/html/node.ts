@@ -599,7 +599,7 @@ import {
 } from './layout/block.js';
 import {
   containingParent,
-  REPEATED,
+  repeatsOf,
   stripArea,
   holdsSpanner,
   stripSize,
@@ -39968,7 +39968,7 @@ function deepestAt(
     // where they are drawn again (`REPEATED`; WPT's css-break/table/
     // repeated-section/hit-test.tentative)
     if (columned.any && node.kind === 'table') {
-      for (const { group, dx, dy } of REPEATED.get(node) ?? []) {
+      for (const { group, dx, dy } of repeatsOf(node)) {
         x -= dx;
         y -= dy;
         enter(group, context, stack, clipped);
@@ -42449,7 +42449,7 @@ function shapedByCorners(style: ComputedStyle): boolean {
 function withRepeats(box: Box, ink: Rect): Rect {
   let out = ink;
   for (let at: Box | null = box; at?.parent; at = at.parent) {
-    for (const { group, dx, dy } of REPEATED.get(at.parent) ?? []) {
+    for (const { group, dx, dy } of repeatsOf(at.parent)) {
       if (group !== at) continue;
       const x = Math.min(out.x, ink.x + dx);
       const y = Math.min(out.y, ink.y + dy);

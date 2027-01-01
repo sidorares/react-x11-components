@@ -255,6 +255,7 @@ import { floatShapeOf, shapeImagesOf } from './float-shape.js';
 import type { ShapeImageSource } from './float-shape.js';
 import { drawingViewport, foreignRect, setForeignInk } from '../svg.js';
 import {
+  baselineKind,
   ellipsizes,
   CUT_LINES,
   caretX,
@@ -5592,6 +5593,25 @@ function layoutBlockLevel(
 
   if (box.kind === 'replaced') {
     sizeReplaced(box, percentBase, containingWidth);
+    // a field or a drop-down keeps its own width under `normal`, and fills
+    // its line where `justify-self` says to (CSS Box Alignment 3, 6.1;
+    // WPT's css-align/blocks/justify-self-widgets)
+    if (
+      box.style.justifySelfText === 'stretch' &&
+      box.style.width === AUTO &&
+      !box.style.widthKeyword &&
+      box.style.marginLeft !== AUTO &&
+      box.style.marginRight !== AUTO &&
+      isControl(box) &&
+      Number.isFinite(containingWidth)
+    ) {
+      const room = containingWidth - box.marginLeft - box.marginRight;
+      box.width = clampWidth(
+        box,
+        Math.max(box.horizontalExtra, room),
+        percentBase,
+      );
+    }
     placeBlock(box, contentLeft, y, containingWidth);
     return;
   }
@@ -7389,10 +7409,23 @@ function layoutRows(
           }
         }
         box.width = borderBoxWidth;
-        const strip = Math.max(
-          flow.height,
-          floats.bottom === -Infinity ? 0 : floats.bottom - from,
-        );
+        // a row before a spanner that holds the top margin of a box the
+        // spanner breaks and nothing else is no height: the margin is at a
+        // break's far side (WPT's css-multicol/
+        // multicol-span-all-margin-nested-002)
+        const bare =
+          r < spanners.length &&
+          row.every(
+            (in_) =>
+              in_.kind === 'text' ||
+              (broken.has(in_) && in_.height === 0 && !in_.children.length),
+          );
+        const strip = bare
+          ? 0
+          : Math.max(
+              flow.height,
+              floats.bottom === -Infinity ? 0 : floats.bottom - from,
+            );
         const rowTop = y;
         y += layoutColumns(
           box,
@@ -7461,7 +7494,17 @@ function layoutRows(
       // in rows of columns, a spanner in a gap goes to the next row, and
       // so does one that does not fit in what is left of its row: one at a
       // row's top stays there however tall (WPT's column-height-018)
-      const below = grid ? spannerRow(grid, y, child.height) : null;
+      let below = grid ? spannerRow(grid, y, child.height) : null;
+      // and where the columns about the container have no room left for that
+      // row, to the top of the next of them, which the rows start again from
+      // (WPT's css-multicol/column-height-029)
+      if (grid && below !== null && around && around.height >= 1) {
+        const k = Math.floor((y - around.base + 0.01) / around.height);
+        const foot = around.base + (k + 1) * around.height;
+        if (below < foot && below + grid.height > foot + 0.01) {
+          below = grid.base = foot;
+        }
+      }
       if (below !== null) {
         y = below;
         layoutBlockLevel(
@@ -10206,14 +10249,27 @@ export function contentSizedWidth(
   const edges = edgesOfContent(box, percentBase);
   // and so is a `repeat()` of what fits in a percentage greatest width
   const most = repeatsWithin(box, percentBase);
-  const apart = edges !== undefined || most !== null;
+  // and a column that wraps, in a row that stretches it, has the lines that
+  // height makes them, which the row's next one may not (WPT's css-flexbox/
+  // intrinsic-size/col-wrap-009)
+  const tall =
+    flexItems(box) && wrapsDown(box.style) && box.style.height === AUTO
+      ? heightGiven(box)
+      : null;
+  const apart = edges !== undefined || most !== null || tall !== null;
   const measure = (at: number): number => {
     if (most !== null) GREATEST_ACROSS.set(box, most);
+    const flexed = FLEXED_HEIGHT.get(box);
+    if (tall !== null) {
+      FLEXED_HEIGHT.set(box, Math.max(0, tall - box.verticalExtra));
+    }
     let measured: number;
     try {
       measured = measureIntrinsicWidth(box, ctx, at, true, edges);
     } finally {
       GREATEST_ACROSS.delete(box);
+      if (flexed !== undefined) FLEXED_HEIGHT.set(box, flexed);
+      else if (tall !== null) FLEXED_HEIGHT.delete(box);
     }
     if (edges === undefined) return measured;
     const across = box.horizontalExtra;
@@ -12161,13 +12217,24 @@ export function intrinsicWidth(
     widest = Math.max(widest, widestInALine(box, atWidest));
   }
   if (across && reached) {
-    let lined = gapOf(box.style.columnGap, NaN) * (across.length - 1);
+    let wide = gapOf(box.style.columnGap, NaN) * (across.length - 1);
     for (const line of across) {
       let most = 0;
       for (const item of line) most = Math.max(most, reached.get(item) ?? 0);
-      lined += most;
+      // and as wide as its items lined up by their baselines reach either
+      // side of it, as they were laid out (WPT's css-flexbox/
+      // intrinsic-size/col-wrap-baseline-001)
+      const lined = line.filter((b) => baselineKind(box.style, b.style));
+      if (lined.length > 1) {
+        most = Math.max(
+          most,
+          Math.max(...lined.map((b) => b.x + b.width + b.marginRight)) -
+            Math.min(...lined.map((b) => b.x - b.marginLeft)),
+        );
+      }
+      wide += most;
     }
-    widest = Math.max(widest, lined);
+    widest = Math.max(widest, wide);
   }
   // and no narrower than a box that spans them
   if (isMulticol(box)) {

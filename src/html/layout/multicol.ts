@@ -56,7 +56,7 @@ import {
 } from './block.js';
 import { lanesAreRows, rowSubgrid } from './css-grid.js';
 import type { FontsLike } from './inline.js';
-import { LINE_GAPS, pastLine } from './annotations.js';
+import { LINE_GAPS, annotates, pastLine } from './annotations.js';
 import {
   annotated,
   CLEARED_FROM,
@@ -154,6 +154,9 @@ interface Unit {
   /** Whether a forced break comes before it (CSS Fragmentation 3, 3.1),
    *  and where the column after it starts: above the margin it keeps. */
   forced?: number;
+  /** Whether that break is between two boxes side by side in the flow, where
+   *  it makes a column of the first though that has no height. */
+  parted?: boolean;
   /** Whether a break before it is to be avoided (CSS Fragmentation 3,
    *  3.2): its own `break-before`, or the `break-after` of what is before
    *  it, is `avoid`. */
@@ -254,6 +257,9 @@ interface Group {
   last: number;
   /** Where a forced break before it starts the next column, if one does. */
   forced?: number;
+  /** Whether that break is between two boxes side by side in the flow, where
+   *  it makes a column of the first though that has no height. */
+  parted?: boolean;
   /** The boxes whose room under their content starts with it (`Room`). */
   rooms?: Room[];
   /** Whether a break before it is to be avoided, where another will do. */
@@ -990,7 +996,12 @@ function gather(
     }
     // a break avoided before a box is avoided before its first unit, which
     // is where that break falls, however deep the unit is in it
-    const shun = shunning || avoids(child.style.passive['break-before']);
+    // — and before its first box's, in one that goes whole, which makes no
+    // unit of its own (WPT's css-break/break-between-avoid-009)
+    const shun =
+      shunning ||
+      avoids(child.style.passive['break-before']) ||
+      (keeps(child) && startsWithBreak(child, avoids));
     shunning = false;
     // a forced break before the first unit of a box, which keeps the
     // margin after it (CSS Fragmentation 3, 5.2): the column starts above
@@ -1008,6 +1019,13 @@ function gather(
             ? child.marginTop
             : Math.max(0, child.marginTop));
         unit.forced = Math.min(unit.forced ?? Infinity, at);
+        // a break between two boxes, the first of them empty (CSS
+        // Fragmentation 3, 4.1's class A; WPT's css-break/
+        // forced-break-at-fragmentainer-start-000)
+        unit.parted =
+          box.kind === 'block' &&
+          box.children.indexOf(child) >
+            box.children.findIndex((c) => c.el !== null && flows(c));
       }
       if (
         forces(child.style.passive['break-after']) ||
@@ -1169,7 +1187,14 @@ function gather(
     // it (WPT's multicol-fill-balance-008) — but in a box that clones
     // them, which each piece has
     const foot =
-      child.style.boxDecorationBreak === 'clone' || sizedByItems(child)
+      child.style.boxDecorationBreak === 'clone' ||
+      // — and a column of flex items on one line has its bottom border with
+      // the last of them as a block does (WPT's css-break/flexbox/
+      // single-line-column-flex-fragmentation-023)
+      (sizedByItems(child) &&
+        (!child.style.flexDirection.startsWith('column') ||
+          child.style.grid ||
+          child.style.flexWrap !== 'nowrap'))
         ? 0
         : Math.max(0, child.borderBottom + child.padBottom);
     // and what of that is its last child's bottom margin is a margin a
@@ -1791,6 +1816,15 @@ function endsWithForcedBreak(box: Box): boolean {
  *  that forces one on its first box in the flow, or on that box's first,
  *  and so on down. */
 function startsWithForcedBreak(box: Box): boolean {
+  return startsWithBreak(box, forces);
+}
+
+/** Whether the `break-before` of a box's first box in the flow, or that
+ *  one's first, and so on down, is one `says` takes. */
+function startsWithBreak(
+  box: Box,
+  says: (value: string | undefined) => boolean,
+): boolean {
   let at: Box | undefined = box;
   for (let depth = 0; at && depth < 64; depth += 1) {
     // a line comes first, and a box with layout containment takes none on
@@ -1800,7 +1834,7 @@ function startsWithForcedBreak(box: Box): boolean {
       (c) => flows(c) && c.kind !== 'text' && c.kind !== 'break',
     );
     if (!first) return false;
-    if (forces(first.style.passive['break-before'])) return true;
+    if (says(first.style.passive['break-before'])) return true;
     at = first;
   }
   return false;
@@ -1987,6 +2021,7 @@ function groupsOf(units: Unit[], sets?: Parallel[]): Group[] {
         ? unit.forced
         : undefined,
     avoid: unit.avoid === true && top <= unit.top + EPS,
+    parted: unit.parted === true && top <= unit.top + EPS,
     pinned: top <= unit.top + EPS ? unit.pinned : undefined,
   });
   // what no break may fall inside: what overlaps goes together
@@ -2007,6 +2042,7 @@ function groupsOf(units: Unit[], sets?: Parallel[]): Group[] {
       group.end = Math.max(group.end, unit.end);
       if (unit.forced !== undefined && unit.top <= group.top + EPS) {
         group.forced = Math.min(group.forced ?? Infinity, unit.forced);
+        group.parted ||= unit.parted;
       }
       if (unit.avoid && unit.top <= group.top + EPS) group.avoid = true;
     } else {
@@ -2063,6 +2099,7 @@ function groupsOf(units: Unit[], sets?: Parallel[]): Group[] {
     // a forced break before what stands for it
     if (unit.forced !== undefined && unit.group.top >= unit.top - EPS) {
       unit.group.forced = Math.min(unit.group.forced ?? Infinity, unit.forced);
+      unit.group.parted ||= unit.parted;
     }
     if (unit.avoid && unit.group.top >= unit.top - EPS) unit.group.avoid = true;
     unit.ends = pieces[pieces.length - 1] ?? groupAt(groups, unit.bottom, true);
@@ -2699,7 +2736,7 @@ function fill(
       group.forced !== undefined &&
       i !== head &&
       !flush(i) &&
-      !bare(i, true) &&
+      (group.parted || !bare(i, true)) &&
       starts.length < MOST_COLUMNS
     ) {
       // a forced break: the next column, whatever room is left in this one
@@ -3078,9 +3115,11 @@ function leastFor(
  * is no shorter than: a box that goes whole, a line, and the lines of a
  * block that `orphans` keeps together at its start and `widows` at its end
  * (as Blink's initial balancing pass takes them,
- * `PropagateTallestUnbreakableBlockSize`).
+ * `PropagateTallestUnbreakableBlockSize`). What a negative margin put above
+ * the first column's top, `from`, takes no room in it (WPT's css-multicol/
+ * multicol-fill-balance-038).
  */
-function tallestOf(groups: Group[]): number {
+function tallestOf(groups: Group[], from = -Infinity): number {
   let tallest = 0;
   for (let i = 0; i < groups.length; i += 1) {
     const group = groups[i];
@@ -3097,7 +3136,7 @@ function tallestOf(groups: Group[]): number {
       continue;
     }
     if (!block) {
-      tallest = Math.max(tallest, group.bottom - group.top);
+      tallest = Math.max(tallest, group.bottom - Math.max(group.top, from));
       continue;
     }
     const run = linesAbout(groups, i);
@@ -3191,14 +3230,27 @@ export function layoutColumns(
   );
   if (Number.isFinite(known)) unalignBroken(box, known);
   gathered = gatherAll();
+  const headed =
+    about &&
+    cutAbout(box, about.box) &&
+    box.style.passive['break-before'] === 'avoid' &&
+    !Number.isFinite(limit)
+      ? about.height - ((top - about.base + EPS) % about.height)
+      : 0;
+  /** Whether a box that avoids a break inside it has one for that. */
+  let forced = false;
   if (Number.isFinite(known)) {
     const tall = new Set<Box>();
     for (let pass = 0; pass < 8; pass += 1) {
       const before = tall.size;
       for (const [b, unit] of gathered.boxes) {
+        // — or than what is left of the column about the container, where the
+        // box is first in one that avoids a break before it, which goes
+        // before the box's own wish (WPT's multicol-nested-015)
+        const first = unit === gathered.units[0] && headed;
         if (
           b.style.breakInside === 'avoid' &&
-          unit.bottom - unit.top > known + EPS &&
+          unit.bottom - unit.top > (first ? headed : known) + EPS &&
           !whole(b, false)
         ) {
           tall.add(b);
@@ -3207,6 +3259,7 @@ export function layoutColumns(
       if (tall.size === before) break;
       gathered = gatherAll(tall);
     }
+    forced = headed > 0 && tall.size > 0;
   }
   const grid = row ? row.grid : rowGridOf(box, limit);
   // not wrapping, the columns are as tall as `column-height` says
@@ -3385,6 +3438,10 @@ export function layoutColumns(
     // past which its columns go on in that row beyond its edge, as they
     // do in one that is not cut (8.2)
     let lastRow = Infinity;
+    // what of a row's own height the outer column before had no room for,
+    // which the row goes on with at the next one's top (WPT's
+    // column-height-025)
+    let rest = 0;
     const make = (j: number): void => {
       while (tops.length <= j && tops.length <= lastRow) {
         let y: number;
@@ -3396,10 +3453,14 @@ export function layoutColumns(
           const k = tops.length - 1;
           const foot = tops[k] + sizes[k];
           const end = rowEnd(tops[k]);
+          const goesOn = rest > EPS && Number.isFinite(rest);
           // the next row a gap down, or at the next outer column's top
           // where what is left of this one is no more than the gap
-          y = foot + gap < end - EPS ? foot + gap : Math.max(foot, end);
-          h = H;
+          y =
+            !goesOn && foot + gap < end - EPS
+              ? foot + gap
+              : Math.max(foot, end);
+          h = goesOn ? rest : H;
         }
         let end = rowEnd(y);
         // a row of its own height starts only where it fits in what is
@@ -3407,7 +3468,11 @@ export function layoutColumns(
         // it is cut to the column (WPT's column-height-028 and -025)
         if (
           end - y <= EPS ||
-          (tops.length && Number.isFinite(h) && h - (end - y) > EPS)
+          (tops.length &&
+            Number.isFinite(h) &&
+            h - (end - y) > EPS &&
+            outer &&
+            end - y < outer.height - clonedHead - clonedFoot - EPS)
         ) {
           y = end;
           end = rowEnd(y);
@@ -3415,6 +3480,7 @@ export function layoutColumns(
         const size = Math.min(h, end - y, ownBottom - y);
         tops.push(y);
         sizes.push(Math.max(0, size));
+        rest = h - size;
         if (y + size >= ownBottom - EPS) lastRow = tops.length - 1;
       }
     };
@@ -3428,15 +3494,16 @@ export function layoutColumns(
           // lines `orphans` keeps together go on in the row they start in
           // where they are the first of the container and it avoids a break
           // before it, which leaving that row empty would be (WPT's
-          // multicol-nested-019, and -016 after something)
+          // multicol-nested-019, and -016 after something) — and so do lines
+          // after a box it has broken against its wish already (-015)
+          const j = Math.floor(c / count);
           if (
             soft &&
-            c === 0 &&
+            (c === 0 || (j === 0 && forced)) &&
             box.style.passive['break-before'] === 'avoid'
           ) {
             return 0;
           }
-          const j = Math.floor(c / count);
           if (need <= rowHeight(j) + EPS) return 0;
           if (rowAt(j + 1) === rowAt(j)) return 0;
           if (!(rowHeight(j + 1) > rowHeight(j) + EPS)) return 0;
@@ -3586,6 +3653,9 @@ export function layoutColumns(
         const until = c + 1 < made ? filled.tops[c + 1] : from + strip;
         foot = Math.max(foot, until - filled.tops[c]);
       }
+      // and a row whose columns part its content is all there is left of
+      // the column about it, as Blink has it (WPT's multicol-nested-020)
+      if (made - end * count > 1 && nested) foot = rowHeight(end);
       foot = Math.min(foot, rowHeight(end));
     }
     reach = groups.length ? rowTop(end) + foot - top : 0;
@@ -3728,7 +3798,7 @@ export function layoutColumns(
       Number.isNaN(at)
         ? Math.max(
             strip / columns.count,
-            tallestOf(groups),
+            tallestOf(groups, from),
             uncut,
             forcedLeast(groups, from, overrun, columns.count),
           )
@@ -4545,7 +4615,11 @@ function trimmedColumns(
     return trim === 'trim-both' || trim === (end ? 'trim-end' : 'trim-start');
   };
   const cloning = gathered.cloned.filter((b) => b.style.textBoxTrim !== 'none');
-  if (box.style.textBoxTrim === 'none' && !cloning.length && !annotated.any) {
+  // — one of these columns', and not of another document the process laid
+  // out, which `annotated` says
+  const marked =
+    annotated.any && [...gathered.lines].some(([line]) => annotates(line));
+  if (box.style.textBoxTrim === 'none' && !cloning.length && !marked) {
     return null;
   }
   const lineOf = new Map<Group, LineBox>();
@@ -4586,7 +4660,7 @@ function trimmedColumns(
         // and the room an annotation past the line takes of the column, as
         // where a formatting context starts, but for what the line stands
         // down in its group already
-        const past = annotated.any && pastLine(line, group.block, fonts);
+        const past = marked && pastLine(line, group.block, fonts);
         if (past && !end && i > 0) {
           by -= Math.max(0, past.start - (line.y - group.top));
         } else if (past && end) {
@@ -4675,7 +4749,9 @@ function clonesOf(
     const footerAt = groupOf(footer, false);
     const last =
       footerAt !== undefined
-        ? footerAt - 1
+        ? // the break before the footer itself among them, which its place at
+          // every column's foot leaves no room for
+          footerAt
         : index.get(span[1].ends ?? span[1].group);
     if (first === undefined || last === undefined || last < first) continue;
     list.push({
@@ -4786,11 +4862,11 @@ function repeatedOf(
   return header || footer ? { header, footer } : null;
 }
 
-/** Where a table's header and footer groups are painted again: the group,
- *  and how far from where it was laid out (`place`). */
+/** The tables columns break whose header group or footer group is painted
+ *  again at each break (`repeatsOf`). */
 export const REPEATED = new WeakMap<
   Box,
-  { group: Box; dx: number; dy: number }[]
+  { header: Box | null; footer: Box | null }
 >();
 
 /** A table's children in the order its layout stacks them: its captions
@@ -4818,35 +4894,65 @@ function laidOrder(children: Box[]): Box[] {
   ];
 }
 
-/** Note where a table's repeated header and footer go (`REPEATED`): the
- *  header at the head of each of its pieces after the first, and the footer
- *  at the foot of each before the last, from where each was laid out. */
-function noteRepeated(
+/**
+ * Where a table's header and footer groups are painted again, and how far
+ * from where each was laid out: the header at the head of each of its pieces
+ * after the one it is in, as far as its rows go on, and the footer at the
+ * foot of each its rows are in before its own. A piece of a caption alone
+ * has neither (WPT's css-break/table/repeated-section/captions.tentative).
+ * Read as they are painted, since columns about the table's move its pieces
+ * after they were cut (`moveNested`).
+ */
+export function repeatsOf(
   table: Box,
-  pieces: ColumnPiece[],
-  { header, footer }: { header: Box | null; footer: Box | null },
-): void {
+): { group: Box; dx: number; dy: number }[] {
+  const repeat = REPEATED.get(table);
+  const pieces = COLUMN_PIECES.get(table);
+  if (!repeat || !pieces) return [];
+  const { header, footer } = repeat;
   const out: { group: Box; dx: number; dy: number }[] = [];
-  const last = pieces.length - 1;
-  for (let k = 0; k <= last; k += 1) {
+  /** The piece a box starts in, or ends in. */
+  const pieceOf = (box: Box, end: boolean): number => {
+    const own = COLUMN_PIECES.get(box);
+    const part = own?.[end ? own.length - 1 : 0] ?? box;
+    const y = end ? part.y + part.height : part.y;
+    const k = pieces.findIndex(
+      (p) =>
+        part.x + part.width > p.x + EPS &&
+        part.x < p.x + p.width - EPS &&
+        (end
+          ? y > p.y + EPS && y <= p.y + p.height + EPS
+          : y >= p.y - EPS && y < p.y + p.height - EPS),
+    );
+    return k < 0 ? (end ? pieces.length - 1 : 0) : k;
+  };
+  const rows = laidOrder(table.children).filter(
+    (c) => c.kind === 'table-row-group' || c.kind === 'table-row',
+  );
+  const body = rows.filter((c) => c !== header && c !== footer);
+  if (!body.length) return out;
+  const from = header ? pieceOf(header, false) : pieceOf(body[0], false);
+  const to = footer
+    ? pieceOf(footer, false)
+    : pieceOf(body[body.length - 1], true);
+  for (let k = from; k <= to; k += 1) {
     const piece = pieces[k];
-    if (header && k > 0) {
+    if (header && k > from) {
       out.push({
         group: header,
-        dx: piece.x - pieces[0].x,
+        dx: piece.x - pieces[from].x,
         dy: piece.y - header.y,
       });
     }
-    if (footer && k < last) {
+    if (footer && k < to) {
       out.push({
         group: footer,
-        dx: piece.x - pieces[last].x,
+        dx: piece.x - pieces[to].x,
         dy: piece.y + piece.height - footer.height - footer.y,
       });
     }
   }
-  if (out.length) REPEATED.set(table, out);
-  else REPEATED.delete(table);
+  return out;
 }
 
 /** Whether a box is another or inside it. */
@@ -6625,6 +6731,18 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       x2 = Math.max(x2, piece.x + piece.width);
       y2 = Math.max(y2, piece.y + piece.height);
     }
+    // and one before the last, whose foot the room a break left runs on to,
+    // has none of the box's bottom border, which no break falls in
+    if (!clone && pieces.length > 1 && box.borderBottom > 0) {
+      let end = pieces.length - 1;
+      while (end > 0 && pieces[end].height <= EPS) end -= 1;
+      for (const piece of pieces.slice(0, end)) {
+        piece.wholeHeight = Math.max(
+          piece.wholeHeight,
+          piece.y + piece.height - piece.wholeY + box.borderBottom,
+        );
+      }
+    }
     // a box of a height of its own is as tall for a margin a break in it
     // dropped (`Room.gives`): it fills each column it is in to the foot,
     // and ends where its height is used up
@@ -6731,7 +6849,8 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
     box.height = y2 - y1;
     if (nested) setNested(box, beyond(to, flowReach(box)));
     const repeat = gathered.repeats?.get(box);
-    if (repeat) noteRepeated(box, pieces, repeat);
+    if (repeat) REPEATED.set(box, repeat);
+    else REPEATED.delete(box);
   }
   for (const [child, c] of asides) {
     const at = child.staticPosition!;

@@ -8903,6 +8903,8 @@ Its first header group and its first footer group, where they say
 a break inside it reaches, the body taking the room that leaves, as Blink
 repeats them (CSS Tables 3, 9.4); not where a box between the table and the
 columns clips, since that box's height would not count the room.
+A column that holds only a caption has neither, nor one the table's rows do
+not reach.
 What is positioned in one goes with each copy, but not a box placed against
 something outside it.
 A box with a height and nothing in it, a float among them, is cut wherever a
@@ -8911,6 +8913,7 @@ A block that is a formatting context of its own, a `flow-root` say, breaks as
 any block does; only one that scrolls or clips, a multicol container, a clamp
 and an orthogonal flow go to a column whole, as does a box whose only content
 is a float that cannot be cut.
+A forced break after an empty box is a break, which makes a column of it.
 A forced break before the first child of a box with layout containment is
 none, since it would be the box's own.
 A forced break after a grid or flex item is after its row, and comes before
@@ -9049,6 +9052,9 @@ row's columns are then as short as still hold what the row holds, the row
 keeping its full height; a spanner goes in what is left of its row where it
 fits there, and at the next row's top where it does not, and a column of no
 height still takes a pixel of what can be cut, as Blink sets them.
+In another container's columns, a row they have no room left for all of starts
+at the next one's top, as a spanner whose row would does, and one taller than
+them goes on in the next.
 With no height to wrap at there is one row, but where forced breaks make more
 columns than there are, rows of them, each as tall as its tallest.
 Not wrapping, the columns are as tall as `column-height`, whatever the

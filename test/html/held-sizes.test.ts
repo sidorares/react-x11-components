@@ -172,3 +172,44 @@ metric(
     assert.strictEqual(boxOf(el, 'a').width, 300);
   },
 );
+
+metric(
+  'columns about a multicol container cut its rows, go on with them in the next, and give way to a break it avoids',
+  async () => {
+    const { node } = await render(
+      // css-multicol/column-height-025: a row 150 tall goes on in the second
+      '<div style="columns:3;column-fill:auto;height:100px;gap:0;width:60px"><div style="columns:2;column-fill:auto;column-height:150px;column-wrap:wrap;gap:0">' +
+        '<div id="a" style="height:300px"></div></div></div>' +
+        // multicol-nested-015 and -020: left where it is, the next after it
+        '<div style="columns:2;column-fill:auto;height:100px;gap:0;width:40px"><div style="contain:size;height:70px"></div>' +
+        '<div id="b" style="break-before:avoid;columns:2;column-fill:auto;gap:0"><div style="break-inside:avoid;height:60px"></div></div>' +
+        '<div id="c" style="height:50px"></div></div>' +
+        // multicol-fill-balance-038: 30 of its margin is above the columns
+        '<div id="d" style="columns:2;width:50px"><div style="margin-bottom:-30px"></div>' +
+        '<div style="float:left;width:1px;contain:size;height:20px;margin:40px 0 70px"></div></div>',
+    );
+    const el = view(node);
+    const rect = (id: string) => el.elementRect(findById(el.document, id)!)!;
+    assert.strictEqual(rect('a').width, 40);
+    assert.strictEqual(boxOf(el, 'b').height, 30);
+    assert.strictEqual(rect('c').x - rect('b').x, 20);
+    assert.strictEqual(boxOf(el, 'd').height, 100);
+  },
+);
+
+metric(
+  'a wrapping column is as wide as its baselines reach, a token keeps the width its flex box gives it, and a field fills its line for justify-self',
+  async () => {
+    const { node } = await render(
+      '<div id="a" style="display:flex;flex-flow:column wrap;height:100px;width:max-content;align-items:baseline">' +
+        '<div style="flex:0 0 40px;width:10px;margin-left:20px"></div><div style="flex:0 0 40px;width:10px;margin-right:20px"></div>' +
+        '<div style="flex:0 0 100px;width:10px"></div></div>' +
+        '<math style="display:flex"><mi id="b" style="width:100px;height:10px"></mi></math>' +
+        '<div style="width:300px"><input id="c" style="display:block;justify-self:stretch"></div>',
+    );
+    const el = view(node);
+    assert.strictEqual(boxOf(el, 'a').width, 60);
+    assert.strictEqual(boxOf(el, 'b').width, 100);
+    assert.strictEqual(boxOf(el, 'c').width, 300);
+  },
+);

@@ -895,6 +895,12 @@ export function layoutMathAt(
       ? rowContent(box, inFlow(box), ctx, avail, null)
       : contentOf(box, role, ctx, avail, null);
   unlimited = outer;
+  // a token is laid out as wide as its text, which is no width of the box a
+  // flex box or a grid gave another (WPT's css-flexbox/
+  // flex-item-z-ordering-003)
+  if (Number.isFinite(contentWidth)) {
+    box.width = contentWidth + box.horizontalExtra;
+  }
   finishHeight(box, content.ascent + content.descent);
   let inset = 0;
   if (Number.isFinite(contentWidth)) {
