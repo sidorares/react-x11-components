@@ -1217,3 +1217,16 @@ test('an outside marker is moved by a float placed before its item, and not by o
   const marker = (id: string) => (boxOf(el, id) as unknown as Marked).marker!;
   assert.strictEqual(marker('a').x, marker('b').x);
 });
+
+test('a float clear of its block holds no later float to the block', async () => {
+  // CSS 2.1 9.5.1, rule 7: only a float beside one in the block has to fit in
+  // it, and one a negative margin took out of it is beside nothing there
+  const { node } = await render(
+    '<div id="c" style="display:flow-root;margin-left:100px;width:100px">' +
+      '<div style="float:left;margin-left:-100px;width:50px;height:20px"></div>' +
+      '<div id="w" style="float:left;width:150px;height:10px"></div></div>',
+    400,
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'w').y, boxOf(el, 'c').y);
+});

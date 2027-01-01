@@ -444,3 +444,41 @@ metric(
     );
   },
 );
+
+metric(
+  'an atomic in a raised or a top-aligned inline box goes with it',
+  async () => {
+    // CSS 2.1 10.8: an aligned subtree is set against the line whole, by the
+    // room all in it takes, and a raise is of everything a box holds (WPT's
+    // CSS2/linebox/vertical-align-top-bottom-aligned-subtree-nested)
+    const line = (id: string, inner: string) =>
+      `<div id="l${id}" class="l">${inner}</div>`;
+    const { node } = await render(
+      '<style>.l{font-size:0;line-height:0}' +
+        'i{display:inline-block;width:10px;height:10px}</style>' +
+        line(
+          '1',
+          '<span style="vertical-align:top"><span style="vertical-align:20px"><i id="i1" style="vertical-align:30px"></i></span></span>',
+        ) +
+        line(
+          '2',
+          '<span style="vertical-align:bottom"><span style="vertical-align:-20px"><i id="i2" style="vertical-align:-30px"></i></span></span>',
+        ) +
+        line(
+          '3',
+          '<i></i><span style="vertical-align:20px"><i id="i3" style="vertical-align:5px"></i></span>',
+        ),
+      300,
+    );
+    const el = view(node);
+    const seen = ['1', '2', '3'].map((id) => {
+      const at = boxOf(el, `l${id}`);
+      return [at.height, boxOf(el, `i${id}`).y - at.y];
+    });
+    assert.deepStrictEqual(seen, [
+      [60, 0],
+      [50, 40],
+      [35, 0],
+    ]);
+  },
+);

@@ -8471,6 +8471,7 @@ it, against the viewport's `top` and start side alone.
 A float, an inline-block and an absolute box of `width: auto` shrink to fit
 the room their margins leave, and an absolute box the room its offset or its
 static position leaves: at `left: 50%` it has half the width.
+One centred about its static position has twice the room there is to the nearer side of its containing block.
 None is narrower than its longest word.
 An absolute box with both offsets down and `height: auto` has the height they
 leave it as a definite one, so a percentage height in it is of that height, a
@@ -12383,6 +12384,7 @@ on its lines still takes the first's.
 the UA sheet's `<sup>` and `<sub>`, a length, a percentage of the line height,
 `text-top`, `text-bottom`, `middle`, and `top`, `center` and `bottom` against
 the line box, whose height each raised box adds its own line height to.
+An image or an inline block goes with the inline boxes it is in, and one in a `top` or `bottom` box counts in that box's height alone.
 `alignment-baseline` sets any other of a box's baselines on the same one of its
 parent's, `alphabetic`, `ideographic`, `central`, `mathematical` or `hanging`,
 each where the font's BASE table has it; a font that says nothing has them made
@@ -13397,22 +13399,33 @@ The body's descriptors are `result` and custom properties, which are the
 function's locals, read in the order written with the last of each standing;
 an `@media` block in the body holds more of them, and a `@supports` block is
 read as the sheet's are.
+An `@container` block is asked of the containers around the element the call is
+on, as a rule's is, and a document that calls one is styled again as they move.
 In the body a `var()` finds a local, then a parameter, then what the caller
 sees — the element's custom properties, or the locals of the function whose
 body made the call — and a default reads the other parameters and what the
 caller sees.
-A `returns` type holds the result to it.
-A call with more arguments than parameters, of a function nobody declared, of
-itself however far round, or whose function has no `result`, has no value.
+`inherit`, `unset` and an `inherit()` there find what the caller sees too, and
+`initial` is the parameter of the name.
+A parameter's type is a registration of its name in the body: an argument, a
+default and a local of the name are each computed as it, `1em` against the
+element's own font, and `style()` compares them so.
+A `returns` type holds the result to it, and computes it.
+An `attr()` in the body reads the element, and a `url()` there is the sheet's.
+A call with more arguments than parameters, or none for one with no default, of
+a function nobody declared, of itself however far round, a default or a local
+nothing reads included, or whose function has no `result`, has no value.
 Where two `@function` rules have one name, the one in the stronger layer wins,
 and the later of two in one; one under an `@media` block counts where its
 query holds.
 A function whose body, or whose rule, reads a media query makes a document
 that calls it restyle when the viewport moves, as `media()` in an `if()` does.
-Types are checked and not computed: an argument is handed on as written, so
-`1em` is resolved where the result is used, against the element's own font.
-A shadow tree's `@function` rules are not read: the document's are what a call
-finds.
+A function is of the tree its rule is in: a call looks in the tree the value
+was written in and then in each around it, so a `::part()` rule of the page's
+calls the page's, and a body calls what its own tree sees.
+Where a function reads the element — a type, an `attr()`, an `@container` or its
+kin in it — a custom property that calls one is worked out for each element
+rather than once for all that set it alike.
 
 **CSS-wide keywords:**
 
