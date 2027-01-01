@@ -3545,6 +3545,9 @@ whole and the lines are made again (`untrimmedAt`), as `text-wrap: pretty`
 makes them again. And **anything new that splits a paragraph's text items
 before `uprightItems` keeps the features object a value** (`withFeature`),
 or two runs alike are two layouts.
+A closing punctuation at a line's end is trimmed only where the line then holds
+it (`trimEnds`), which is found as `hangEnds` finds what hangs, a line at a
+time, and never where a width is asked.
 
 **A word `hyphens: auto` may break has soft hyphens in it that only the
 engine sees** (`hyphenated`, `Item.hyphens`): put into its run as the last
@@ -3669,7 +3672,8 @@ take room the engine's width may leave out.
 paragraph's words and not the rest (`wordsCutApart`), which the engine, having
 one answer a paragraph, cannot. Each says which it is, since a min-content
 width counts `anywhere`'s and neither of the others (`layoutOwnBreaks`'
-`cutsWhole`). **So anything new that reads `breakOpportunities` passes over
+`cutsWhole`). A place inside a box of `wrap-inside: avoid` counts the boxes it
+is inside (`BreakAt.avoided`), and a line takes the fewest. **So anything new that reads `breakOpportunities` passes over
 those marked**, or a phrase breaks anywhere.
 
 **An overline is the decorating box's, on its face's ascent** (`overlineOn`
