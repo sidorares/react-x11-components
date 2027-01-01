@@ -15644,6 +15644,9 @@ hand, and leave out of it a box that comes out right whatever the code
 does. A height's limit of a keyword is the content's, which only
 `finishHeight` has, so `clampHeight` is handed it there and answers without
 that limit everywhere else.
+A replaced box is laid out at what its `calc-size()` makes of its natural size
+(`sizeReplaced`), so **what reads one's width back from its layout applies no
+`SizeOf` to it again**, or a box that shrinks to fit an image is twice as wide.
 
 **A clip goes inside a group that holds something it does not cut**
 (`escapedFrom`, `PaintOptions.within`). An opacity, a mask, a `clip-path` and a
