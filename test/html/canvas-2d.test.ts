@@ -1262,3 +1262,16 @@ test('a CanvasFilter is a filter of objects, which a context reads back, runs ov
     true,
   ]);
 });
+
+test("what a context's filter casts shows through a shape its alpha half draws", async () => {
+  // WPT's 2d.filter.drop-shadow-globalAlpha: the alpha was the whole's
+  const out = (await inPage(
+    `x.filter = 'drop-shadow(10px 0 0 #f00)'; x.globalAlpha = 0.5;
+     x.fillStyle = '#00f'; x.fillRect(5, 5, 20, 20);
+     return [at(8, 10), at(20, 10), at(30, 10)];`,
+  )) as number[][];
+  assert.deepEqual(out[0], [0, 0, 255, 128]);
+  assert.deepEqual(out[2], [255, 0, 0, 128]);
+  const [red, , blue, alpha] = out[1];
+  assert.ok(red > 75 && blue > 160 && alpha > 185, String(out[1]));
+});

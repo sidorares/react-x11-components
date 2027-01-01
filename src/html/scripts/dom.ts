@@ -26096,7 +26096,8 @@ export function installDom(
             ['fractalNoise', 'turbulence'],
             'turbulence',
           );
-          return `<feTurbulence baseFrequency="${fx} ${fy}" numOctaves="${Math.floor(
+          // the noise is as it is made, in no colour space of its own
+          return `<feTurbulence color-interpolation-filters="linearRGB" baseFrequency="${fx} ${fy}" numOctaves="${Math.floor(
             octaves,
           )}" seed="${seed}" stitchTiles="${stitch}" type="${type}"/>`;
         }
@@ -26144,7 +26145,15 @@ export function installDom(
             `${where}: 1 argument required, but only 0 present.`,
           );
         }
-        const text = layerFilterOf(given[0], where) ?? 'none';
+        let text = layerFilterOf(given[0], where) ?? 'none';
+        // blurs alike both ways, and nothing else, are as many `blur()`s
+        const blurs = text.match(/<fe[^>]*>/g) ?? [];
+        const sizes = blurs.map(
+          (one) => /^<feGaussianBlur stdDeviation="(\S+) \1"/.exec(one)?.[1],
+        );
+        if (blurs.length && sizes.every((n) => Number(n) >= 0)) {
+          text = sizes.map((n) => `blur(${n}px)`).join(' ');
+        }
         CANVAS_FILTERS.set(
           this,
           text.startsWith('<') || call('canvasFilter', text) === true
@@ -27800,9 +27809,12 @@ export function installDom(
     }
     /**
      * A draw under a filter (HTML 4.12.5.1.22's drawing model): painted on a
-     * layer of its own, the filter run over that, and the layer composited
-     * as an image is, with the context's alpha, operator, shadow and clip,
-     * which come after the filter.
+     * layer of its own at the context's alpha, the filter run over that, and
+     * the layer composited as an image is, with the context's operator, shadow
+     * and clip, which come after the filter. The alpha comes before it, where
+     * the specification has it after, as Chrome draws it: what a filter casts
+     * shows through a shape that is half there (WPT's
+     * 2d.filter.drop-shadow-globalAlpha).
      */
     _paintFiltered(
       state: Any,
@@ -27820,7 +27832,6 @@ export function installDom(
       };
       const drawn = draw(layer, {
         ...how,
-        alpha: 1,
         op: 'source-over',
         clip: null,
         shadow: null,
@@ -27872,7 +27883,7 @@ export function installDom(
         [x0, y0, w, h],
         IDENTITY,
         false,
-        how,
+        { ...how, alpha: 1 },
       );
     }
     /** Draw into the bitmap and mark what changed. */
