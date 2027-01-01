@@ -1185,6 +1185,16 @@ function pair(start: string, end: string): string {
  * shape's positions are its lengths and percentages from the box's corner,
  * as CSS Shapes 2 computes them.
  */
+/** What a `polygon()` says ahead of its vertices: a fill rule that is not
+ *  the initial one, and how far its corners are rounded. */
+function polygonLead({ fillRule, round }: ClipPath, scale: number): string {
+  const lead = [
+    ...(fillRule === 'evenodd' ? ['evenodd'] : []),
+    ...(round ? [`round ${len(round, scale)}`] : []),
+  ];
+  return lead.length ? `${lead.join(' ')}, ` : '';
+}
+
 export function clipPathText(path: ClipPath | null, scale: number): string {
   if (!path) return 'none';
   if (path.shape === 'url' && path.url) {
@@ -1199,8 +1209,7 @@ export function clipPathText(path: ClipPath | null, scale: number): string {
     for (let i = 0; i + 1 < path.points.length; i += 2) {
       points.push(`${L(path.points[i])} ${L(path.points[i + 1])}`);
     }
-    const rule = path.fillRule === 'evenodd' ? 'evenodd, ' : '';
-    shape = `polygon(${rule}${points.join(', ')})`;
+    shape = `polygon(${polygonLead(path, scale)}${points.join(', ')})`;
   } else if (
     path.shape === 'inset' ||
     path.shape === 'rect' ||
@@ -1282,8 +1291,7 @@ export function shapeOutsideText(
     for (let i = 0; i + 1 < shape.points.length; i += 2) {
       points.push(`${L(shape.points[i])} ${L(shape.points[i + 1])}`);
     }
-    const rule = shape.fillRule === 'evenodd' ? 'evenodd, ' : '';
-    text = `polygon(${rule}${points.join(', ')})`;
+    text = `polygon(${polygonLead(shape, scale)}${points.join(', ')})`;
   } else if (shape.shape === 'basic' && shape.basic) {
     const basic = shape.basic;
     const at = (c: readonly [Len, Len]): string[] =>

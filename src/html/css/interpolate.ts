@@ -748,6 +748,15 @@ function interpolateClipPaths(
     if (!edges || radii === undefined || radiiY === undefined) return undefined;
     return { ...inA, lengths: edges, radii, radiiY };
   }
+  // square corners as corners rounded by nothing, and no less than that
+  if (a && b && (a.round || b.round)) {
+    const out = mix(
+      { ...a, round: a.round ?? 0 },
+      { ...b, round: b.round ?? 0 },
+      q,
+    ) as ClipPath | undefined;
+    return out && { ...out, round: Math.max(0, out.round ?? 0) };
+  }
   return clampRadii(mix(a, b, q));
 }
 
@@ -900,7 +909,8 @@ function addClipPaths(a: ClipPath | null, b: ClipPath | null): unknown {
     case 'polygon': {
       if (a.fillRule !== b.fillRule || !a.points || !b.points) return undefined;
       const points = add(a.points, b.points);
-      return points ? { ...b, points } : undefined;
+      const round = (a.round ?? 0) + (b.round ?? 0);
+      return points ? { ...b, points, round } : undefined;
     }
     case 'basic': {
       const x = a.basic;

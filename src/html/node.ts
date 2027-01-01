@@ -34671,6 +34671,7 @@ export class HtmlViewNode extends Node {
         else void Promise.resolve().then(ask);
       },
       imageFailed: (url) => this._resources.state(url) === 'failed',
+      imageWaits: (url) => this._resources.state(url) === 'pending',
       imageReadable: (url) => this._resources.readable(url),
       surface: (width, height) => this._surface(width, height),
       tilesKept: (key, width, height, draw) =>

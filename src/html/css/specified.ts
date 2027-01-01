@@ -195,7 +195,7 @@ const CSS_WIDE = /^(inherit|initial|unset|revert|revert-layer|revert-rule)$/;
 const CONTAIN_ORDER = ['size', 'inline-size', 'layout', 'style', 'paint'];
 
 const GEOMETRY_BOXES =
-  /^(margin-box|border-box|padding-box|content-box|fill-box|stroke-box|view-box)$/i;
+  /^(margin-box|border-box|half-border-box|padding-box|content-box|fill-box|stroke-box|view-box)$/i;
 
 /**
  * `prop`'s value `value` as a declaration keeps it: its canonical text, or
