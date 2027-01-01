@@ -411,6 +411,7 @@ export function installDom(
       op !== 'fieldText' &&
       op !== 'optionText' &&
       op !== 'styleBlock' &&
+      op !== 'linkSheet' &&
       op !== 'fontFaces' &&
       op !== 'fontsWatch' &&
       op !== 'fontDescriptor' &&
@@ -745,6 +746,7 @@ export function installDom(
     'fontDescriptor',
     'fontMatch',
     'sheets',
+    'linkSheet',
     'importedCss',
     'renderBlocked',
     'renderUnblock',
@@ -11337,6 +11339,16 @@ export function installDom(
   ];
   /** Each CSS animation's object, by its run's key. */
   const cssAnimationObjects = new Map<number, Any>();
+  /** The animations' and the transitions' objects let go of since their
+   *  events were last told, by their lists: the cancel that is still to tell
+   *  names its own (`dispatchCssEvents`). */
+  const cssObjectsGone = new Map<Any, Map<number, Any>>();
+  const letGoOf = (objects: Map<number, Any>, key: number): void => {
+    let gone = cssObjectsGone.get(objects);
+    if (!gone) cssObjectsGone.set(objects, (gone = new Map()));
+    gone.set(key, objects.get(key));
+    objects.delete(key);
+  };
   /** The CSS animations a page's script did something to, which are none
    *  of `liveAnimations`, the list of a script's own. */
   const heldCssAnimations = new Set<Any>();
@@ -11648,7 +11660,7 @@ export function installDom(
         // no animation of a rule's, which a subtree that is skipped holds
         // back (`skippedNow`)
         if (cssAnimationObjects.get(a._key) === a) {
-          cssAnimationObjects.delete(a._key);
+          letGoOf(cssAnimationObjects, a._key);
         }
         return;
       }
@@ -11670,7 +11682,7 @@ export function installDom(
     for (const [key, a] of [...objects]) {
       const on = a._on ?? a._effect?._target;
       if (!keys.has(key) && (on?.ownerDocument ?? document) === doc) {
-        objects.delete(key);
+        letGoOf(objects, key);
       }
     }
   };
@@ -14101,10 +14113,7 @@ export function installDom(
           StyleSheetList,
           [],
           // none while the tree is in no document (CSSOM 6.2)
-          () =>
-            this.host?.isConnected
-              ? wrapAll(call('sheets', this._id)).map((el) => sheetOf(el))
-              : [],
+          () => (this.host?.isConnected ? sheetsIn(this) : []),
           true,
           null,
         ),
@@ -19202,6 +19211,11 @@ export function installDom(
         .find((t: string) => [...t].length === 1);
       if (!token || token.toLowerCase() !== want) continue;
       if (el.closest('[hidden]') || el.disabled) continue;
+      // an option is chosen where it is, its select or its picker shut
+      if (el instanceof HTMLOptionElement) {
+        if (call('commandOption', el._id)) return true;
+        continue;
+      }
       el.focus({ focusVisible: true });
       if (
         el.matches(
@@ -38002,8 +38016,10 @@ export function installDom(
       if (this._gone || !this._owner?.isConnected) return null;
       // a `<link>` given `disabled` has no sheet, and the one it had is
       // let go of (HTML 4.6.7.12, the `disabled` attribute)
-      if (this._owner instanceof HTMLLinkElement && linkDisabled(this._owner)) {
-        return null;
+      if (this._owner instanceof HTMLLinkElement) {
+        if (linkDisabled(this._owner)) return null;
+        // nor has one that came to be a module's
+        if (attrValue(this._owner, 'import') !== null) return null;
       }
       // an `<?xml-stylesheet?>`'s sheet is the instruction's, which the
       // host stands a `<link>` for
@@ -38049,7 +38065,10 @@ export function installDom(
           this._owner ? (this._owner.getAttribute('media') ?? '') : this._media,
         (text) => {
           if (this._owner) this._owner.setAttribute('media', text);
-          else this._media = text;
+          else {
+            this._media = text;
+            if (this._constructed) readopt(this);
+          }
         },
       ));
     }
@@ -38474,7 +38493,29 @@ export function installDom(
    *  sheet it names loads (WPT's
    *  stylesheet-not-removed-until-next-stylesheet-loads). */
   const loadedFrom = new WeakMap<object, string>();
+  /** The CSS modules' sheets, by the number the host has each by. */
+  const linkedModules = new Map<number, Any>();
+  /** The engine made a CSS module's sheet, for the URL the module map has it
+   *  at: taken by the engine, and off the global, before page code runs. */
+  G.__moduleSheetMade = (sheet: Any, url: string): void => {
+    tellSheet(sheet);
+    linkedModules.set(sheet._adopted, sheet);
+    call('moduleSheet', url, sheet._adopted);
+  };
   const sheetOf = (el: Any): Any => {
+    // a `<link import>`'s is its module's, one for every link of it
+    if (el instanceof HTMLLinkElement) {
+      const number = Number(call('linkSheet', el._id));
+      if (attrValue(el, 'import') !== null) {
+        linkLetGo(el);
+        loadedFrom.delete(el);
+        return linkedModules.get(number) ?? null;
+      }
+      // and an `href`'s has none until it comes, but the one before it
+      if (attrValue(el, 'href') === null || (!number && !loadedFrom.has(el))) {
+        return null;
+      }
+    }
     let sheet = ownedSheets.get(el);
     // a `<style>` whose children changed has another sheet (HTML 4.2.6,
     // "update a style block"), its old one owned by nothing; asked of the
@@ -38502,17 +38543,22 @@ export function installDom(
     }
     return sheet;
   };
+  /** A tree's sheets, in order, those that have come. */
+  const sheetsIn = (root: Any): Any[] =>
+    wrapAll(call('sheets', root._id)).map(sheetOf).filter(Boolean);
   /** Whether a `<link>` has `disabled`, which takes its sheet away (HTML
    *  4.6.7.12): the sheet it had is owned by nothing from then on, and the
    *  one a load after the attribute goes brings in is another. */
   const linkDisabled = (el: Any): boolean => {
     if (!el.hasAttribute('disabled')) return false;
-    const sheet = ownedSheets.get(el);
-    if (sheet) {
-      sheet._gone = true;
-      ownedSheets.delete(el);
-    }
+    linkLetGo(el);
     return true;
+  };
+  const linkLetGo = (el: Any): void => {
+    const sheet = ownedSheets.get(el);
+    if (!sheet) return;
+    sheet._gone = true;
+    ownedSheets.delete(el);
   };
   /** A `<link>`'s sheet loaded from where its `href` is now: one made for
    *  another address is let go of, and the next is this one's. */
@@ -38666,7 +38712,9 @@ export function installDom(
    *  one (CSSOM 6.1.2's `baseURL`), as a CSS module's is the module's, and
    *  the rules a page reads back as it wrote them. */
   const hostSheetText = (sheet: Any): string => {
-    const text = (sheet._rules as string[]).join('\n');
+    const rules = (sheet._rules as string[]).join('\n');
+    // its own media is over all of it, wherever it is used
+    const text = sheet._media ? `@media ${sheet._media} {\n${rules}\n}` : rules;
     return sheet._base ? String(call('cssAbsolute', text, sheet._base)) : text;
   };
   /** `document.adoptedStyleSheets`: the sheets, and the array a page
@@ -40231,13 +40279,7 @@ export function installDom(
     }
     get styleSheets(): Any {
       return heldList(this, 'styleSheets', () =>
-        listMade(
-          StyleSheetList,
-          [],
-          () => wrapAll(call('sheets', this._id)).map((el) => sheetOf(el)),
-          true,
-          null,
-        ),
+        listMade(StyleSheetList, [], () => sheetsIn(this), true, null),
       );
     }
     get currentScript(): Any {
@@ -48682,7 +48724,11 @@ export function installDom(
           // one and `text/plain` (WPT's fetch/content-type/response)
           (bytes: Uint8Array) => {
             const mime = extractMime(this.headers.get('content-type') ?? null);
-            return new Blob([bytes], { type: mime ? serializeMime(mime) : '' });
+            const blob = new Blob([bytes]);
+            // its parameters in the case they were sent in, which a type a
+            // page gives a blob is not kept in
+            if (mime) blob._type = serializeMime(mime);
+            return blob;
           },
         );
       },
@@ -52845,6 +52891,9 @@ export function installDom(
       const units: number[] = [];
       const bad = (): void => {
         if (this.fatal) {
+          // the next call starts anew, what is left of this one dropped
+          // (Encoding 7.3, `decode()`, step 5)
+          this._started = false;
           throw new TypeError(
             "Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid.",
           );
@@ -52930,6 +52979,7 @@ export function installDom(
         (stream ? 1 : 0) | (this.fatal ? 2 : 0),
       );
       if (text === null) {
+        this._started = false;
         throw new TypeError(
           "Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid.",
         );
@@ -53204,6 +53254,7 @@ export function installDom(
               lastModified: value.lastModified,
             })
           : new Blob([value], { type: value.type });
+      out._type = value.type;
       seen.set(value, out);
       return out;
     }
@@ -54167,6 +54218,10 @@ export function installDom(
           ...(v instanceof File && { fn: v.name, fm: v.lastModified }),
         };
       }
+      // a file list, its files with it (File API 5)
+      if (v instanceof FileList) {
+        return { i: index, t: 'FL', f: Array.from(v as Any, walk) };
+      }
       if (v instanceof ImageData) {
         return {
           i: index,
@@ -54629,6 +54684,12 @@ export function installDom(
                   type: v.y,
                   lastModified: v.fm,
                 });
+          // as it was, whose case a body's type keeps
+          out._type = str(v.y);
+          break;
+        case 'FL':
+          made[v.i] = null;
+          out = listMade(FileList, v.f.map(make), null, false, null);
           break;
         case 'Z': {
           const bytes = bytesOfBase64(v.b);
@@ -55236,8 +55297,6 @@ export function installDom(
     }
     return out;
   };
-  /** A `Blob`'s type as File API has it: nothing past printable ASCII,
-   *  lowercase. */
   const blobType = (type: string): string =>
     /^[\x20-\x7e]*$/.test(type) ? type.toLowerCase() : '';
   /** A `BlobPart` (File API 3.1), converted as Web IDL converts the union
@@ -60184,7 +60243,13 @@ export function installDom(
           return;
         }
         // a max age of no more than nothing deletes it, as `Max-Age` does
-        const expires = maxAge !== null ? Date.now() + maxAge * 1000 : given;
+        // whatever its size, where a date has a least and a greatest
+        const expires =
+          maxAge === null
+            ? given
+            : maxAge > 0
+              ? Math.min(Date.now() + maxAge * 1000, 8.64e15)
+              : 0;
         const sameSite = str(init.sameSite ?? 'strict');
         if (!['strict', 'lax', 'none'].includes(sameSite)) {
           fail(new TypeError(`'${sameSite}' is not a SameSite value.`));
@@ -63536,11 +63601,22 @@ export function installDom(
             `Failed to execute 'request' on 'WakeLock': The provided value '${kind}' is not a valid enum value of type WakeLockType.`,
           );
         }
-        const refused = (why: string): Any =>
+        const refused = (why: string, name = 'NotAllowedError'): Any =>
           new DOMException(
             `Failed to execute 'request' on 'WakeLock': ${why}`,
-            'NotAllowedError',
+            name,
           );
+        /** What a document no screen is kept on for is refused with: one not
+         *  fully active, or hidden (Screen Wake Lock, 7.2.1). */
+        const notShown = (): Any =>
+          !active()
+            ? refused('The document is not fully active.', 'InvalidStateError')
+            : hidden()
+              ? refused(
+                  'The requesting page is not visible.',
+                  'InvalidStateError',
+                )
+              : null;
         const active = (): boolean =>
           !!doc &&
           !doc._unloaded &&
@@ -63548,7 +63624,7 @@ export function installDom(
             ? call('fullyActive') !== false
             : activeToTheTop(doc));
         const hidden = (): boolean => doc?.visibilityState === 'hidden';
-        if (!active()) throw refused('The document is not fully active.');
+        if (!active()) throw notShown();
         if (call('featureUsed', 'screen-wake-lock') !== true) {
           throw refused(
             'Access to the feature "screen-wake-lock" is disallowed by permissions policy.',
@@ -63557,7 +63633,7 @@ export function installDom(
         if (call('wakeLock', 'supported') !== true) {
           throw refused('Wake Lock is not supported.');
         }
-        if (hidden()) throw refused('The requesting page is not visible.');
+        if (hidden()) throw notShown();
         const decided = (state: string): void => {
           if (state !== 'granted') {
             reject(refused('Wake Lock permission request denied.'));
@@ -63566,12 +63642,9 @@ export function installDom(
           // in a task, where the document may have gone or been hidden
           setTimer(
             () => {
-              if (!active()) {
-                reject(refused('The document is not fully active.'));
-                return;
-              }
-              if (hidden()) {
-                reject(refused('The requesting page is not visible.'));
+              const why = notShown();
+              if (why) {
+                reject(why);
                 return;
               }
               // the host asks everything again, and counts what it lets
@@ -67123,6 +67196,10 @@ export function installDom(
     if (!form.isConnected || !documentFullyActive(form.ownerDocument)) return;
     // nothing while its entry list is being made (HTML 4.10.21.3, step 4)
     if (constructingEntryList.has(form)) return;
+    // nor from a document sandboxed from forms, a dialog's as much (step 3)
+    const sandboxed = (): boolean =>
+      call('formsSandboxed', form.ownerDocument._id) === true;
+    if (sandboxed()) return;
     // with the entry list the page made, where it made one, which its
     // `formdata` listeners may have added to (HTML 4.10.21.4)
     const submit = (made?: Any) =>
@@ -67215,19 +67292,22 @@ export function installDom(
     // document's is, its script run in it as a link's (`navigateTo`)
     const javascript = JAVASCRIPT_URL.test(url);
     if (!self && !framed) {
-      // its entry list as it is now, where it is held: what a listener sets
-      // after its submit() is in no entry of it. An image button's point is
-      // the host's to add.
-      const held =
-        heldSubmissions.has(form._id) &&
-        !(submitter instanceof HTMLInputElement && submitter.type === 'image')
-          ? submittedEntries(
-              form,
-              submitter && isSubmitButton(submitter) && submitter.form === form
-                ? submitter
-                : null,
-            )
-          : undefined;
+      // its entry list as it is now, its `formdata` told before `submit()`
+      // returns: what a listener sets after is in no entry of it. An image
+      // button's point is the host's to add.
+      const held = !(
+        submitter instanceof HTMLInputElement && submitter.type === 'image'
+      )
+        ? submittedEntries(
+            form,
+            submitter && isSubmitButton(submitter) && submitter.form === form
+              ? submitter
+              : null,
+          )
+        : undefined;
+      // a `formdata` listener may have taken the form out, or to a document
+      // that sends none
+      if (!form.isConnected || sandboxed()) return;
       go(() => {
         // a new window is made for one to `_blank`, which spends the
         // activation of the window the form is in, as a popup does
@@ -67253,8 +67333,8 @@ export function installDom(
       formData.append(submitter.name, submitter.value ?? '');
     }
     // a `formdata` listener may have taken the form out (HTML 4.10.21.3,
-    // step 9), which then goes nowhere
-    if (!form.isConnected) return;
+    // step 9), or to a document that sends none, and it goes nowhere
+    if (!form.isConnected || sandboxed()) return;
     const post = method === 'post';
     // the action as it is for a `javascript:` URL, GET or POST (HTML
     // 4.10.21.3, its scheme's "plan to navigate to parsed action")
@@ -79679,6 +79759,12 @@ export function installDom(
       secure,
       MessageChannel,
       activated: () => hasTransientActivation(),
+      activation: {
+        spend: consumeActivation,
+        restore: () => {
+          lastActivation = now();
+        },
+      },
       active: () => activeToTheTop(document),
       later: (fn: () => void) => setTimer(fn, 0, [], false),
       frames: () => trackStreams!.codec,
@@ -81359,7 +81445,7 @@ export function installDom(
           const text = key === 'Enter' ? '\r' : key;
           if ([...text].length === 1 && key !== '\u007f') {
             const charCode = text.codePointAt(0)!;
-            go = dispatchTask(
+            const pressed = dispatchTask(
               target,
               trusted(
                 new KeyboardEvent('keypress', {
@@ -81370,6 +81456,8 @@ export function installDom(
                 }),
               ),
             );
+            // an option is chosen by the `keydown`, which the page let be
+            go = pressed || target instanceof HTMLOptionElement;
           }
         }
         if (!go) return false;
@@ -84948,6 +85036,9 @@ export function installDom(
           ev instanceof AnimationEvent
             ? cssAnimationObjects
             : cssTransitionObjects;
+        // one a style took away, let go of before its cancel was told
+        const gone = cssObjectsGone.get(objects)?.get(e.key);
+        if (gone) return gone;
         if (!objects.has(e.key)) {
           if (ev instanceof AnimationEvent) cssAnimationsOf(target, false);
           else cssTransitionsOf(target, false);
@@ -84966,6 +85057,7 @@ export function installDom(
       ev.isTrusted = true;
       dispatch(target, ev);
     }
+    cssObjectsGone.clear();
   };
   // a document this realm runs owes CSS events, which its next rendering
   // update takes (`ScriptRunner.cssEventsOwed`)

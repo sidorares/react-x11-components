@@ -7271,3 +7271,29 @@ test(
     page.result.unmount();
   },
 );
+
+test('a form of a document sandboxed from forms is not submitted at all: no formdata, and no dialog closed', async () => {
+  // HTML 4.10.21.3, step 3 (WPT's sandbox-disallow-forms)
+  for (const allowed of [false, true]) {
+    const page = await scriptedPage(
+      `<iframe sandbox="allow-scripts${allowed ? ' allow-forms' : ''}" srcdoc="<body><script>` +
+        'const told = [];' +
+        "for (const method of ['get', 'post']) {" +
+        "  const f = document.body.appendChild(document.createElement('form'));" +
+        "  f.method = method; f.target = 'nowhere';" +
+        '  f.onformdata = () => told.push(method); f.submit();' +
+        '}' +
+        "const d = document.body.appendChild(document.createElement('dialog'));" +
+        "d.append(document.createElement('form')); d.firstChild.method = 'dialog';" +
+        'd.show(); d.firstChild.submit();' +
+        "parent.postMessage(told.join(',') + ' ' + d.open, '*');" +
+        '</script>"></iframe>' +
+        '<script>onmessage = (e) => console.log("R [" + e.data + "]");</script>',
+    );
+    assert.strictEqual(
+      await page.until('R'),
+      allowed ? '[get,post false]' : '[ true]',
+    );
+    page.result.unmount();
+  }
+});

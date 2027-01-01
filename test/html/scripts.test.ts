@@ -2685,6 +2685,126 @@ test('a module imported as CSS is a constructed sheet a page adopts', async () =
   assert.equal(color(), 'rgb(1, 2, 3)');
 });
 
+test('a link with an import is a CSS module’s: one sheet for every link of it, in its place among the sheets, off and on by the link', async () => {
+  // the CSS module links proposal; WPT's the-link-element/tentative
+  let asked = 0;
+  const doc = await hosted(
+    '<!doctype html><html id="root"><head><script>' +
+      ROOT_NOTE +
+      '</script><script type="importmap">{"imports":{"theme":"./p.css"}}</script>' +
+      // one the parser makes, which its `href` has no part in
+      '<link id="l" rel="stylesheet" import="theme" href="never.css" onload="note(\'load\')">' +
+      '</head><body><p id="p">p</p><script type="module">' +
+      'const l = document.getElementById("l"), p = document.getElementById("p");' +
+      'const color = () => getComputedStyle(p).color.replace(/ /g, "");' +
+      'if (!l.sheet) await new Promise((r) => l.addEventListener("load", r));' +
+      "const { default: made } = await import('theme', { with: { type: 'css' } });" +
+      "note('same:' + (l.sheet === made) + ':' + l.sheet.ownerNode + ':' + [...document.styleSheets].includes(made));" +
+      "note('first:' + color());" +
+      'const red = document.createElement("style"); red.textContent = "#p { color: rgb(9, 0, 0) }"; document.head.append(red);' +
+      "note('under:' + color());" +
+      // a second link of it, which has the sheet at once and tells it later
+      'const m = l.cloneNode(); m.removeAttribute("onload"); const told = new Promise((r) => (m.onload = r));' +
+      'document.head.append(m);' +
+      "note('over:' + (m.sheet === made) + ':' + color());" +
+      "await told; m.media = 'not all'; note('media:' + color()); m.media = '';" +
+      "m.disabled = true; note('off:' + m.sheet + ':' + color()); m.disabled = false;" +
+      'made.replaceSync("#p { color: rgb(0, 0, 7) }");' +
+      "note('edited:' + color());" +
+      "m.remove(); note('gone:' + m.sheet + ':' + color());" +
+      "note('end');</script></body></html>",
+    {
+      scripts: {
+        'https://example.test/dir/p.css': () => {
+          asked += 1;
+          return {
+            text: '#p { color: rgb(1, 2, 3) }',
+            headers: [['content-type', 'text/css']],
+          };
+        },
+      },
+    },
+  );
+  const log = await rootLog(doc, (t) => t.includes('end'));
+  assert.deepEqual(log.split(' '), [
+    'load',
+    'same:true:null:true',
+    'first:rgb(1,2,3)',
+    'under:rgb(9,0,0)',
+    'over:true:rgb(1,2,3)',
+    'media:rgb(9,0,0)',
+    'off:null:rgb(9,0,0)',
+    'edited:rgb(0,0,7)',
+    'gone:null:rgb(9,0,0)',
+    'end',
+  ]);
+  assert.equal(asked, 1, 'one module, asked for once');
+});
+
+test('a link whose import names nothing tells error in a task, and one changed or taken out first tells nothing', async () => {
+  const doc = await hosted(
+    '<!doctype html><html id="root"><head><script>' +
+      ROOT_NOTE +
+      '</script></head><body><p id="p">p</p><script type="module">' +
+      'const link = (spec) => { const l = document.createElement("link"); l.rel = "stylesheet"; l.setAttribute("import", spec);' +
+      ' l.onload = () => note("load:" + spec); l.onerror = () => note("error:" + spec + ":" + l.sheet); return l; };' +
+      'const out = link("out"), a = link("bare"), b = link("other");' +
+      'document.head.append(out, a, b); out.remove(); b.setAttribute("import", "./p.css");' +
+      'note("put"); await null; note("microtask");' +
+      '</script></body></html>',
+    {
+      scripts: {
+        'https://example.test/dir/p.css': {
+          text: '#p { color: rgb(1, 2, 3) }',
+          headers: [['content-type', 'text/css']],
+        },
+      },
+    },
+  );
+  const log = await rootLog(doc, (t) => t.includes('load'));
+  assert.deepEqual(log.split(' '), [
+    'put',
+    'microtask',
+    'error:bare:null',
+    'load:other',
+  ]);
+});
+
+test('a link’s CSS module in a frame is held to the frame’s own policy, and a constructed sheet’s media to where it applies', async () => {
+  const doc = await hosted(
+    '<!doctype html><html id="root"><head><script>' +
+      ROOT_NOTE +
+      '</script></head><body><p id="p">p</p><iframe id="f" srcdoc="<!doctype html><head></head><p>p</p>"></iframe><script type="module">' +
+      'const f = document.getElementById("f");' +
+      'if (f.contentDocument.URL !== "about:srcdoc") await new Promise((r) => (f.onload = r));' +
+      'const d = f.contentDocument, color = () => f.contentWindow.getComputedStyle(d.querySelector("p")).color.replace(/ /g, "");' +
+      'const put = () => new Promise((r) => { const l = d.createElement("link"); l.rel = "stylesheet"; l.setAttribute("import", "https://example.test/dir/p.css");' +
+      ' l.onload = l.onerror = (e) => { note(e.type + ":" + !!l.sheet + ":" + color()); l.remove(); r(); }; d.head.append(l); });' +
+      'await put();' +
+      'const m = d.createElement("meta"); m.httpEquiv = "Content-Security-Policy"; m.content = "style-src \'none\'"; d.head.append(m);' +
+      'await put();' +
+      'const s = new CSSStyleSheet({ media: "print" }); s.replaceSync("#p { color: rgb(4, 5, 6) }"); document.adoptedStyleSheets = [s];' +
+      'const own = () => getComputedStyle(document.getElementById("p")).color.replace(/ /g, "") === "rgb(4,5,6)";' +
+      'const print = own(); s.media.mediaText = "all"; note("media:" + print + ":" + own()); note("end");' +
+      '</script></body></html>',
+    {
+      scripts: {
+        'https://example.test/dir/p.css': {
+          text: 'p { color: rgb(1, 2, 3) }',
+          headers: [['content-type', 'text/css']],
+        },
+      },
+    },
+  );
+  const log = await rootLog(doc, (t) => t.includes('end'));
+  assert.deepEqual(log.split(' '), [
+    'load:true:rgb(1,2,3)',
+    'error:false:rgb(0,0,0)',
+    'media:false:true',
+    'end',
+  ]);
+});
+
 test('a declarative shadow root adopts the CSS modules its template names, an empty sheet in the place of one on its way', async () => {
   let come = (_: string): void => {};
   const doc = await hosted(
@@ -3961,7 +4081,8 @@ test("what a page reads back of an anchored box: position-visibility by its name
     '10px',
     5,
     999,
-    2,
+    // its `<link>`'s has yet to come
+    1,
     true,
   ]);
 });
@@ -12482,7 +12603,7 @@ test("a body's blob is of the MIME type its headers come to, not their values as
   );
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
-    '"text/plain"|"text/plain"|"text/plain;charset=gbk"|""|"text/plain;charset=utf-8"',
+    '"text/plain"|"text/plain"|"text/plain;charset=gbk"|""|"text/plain;charset=UTF-8"',
   );
 });
 
@@ -15062,6 +15183,28 @@ test("a control's form attribute names a form in its own tree, only while it is 
       '</script>',
   );
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '|||true');
+});
+
+test('a page finds a slot by :has-slotted, and a change of what is assigned restyles what the slot has beside it, through a slot of a tree outside too', async () => {
+  // WPT's css/css-shadow/has-slotted-*
+  const inner =
+    '<template shadowrootmode="open"><style>p { color: rgb(0, 0, 255) } slot:has-slotted + p { color: rgb(0, 128, 0) }</style><slot></slot><p>p</p></template>';
+  const doc = await hosted(
+    `<div id="one">${inner}</div><div id="two"><template shadowrootmode="open"><div id="in">${inner}<slot name="n"></slot></div></template></div><p id="out"></p><script>` +
+      'const r = [], deep = two.shadowRoot.getElementById("in"), slot = one.shadowRoot.querySelector("slot");' +
+      'const of = (host) => getComputedStyle(host.shadowRoot.querySelector("p")).color === "rgb(0, 128, 0)" ? 1 : 0;' +
+      'const say = (host) => r.push(of(host), host.shadowRoot.querySelectorAll(":has-slotted").length, host.shadowRoot.querySelector("slot").matches(":has-slotted") ? 1 : 0);' +
+      'say(one); one.append(" "); say(one); one.replaceChildren(); say(one);' +
+      'say(deep); const b = document.createElement("b"); two.append(b); say(deep);' +
+      'b.slot = "n"; say(deep); b.remove(); say(deep);' +
+      'deep.firstElementChild.append("fallback"); say(deep);' +
+      'out.textContent = r.join("");</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.equal(
+    text,
+    '000' + '111' + '000' + '000' + '000' + '111' + '000' + '111',
+  );
 });
 
 test('a scroll method answers a promise of whether another scroll interrupted it, settled once its own is over', async () => {
@@ -33053,6 +33196,7 @@ test('a CSS animation tells the page as it starts, goes round, ends and is cance
       '        document.getElementById("out").textContent = JSON.stringify(log.sort());' +
       '      }); }); }); });' +
       '</script>',
+    { cssEventsHeard: true },
   );
   if (!(await settled(doc, 'out', (t) => t !== ''))) {
     // what it heard, where the events a step waits for never came
