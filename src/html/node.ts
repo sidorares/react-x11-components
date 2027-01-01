@@ -872,7 +872,8 @@ import {
   topLayerBoxes,
   glyphRunOf,
 } from './paint.js';
-import { cornersOf as boxCorners, cutByCorner } from './paint.js';
+import { cornersOf as boxCorners } from './paint.js';
+import { cutByCorner } from './css/corner-curves.js';
 import type {
   MarginLength,
   PaintContext,
