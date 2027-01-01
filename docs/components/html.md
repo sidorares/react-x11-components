@@ -9373,6 +9373,8 @@ goes is known only once the items before it are laid out (3.4); and a
 `repeat(auto-fill, …)` of tracks their content sizes,
 `repeat(auto-fill, auto)`, repeats as many times as tracks as large as its
 hypothetical ones fit (3.1.1).
+With no size of its own, as many as fit its greatest size, or as few as fill
+its least one.
 Each item, in `order`, goes in the lane that leaves it highest: the start
 whose spanned tracks end lowest, or among those within `fit-tolerance` of it —
 `normal` is 1em, `infinite` fills strictly in order — the first at or after
@@ -9415,7 +9417,7 @@ one with a line before one that has its edge for its baseline.
 One with no width of its own and row lanes is as wide as its stacking range.
 An absolutely positioned child's static position turns round with the lanes.
 The `grid-lanes` shorthand sets the lanes' template, an area string and the
-direction.
+direction, which may stand before, after or between the two.
 Beside an auto repetition every track has to be a fixed size, as CSS Grid 2's
 grammar has it, in a grid as much as in grid lanes:
 `max-content repeat(auto-fill, 100px)` is no track list.
@@ -9696,6 +9698,9 @@ which are the cap's where left out) set them together.
 A percentage is of the size of the gap the end meets, none at the container's
 edge, and `overlap-join` reaches through a junction to the middle of the rule
 crossing it, half the gap and half that rule's width, and is nothing at a cap.
+Where no rule is drawn there it reaches the middle of the gap alone.
+A visited link's rule is in its visited colour, or in its text's where the
+visited rule gives a list of colours.
 `*-rule-visibility-items` draws a grid's rule only beside the areas that hold
 items: `around` beside one on either side, `between` beside one on both, `all`
 and `normal` everywhere; an area it is not drawn beside breaks the rule, as
@@ -10443,6 +10448,12 @@ and as a flex or a grid item, and each is what a box holding it measures.
 An image, a canvas or a form control is worked out from its natural size, or
 from what its ratio makes of its other side, and carries the other side along;
 and `auto` as a least size is, on a box with an `aspect-ratio`, its content.
+Its content's size as a limit one way is what its limits the other way leave
+it: a canvas 100px square, `max-width: 50px; max-height: fit-content`, is 50px
+tall.
+A drawing in the document has no natural size where its `width` or `height` is
+in its font, `1em`, as browsers now have it; one shown in an `<img>` still
+has.
 A flex column whose own height is a `calc-size()` does not shrink its items to
 it.
 
