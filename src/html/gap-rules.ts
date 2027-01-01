@@ -3,7 +3,13 @@
 // another gap, or the container's edge — and which gap it is, which a list
 // of rules gives a value by. Drawing them is `paint.ts`'s.
 import type { GapRule } from './css/style.js';
-import { Box, COLUMN_BOXES, FLEX_LINES, GRID_TRACKS } from './layout/boxes.js';
+import {
+  Box,
+  COLUMN_BOXES,
+  COLUMN_PIECES,
+  FLEX_LINES,
+  GRID_TRACKS,
+} from './layout/boxes.js';
 import type { ColumnRow } from './layout/boxes.js';
 import { ROWS_MIRRORED } from './layout/writing.js';
 import { lanesAreRows } from './layout/css-grid.js';
@@ -75,11 +81,12 @@ function junction(
 export function gapSegments(
   box: Box,
   frame?: FlexFrame,
+  part?: LanePart,
 ): { columns: RuleSegment[]; rows: RuleSegment[] } | null {
   // a grid reads as `flex` and says it is a grid
   const grid = box.style.grid ? GRID_TRACKS.get(box) : undefined;
   if (grid) {
-    if (box.style.gridLanes) return laneSegments(box);
+    if (box.style.gridLanes) return laneSegments(box, part);
     const { cols, rows, areas } = grid.lanes;
     const columns = gridRuleSegments(
       cols,
@@ -297,7 +304,10 @@ function intersected(a: Span[], b: Span[]): Span[] {
  * between two junctions beside any of it, and `between` where both sides
  * are filled.
  */
-function laneSegments(box: Box): {
+function laneSegments(
+  box: Box,
+  part?: LanePart,
+): {
   columns: RuleSegment[];
   rows: RuleSegment[];
 } {
@@ -305,8 +315,8 @@ function laneSegments(box: Box): {
   const style = box.style;
   const rows = lanesAreRows(style);
   const lanes = rows ? grid.lanes.rows : grid.lanes.cols;
-  const laneOrigin = rows ? box.contentY : box.contentX;
-  const stackOrigin = rows ? box.contentX : box.contentY;
+  const laneOrigin = rows ? box.contentY : (part?.start ?? box.contentX);
+  const stackOrigin = rows ? box.contentX : (part?.y ?? box.contentY);
   const stack = grid.lanes.stack;
   const d = stack?.gap ?? 0;
   const physical = (v: number): number => {
@@ -327,24 +337,43 @@ function laneSegments(box: Box): {
     rows ? style.justifyContentText : style.alignContentText
   ).trim();
   const stretched = content === 'normal' || content === 'stretch';
-  const range: Span = stretched
-    ? [
-        0,
-        Math.max(
-          rows ? box.contentWidth : box.contentHeight,
-          span([0, stack?.range ?? 0])[1],
-        ),
-      ]
-    : span([0, stack?.range ?? 0]);
+  const range: Span = part
+    ? [0, part.height]
+    : stretched
+      ? [
+          0,
+          Math.max(
+            rows ? box.contentWidth : box.contentHeight,
+            span([0, stack?.range ?? 0])[1],
+          ),
+        ]
+      : span([0, stack?.range ?? 0]);
   const items = grid.lanes.items.map((item, i) => {
     const [c, cs, r, rs] = grid.lanes.areas[i];
     const lead = rows
-      ? item.x - item.marginLeft - box.contentX
+      ? (part?.place(item)?.[0] ?? item.x - item.marginLeft - box.contentX)
       : item.y - item.marginTop - box.contentY;
     const extent = rows
-      ? item.width + item.marginLeft + item.marginRight
+      ? (COLUMN_PIECES.get(item)?.[0].width ?? item.width) +
+        item.marginLeft +
+        item.marginRight
       : item.height + item.marginTop + item.marginBottom;
     const area = stack?.areas[i] ?? [lead, lead + extent];
+    if (part && !rows) {
+      // where the column the piece is in has it: none of it, or a part that
+      // may have started in a column before
+      const at = part.place(item);
+      const [top, foot] = at ?? [0, 0];
+      return {
+        lane: c,
+        span: cs,
+        box: [top, foot] as Span,
+        pos: area[0],
+        gutter: (stack?.reverse ? [foot, foot + d] : [top - d, top]) as Span,
+        here: at !== null,
+        starts: at !== null && at[2],
+      };
+    }
     return {
       lane: rows ? r : c,
       span: rows ? rs : cs,
@@ -352,6 +381,8 @@ function laneSegments(box: Box): {
       pos: area[0],
       // the stacking gap before it, where it is
       gutter: span([area[0] - d, area[0]]),
+      here: true,
+      starts: true,
     };
   });
   const inLane = (lane: number) =>
@@ -370,12 +401,27 @@ function laneSegments(box: Box): {
   for (let lane = 0; lane < lanes.length; lane += 1) {
     inLane(lane).forEach((it, k) => k > 0 && follows.add(it));
   }
+  /** Whether an item comes after another of its lanes' in this piece. */
+  const after = (it: (typeof items)[number]): boolean =>
+    items.some(
+      (o) =>
+        o !== it &&
+        o.here &&
+        o.pos < it.pos &&
+        o.lane < it.lane + it.span &&
+        it.lane < o.lane + o.span,
+    );
   /** Each lane's gutters, in placement order, with their index. */
   const gutters: { span: Span; index: number; of: number }[][] = [];
   for (let lane = 0; lane < lanes.length; lane += 1) {
     const list = inLane(lane).filter((it) => follows.has(it));
     gutters.push(
-      list.map((it, k) => ({ span: it.gutter, index: k, of: list.length })),
+      list
+        .map((it, k) => ({ span: it.gutter, index: k, of: list.length, it }))
+        // one a break falls in is dropped there: an item has one in a column
+        // it starts in, after another in a lane of its (CSS Gap Decorations
+        // 1, 3.6)
+        .filter(({ it }) => it.starts && (!part || rows || after(it))),
     );
   }
 
@@ -407,7 +453,9 @@ function laneSegments(box: Box): {
   /** Where a lane is filled: its items, and its gutters between them. */
   const filled = (lane: number): Span[] =>
     merged([
-      ...inLane(lane).map((it) => it.box),
+      ...inLane(lane)
+        .filter((it) => it.here)
+        .map((it) => it.box),
       ...gutters[lane].map((g) => g.span),
     ]);
   for (let g = 0; g < gaps; g += 1) {
@@ -418,7 +466,9 @@ function laneSegments(box: Box): {
       ? []
       : merged(
           items
-            .filter((it) => it.lane <= g && it.lane + it.span - 1 >= g + 1)
+            .filter(
+              (it) => it.here && it.lane <= g && it.lane + it.span - 1 >= g + 1,
+            )
             .map((it) => [it.box[0] - d, it.box[1] + d] as Span),
         );
     // the junctions: the gutters on either side, one where they overlap,
@@ -446,13 +496,14 @@ function laneSegments(box: Box): {
         end: junction(true, j.span[1] - j.span[0], j.index, j.of),
         join: true,
       })),
-    ].sort((x, y) => x.span[0] - y.span[0]);
+      // the gap beside a spanner is a junction first
+    ].sort((x, y) => x.span[0] - y.span[0] || Number(y.join) - Number(x.join));
     for (const stop of stops) {
       if (stop.span[1] <= from + 1e-6) {
         if (!stop.join) {
           from = Math.max(from, stop.span[1]);
           startEnd = CAP;
-        }
+        } else if (stop.span[1] >= from - 1e-6) startEnd = stop.end;
         continue;
       }
       if (stop.span[0] > from) {
@@ -516,6 +567,7 @@ function laneSegments(box: Box): {
         end: run.end,
         gap: laneIndex(g),
         of: gaps,
+        span: [laneOrigin + lanes[g][1], laneOrigin + lanes[g + 1][0]],
       });
     }
   }
@@ -741,6 +793,20 @@ export interface FlexFrame {
   contentWidth: number;
   contentHeight: number;
   place: (item: Box) => [number, number, number, number];
+}
+
+/** A piece of a grid lanes container columns broke. Of lanes down the page,
+ *  whose items stand in the column each lane's own breaks put them in: where
+ *  its content starts in the piece and how far down it goes, and where an
+ *  item's part in it is from there, if any is, and whether the item starts
+ *  in it. Of lanes across it, whose rules are the whole box's: how wide its
+ *  content is, and where an item is across, from where its own piece
+ *  starts. */
+export interface LanePart {
+  start: number;
+  y: number;
+  height: number;
+  place: (item: Box) => [top: number, foot: number, starts: boolean] | null;
 }
 
 /**

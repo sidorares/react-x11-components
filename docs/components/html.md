@@ -4908,6 +4908,10 @@ with the rest, a neutral keyframe starting from what the element inherits.
 Its CSS animations are listed by `getAnimations()`, paused, sought and heard
 as a box's are, and each `<use>` runs its own in its copy, which no page
 lists.
+Its CSS transitions run the same way, an icon's `fill` on hover or a part of it
+that moves, from what it was last drawn as: of a colour, a number, a length, a
+path of the same commands, a dash pattern, a clip shape and a transform.
+No `transitionend` is told of one, and `getAnimations()` lists none.
 A text's characters are laid out as SVG 2's text
 layout has them (`placedChars`), white space collapsed, each at the `x`
 and `y` its element's lists give it or where the one before ended, moved by
@@ -9318,8 +9322,12 @@ in a left-to-right grid, have a group of their own, as Chromium groups them.
 An item that spans columns is in the group of the column it starts in where
 its group is at the start, and of the one it ends in where it is at the end.
 A `baseline` an item takes no part in lays it out at the start, not stretched.
-Grid lanes of columns align their items so across each lane, those placed in
-it, and do not grow a lane for what that moves them.
+Grid lanes align their items so across each lane, those placed in it, in rows
+as in columns.
+Their lanes are sized with what that moves the items, those with no line of
+their own taken as in one lane, since where each goes is known only after.
+An item aligned by its last baseline goes no further back than its lane's
+start.
 A horizontal item of a `vertical-lr` grid has an edge for its baseline, since
 it has no frame of its own (see "Not yet" under writing modes).
 Grid lanes (CSS Grid 3), which is masonry by its standard name, are
@@ -9351,9 +9359,15 @@ ratio makes that its width along the lane: an image `height: 100%` is as tall as
 its lane.
 `grid-lanes-pack: dense` puts an item in a hole a spanning item left above,
 where the lanes there come to the width it was laid out at.
+An item over several lanes takes a hole in some of them beside another with
+nothing further down.
 `track-reverse` fills the lanes from the last, and `fill-reverse` stacks from
 the far edge, the stacking range mirrored in itself and at that edge of the
 container under `normal` alignment.
+A scroll container scrolls from where its lanes are filled from: its right or
+its bottom under `fill-reverse` along the lanes, and under `track-reverse`
+across them, whose lanes then overflow past the first.
+What overflows under a `safe` alignment goes past the end the lanes fill to.
 Along the lanes, `align-content` (`justify-content` for row lanes) places the
 stacking range as a whole, and an item's own alignment moves it in the hole
 after it, which for the last in a lane runs out to the container's far edge,
@@ -9366,8 +9380,9 @@ An item's negative margin can take back the gap after it, as the engines have
 it, where the specification floors its size at nought first; a lane's running
 position never goes back.
 A grid lanes container sits on the highest baseline of the items placed first
-in its lanes (6.5), and one with no width of its own and row lanes is as wide
-as its stacking range.
+in its lanes (6.5), and its last baseline is the lowest of those placed last:
+one with a line before one that has its edge for its baseline.
+One with no width of its own and row lanes is as wide as its stacking range.
 An absolutely positioned child's static position turns round with the lanes.
 The `grid-lanes` shorthand sets the lanes' template, an area string and the
 direction.
@@ -9712,8 +9727,11 @@ An empty grid, a grid's empty rows and a subgrid break between their rows, as
 rows with something in them do, and the gap at the break is dropped.
 A piece that clones its edges has its part of the rules inside them, where
 what the box holds stands in it.
-Not here: a grid lanes container that columns break, a container in a vertical
-writing mode, whose rules are drawn as a horizontal one's are.
+A grid lanes container whose lanes run down the page has each piece's rules
+from the items in it, wherever its lanes' own breaks put them: a rule in the
+gap before each item that starts there after another of its lanes.
+Not here: a container in a vertical writing mode, whose rules are drawn as a
+horizontal one's are.
 
 **Boxes:**
 
@@ -13343,6 +13361,13 @@ image draw them there as the file has them, where an sRGB canvas, and the
 document, draw them clipped to sRGB.
 A `display-p3` canvas is had as a file in P3, a PNG whose `cICP` says so,
 and a bitmap of a P3 canvas or a P3 `ImageData` keeps its colours.
+A `colorType: 'float16'` canvas holds floats, so nothing drawn on it is
+rounded to a byte or cut to its gamut, by any way of drawing but a `filter`,
+and `getImageData` reads them back as `rgba-float16`.
+An `ImageBitmap` of one, or of an `ImageData` of half floats, keeps them, and
+an `ImageData` keeps its colour space and its format as it is cloned.
+It takes four times the memory of a canvas of bytes and is had as a file of 8
+bits a channel, and it is shown as sRGB.
 A colour inside another, a `color-mix()`'s or a relative colour's origin, is
 computed from as it was given, and `el.style` reads a legacy one there as an
 `rgb()` of whole bytes: `hsl(180 0% 50%)` in one reads `rgb(128, 128, 128)`
