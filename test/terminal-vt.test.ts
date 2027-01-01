@@ -135,6 +135,16 @@ function key(over: Partial<VtKeyEvent>): VtKeyEvent {
   };
 }
 
+test('a Ctrl chord keeps its control byte under a Cyrillic layout', () => {
+  // `с` and `х` are typed by the C and `[` keys; `keysym` stays Latin
+  const chord = (keysym: number, codepoint: number) =>
+    encodeKey(key({ keysym, codepoint, ctrlKey: true }), NORMAL);
+  assert.equal(chord(0x63, 0x441), '\x03');
+  assert.equal(chord(0x5b, 0x445), '\x1b');
+  // …and typed without Ctrl, the character is what is sent
+  assert.equal(encodeKey(key({ keysym: 0x63, codepoint: 0x441 }), NORMAL), 'с');
+});
+
 test('cursor keys follow DECCKM, and a modifier always uses CSI', () => {
   assert.equal(encodeKey(key({ keysym: XK_UP }), NORMAL), '\x1b[A');
   assert.equal(encodeKey(key({ keysym: XK_UP }), APP_CURSOR), '\x1bOA');
