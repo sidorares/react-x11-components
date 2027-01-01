@@ -448,7 +448,12 @@ test("an SVG text's stroke is drawn, in paint-order's place, and its shadows are
       160,
     );
     for (let i = 0; i < 6; i += 1) await act();
-    const { data } = await result.ctx.getImageData(0, 0, 160, 60);
+    const data = await pixelsIn(result.ctx, {
+      x: 0,
+      y: 0,
+      width: 160,
+      height: 60,
+    });
     result.unmount();
     const count = (is: (r: number, g: number, b: number) => boolean) => {
       let n = 0;
@@ -503,4 +508,30 @@ test("an SVG text's stroke is drawn, in paint-order's place, and its shadows are
   const soft = await shown('fill:#f00;text-shadow:0 0 8px #000');
   assert.equal(soft.red, plain.red);
   assert.ok(soft.inked > plain.inked * 2, `${soft.inked} ${plain.inked}`);
+});
+
+test("an SVG text's stroke that does not scale is as wide however it is drawn", async () => {
+  // WPT's svg/painting/reftests/non-scaling-stroke-text-css-transform
+  const blue = async (attributes: string) => {
+    const { result } = await renderWithBytes(
+      `<style>body{margin:0;background:#fff}svg{display:block}</style>
+       <svg width="160" height="60"><g transform="scale(4)">
+         <text x="5" y="12" font-size="10" fill="none" stroke="#00f" ${attributes}>HH</text>
+       </g></svg>`,
+      {},
+      160,
+    );
+    await act();
+    const data = await pixelsIn(result.ctx, {
+      x: 0,
+      y: 0,
+      width: 160,
+      height: 60,
+    });
+    result.unmount();
+    return data.join();
+  };
+  const two = await blue('stroke-width="2" vector-effect="non-scaling-stroke"');
+  assert.ok(two === (await blue('stroke-width="0.5"')), 'not two pixels wide');
+  assert.ok(two !== (await blue('stroke-width="2"')), 'scaled');
 });

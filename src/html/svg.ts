@@ -6788,9 +6788,34 @@ function copyTree(
     ink = outerInk;
     order = outerOrder;
     shadow = outerShadow;
+    /** A text's attributes with its stroke as wide as `drawnBy` is to make
+     *  it, where it does not scale. */
+    const unscaledText = (
+      own: Record<string, string>,
+    ): Record<string, string> => {
+      const made =
+        drawnBy &&
+        nonScalingStroke(
+          'path',
+          'path',
+          own,
+          [],
+          drawnBy,
+          ancestry,
+          splitAfterFilter,
+        );
+      return made?.name === 'path' ? made.attribs : own;
+    };
     const plain = (own: Record<string, string>, outlined = false): Element =>
       (outlined && letters
-        ? lettered(own, el, texts!.stroked(el), letters, texts!.glyphs, true)
+        ? lettered(
+            unscaledText(own),
+            el,
+            texts!.stroked(el),
+            letters,
+            texts!.glyphs,
+            true,
+          )
         : null) ??
       (placed &&
         letters &&

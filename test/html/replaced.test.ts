@@ -9046,7 +9046,12 @@ test("an SVG image with no viewBox is scaled by its width and its height's perce
       .join('')}`,
     images,
   );
-  const { data } = await result.ctx.getImageData(0, 0, 20, 30 * sizes.length);
+  const data = await pixelsIn(result.ctx, {
+    x: 0,
+    y: 0,
+    width: 20,
+    height: 30 * sizes.length,
+  });
   const found = sizes.map((_, i) => {
     const at = [Infinity, Infinity, 0, 0];
     for (let y = 0; y < 30; y += 1) {
