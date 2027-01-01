@@ -8540,6 +8540,12 @@ closes a way out a DOM binding opens by accident:
   ran and read the style before the scroll reached it. Anything new a
   callback reads that only a document's frame brings up to date is brought
   there, not waited for.
+- **`getBoxQuads` and `convert…FromNode` are one map a node** (`box-quads.ts`,
+  `HtmlViewNode.boxSpace`, CSSOM View's GeometryUtils): from a space of its own,
+  its first border box's corner, to its viewport, which any two nodes meet
+  through. So **anything new that is a node to them answers `_boxSpace()`**, in
+  its own realm, and a box drawn through something new joins the walk in
+  `boxSpace` as it joins `throughTransforms`.
 - **A page's geometry is in two places, and a read takes the one its
   attribute names.** `getBoundingClientRect` is `elementRect`, drawn
   through every transform and moved by every scroll, a box fixed to the
