@@ -19,7 +19,7 @@ import type { Element } from 'domhandler';
 import { parseMath, parseMathNumberWith } from './calc.js';
 import { hasRandom, validRandoms } from './random.js';
 import { specifiedValue, unescapeIdent } from './specified.js';
-import { resolveUrl } from '../url.js';
+import { requestKeyed, resolveUrl } from '../url.js';
 import { parseContainerPrelude } from './containers.js';
 import type { ContainerQuery } from './containers.js';
 import {
@@ -41,6 +41,7 @@ import {
 } from './vars.js';
 import type { CustomFunction, FunctionItem, FunctionParam } from './vars.js';
 import { matchesSyntax, RELATIVE_LENGTH, validSyntax } from './syntax.js';
+import { linkParamText, parseLinkParam } from './link-params.js';
 import { evaluateCondition } from './conditions.js';
 import type { Kleene } from './conditions.js';
 import { BROWSER_PROPERTIES } from './property-names.js';
@@ -431,6 +432,8 @@ export interface FontFaceRule {
 }
 
 export type FontFaceSource =
+  /** Its address with what its `url()`'s request URL modifiers say after it
+   *  (`requestKeyed`). */
   | { url: string; format: string | null }
   /** `local(Arial)`: a face the system has, by name and unquoted. */
   | { local: string }
@@ -608,6 +611,8 @@ export function rankLayer(
 export type ImportStep =
   | { layers: string[] }
   | {
+      /** Resolved, with the request URL modifiers its `url()` says after
+       *  it (`requestKeyed`): an address is `corsOfKey`'s. */
       url: string;
       /** As `Stylesheet.importConditions` has it, `false` where no query
        *  of it can hold, which brings nothing in. */
@@ -668,11 +673,11 @@ export function importHead(text: string, base: string | null): ImportStep[] {
       if (at.block !== null && BLOCK_AT_RULES.has(name)) break;
       continue;
     }
-    const url = importUrl(at.prelude);
+    const url = importUrl(at.prelude, base);
     if (!url) continue;
     const after = importLayerOf(importTarget(at.prelude)?.rest ?? '');
     steps.push({
-      url: resolveUrl(url, base),
+      url,
       conditions: importConditions(at.prelude),
       layer: after.layer,
       scope: importScopeOf(after.rest).scope,
@@ -915,10 +920,10 @@ export function parseStylesheet(
         }
         if (name === 'import') {
           if (importsAllowed && media === under) {
-            const url = importUrl(at.prelude);
+            const url = importUrl(at.prelude, base);
             const conditions = importConditions(at.prelude);
             if (url && conditions !== false) {
-              sheet.imports.push(resolveUrl(url, base));
+              sheet.imports.push(url);
               sheet.importConditions.push(conditions);
             }
           }
@@ -2331,6 +2336,9 @@ function isSelector(s: string, supports = false): boolean {
                 endedBy === 'after' ||
                 endedBy === 'details-content') &&
                 followsElement(endedBy, readIdent(s, i + 2).value)) ||
+              // a column's scroll marker (CSS Overflow 5, 5.1)
+              (endedBy === 'column' &&
+                /^scroll-marker$/i.test(readIdent(s, i + 2).value)) ||
               // what is in a customizable select's picker, and a picker's
               // own (CSS Forms 1, the ::picker() pseudo-element)
               (endedBy === 'picker' &&
@@ -2403,7 +2411,13 @@ function isSelector(s: string, supports = false): boolean {
           return false;
         }
         if (element || LEGACY_PSEUDO_ELEMENTS.test(lower)) {
-          endedBy = ended && endedBy !== 'picker' ? endedBy : lower;
+          endedBy =
+            ended &&
+            lower !== 'column' &&
+            endedBy !== 'picker' &&
+            endedBy !== 'column'
+              ? endedBy
+              : lower;
           // a pseudo-element of a part or a slotted element is the last
           shadowed =
             element && !ended && (lower === 'part' || lower === 'slotted')
@@ -2903,11 +2917,13 @@ const HIGHLIGHTS =
   /^(?:selection|target-text|spelling-error|grammar-error|highlight|search-text)$/i;
 
 /** What `selector()` lets follow a pseudo-element: a `::marker` of a
- *  `::before` or an `::after`, and what is in the box of a
+ *  `::before` or an `::after`, its `::column`s, and what is in the box of a
  *  `::details-content` (CSS Pseudo 4, 4.2). */
 function followsElement(by: string, next: string): boolean {
   const name = asciiLower(next);
-  if (by === 'before' || by === 'after') return name === 'marker';
+  if (by === 'before' || by === 'after') {
+    return name === 'marker' || name === 'column';
+  }
   if (by === 'details-content') {
     return /^(?:before|after|marker|first-line|first-letter|placeholder|selection)$/.test(
       name,
@@ -3422,11 +3438,13 @@ export function parseUrl(value: string): string | null | undefined {
 
 /** A `url()`'s request URL modifiers (CSS Values 5, 4.5.1.3), each where it
  *  was said: the CORS mode, the integrity metadata and the referrer policy
- *  its image is fetched under. */
+ *  its image is fetched under, and the parameters it is shown with. */
 export interface UrlModifiers {
   crossOrigin?: 'anonymous' | 'use-credentials';
   integrity?: string;
   referrerPolicy?: string;
+  /** Its `param()`s (CSS Linked Parameters 1), as they serialize. */
+  params?: string[];
 }
 
 /** The policies a `referrer-policy()` takes, Referrer Policy's tokens but
@@ -3504,6 +3522,10 @@ export function parseModifiedUrl(
       if (modifiers.referrerPolicy || !URL_REFERRER_POLICIES.has(policy))
         return undefined;
       modifiers.referrerPolicy = policy;
+    } else if (name === 'param') {
+      const param = parseLinkParam(v.slice(j, end));
+      if (!param) return undefined;
+      (modifiers.params ??= []).push(linkParamText(param));
     } else return undefined;
     j = end;
     while (j < v.length && isSpace(v[j])) j += 1;
@@ -3526,7 +3548,31 @@ export function modifiedUrlText(url: string, modifiers: UrlModifiers): string {
   if (modifiers.referrerPolicy) {
     text += ` referrer-policy(${modifiers.referrerPolicy})`;
   }
+  for (const param of modifiers.params ?? []) text += ` ${param}`;
   return `${text})`;
+}
+
+/**
+ * A `url()` resolved against `base`, as the key a store asks for it by:
+ * the url, with what its request URL modifiers say after it
+ * (`requestKeyed`). Null for one of nothing, undefined for a bad one.
+ */
+function resolvedKey(
+  text: string,
+  base: string | null,
+): string | null | undefined {
+  const modified = parseModifiedUrl(text);
+  if (modified === undefined) return undefined;
+  const url = modified ? modified.url : parseUrl(text);
+  if (typeof url !== 'string') return url;
+  const resolved = resolveUrl(url, base);
+  if (!modified) return resolved;
+  const { crossOrigin, integrity, referrerPolicy } = modified.modifiers;
+  return requestKeyed(resolved, {
+    mode: crossOrigin ?? null,
+    integrity,
+    referrerPolicy,
+  });
 }
 
 /** A `url()` as the text it computes to: absolute against `base` where it
@@ -4303,26 +4349,28 @@ function splitTopLevel(text: string, at: string): string[] {
  */
 function importTarget(
   prelude: string,
+  base: string | null = null,
 ): { url: string | null; rest: string } | null {
   const s = prelude.replace(/^\s+/, '');
   let end: number;
   let url: string | null | undefined;
   if (/^url\(/i.test(s)) {
     end = urlEnd(s, 3);
-    url = parseUrl(s.slice(0, end));
+    url = resolvedKey(s.slice(0, end), base);
   } else if (s[0] === '"' || s[0] === "'") {
     end = stringEnd(s, 0);
     // a newline before its quote makes it a bad string; the end of the
     // sheet closes it (CSS Syntax 3, 4.3.5)
     if (end < s.length && s[end - 1] !== s[0]) return null;
     const closed = end > 1 && s[end - 1] === s[0];
-    url = parseUrl(`url(${s.slice(0, end)}${closed ? '' : s[0]})`);
+    url = resolvedKey(`url(${s.slice(0, end)}${closed ? '' : s[0]})`, base);
   } else return null;
   return url === undefined ? null : { url, rest: s.slice(end) };
 }
 
-function importUrl(prelude: string): string | null {
-  return importTarget(prelude)?.url ?? null;
+/** Its URL against `base`, as `ImportStep` has it. */
+function importUrl(prelude: string, base: string | null): string | null {
+  return importTarget(prelude, base)?.url ?? null;
 }
 
 /**
@@ -4904,7 +4952,7 @@ function faceSources(src: string, base: string | null): FontFaceSource[] {
     }
     if (!/^url\(/i.test(item)) continue;
     const end = urlEnd(item, 3);
-    const url = parseUrl(item.slice(0, end));
+    const url = resolvedKey(item.slice(0, end), base);
     if (typeof url !== 'string') continue;
     // `format("woff2")`, the older `format(woff2)`, or a list of them, of
     // which the first says enough
@@ -4914,7 +4962,7 @@ function faceSources(src: string, base: string | null): FontFaceSource[] {
     const format = hint ? (hint[1] ?? hint[2] ?? hint[3]).toLowerCase() : null;
     // one of no format there is stays out of the list (4.3.4)
     if (format !== null && !namesFormat(format)) continue;
-    sources.push({ url: resolveUrl(url, base), format });
+    sources.push({ url, format });
   }
   return sources;
 }

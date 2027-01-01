@@ -6,7 +6,7 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
-import { act, cleanup, renderX11 } from 'react-x11/test';
+import { act, cleanup, renderX11, screen } from 'react-x11/test';
 
 import {
   Html,
@@ -16,7 +16,7 @@ import {
 import { HtmlSource } from '../../src/html/dom.js';
 import type { Element } from '../../src/html/dom.js';
 import { areaAt } from '../../src/html/image-map.js';
-import { FONTS } from './harness.js';
+import { boxOf, FONTS } from './harness.js';
 
 afterEach(cleanup);
 // the engine is a chunk of its own, and a page's listeners are there only once
@@ -1529,6 +1529,76 @@ test('a picker that holds more than options opens at its first focusable area, T
   );
   for (const sym of [0x20, 0xff51, 0xff53]) await v.key(sym);
   assert.deepEqual(v.log, ['a one true', 'c one true', 'a one true']);
+});
+
+test('a customizable list box is one stop, its keys move the focus alone, and Space and a click turn an option over', async () => {
+  // WPT's customizable-select-listbox/ keyboard and mouse behaviour
+  const p = await page(
+    '<style>body{margin:0}select{appearance:base-select;display:block;border:0}</style>' +
+      '<select id="m" multiple><option>one</option><option>two</option><option disabled>no</option></select>' +
+      // alike the first but for its id: it was drawn as no customizable one
+      '<select multiple><option id="t">twin</option></select><button id="b">b</button><script>' +
+      'const m = document.getElementById("m");' +
+      'const say = () => console.log(document.activeElement.text + " [" + [...m.selectedOptions].map((o) => o.value) + "]");' +
+      'addEventListener("keyup", say);' +
+      'm.focus(); console.log(document.activeElement.localName + " " + getComputedStyle(document.getElementById("t")).display);' +
+      '</script>',
+  );
+  const keys = [0xff09, 0x20, 0xff54, 0xff54, 0x20, 0x20, 0x6f, 0xff09];
+  for (const sym of keys) await p.key(sym);
+  assert.deepEqual(p.log, [
+    'body flex',
+    'one []', // Tab, to its first option
+    'one [one]', // Space
+    'two [one]', // Down
+    'two [one]', // and no further, the last being disabled
+    'two [one,two]',
+    'two [one]',
+    'one [one]', // o
+    'twin [one]', // Tab, past the rest of it
+  ]);
+  await p.move(30, 36);
+  await p.press();
+  await p.release();
+  // the click gave it the focus too
+  await p.key(0xffe1);
+  assert.deepEqual(p.log.slice(9), ['two [one,two]']);
+});
+
+test('a select multiple of size 1 is a drop-down that says how many it has, and its picker stays down as options are turned over', async () => {
+  // whatwg/html#8189; WPT's customizable-select-multiple-popup/
+  const p = await page(
+    '<style>body{margin:0}</style><select id="m" multiple size="1" required>' +
+      '<option>one</option><option>two</option><option>three</option></select><script>' +
+      'const m = document.getElementById("m");' +
+      'const say = () => console.log([...m.selectedOptions].map((o) => o.value) + " " + m.matches(":open") + " " + m.matches(":user-valid"));' +
+      'addEventListener("keyup", say); addEventListener("mouseup", () => setTimeout(say, 20));' +
+      'm.focus();</script>',
+  );
+  const el = screen.all(
+    (n) => n.kind === 'htmlview',
+  )[0] as unknown as HtmlViewNode;
+  // the first text in it, its picker's being after it
+  const caption = () => {
+    const texts = (box: unknown): string[] => {
+      const at = box as { text?: string; children: unknown[] };
+      return [at.text ?? '', ...at.children.flatMap(texts)].filter(Boolean);
+    };
+    return texts(boxOf(el, 'm'))[0];
+  };
+  assert.equal(caption(), '0 selected');
+  for (const sym of [0x20, 0x20, 0xff54, 0xff0d]) await p.key(sym);
+  assert.deepEqual(p.log, [
+    ' true false',
+    'one true true',
+    'one true true',
+    'one,two true true',
+  ]);
+  assert.equal(caption(), '2 selected');
+  await p.key(0x20);
+  await p.key(0xff1b);
+  assert.deepEqual(p.log.slice(4), ['one true true', 'one false true']);
+  assert.equal(caption(), 'one');
 });
 
 test('a click on the label of a drop-down opens its picker, and an access key of an option chooses it', async () => {
