@@ -9865,6 +9865,11 @@ the two lighting primitives, and `feImage` of an image, of a drawing and of an
 element; each in its `color-interpolation-filters` space, cut to its
 subregion and the filter region, a tenth of the border box past it each way
 where the filter says nothing.
+A region's lengths may be math functions, and its axes are the page's whatever
+the box's writing mode.
+Around a frame of another origin such a filter is run over what else the box
+holds, and the frame is shown as it is, over it, as browsers leave a filter that
+could read it off; what the box draws over the frame is not filtered there.
 A `url()` that names nothing has the whole list ignored, as a reference to a
 filter that is not there has (Filter Effects 1, 4), and a filter with no
 primitive, or a region of no area, draws nothing of the box.

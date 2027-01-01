@@ -8177,9 +8177,13 @@ export const WILL_HOLD_FIXED_BOX = 32;
 /** A stacking context, and the containing block of the fixed boxes in it,
  *  on a box containment applies to (`contained`). */
 export const WILL_CONTAIN = 64;
+/** A backdrop root (Filter Effects 2, 3.1), what a `backdrop-filter` in it is
+ *  run over nothing outside of. */
+export const WILL_BACKDROP = 128;
 
 const TRANSFORMING = WILL_STACK_BOX | WILL_HOLD_FIXED_BOX;
-const FILTERING = WILL_STACK | WILL_HOLD_FIXED;
+const ROOTING = WILL_STACK | WILL_BACKDROP;
+const FILTERING = ROOTING | WILL_HOLD_FIXED;
 
 /** `mix-blend-mode`'s keywords (CSS Compositing 1, 3.2; 2, 3.1). */
 const BLEND_MODES = new Set([
@@ -8212,18 +8216,18 @@ const BLEND_MODES = new Set([
  * it, or no property at all, and makes nothing.
  */
 const WILL_CHANGES: Record<string, number> = {
-  opacity: WILL_STACK,
-  'clip-path': WILL_STACK,
-  '-webkit-clip-path': WILL_STACK,
-  mask: WILL_STACK,
-  'mask-image': WILL_STACK,
-  'mask-border': WILL_STACK,
-  'mask-border-source': WILL_STACK,
-  '-webkit-mask': WILL_STACK,
-  '-webkit-mask-image': WILL_STACK,
-  '-webkit-mask-box-image': WILL_STACK,
-  'mix-blend-mode': WILL_STACK,
-  'view-transition-name': WILL_STACK,
+  opacity: ROOTING,
+  'clip-path': ROOTING,
+  '-webkit-clip-path': ROOTING,
+  mask: ROOTING,
+  'mask-image': ROOTING,
+  'mask-border': ROOTING,
+  'mask-border-source': ROOTING,
+  '-webkit-mask': ROOTING,
+  '-webkit-mask-image': ROOTING,
+  '-webkit-mask-box-image': ROOTING,
+  'mix-blend-mode': ROOTING,
+  'view-transition-name': ROOTING,
   // as `isolation: isolate` makes one here (`stacksLayers`)
   isolation: WILL_STACK_BOX,
   // `fixed` and `sticky` make a stacking context, and every value but

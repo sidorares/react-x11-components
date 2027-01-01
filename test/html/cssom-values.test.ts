@@ -2421,7 +2421,7 @@ test('a script that sets a line clamp sets its longhands, whichever name it was 
     ['line-clamp: 1 no-ellipsis -webkit-legacy;', '', '1', ''],
     ['-webkit-line-clamp: 2;', '2', '2', '2'],
     ['line-clamp: 3;', '', '3', ''],
-    ['-webkit-line-clamp: none;', 'none', 'auto', 'none'],
+    ['line-clamp: none;', 'none', 'auto', 'none'],
     ['', 'none', 'auto', ''],
     ['-webkit-line-clamp: var(--n); --n: 4;', '4', '4', 'var(--n)'],
   ]);
@@ -2452,4 +2452,67 @@ test('an @page rule keeps a property that does not apply to a page, as any block
     await page.until('is'),
     'color,column-count,margin-left,z-index',
   );
+});
+
+test('a keyframe’s block takes no animation property', async () => {
+  const out = await inPage(
+    '<style>@keyframes abcd { from { top: 1px } }</style>',
+    `var rules = document.styleSheets[1].cssRules, style = rules[0].cssRules[0].style;
+     style.setProperty('animation-name', 'none');
+     var set = style.cssText;
+     style.cssText = 'left: 2px; animation-name: none; animation-timing-function: linear';
+     return [set, style.cssText];`,
+  );
+  assert.deepEqual(out, [
+    'top: 1px;',
+    'left: 2px; animation-timing-function: linear;',
+  ]);
+});
+
+test('getComputedStyle keeps min-width auto beside an aspect ratio', async () => {
+  const out = await inPage(
+    '<div id="a" style="aspect-ratio: 0/1"></div><span id="b" style="aspect-ratio: 1"></span><div id="c"></div><div id="d" style="display:none;aspect-ratio:1"></div>',
+    `var read = function (id, name) { return getComputedStyle(document.getElementById(id))[name]; };
+     return ['a', 'b', 'c', 'd'].map(function (id) { return read(id, 'minWidth'); });`,
+  );
+  assert.deepEqual(out, ['auto', 'auto', '0px', '0px']);
+});
+
+test('a sheet that failed to load is no page’s to read', async () => {
+  const page = await scriptedPage(
+    `<link id="l" rel="stylesheet" href="gone.css"><script>
+addEventListener('load', function () {
+  var sheet = document.getElementById('l').sheet, out = '';
+  try { sheet.cssRules; } catch (e) { out = e.name; }
+  console.log('out ' + out);
+});</script>`,
+  );
+  assert.equal(await page.until('out'), 'SecurityError');
+});
+
+test('the CSSOM’s interfaces ask what they are called on, and a block says as little as it has to', async () => {
+  const out = await inPage(
+    '<style id="s"></style><p id="t" style="font-family: \'Twisty Tie\', \'34J\'"></p>',
+    `var t = document.getElementById('t'), name = function (f) { try { return String(f()); } catch (e) { return e.name; } };
+     var family = t.style.fontFamily;
+     t.style.cssText = 'font: menu';
+     var variant = t.style.fontVariant;
+     t.style.cssText = '-webkit-line-clamp: none';
+     return [family, variant, t.style.cssText, CSSRule.length, getComputedStyle.length,
+       name(function () { return Document.prototype.styleSheets; }),
+       name(function () { return HTMLStyleElement.prototype.sheet; }),
+       'cssFloat' in CSSStyleProperties.prototype,
+       CSSStyleSheet.prototype.replace.call({}, '') instanceof Promise];`,
+  );
+  assert.deepEqual(out, [
+    'Twisty Tie, "34J"',
+    '',
+    'line-clamp: none;',
+    0,
+    1,
+    'TypeError',
+    'TypeError',
+    true,
+    true,
+  ]);
 });
