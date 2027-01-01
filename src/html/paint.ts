@@ -3537,7 +3537,11 @@ function paintFaded(
   // stack
   const pushed = pushOwnClips(ctx, box, options);
   if (pushed >= 0) {
-    paintContent(ctx, box, pathClips(box) ? underPath(options) : options);
+    paintContent(
+      ctx,
+      box,
+      pathClips(box) ? underPathClip(box, options) : options,
+    );
     for (let i = 0; i < pushed; i += 1) ctx.restore();
   }
   if (fade) ctx.restore();
@@ -8256,7 +8260,11 @@ function paintClipped(
 ): void {
   const pushed = pushOwnClips(ctx, box, options);
   if (pushed < 0) return;
-  paintContent(ctx, box, pathClips(box) ? underPath(options) : options);
+  paintContent(
+    ctx,
+    box,
+    pathClips(box) ? underPathClip(box, options) : options,
+  );
   for (let i = 0; i < pushed; i += 1) ctx.restore();
 }
 
@@ -8345,6 +8353,124 @@ export function pathClips(box: Box): boolean {
  */
 function underPath(options: PaintOptions): PaintOptions {
   return { ...options, clips: [] };
+}
+
+/** A damage rect nothing meets: what a clip path leaves none of to paint. */
+const NO_DAMAGE: Rect = { x: -1e9, y: -1e9, width: 0, height: 0 };
+
+/**
+ * `underPath` where what is painted is cut to the clip path too, and so
+ * nothing past it is worth drawing: the damage is what of it the path's
+ * bounding rectangle reaches. A layer fixed to the viewport and cut by the
+ * path is drawn over the whole window otherwise, on surfaces the window's
+ * size, to be clipped away — river.ai keeps a masked pattern over its footer
+ * so, and drew it at every frame of a scroll, the footer a thousand lines
+ * below. Not for what a filter runs over, which the filter reaches past the
+ * clip for (`paintFilterGroup`).
+ */
+function underPathClip(box: Box, options: PaintOptions): PaintOptions {
+  const { x, y, w, h } = clipPathOf(box, options).rect;
+  const left = Math.floor(x);
+  const top = Math.floor(y);
+  const cut = {
+    x: left,
+    y: top,
+    width: Math.ceil(x + w) - left,
+    height: Math.ceil(y + h) - top,
+  };
+  const damage = options.damage ? meet(options.damage, cut) : cut;
+  return { ...options, clips: [], damage: damage ?? NO_DAMAGE };
+}
+
+/**
+ * Where the clip paths around a box fixed to the viewport leave it to show,
+ * as layout has them in the document: null where none cuts it. What the
+ * pane's scroll moves against the box, which nothing else that cuts it does
+ * (`HtmlViewNode.viewportFixedRects`). Null too where a box on the way up
+ * sticks, which moves otherwise than the document as the pane scrolls.
+ */
+export function fixedPathClip(
+  /** The box around the fixed one, from which the walk starts. */
+  parent: Box | null,
+  scale: number,
+): Rect | null {
+  const space: ClipSpace = { originX: 0, originY: 0, scale, damage: null };
+  let cut: Rect | null = null;
+  for (let at = parent; at && !at.topLayer; at = at.parent) {
+    if (at.style.position === 'sticky') return null;
+    if (fixedToViewport(at) || !pathClips(at)) continue;
+    const { x, y, w, h } = clipPathOf(at, space).rect;
+    let rect: Rect = { x, y, width: w, height: h };
+    if (framed.any) rect = onPage(at, rect);
+    cut = cut ? (meet(cut, rect) ?? NO_DAMAGE) : rect;
+  }
+  return cut;
+}
+
+/**
+ * Whether a box is in a layer of the root stacking context below its flow
+ * that an opaque background of the body's covers wherever it can be drawn:
+ * `html::before` and `::after`, fixed behind the page for the colour of an
+ * overscroll. It shows nowhere, however far the document is scrolled, so
+ * neither a paint nor the pane's scroll blit has anything to do with it.
+ * `width` and `height` are the canvas's, in the document's coordinates.
+ */
+export function hiddenUnderBody(
+  tree: BoxTree,
+  box: Box,
+  width: number,
+  height: number,
+): boolean {
+  const html = topBox(tree.root);
+  const layers = NEGATIVE.get(html);
+  if (!layers) return false;
+  let at: Box | null = box;
+  while (at && at !== html && !layers.includes(at)) at = at.parent;
+  if (!at || at === html) return false;
+  return bodyCovers(html, width, height) && !holdsScroller(at);
+}
+
+/** Whether the body of a root element's box fills the canvas with an opaque
+ *  colour of its own, over the root stacking context's layers below its
+ *  flow. */
+function bodyCovers(html: Box, width: number, height: number): boolean {
+  if (!html.el || !isRootElement(html.el)) return false;
+  // with no background of its own, the body's goes to the canvas, which is
+  // under those layers and no cover for them
+  const own = html.style;
+  if (
+    isTransparent(own.backgroundColor) &&
+    !own.backgroundImage &&
+    !own.backgroundGradient &&
+    !own.backgroundImages
+  ) {
+    return false;
+  }
+  const body = childNamed(html, 'body');
+  if (!body || !hasRect(body) || CLAMPED.has(body) || framed.any) return false;
+  const style = body.style;
+  return (
+    style.position === 'static' &&
+    !stacksLayers(body) &&
+    style.visibility === 'visible' &&
+    style.backgroundColor !== null &&
+    alphaOf(inkColor(style.backgroundColor, style.color)) === 1 &&
+    style.backgroundClip === 'border-box' &&
+    !style.borderShape &&
+    style.borderRadius.every((r) => r === 0) &&
+    !placedMatrix(html) &&
+    // to a pixel: the canvas is a whole number of them, and the body's box
+    // ends where its text came to
+    body.x < 1 &&
+    body.y < 1 &&
+    body.x + body.width > width - 1 &&
+    body.y + body.height > height - 1
+  );
+}
+
+/** Whether a box or anything in it scrolls, and so has bars to draw. */
+function holdsScroller(box: Box): boolean {
+  return isScroller(box) || box.children.some(holdsScroller);
 }
 
 const MASK_LAYERS = new WeakMap<ComputedStyle, ComputedStyle[]>();
@@ -8926,6 +9052,9 @@ function paintMaskedAs(
   // holds draw, so the group does too
   if (!layers.length || layers.some((layer) => UNCLIPPED_LAYERS.has(layer))) {
     bounds = union(bounds, inkRect(box));
+  } else if (box.kind !== 'inline') {
+    // and no further than where a layer shows anything
+    bounds = meet(bounds, maskShows(box)!) ?? NO_DAMAGE;
   }
   let x0 = Math.floor(bounds.x + options.originX);
   let y0 = Math.floor(bounds.y + options.originY);
@@ -9142,7 +9271,7 @@ function paintContent(
   // a stacking context's descendants with a negative `z-index`, over its
   // background and under everything else in it (CSS 2.1 Appendix E), and
   // under its clip: but a table's, which may be in a caption
-  const below = options.negative ? NEGATIVE.get(box) : undefined;
+  const below = options.negative ? layersBelow(box, options) : undefined;
   if (below && table) {
     for (const child of below) paintStacked(ctx, child, options);
   }
@@ -18432,6 +18561,17 @@ function underClips(
     options.clips!.pop();
     for (const child of level.deferred) paintPositioned(ctx, child, options);
   }
+}
+
+/** The layers a box paints below its flow that show: on the root element,
+ *  not those its body's background covers (`hiddenUnderBody`). */
+function layersBelow(box: Box, options: PaintOptions): Box[] | undefined {
+  const layers = NEGATIVE.get(box);
+  if (!layers || !options.canvas) return layers;
+  const { x, y, width, height } = options.canvas;
+  const right = x - options.originX + width;
+  const bottom = y - options.originY + height;
+  return bodyCovers(box, right, bottom) ? layers.filter(holdsScroller) : layers;
 }
 
 /** Per stacking context, its descendants with a negative `z-index`, in
