@@ -19117,6 +19117,15 @@ laid it out at every step. So **a fault seen in the package and not from a
 clone starts at the launcher**, and anything new that starts the browser by an
 `import()` asks for the worker first.
 
+**And it hands over to Bun where `bunx` started it.** `bunx` runs what the
+`#!` line names, which is Node, so `bunx bradawl` scored 5.0 in Speedometer
+where the same package on Bun scores 6.6, and read as a regression. The
+launcher goes by what `bunx` leaves in the environment
+(`npm_config_user_agent`, `npm_execpath`) and replaces the process with
+`process.execve`, and every pane is its host's runtime. So **a score is
+compared with one on the same runtime**, and a fault seen under `npx` is
+looked for under `bunx` too. CI's smoke run names the runtime it has to find.
+
 It runs in **manifest mode**: the strategy is in `release-please-config.json`
 and the current version in `.release-please-manifest.json`, not in the
 workflow. `release-please-action@v5` accepts no per-package inputs — pass
