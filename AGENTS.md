@@ -3413,7 +3413,8 @@ out of the flow keeps the collapse state the line had before them.
 (`_sizeInitialLetter`, `initialIn`, CSS Inline 3, 7). The style a letter is
 laid out in has the font size its lines come to, a `normal` line height and a
 `float`; `standInitial` then sets its margins so that a float at the first
-line's top has its baseline on the line it sinks to, and what is over the
+line's top has its baseline on the line it sinks to, or its middle in the
+middle of its lines where theirs is the central one, and what is over the
 first line is the block's `lead`, which its lines start below. Two things are
 load-bearing. **A page reads the style as written** (`firstLetterStyle`'s
 `asRead`), so anything new that answers a page from a letter's style passes
@@ -7493,7 +7494,9 @@ document's. So **a host that answers a stylesheet hands back its `headers`**,
 or every sheet is of the default policy, and **anything new that asks for
 what a sheet names goes through the node's `ask`**, which is the one place
 that looks the URL up. A URL is noted with its fragment and without, since a
-drawing asks for the document a `url(paint.svg#g)` names without it.
+drawing asks for the document a `url(paint.svg#g)` names without it. One of
+another origin that no CORS let through refers them by the address it was
+asked for at, never where its redirects led, which no page may learn.
 
 **The browser runs each tab's page in a `<Frame>`, and two things about a
 pane are worth knowing before the next example makes one.** A pane is a
@@ -8496,7 +8499,9 @@ closes a way out a DOM binding opens by accident:
   reads or commits the style in its `onfinish` finds the last frame. So
   **anything new that moves an animation's time — a setter, a method, a
   timer of its own — ends in `_schedule` or `_report`**, or what the page
-  reads and what is drawn come apart. An element a script animates styles
+  reads and what is drawn come apart. And a hit test of the page's makes the frame a
+  script's change owes (`_prepareHit`), since the page's own frame may come before
+  the document's. An element a script animates styles
   alone (`sharedStyleFor`): two items alike in every attribute share a
   style, and the one faded in took its twin's at the next build. And it
   is never lifted onto a layer (`liftOf`): a layer's frames are sampled
@@ -8535,6 +8540,12 @@ closes a way out a DOM binding opens by accident:
   ran and read the style before the scroll reached it. Anything new a
   callback reads that only a document's frame brings up to date is brought
   there, not waited for.
+- **`getBoxQuads` and `convert…FromNode` are one map a node** (`box-quads.ts`,
+  `HtmlViewNode.boxSpace`, CSSOM View's GeometryUtils): from a space of its own,
+  its first border box's corner, to its viewport, which any two nodes meet
+  through. So **anything new that is a node to them answers `_boxSpace()`**, in
+  its own realm, and a box drawn through something new joins the walk in
+  `boxSpace` as it joins `throughTransforms`.
 - **A page's geometry is in two places, and a read takes the one its
   attribute names.** `getBoundingClientRect` is `elementRect`, drawn
   through every transform and moved by every scroll, a box fixed to the
@@ -15815,6 +15826,14 @@ property's range is held in it as it computes, a percentage alone as much as a
 length (`nonNegativeLen`, CSS Values 4, 10.12), so **anything new that parses a
 value with a range asks it, and never drops a calculation for its sign**.
 
+**A `<link import>`'s sheet is its module's, and belongs to no link**
+(`setModuleSheet` in `dom.ts`, `_moduleLink` in the host). The scan reads it
+as a sheet the tree adopted, where the link stands, so it is `constructed`:
+it has no title, tells no `load` of the element's own, and its edits reach it
+through `AdoptedSheet.links`. So **anything that reads a `<link>`'s `href` for
+a sheet asks `isModuleLink` first**, and a page's `link.sheet` goes through
+`sheetOf`, which answers a module's and, of an `href`'s yet to come, none.
+
 **A rule list is kept, and its rules with it** (`syncRules`, `detachRule`).
 Rules are their texts, made into objects as a page reads them, and a list
 of rules is `[SameObject]`: a sheet's `cssRules` and a group rule's are the
@@ -16965,6 +16984,12 @@ padding box (`_placementOf`'s `scope`). A scope's style comes out with
 `_runOfElement`**, never `_vt` alone, or the document's transition answers
 for an element's; and anything that walks every live run goes through
 `_runs()`.
+What names an element is a rule of one of the run's trees (`namingTrees`: the
+scope's tree or the document, and the page's `shadowRoots`, which the run keeps
+from its old state to its new). So **anything new a capture reads of a style
+that a rule gives notes the rule's tree** (`viewTransitionGroupTree` and its
+kin) and asks it there, or an unlisted shadow tree's sheet reaches the
+document's transition.
 A scope is captured itself, by the name `root` where no rule names it, so
 it is a hole that holds its own tree: **anything new that passes over a
 captured box paints `SCOPE_TREES`' tree of it** (`paintScopeTree`), which
@@ -17261,7 +17286,18 @@ that scrolls for an element says so through `_aimAt`**, or a slide the scroller
 cannot bring to its start never lights its marker. And **a marker's text is
 its slide's element's in the box tree, ahead of the slide where the group is
 `before`**, so anything that finds an element's box by walking the tree passes
-over a `scroll-marker-group`, as `_firstBoxesOf` does.
+over a `scroll-marker-group`, as `_firstBoxesOf` does, and the index a build of
+subtrees carries over (`_subtreeBuild`).
+**A column has an element of its own where a marker goes by element**
+(`columnElement`, `scroll-marker-state.ts`), in no list of children and seen by
+nothing of a page's: a `::column::scroll-marker`'s state, its aim and its place
+are that stand-in's, while its box is generated from the container
+(`GENERATED_FROM`). So **marker code asks a box `markerOrigin`, never
+`GENERATED_FROM`, and tells a change of `markerSubject`**, or every column of a
+container is one marker. A build does not know how many columns there are:
+`_columnsMoved` counts them after a layout and has the group built again, once
+an `_update`, since an out-of-flow group an `anchor-size()` measures can move
+the columns its markers are of.
 
 **`float` and `clear` of `inline-start` and `inline-end` keep the keyword
 for a page and the side for layout** (CSS Logical Properties 1, 2.1):

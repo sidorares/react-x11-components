@@ -118,6 +118,29 @@ nodeTest('what comes of each operation is the specification’s', () => {
       ),
       'float32[1,3,4,4]',
     ],
+    // no window in the padding alone, nor one apart further than the input
+    ...[
+      { windowDimensions: [3, 3], padding: [3, 0, 0, 0] },
+      { windowDimensions: [3, 3], padding: [0, 0, 0, 3] },
+      { windowDimensions: [1, 1], dilations: [8, 1], padding: [0, 0, 0, 0] },
+      {
+        windowDimensions: [2, 2],
+        padding: [0, 1, 0, 0],
+        strides: [8, 8],
+        outputSizes: [2, 1],
+      },
+    ].map((options): [string, string] => [
+      shapes('maxPool2d', { input: image }, options),
+      'refused',
+    ]),
+    [
+      shapes(
+        'maxPool2d',
+        { input: image },
+        { windowDimensions: [3, 3], padding: [2, 2, 2, 2] },
+      ),
+      'float32[1,3,9,9]',
+    ],
     [
       shapes('gather', {
         input: of([4, 3]),

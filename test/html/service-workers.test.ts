@@ -3381,3 +3381,36 @@ test('a sync whose work failed is told again as it is asked for again', async (t
   const page = await show(site.url('/page'), network, keeper);
   assert.equal(await page.text('out'), 'outbox 1,2');
 });
+
+test("a worker's answer to a quirks-mode document's own stylesheet is one whatever its type", async (t) => {
+  // WPT's fetch-request-css-base-url, `new Response(text)`
+  const body = `<link rel="stylesheet" href="/sheet.css"><p id="out"></p><script>
+    onload = function () { var out = document.getElementById('out'); out.textContent = getComputedStyle(out).color; };
+    </script>`;
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/quirks': body,
+      '/standard': `<!doctype html>${body}`,
+      '/sw.js': `self.addEventListener('fetch', function (e) {
+        if (new URL(e.request.url).pathname === '/sheet.css') {
+          e.respondWith(new Response('p { color: rgb(1, 2, 3) }'));
+        }
+      });`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const quirks = await show(site.url('/quirks'), network, keeper, {}, false);
+  assert.equal(await quirks.text('out'), 'rgb(1, 2, 3)');
+  const standard = await show(
+    site.url('/standard'),
+    network,
+    keeper,
+    {},
+    false,
+  );
+  assert.notEqual(await standard.text('out'), 'rgb(1, 2, 3)');
+});

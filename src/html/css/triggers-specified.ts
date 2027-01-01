@@ -126,9 +126,7 @@ function rangeText(start: string, end: string, active: boolean): string {
   const name = start.split(' ')[0];
   const named = RANGE_NAME.test(name) ? name : null;
   const implied = named ?? (active ? 'auto' : 'normal');
-  return end === implied || (active && end === 'auto')
-    ? start
-    : `${start} ${end}`;
+  return end === implied ? start : `${start} ${end}`;
 }
 
 /** A list of one end: each item `normal`, an offset, or a name and an

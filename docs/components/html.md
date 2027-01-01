@@ -1320,7 +1320,11 @@ charset }` — the `<script>` is the request's `element`, and the root
   `text/json`, or a type ending `+json`), a CSS module's `text/css`, where a
   text module's may say anything, and its default export is its value, made
   in the page's realm. A module two `<script>`s name is one module, run once,
-  and what it threw is reported for each. A worker has no CSS modules: there
+  and what it threw is reported for each.
+  A `<link rel=stylesheet import>` applies a CSS module, its specifier
+  resolved by the import map: the sheet `import()` of it gets, in the link's
+  place among the document's or the shadow tree's sheets, under its `media`.
+  A worker has no CSS modules: there
   `type: 'css'` is a `TypeError`, and nothing is asked for. A module worker
   hears what was posted to it, and a module shared worker its `connect`, once
   its graph has run, as a classic one hears them after its script: what sets
@@ -2218,6 +2222,8 @@ them, and to another peer the host can reach.
   `Content-Type` is `application/wasm` and nothing more, its case aside.
 - **`getDisplayMedia` wants a press** (Screen Capture 5.2): with no
   transient activation it rejects with an `InvalidStateError`.
+  The press is spent while the user is asked, so a second call is refused, and
+  is given back once there is a capture.
   A document whose Permissions Policy has no `display-capture`, as a frame of
   another origin has none its `allow` does not hand it, is refused with
   nobody asked.
@@ -2517,6 +2523,7 @@ them, and to another peer the host can reach.
   scope's own `port` is the other end of `audioWorklet.port`: messages cross
   as strings, of the values a scope makes (numbers, strings, objects,
   arrays, buffers and their views, maps, sets, dates, errors).
+  The scope's `performance.now()` is on the page's clock.
   A constructor that throws, or options the scope cannot make again (a
   `Blob`), is the node's `processorerror`, an `ErrorEvent` with where an
   Error was thrown; a thrown string has no place to tell.
@@ -4058,6 +4065,10 @@ pseudo-elements are there.
   included, and what the host mounted over it shows nothing until the
   transition is over, since the transition is drawn over everything; it
   still takes the input that reaches it, as a browser's frames do.
+  A name, a class or a group a shadow tree's rule gives counts where the page
+  lists the tree, `startViewTransition({ shadowRoots: [root] })`, and an
+  element in one pairs with one outside it. A name an element's identity or
+  `id` made reads back as `match-element` in an effect's `pseudoElement`.
 - **The tree.** `::view-transition`, in the top layer over everything, holds
   a group for each name, in the order the names were found: the old
   state's, the root's first, then the new state's, each state's in the
@@ -5384,7 +5395,7 @@ origin.
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `allow-same-origin`    | has an opaque origin, whatever its address, so the page has it by a number, as any other origin's frame, and it has the page so. `self.origin` is `null`, `location.origin` still its address's. `document.cookie`, `localStorage` and `navigator.locks` are a `SecurityError`, every permission is `denied` and no user is asked, a request says `Origin: null` and carries no `same-origin` cookies, and no service worker has it. |
 | `allow-scripts`        | runs nothing, whoever puts a script in, shows its `<noscript>` and what a `<canvas>` holds, and focuses nothing by `autofocus`.                                                                                                                                                                                                                                                                                                      |
-| `allow-forms`          | submits no form.                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `allow-forms`          | submits no form, tells none its `formdata`, and closes no dialog by one.                                                                                                                                                                                                                                                                                                                                                             |
 | `allow-popups`         | opens no window or tab. With it a window it opens has its flags, unless `allow-popups-to-escape-sandbox` lets the window out, and is never a tab, which cannot carry them: one with no opener is a window of `popups.open` in a group of its own, and with no `popups`, or where it refuses, nothing opens.                                                                                                                          |
 | `allow-top-navigation` | sends the top window nowhere. `allow-top-navigation-by-user-activation` lets a press do it.                                                                                                                                                                                                                                                                                                                                          |
 | `allow-downloads`      | saves no file.                                                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -6330,7 +6341,8 @@ It has no rung on a Mac yet, where a page holds its sentinel and the screen
 blanks as it would have, which is what core makes of a desktop that ignores the
 ask.
 With no seam a request is refused, as it is where a browser has no wake lock.
-A request is refused, too, in a document hidden or not fully active, where the
+A request is refused, too, in a document hidden or not fully active, with an
+`InvalidStateError`, and with a `NotAllowedError` where the
 policy feature is off, and where the `screen-wake-lock` permission is not
 granted: a host with `permissions` says, with a press behind the request to ask
 on, and one that hands a `wakeLock` and no `permissions` has decided, as it has
@@ -7851,6 +7863,7 @@ same answer, so what a test reads is what a screen reader hears.
   an input button's `value`, an image's `alt`, a fieldset's first shown
   legend, a table's first shown caption, a drawing's `<title>` — then its
   content where its role is named by it, then its `title`.
+  What its `aria-actions` names is no part of it, however deep.
 - A dialog or an article no author named is named by its first heading.
 - Text is what the document draws: white space collapsed, `text-transform`
   applied, and a `::before` or an `::after` with its counters counted. A
@@ -9446,6 +9459,14 @@ row group's is placed in the row's own box; a gradient is placed so as much as
 an image is, and is drawn level with the page in a table a vertical writing
 mode turns.
 A `<col>` and a `<colgroup>` measure as that box, as CSS Tables 3 assigns it: `offsetWidth`, `getBoundingClientRect()` and `getClientRects()` read its columns across the rows, where they read nothing.
+
+`getBoxQuads()`, `convertQuadFromNode()`, `convertRectFromNode()` and
+`convertPointFromNode()` are on an element, a text and a document (CSSOM View's
+GeometryUtils), through every transform and a frame of the page's origin.
+A text's quads are its lines' rectangles, and a shape's in an `<svg>` its
+`getBBox()` through its matrix, whichever box is asked for.
+Two nodes that share no document the page may reach are a `SecurityError`, as
+Chromium has it.
 A table's client box is its wrapper's, as Firefox reads it: `clientWidth` and `clientHeight` are its `offsetWidth` and `offsetHeight`, its captions and its grid's border in them, `clientTop` and `clientLeft` are 0, and its scroll size is no less.
 `border-spacing` takes a length for the rows as well as the columns, and a
 table's `width` includes its borders, as HTML's rendering rules give every
@@ -11984,7 +12005,7 @@ has its header row at the left with the rows under it.
   as `text-overflow`'s does — as Chrome, Firefox and WebKit cut it, where the
   newer property keeps whole words; `line-clamp: auto` shows as many lines as
   the box's `height` or `max-height` holds, a line counted where the box would
-  end were it cut after it: a box around the line ends where its own height
+  end were it cut after it, trimmed by a `text-box-trim` that ends there: a box around the line ends where its own height
   and limits say, so a line in a box taller than the room is past it, and one
   that overflows a box of no height, or of size containment, is not; a box of
   a formatting context of its own, a `flow-root`, that ends in the room after
@@ -12466,6 +12487,8 @@ drop cap three lines tall, whose capitals run from the first line's cap height
 down to the third line's baseline.
 `3 raise` stands it on the first line instead, and `3 2` sinks it two lines,
 with the block's lines starting lower by what is over them.
+In vertical text it stands in the middle of those lines, as the line's own
+letters stand in theirs.
 Its own `font-size` and `line-height` go for nothing, its margins and padding
 add to it, and the lines beside it go around it, those of the next block too
 where its own is shorter.
@@ -14191,8 +14214,8 @@ takes none that lines up on one axis alone.
 A multicol scroll container's
 columns are snap areas where its `::column` has a `scroll-snap-align` (CSS
 Overflow 5, 5.1): each column box its layout set, in any writing mode; the
-only properties `::column` takes here are scroll snapping's, and a snap to a
-column names no element to a snap event. An area in a vertical writing
+only properties `::column` itself takes here are scroll snapping's, and a snap
+to a column names no element to a snap event. An area in a vertical writing
 mode is where the page draws it, through its frame's turn. A
 container's `scrollend` is told a frame after its last `scroll`, at the
 element, and the viewport's at the document, bubbling to the window, and not
@@ -14481,8 +14504,21 @@ scroll-button-disabled-no-focus has it.
 Enter and Space on a focused button scroll a page its way, and the button is
 `:focus`, and `:focus-visible` where the focus shows; the page hears the
 focus at the scroller, as for a marker.
-Not yet: `::column` and its markers, a group that scrolls to keep its active
-marker in view, `interactivity`, and what is in a slide that is not active
+
+**A multicol scroll container has a marker for each of its columns** (CSS
+Overflow 5, 5.1): `::column::scroll-marker`, in the group of the container or
+of the scroll container around it, which pages through text nobody cut into
+slides.
+Its rules inherit from `::column`, and take `:target-current` and its kin, a
+`:hover` and a `:focus` as any marker's do.
+A press scrolls to the column, lined up by `::column`'s `scroll-snap-align`
+where it has one, and Tab goes on from the first thing that starts in it.
+How many there are is the layout's to say, so a layout that comes to another
+number builds the group again and lays the document out once more, once; a
+document with no such rule does none of it.
+`getComputedStyle(el, '::column')` answers the column's style.
+Not yet: a `::column` of a `::before` or an `::after`, a group that scrolls to
+keep its active marker in view, `interactivity`, and what is in a slide that is not active
 hidden from an assistive technology.
 
 **A scroll marker group of links lights the one scrolled to** (CSS Overflow
@@ -15068,7 +15104,15 @@ so does the press that opened it, dragged to an option and released there;
 a press outside it, a second press on the select, Enter, Space and Escape
 shut it, and its `:open` follows.
 A press on anything else in the picker, text or a button, leaves it open.
-The arrow keys, Home and End move among its options.
+The arrow keys, Home and End move among its options, and Page Up and Page Down
+by as many as it shows.
+What is typed goes to the next option that starts with it.
+In a vertical writing mode the left and right arrows go along the options too.
+Tab shuts it and goes on from the select.
+A picker that holds more than options, a link or a button, is a dialog: its
+first focusable area has the focus as it opens, and Tab goes from one to the
+next and shuts nothing.
+A click of the user's on its label opens it, as one on a menu's label does.
 A picker longer than its room scrolls, by the wheel, its bar and the keys, and
 opens at its selected option.
 It shuts as its select is taken out, or is made a list box.
@@ -15076,7 +15120,7 @@ A closed picker is `display: none`, so its options have no boxes, unless the
 page gives it another `display`.
 It takes a starting style as it opens, and a transition of its `display` keeps
 it while it shuts, as a popover's does.
-Not yet: typing to find an option, and a `<select multiple>` drop-down, which
+Not yet: a `<select multiple>` drop-down, which
 Chrome draws as a popup of checkboxes.
 
 **A meter and a progress bar are the size HTML gives them.** 5em and 10em

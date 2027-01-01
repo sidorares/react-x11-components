@@ -114,6 +114,9 @@ export class FakeUsb implements HtmlUsb {
   managed = false;
   /** Set for a transfer to stall. */
   stalled = false;
+  /** What the next call of a kind to a device does in place of its work:
+   *  a promise it waits on, or throws from. */
+  readonly next = new Map<string, () => Promise<unknown>>();
   /** Heard as a connection to a device closes. */
   onClosed: ((id: string) => void) | null = null;
   private readonly _devices = new Map<string, HtmlUsbDeviceDescriptor>();
@@ -164,6 +167,8 @@ export class FakeUsb implements HtmlUsb {
   }
 
   private async _connect(id: string): Promise<HtmlUsbConnection> {
+    const instead = this._instead(id, 'open');
+    if (instead) await instead;
     const log = (text: string): void => void this.log.push(`${id} ${text}`);
     let configuration: number | null = null;
     log('open');
@@ -181,7 +186,7 @@ export class FakeUsb implements HtmlUsb {
         setup.index >> 8,
         setup.index & 0xff,
       );
-    return {
+    const connection: HtmlUsbConnection = {
       configurationValue: () => configuration,
       close: async () => {
         this._open.delete(id);
@@ -235,5 +240,21 @@ export class FakeUsb implements HtmlUsb {
         })),
       }),
     };
+    return new Proxy(connection, {
+      get: (target, key) => {
+        const own = Reflect.get(target, key) as unknown;
+        if (typeof own !== 'function') return own;
+        return (...given: unknown[]): unknown => {
+          const instead = this._instead(id, String(key));
+          return instead ?? Reflect.apply(own, target, given);
+        };
+      },
+    });
+  }
+
+  private _instead(id: string, call: string): Promise<unknown> | null {
+    const instead = this.next.get(`${id} ${call}`);
+    this.next.delete(`${id} ${call}`);
+    return instead ? instead() : null;
   }
 }
