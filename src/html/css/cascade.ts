@@ -11369,6 +11369,9 @@ export class Cascade {
     SCOPE_READS.set(style, shared.style);
     style.viewTransitionScope = 'all';
     style.contain |= CONTAIN_LAYOUT;
+    // and the groups of what is in it are in its own, unless a rule says
+    // (CSS View Transitions 2, w3c/csswg-drafts#14995)
+    if (!style.viewTransitionGroup) style.viewTransitionGroup = 'contain';
     // it is captured itself, as the document's root is, by the same name
     // where no rule gives it one or says `none`, as Chromium has it
     if (

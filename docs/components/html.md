@@ -4206,8 +4206,11 @@ pseudo-elements are there.
   containment.
   Its tree is over it as the top layer is over a document: neither the
   element's scroll moves it nor its `overflow` cuts it.
-  An element that clips holds the groups of what is in it, cut as it cuts
-  them, unless a rule gives it a `view-transition-group`, as in Chromium.
+  The element holds the groups of what is in it while it has a transition
+  (`view-transition-group: contain`), unless a rule gives it a
+  `view-transition-group`, as in Chromium.
+  They are cut on each axis it cuts what it holds on, by its `overflow` or
+  paint containment, before the update or after it.
   A transition started inside another's element is drawn in the pictures of
   the outer one.
   An element another transition is drawing is not captured a second time:
@@ -9541,6 +9544,7 @@ row group's is placed in the row's own box; a gradient is placed so as much as
 an image is, and is drawn level with the page in a table a vertical writing
 mode turns.
 A `<col>` and a `<colgroup>` measure as that box, as CSS Tables 3 assigns it: `offsetWidth`, `getBoundingClientRect()` and `getClientRects()` read its columns across the rows, where they read nothing.
+One that starts or ends inside a cell spanning past it is measured by the columns themselves.
 
 `getBoxQuads()`, `convertQuadFromNode()`, `convertRectFromNode()` and
 `convertPointFromNode()` are on an element, a text and a document (CSSOM View's
@@ -12936,6 +12940,7 @@ it moves — a frame's script zooming the `<iframe>` it holds.
 Its window's `innerWidth`, its root's `clientWidth` and its media queries
 answer that CSS size too, the frame's content box as layout used it, whatever
 a zoom or a transform draws the frame at.
+Its `IntersectionObserver`s measure in those pixels as well.
 `getComputedStyle` answers as an unzoomed element's, as Chrome does, while
 `getBoundingClientRect` answers what is drawn; and a container query reads its
 container in the container's CSS pixels.

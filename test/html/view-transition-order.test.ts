@@ -727,6 +727,7 @@ test('a group is styled by whether it is the only one', async () => {
     await scopedLog(
       `<style>
          #scope, #part { width: 20px; height: 20px }
+         #scope { view-transition-group: normal }
          ::view-transition-group(*) { animation-play-state: paused }
          ::view-transition-group(root):not(:only-child) { top: 7px }
          ::view-transition-group(root):only-child { top: 3px }
@@ -823,4 +824,42 @@ test('a transition inside the scope of another is drawn in its pictures', async 
   await becomes(page, 40, 40, '#0000ff');
   await becomes(page, 22, 40, '#ff0000');
   page.result.unmount();
+});
+
+test("a scope's transition holds the groups of what is in it, cut on each axis the scope cuts or cut", async () => {
+  // w3c/csswg-drafts#14995 and WPT's scoped/auto-nesting-overflow-clip
+  const page = await scriptedPage(
+    `<style>
+       .s { width: 20px; height: 20px }
+       .s div { width: 30px; height: 30px; view-transition-name: p }
+       ::view-transition-group(*) { animation-play-state: paused }
+     </style>
+     <div class="s" id="a"><div></div></div>
+     <div class="s" id="b" style="overflow-x: clip"><div></div></div>
+     <div class="s" id="c" style="contain: paint"><div></div></div>
+     <div class="s" id="d" style="view-transition-group: normal"><div></div></div>
+     <script>
+       onload = async function () {
+         const out = [];
+         for (const s of [a, b, c, d]) {
+           const t = s.startViewTransition(() => {
+             if (s === b) s.style.overflow = 'visible clip';
+           });
+           await t.ready;
+           const k = getComputedStyle(s, '::view-transition-group-children(root)');
+           out.push([getComputedStyle(s).viewTransitionGroup, k.overflowX,
+             k.overflowY].join(' '));
+           t.skipTransition();
+           await t.finished;
+           out.push(getComputedStyle(s).viewTransitionGroup);
+         }
+         console.log('out ' + out.join(', '));
+       };
+     </script>`,
+  );
+  assert.equal(
+    await page.until('out'),
+    'contain visible visible, normal, contain clip clip, normal, ' +
+      'contain clip clip, normal, normal visible visible, normal',
+  );
 });

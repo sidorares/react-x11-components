@@ -3747,3 +3747,24 @@ test('a table with a width of its own is as wide as its widest caption can be, w
   );
   assert.deepStrictEqual(widths, [100, 100, 100, 150, 120, 80, 48, 48]);
 });
+
+test('a <col> that starts or ends inside a cell spanning past it measures its columns', async () => {
+  // WPT's css-tables/col-offsetwidth-span-starting-inside-spanning-cell: no
+  // cell says where such an edge is, and it read as nothing
+  const { node } = await render(
+    '<style>body{margin:0}table{border-spacing:10px}td{padding:0}' +
+      'i{display:block;height:10px}</style><table>' +
+      '<col span="2" id="a"><col span="2" id="b"><tr>' +
+      '<td colspan="3" id="c"><i style="width:150px"></i></td>' +
+      '<td id="d"><i style="width:50px"></i></td></tr></table>',
+    400,
+  );
+  const el = view(node);
+  const rect = (id: string) => el.elementRect(findById(el.document, id)!)!;
+  const [a, b, c, d] = ['a', 'b', 'c', 'd'].map(rect);
+  assert.strictEqual(a.x, c.x);
+  assert.ok(a.width > 0 && a.x + a.width <= c.x + c.width);
+  assert.strictEqual(b.x + b.width, d.x + d.width);
+  assert.ok(b.x >= c.x && b.x <= d.x);
+  assert.strictEqual(a.height, c.height);
+});

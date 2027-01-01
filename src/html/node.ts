@@ -429,6 +429,7 @@ import {
   COLOR_SOURCE_FIELDS,
   CONTAIN_INLINE_SIZE,
   CONTAIN_LAYOUT,
+  CONTAIN_PAINT,
   CONTAIN_SIZE,
   NO_SNAP_ALIGN,
   SVG_INHERITED,
@@ -33953,11 +33954,11 @@ export class HtmlViewNode extends Node {
             pseudo: null,
             box,
             classes: captureClasses(style, names),
-            // a scope that clips holds the groups of what is in it, as
-            // Chromium has it, so that they are cut as what they show is
+            // a scope holds the groups of what is in it, so that they are
+            // cut as what they show is (w3c/csswg-drafts#14995)
             group:
               captureGroup(style, names) ||
-              (el === scope && cutsGroups(style) ? 'contain' : 'normal'),
+              (el === scope ? 'contain' : 'normal'),
           });
         }
       }
@@ -34065,6 +34066,7 @@ export class HtmlViewNode extends Node {
       colorScheme: box.style.colorSchemeKeywords,
       borders: [0, 0, 0, 0],
       corners: '',
+      cuts: [false, false],
     };
   }
 
@@ -34135,6 +34137,7 @@ export class HtmlViewNode extends Node {
         box.borderLeft,
       ],
       corners: cornersOf(box.style, this._scale),
+      cuts: cutsOf(box.style),
     };
   }
 
@@ -34587,6 +34590,12 @@ export class HtmlViewNode extends Node {
       let kids: ComputedStyle | null = null;
       if (held.has(name)) {
         const [t, r, b, l] = at.borders;
+        // a scope's is cut on each axis the scope cut, or cuts, its own
+        const own = entry.el === run.scope && run.scope !== null;
+        const cut = (axis: 0 | 1): string =>
+          own && (entry.old?.cuts[axis] || entry.now?.cuts[axis])
+            ? 'clip'
+            : 'visible';
         kids = styled(
           'group-children',
           name,
@@ -34597,9 +34606,7 @@ export class HtmlViewNode extends Node {
             `border-width: ${cssPx(t, s)} ${cssPx(r, s)} ` +
               `${cssPx(b, s)} ${cssPx(l, s)}` +
               (at.corners ? `; ${at.corners}` : '') +
-              (entry.el === run.scope && cutsGroups(rootStyle)
-                ? '; overflow: clip'
-                : '') +
+              (own ? `; overflow: ${cut(0)} ${cut(1)}` : '') +
               (both && entry.childrenAnim
                 ? `; animation-name: ${entry.childrenAnim}`
                 : ''),
@@ -35602,13 +35609,14 @@ function cornersOf(style: ComputedStyle, scale: number): string {
     .join('; ');
 }
 
-/** Whether a transition's scope holds and cuts the groups of what is in it:
- *  one that clips, whose `view-transition-group` no rule says. */
-function cutsGroups(style: ComputedStyle): boolean {
-  return (
-    style.viewTransitionGroup === '' &&
-    (style.overflowX !== 'visible' || style.overflowY !== 'visible')
-  );
+/** The axes an element cuts what is in it on, by its overflow or paint
+ *  containment: those a scope's group-children is cut on. */
+function cutsOf(style: ComputedStyle): readonly [boolean, boolean] {
+  const paint = (style.contain & CONTAIN_PAINT) !== 0;
+  return [
+    paint || style.overflowX !== 'visible',
+    paint || style.overflowY !== 'visible',
+  ];
 }
 
 /** What a capture answers for a scope that has no box to hang its tree in. */
