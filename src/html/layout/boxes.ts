@@ -63,7 +63,13 @@ import { XML_DOCUMENTS } from '../dom.js';
 import { noteFocusGroupTable } from '../focusgroup.js';
 import type { CueNode, ShownCue } from '../dom.js';
 import { MATH_ROLES, holdsMathBoxes, mathRoleOfTag } from './math-boxes.js';
-import { isMultiple, optionShown, selectOf, selectedOptions } from '../form.js';
+import {
+  isMultiple,
+  optionLabel,
+  optionShown,
+  selectOf,
+  selectedOptions,
+} from '../form.js';
 import {
   SCROLL_BUTTONS,
   ShapeCopies,
@@ -85,7 +91,7 @@ import {
   upperIn,
 } from '../css/text-transform.js';
 import { renderedLegend } from './fieldset.js';
-import { frameOf, holdsTurnBack, makeFrame } from './writing.js';
+import { FRAMES, frameOf, holdsTurnBack, makeFrame } from './writing.js';
 import { GUTTERS, gutters } from './gutters.js';
 import type { ClassicBars } from './gutters.js';
 import type {
@@ -124,6 +130,7 @@ import {
   onBaseline,
   urlOf,
   verticalMode,
+  selectsNone,
 } from '../css/style.js';
 import { AUTO, isTransparent } from '../css/values.js';
 import { copyComputedStyle } from '../css/style.js';
@@ -971,6 +978,31 @@ export const CLAMP_ESCAPES = new WeakMap<Box, Box[]>();
  *  in them (CSS Overflow 4, 5.3.1): set as each is laid out. */
 export const CLAMP_CUT = new WeakSet<Box>();
 
+/** Whether a clamp hides a box: it is past a clamp point, or in one that is
+ *  and in nothing that escapes it. */
+export function pastClamp(box: Box): boolean {
+  const path = new Set<Box>();
+  for (let at: Box | null = box; at; at = at.parent) {
+    if (
+      CLAMPED.has(at) &&
+      !CLAMP_ESCAPES.get(at)?.some((escaped) => path.has(escaped))
+    ) {
+      return true;
+    }
+    path.add(at);
+  }
+  return false;
+}
+
+/** The nearest line-clamp container around a float, which cuts it
+ *  (`CLAMP_CUT`), or null. */
+export function clampCutAround(float: Box): Box | null {
+  for (let at = float.parent; at; at = at.parent) {
+    if (at.style.lineClamp !== null) return CLAMP_CUT.has(at) ? at : null;
+  }
+  return null;
+}
+
 /**
  * How many times a box went into `CLAMPED` or came out of it, or went into
  * `CLIPPED_CELLS`: what a layout marks that the order of the layers reads
@@ -1293,6 +1325,53 @@ export const DRAWING_SCALE = new WeakMap<Box, number>();
  *  page's ever sees one. */
 export const PICKER_SCROLLS = new WeakMap<Box, Element>();
 const PICKER_ELEMENTS = new WeakMap<Element, Element>();
+
+/** The pseudo-elements whose box may be a scroll container, as an element's
+ *  may (CSS Overflow 3, 3.1): generated content, and a scroll marker group,
+ *  which follows its active marker. */
+const SCROLLING_PSEUDOS = new Set<Box['pseudo']>([
+  'before',
+  'after',
+  'scroll-marker-group',
+]);
+
+/** Whether a box is a pseudo-element's that may scroll. */
+export function pseudoScrolls(box: Box): boolean {
+  if (!SCROLLING_PSEUDOS.has(box.pseudo) || !GENERATED_FROM.has(box)) {
+    return false;
+  }
+  pseudoScrollers.any = true;
+  return true;
+}
+
+/** What a scrolling pseudo-element's offset is kept by: one stand-in an
+ *  element and a pseudo-element, as a picker has (`PICKER_SCROLLS`), and
+ *  whose it is. `any` is whether any box was found to scroll so. */
+const PSEUDO_ELEMENTS = new WeakMap<Element, Map<string, Element>>();
+const PSEUDO_OF = new WeakMap<Element, { of: Element; pseudo: string }>();
+export const pseudoScrollers = { any: false };
+export function pseudoScrollElement(box: Box): Element {
+  const of = GENERATED_FROM.get(box)!;
+  const pseudo = box.pseudo!;
+  let kept = PSEUDO_ELEMENTS.get(of);
+  if (!kept) PSEUDO_ELEMENTS.set(of, (kept = new Map()));
+  let el = kept.get(pseudo);
+  if (!el) {
+    el = new Element(`-rx-${pseudo}`, {});
+    el.parent = of;
+    kept.set(pseudo, el);
+    PSEUDO_OF.set(el, { of, pseudo });
+  }
+  return el;
+}
+
+/** Whose scrolling pseudo-element a stand-in is for, or null for what is no
+ *  stand-in. */
+export function pseudoScrollOf(
+  el: Element,
+): { of: Element; pseudo: string } | null {
+  return pseudoScrollers.any ? (PSEUDO_OF.get(el) ?? null) : null;
+}
 /** The customizable selects whose picker the last build drew in the top
  *  layer. */
 const PICKERS_ON_TOP = new WeakSet<Element>();
@@ -1373,7 +1452,9 @@ export function scrollMarkerGroupBoxes(root: Box): MarkerGroupBoxes[] {
     for (const child of box.children) {
       if (child.pseudo === 'scroll-marker-group') {
         const scroller = GENERATED_FROM.get(child);
-        const markers = child.children.filter(
+        // in its frame where it is a vertical flow's (`makeFrame`)
+        const within = FRAMES.get(child) ?? child;
+        const markers = within.children.filter(
           (m) => m.pseudo === 'scroll-marker' && GENERATED_FROM.has(m),
         );
         if (scroller && markers.length) {
@@ -5610,7 +5691,10 @@ class Builder {
       if (mathOnly && (!isElement(child) || !isMathMLElement(child))) {
         continue;
       }
-      if (rowsOnly && !isElement(child)) continue;
+      // nor is an optgroup's `<legend>`, whose text is its label
+      if (rowsOnly && (!isElement(child) || tagOf(child) === 'legend')) {
+        continue;
+      }
       if (held) {
         if (summarised || !isElement(child) || tagOf(child) !== 'summary') {
           held.push(child);
@@ -5775,22 +5859,20 @@ class Builder {
     into: Box,
     groupStyle: ComputedStyle,
   ): void {
-    const label = attr(group, 'label');
-    if (!label?.trim()) return;
+    // its first `<legend>` is its label, ahead of the attribute
+    const legend = group.children.find(
+      (child) => isElement(child) && tagOf(child) === 'legend',
+    ) as Element | undefined;
     // one a list box holds in another element is a row of it as well
     const select = selectOf(group);
     const row =
       listed || (!!select && !isDropDown(select) && !BASE_SELECTS.has(select));
     if (!row) {
-      if (!baseSelectOf(group)) return;
-      if (
-        group.children.some(
-          (child) => isElement(child) && tagOf(child) === 'legend',
-        )
-      ) {
-        return;
-      }
+      if (!baseSelectOf(group) || legend) return;
     }
+    const label =
+      row && legend ? optionLabel(legend, true) : attr(group, 'label');
+    if (!label?.trim()) return;
     const style = inherit(groupStyle, this._options.cascade.initial);
     style.display = 'block';
     const pad = row
@@ -7201,6 +7283,7 @@ class Builder {
       GENERATED_FROM.set(button, el);
       into.append(button);
       placeInFlow(button, buttonStyle, into);
+      this._turnControl(button, into);
       this._noteControl(button);
       // what its `content` says, text and images, as a `::before` holds
       // its (`_pseudo`; WPT's scroll-buttons-contents-appearance)
@@ -7212,6 +7295,19 @@ class Builder {
       this._noteReads(button);
       this._scopes.close();
       this._fill(button, buttonStyle, pieces, el);
+    }
+  }
+
+  /** A scroll control's box in the writing mode it has from its scroller,
+   *  an orthogonal flow's root where what it is put beside runs the other
+   *  way, as the scroller's own box is (`_box`). */
+  private _turnControl(box: Box, into: Box): void {
+    if (
+      box.style.writingMode !== 'horizontal-tb' &&
+      (box.kind === 'block' || box.kind === 'flex') &&
+      flowModeAround(into) === 'horizontal-tb'
+    ) {
+      this._orthogonal.push(box);
     }
   }
 
@@ -7354,6 +7450,7 @@ class Builder {
     if (flow !== 'inline') this._ws = 'start';
     into.append(group);
     placeInFlow(group, groupStyle, into);
+    this._turnControl(group, into);
     const top = isRootElement(el);
     columns(el, style);
     visit(el, top || placesInIt(style, false), top || placesInIt(style, true));
@@ -8631,7 +8728,7 @@ class Builder {
     this._chunks.push(text);
     this._length += text.length;
     box.textEnd = this._length;
-    if (box.style.userSelect === 'none' && text) {
+    if (selectsNone(box.style) && text) {
       const ranges = this._unselectable;
       if (ranges[ranges.length - 1] === box.textStart) {
         ranges[ranges.length - 1] = box.textEnd;
@@ -9900,6 +9997,11 @@ function replacedKind(el: Element, tag: string): ReplacedKind {
     case 'embed':
     case 'canvas':
       return 'frame';
+    case 'frame':
+      // a frame of a frameset's, which no other element lays out
+      return el.parent && tagOf(el.parent as Element) === 'frameset'
+        ? 'frame'
+        : 'none';
     case 'textarea':
       return 'textarea';
     case 'audio':
@@ -10952,7 +11054,9 @@ function fixUpTable(table: Box, anonymous: AnonymousStyle): void {
     ) {
       // A column is the table's, beside its rows: it lays out nothing and
       // paints nothing (17.2.1). Taken for a stray child, it was wrapped in
-      // a row of its own and drawn as a cell.
+      // a row of its own and drawn as a cell. It ends a run of cells, as
+      // any proper table child does (17.2.1).
+      flushCells();
       columns.push(child);
     } else if (child.kind === 'table-row-group') {
       flushCells();
@@ -10964,6 +11068,7 @@ function fixUpTable(table: Box, anonymous: AnonymousStyle): void {
       }
       groups.push(child);
     } else if (child.kind === 'table-caption') {
+      flushCells();
       captions.push(child);
     } else if (isDroppableWhitespace(child)) {
       // after a loose child it goes with the loose children, and the cells

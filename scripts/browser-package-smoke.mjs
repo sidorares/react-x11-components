@@ -2,14 +2,19 @@
 // see that what was published runs: the launcher's flags, a tab's process,
 // its scripts and a Worker's thread.
 //
-//   node scripts/browser-package-smoke.mjs <path to the bradawl command>
+//   node scripts/browser-package-smoke.mjs <node|bun> <command> [argument...]
 //
+// The command is what starts `bradawl`, by its path or through `npx` or
+// `bunx`, and the first argument the runtime every process of it has to be.
 // Needs a display, as the browser does: `xvfb-run` in CI.
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
+import { basename } from 'node:path';
 
-const command = process.argv[2];
-if (!command) throw new Error('name the bradawl command to run');
+const [runtime, command, ...rest] = process.argv.slice(2);
+if (!/^(node|bun)$/.test(runtime) || !command) {
+  throw new Error('name the runtime, node or bun, and the command to run');
+}
 
 const WANTED = 'bradawl: worker';
 const routes = {
@@ -32,7 +37,7 @@ await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
 const url = `http://127.0.0.1:${server.address().port}/`;
 
 // a group of its own, so that ending it ends the tabs' processes too
-const child = spawn(command, ['--remote-debugging-port=0', url], {
+const child = spawn(command, [...rest, '--remote-debugging-port=0', url], {
   detached: true,
   stdio: ['ignore', 'inherit', 'pipe'],
   env: {
@@ -64,11 +69,24 @@ while (Date.now() < deadline && exited === undefined) {
   await new Promise((ok) => setTimeout(ok, 250));
 }
 
+/** The runtimes the command's processes are running on, by their group. */
+const runtimes = new Set(
+  execFileSync('ps', ['-A', '-o', 'pgid=,args='], { encoding: 'utf8' })
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/))
+    .filter(([group]) => Number(group) === child.pid)
+    .map(([, program]) => basename(program))
+    .filter((name) => name === 'node' || name === 'bun'),
+);
+
 if (exited === undefined) process.kill(-child.pid, 'SIGTERM');
 server.close();
 if (titles.includes(WANTED)) {
-  console.log(`bradawl ran the page: "${WANTED}"`);
-  process.exit(0);
+  const ran = [...runtimes].join(' and ');
+  console.log(`bradawl ran the page: "${WANTED}", on ${ran}`);
+  if (ran === runtime) process.exit(0);
+  console.error(`it was to run on ${runtime}`);
+  process.exit(1);
 }
 console.error(log.slice(-4000));
 console.error(

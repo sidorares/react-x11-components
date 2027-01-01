@@ -17,7 +17,7 @@
 import type { Element } from 'domhandler';
 
 import { parseMath, parseMathNumberWith } from './calc.js';
-import { hasRandom, validRandoms } from './random.js';
+import { hasRandom, representative, validRandoms } from './random.js';
 import { specifiedValue, unescapeIdent } from './specified.js';
 import { requestKeyed, resolveUrl } from '../url.js';
 import { parseContainerPrelude } from './containers.js';
@@ -112,6 +112,14 @@ export interface FunctionRule extends CustomFunction {
   /** Whether its body has an `@media` block, which makes what a call
    *  comes to the viewport's to say. */
   readsMedia: boolean;
+  /** Whether it has an `@container` block. */
+  containers: boolean;
+  /** Whether what it comes to is the element's to say: a type, which
+   *  computes in the element's units, an `@container`, or a function that
+   *  reads the element or what is around the call. */
+  readsElement: boolean;
+  /** The attributes its `attr()`s name, `*` for one only reading tells. */
+  attributes: string[];
 }
 
 export interface StyleRule {
@@ -1099,7 +1107,8 @@ export function parseStylesheet(
             });
           }
         } else if (name === 'function' && at.block !== null) {
-          const fn = parseFunction(at.prelude, at.block, note);
+          const fn = parseFunction(at.prelude, at.block, note, base);
+          if (fn?.containers) sheet.containers = true;
           if (fn) (sheet.functions ??= []).push({ ...fn, media, layer });
         } else if (name === 'font-feature-values' && at.block !== null) {
           const rule = parseFeatureValues(at.prelude, at.block);
@@ -2040,14 +2049,16 @@ function parseFunction(
   prelude: string,
   block: string,
   note: (conditions: MediaCondition[]) => void,
+  base: string | null,
 ): Omit<FunctionRule, 'media' | 'layer'> | null {
-  const head = /^(--(?:[\w-]|[^\x00-\x7f])+)\(/.exec(prelude);
-  if (!head) return null;
-  const name = head[1];
-  const close = closingParen(prelude, head[0].length);
+  const head = dashedName(prelude);
+  if (head?.rest[0] !== '(') return null;
+  const name = head.name;
+  const open = prelude.length - head.rest.length + 1;
+  const close = closingParen(prelude, open);
   if (close < 0 || close >= prelude.length) return null;
   const params: FunctionParam[] = [];
-  const list = prelude.slice(head[0].length, close);
+  const list = prelude.slice(open, close);
   if (list.trim()) {
     for (const raw of splitTopLevelCommas(list)) {
       const param = parseFunctionParam(raw);
@@ -2064,6 +2075,18 @@ function parseFunction(
     returns = type;
   }
   let readsMedia = false;
+  let containers = false;
+  let readsElement = returns !== null || params.some((p) => p.syntax !== null);
+  const attributes: string[] = [];
+  /** A value the function holds, its URLs the sheet's. */
+  const held = (value: string): string => {
+    readsElement ||= FUNCTION_READS.test(value);
+    for (const m of value.matchAll(/(?<![\w-])attr\(\s*([^\s,)]+)/gi)) {
+      attributes.push(/[|(]/.test(m[1]) ? '*' : m[1].toLowerCase());
+    }
+    return base === null ? value : absoluteUrls(value, base);
+  };
+  for (const p of params) if (p.fallback) p.fallback = held(p.fallback);
   const body = (text: string): FunctionItem[] => {
     const out: FunctionItem[] = [];
     let i = 0;
@@ -2087,6 +2110,12 @@ function parseFunction(
             condition: at.prelude,
             body: body(at.block),
           });
+        } else if (kind === 'container') {
+          const queries = parseContainerPrelude(at.prelude);
+          if (queries) {
+            containers = readsElement = true;
+            out.push({ kind: 'container', queries, body: body(at.block) });
+          }
         } else if (kind === 'supports') {
           if (supportsCondition(at.prelude) !== false)
             out.push(...body(at.block));
@@ -2094,29 +2123,73 @@ function parseFunction(
         continue;
       }
       const end = scanTo(text, i, ';');
+      // a qualified rule is none of its, and what follows its block is
+      // another item (CSS Syntax 3, "consume a block's contents")
+      const brace = scanTo(text, i, '{');
+      if (brace < end && !/^(?:--|result\s*:)/i.test(text.slice(i, brace))) {
+        i = blockEnd(text, brace);
+        continue;
+      }
       for (const d of parseDeclarations(text.slice(i, end))) {
-        if (d.custom || d.prop === 'result') {
-          out.push({ kind: 'descriptor', name: d.prop, value: d.value });
+        // an `!important` one is invalid
+        if (!d.important && (d.custom || d.prop === 'result')) {
+          out.push({
+            kind: 'descriptor',
+            name: d.prop,
+            value: held(d.value),
+          });
         }
       }
       i = end + 1;
     }
     return out;
   };
-  return { name, params, returns, body: body(block), readsMedia };
+  const items = body(block);
+  return {
+    name,
+    params,
+    returns,
+    body: items,
+    readsMedia,
+    containers,
+    readsElement,
+    attributes,
+  };
 }
+
+/** A custom function's or a parameter's name at the start of `text`, its
+ *  escapes read, and what comes after it; null for none. */
+function dashedName(text: string): { name: string; rest: string } | null {
+  if (!text.startsWith('--') || !startsIdent(text, 0)) return null;
+  const { value, end } = readIdent(text, 0);
+  return value.length > 2 ? { name: value, rest: text.slice(end) } : null;
+}
+
+/** A `@function`'s prelude read for its `CSSFunctionRule`, or null where
+ *  it is none. */
+export function functionSignature(
+  prelude: string,
+): Pick<FunctionRule, 'name' | 'params' | 'returns'> | null {
+  return parseFunction(prelude.trim(), '', () => {}, null);
+}
+
+/** What in a `@function` reads the element a call is on, or what is around
+ *  the call, and not its arguments and the custom properties alone. */
+const FUNCTION_READS =
+  /(?<![\w-])(?:attr|inherit|random-item|random|style)\(|(?<![\w-])(?:revert|inherit)/i;
 
 /** One of a `@function`'s parameters, or null where it is none. */
 function parseFunctionParam(raw: string): FunctionParam | null {
-  const m = /^\s*(--(?:[\w-]|[^\x00-\x7f])+)([\s\S]*)$/.exec(raw);
-  if (!m) return null;
-  let rest = m[2].trim();
+  const named = dashedName(raw.trim());
+  if (!named) return null;
+  let rest = named.rest.trim();
   let fallback: string | null = null;
   const colon = scanTo(rest, 0, ':');
   if (colon < rest.length) {
     fallback = rest.slice(colon + 1).trim();
     rest = rest.slice(0, colon).trim();
-    if (!fallback) return null;
+    if (!fallback || scanTo(fallback, 0, '!') < fallback.length) return null;
+    if (hasVar(fallback) && !validVars(fallback)) return null;
   }
   let syntax: string | null = null;
   if (rest) {
@@ -2130,27 +2203,32 @@ function parseFunctionParam(raw: string): FunctionParam | null {
     fallback !== null &&
     syntax !== null &&
     !hasVar(fallback) &&
-    !matchesSyntax(fallback, syntax)
+    !matchesSyntax(
+      hasRandom(fallback) ? (representative(fallback) ?? '') : fallback,
+      syntax,
+    )
   ) {
     return null;
   }
-  return { name: m[1], syntax, fallback };
+  return { name: named.name, syntax, fallback };
 }
 
 /** A parameter's or a `returns` type — one component, `<length>`, or a
- *  syntax in `type()`, and a string as `@property` writes one — as the
- *  syntax it is: null for any, and undefined for none. */
+ *  syntax in `type()`, which alone may be `*` — as the syntax it is: null
+ *  for any, and undefined for none. */
 function functionType(text: string): string | null | undefined {
   const t = text.trim();
   const typed = /^type\(([\s\S]*)\)$/i.exec(t);
-  const quoted = /^(["'])([\s\S]*)\1$/.exec(t);
-  const syntax = (typed ? typed[1] : quoted ? quoted[2] : t).trim();
-  if (!typed && !quoted && /[|\s]/.test(syntax) && syntax !== '*') {
+  const syntax = (typed ? typed[1] : t).trim();
+  if (
+    !typed &&
+    /[|\s*]/.test(syntax.replace(/\\(?:[\da-f]{1,6}\s?|.)/gi, ''))
+  ) {
     // more than one component is written in `type()`
     return undefined;
   }
   if (!validSyntax(syntax)) return undefined;
-  return syntax === '*' ? null : syntax;
+  return syntax === '*' ? null : syntax.replace(/\s*\|\s*/g, ' | ');
 }
 
 /** `text` cut at each comma outside brackets and strings. */

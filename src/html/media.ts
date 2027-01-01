@@ -99,6 +99,7 @@ import {
   VIEWPORT_STICKY,
 } from './layout/block.js';
 import type { Box, BoxTree } from './layout/boxes.js';
+import { layerMarks, pastClamp } from './layout/boxes.js';
 import { containmentApplies, DRAWING_FRAMES } from './layout/boxes.js';
 import { framed, frameOf, heldOffPage, onPage } from './layout/writing.js';
 import {
@@ -674,7 +675,7 @@ export function embeddedRectsOf(
     let veiled = false;
     if (!placed && filtered && box.replaced === 'frame' && filteredOnly(box)) {
       let how = filtered(box);
-      if (how === 'mount' && !ownReferenceFilters(box)) how = 'picture';
+      if (how === 'mount' && !referenceFilters(box)) how = 'picture';
       if (how) {
         over.length = 0;
         placed = placementOf(tree, box, scale, null, true, null, over, true);
@@ -694,7 +695,8 @@ export function embeddedRectsOf(
       ...at,
       ...(veiled && { veiled: true as const }),
       ...(over.length && { over: around(over.map((c) => c.rect)) }),
-      kind: tagOf(placed.element) as EmbeddedKind,
+      // a frameset's frame is an `<iframe>` to what mounts it
+      kind: tagOf(placed.element).replace(/^frame$/, 'iframe') as EmbeddedKind,
       preferredScheme: preferred(box.style),
       ...(passedOver(box, inert) && { passedOver: true as const }),
     };
@@ -848,6 +850,7 @@ function unmountedOf(tree: BoxTree, box: Box): ReturnType<typeof placementOf> {
   const el = box.el;
   if (!el || box.replaced !== 'frame' || tagOf(el) === 'canvas') return null;
   if (box.style.visibility !== 'visible' || heldBack(tree, box)) return null;
+  if (layerMarks.moved && pastClamp(box)) return null;
   const at = framedDrawingRect(box);
   const width = Math.round(at.w);
   const height = Math.round(at.h);
@@ -922,6 +925,8 @@ function placementOf(
   if (!el) return null;
   // set aside by a layout that stopped short of it (`heldBack`)
   if (heldBack(tree, box)) return null;
+  // nor one past a clamp point, which is nowhere
+  if (layerMarks.moved && pastClamp(box)) return null;
   if (box.style.visibility !== 'visible') return null;
   const atViewport = drawnAtViewport(box);
   if (atViewport && !fixed) return null;
@@ -1711,14 +1716,14 @@ function filteredOnly(box: Box): boolean {
   return !mountable(box) && mountable(box, false);
 }
 
-/** Of the filters a frame is under, whether all are its own and each names
- *  an SVG `<filter>`: what a browser leaves off a frame whose document is
- *  of another origin (`embeddedRectsOf`'s `filtered`). */
-function ownReferenceFilters(box: Box): boolean {
+/** Whether each filter a frame is under, its own or that of a box around
+ *  it, names an SVG `<filter>`: what a browser leaves off a frame whose
+ *  document is of another origin, while what else is in the box goes
+ *  through it (`embeddedRectsOf`'s `filtered`). */
+function referenceFilters(box: Box): boolean {
   for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
     const filter = at.style.filter;
-    if (filter === null) continue;
-    if (at !== box || !filter.some((step) => step.fn === 'url')) return false;
+    if (filter && !filter.some((step) => step.fn === 'url')) return false;
   }
   return true;
 }

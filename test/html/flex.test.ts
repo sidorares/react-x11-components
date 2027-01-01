@@ -705,7 +705,7 @@ metric(
       SPANS +
         `<div class="r" style="align-items:baseline">${span('p', 20)}` +
         '<table style="border-spacing:0"><caption>' +
-        `${span('cap', 30)}</caption><tr><td>${span('cell', 15)}</td></tr>` +
+        `${span('cap', 30)}</caption><tr><td style="vertical-align:baseline">${span('cell', 15)}</td></tr>` +
         '</table></div>',
     );
     const el = view(node);

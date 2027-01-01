@@ -10,7 +10,7 @@ import { act, cleanup, renderX11 } from 'react-x11/test';
 import { Html, preloadHtmlScripts } from '../../src/html/index.js';
 import type { ResourceRequest } from '../../src/html/resources.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { FONTS } from './harness.js';
+import { FONTS, pixelsIn } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -127,4 +127,49 @@ test("a rule's marker of another document is asked for", async () => {
     'https://example.test/k.svg',
   );
   assert.ok(asked.includes('https://example.test/k.svg'), asked.join(' '));
+});
+
+test("what a drawing names of another origin's document is asked for by CORS, and drawn where its response lets it be", async () => {
+  // WPT's url-processing-fetch-properties-001 and -002
+  const modes = new Map<string, unknown>();
+  const sprite =
+    '<svg xmlns="http://www.w3.org/2000/svg"><linearGradient id="g"><stop stop-color="#0f0"/></linearGradient></svg>';
+  const result = await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><html><body style="margin:0">' +
+        ['open', 'shut']
+          .map(
+            (name) =>
+              `<svg width="20" height="20" style="display:block"><rect width="20" height="20" fill="url('https://other.test/${name}.svg#g') #f00"/></svg>`,
+          )
+          .join('') +
+        '</body></html>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      onResource: (request: ResourceRequest) => {
+        modes.set(request.url, request.cors?.mode);
+        return {
+          kind: 'image',
+          bytes: new TextEncoder().encode(sprite),
+          contentType: 'image/svg+xml',
+          url: request.url,
+          headers: request.url.includes('open')
+            ? [['Access-Control-Allow-Origin', '*']]
+            : [],
+        } as never;
+      },
+    }),
+    { width: 40, height: 40, fonts: FONTS! },
+  );
+  const at = async (y: number) =>
+    [...(await pixelsIn(result.ctx, { x: 10, y, width: 1, height: 1 }))].slice(
+      0,
+      3,
+    );
+  const end = Date.now() + 4000;
+  while ((await at(10))[1] !== 255 && Date.now() < end) await act();
+  assert.deepEqual([...modes.values()], ['anonymous', 'anonymous']);
+  assert.deepEqual(await at(10), [0, 255, 0]);
+  assert.deepEqual(await at(30), [255, 0, 0]);
 });

@@ -2717,3 +2717,169 @@ metric(
     assert.strictEqual(broken[0].w, whole[0].w, 'as wide as with no break');
   },
 );
+
+metric(
+  'word-break: auto-phrase keeps a Japanese phrase whole while a line holds it',
+  async () => {
+    // WPT's word-break-auto-phrase-overflow-001 and -intrinsic-001
+    const linesIn = async (
+      css: string,
+      lang = 'ja',
+      text = '楽しいドライブ',
+    ) => {
+      const { node } = await render(
+        `<style>p{margin:0;font:20px sans-serif;word-break:auto-phrase}</style><p id="p" lang="${lang}" style="${css}">${text}</p>`,
+        600,
+      );
+      const el = view(node);
+      const all = el.textContent();
+      const lines = linesOf(el, 'p').map((l) =>
+        all.slice(l.textStart, l.textEnd).trim(),
+      );
+      const { width } = boxOf(el, 'p');
+      cleanup();
+      return { lines, width };
+    };
+    const { width: em } = await linesIn('width:max-content', 'ja', 'ドドドド');
+    const px = em / 4;
+    const whole = ['楽しい', 'ドライブ'];
+    assert.deepEqual((await linesIn(`width:${px * 6.5}px`)).lines, whole);
+    const least = await linesIn('width:min-content');
+    assert.deepEqual(least.lines, whole);
+    // in room for no phrase it breaks as normal text does
+    assert.deepEqual((await linesIn(`width:${px * 3.2}px`)).lines, [
+      '楽しい',
+      'ドライ',
+      'ブ',
+    ]);
+    // and in no other language are there phrases
+    assert.deepEqual((await linesIn(`width:${px * 6.5}px`, 'zh')).lines, [
+      '楽しいドライ',
+      'ブ',
+    ]);
+    // a word is hyphenated nowhere a line holds it
+    const word = await linesIn('width:min-content', 'en', 'con&shy;sider');
+    assert.deepEqual(word.lines.length, 1);
+  },
+);
+
+metric(
+  'overflow-wrap cuts the words of the element that asks, and between two boxes that do not wrap',
+  async () => {
+    // WPT's overflow-wrap-anywhere-inline-002, and the nowrap-span tests:
+    // the engine has one answer a paragraph, and cut every word of it
+    const linesIn = async (chars: number, css: string, html: string) => {
+      const { node } = await render(
+        `<style>p{margin:0;font:20px monospace}s{white-space:nowrap}b{font-weight:normal;overflow-wrap:anywhere}</style><p id="one">xxxxxxxxxx</p><p id="p" style="width:${chars * ch}px;${css}">${html}</p>`,
+        600,
+      );
+      const el = view(node);
+      ch ||= linesOf(el, 'one')[0].width / 10;
+      const all = el.textContent();
+      const lines = linesOf(el, 'p').map((l) =>
+        all.slice(l.textStart, l.textEnd).trim(),
+      );
+      const { width } = boxOf(el, 'p');
+      cleanup();
+      return { lines, width: Math.round(width / ch) };
+    };
+    let ch = 0;
+    await linesIn(1, '', 'x');
+    assert.deepEqual(
+      (await linesIn(5.1, '', 'aaaaaaaaaa<b>bbbbbbbbb</b>ccc')).lines,
+      ['aaaaaaaaaa', 'bbbbb', 'bbbb', 'ccc'],
+    );
+    const boxes = '<s>a bb</s><s>cc dd</s><s>e fff</s>';
+    for (const value of ['anywhere', 'break-word']) {
+      const css = `overflow-wrap:${value};`;
+      assert.deepEqual(
+        (await linesIn(10.1, css, boxes)).lines,
+        ['a bbcc dd', 'e fff'],
+        value,
+      );
+      assert.equal(
+        (await linesIn(0, `${css}width:min-content`, boxes)).width,
+        value === 'anywhere' ? 5 : 14,
+        `its narrowest, ${value}`,
+      );
+    }
+    assert.equal((await linesIn(10.1, '', boxes)).lines.length, 1);
+  },
+);
+
+metric(
+  'wrap-inside: avoid keeps an inline box on one line while the line may break outside it',
+  async () => {
+    // WPT's css-text/wrap-inside/
+    let ch = 0;
+    const linesIn = async (chars: number, html: string) => {
+      const { node } = await render(
+        `<style>p{margin:0;font:20px monospace}b{font-weight:normal;wrap-inside:avoid}</style><p id="one">xxxxxxxxxx</p><p id="p" style="width:${chars * ch}px">${html}</p>`,
+        600,
+      );
+      const el = view(node);
+      ch ||= linesOf(el, 'one')[0].width / 10;
+      const all = el.textContent();
+      const lines = linesOf(el, 'p').map((l) =>
+        all.slice(l.textStart, l.textEnd).trim(),
+      );
+      cleanup();
+      return lines;
+    };
+    await linesIn(1, 'x');
+    for (const [chars, html, lines] of [
+      [5.5, 'aa <i>bb cc</i>', ['aa bb', 'cc']],
+      [5.5, 'aa <b>bb cc</b>', ['aa', 'bb cc']],
+      // and breaks in it where no line holds it, once before it
+      [4.5, 'a <b>bb cc</b>', ['a', 'bb', 'cc']],
+      // in the outer of two before the inner
+      [5.5, '<b>a <b>b <b>c d</b></b></b>', ['a', 'b c d']],
+      [5.5, '<b>a b<br>c</b>', ['a b', 'c']],
+      [0, '<b>aa bb</b>', ['aa', 'bb']],
+    ] as const) {
+      assert.deepEqual(await linesIn(chars, html), lines, html);
+    }
+  },
+);
+
+metric(
+  "text-group-align moves a block's lines as one, each where text-align has it in their width",
+  async () => {
+    // WPT's css-text/text-group-align/
+    const { node } = await render(
+      '<style>body{margin:0}p,div{margin:0;font:20px monospace;width:300px}</style>' +
+        '<p id="plain">aaaa<br>aa</p>' +
+        ['start', 'end', 'left', 'right', 'center']
+          .map(
+            (v) =>
+              `<p id="${v}" style="text-group-align:${v}">aaaa<br>aa</p>` +
+              `<p id="${v}-r" dir="rtl" style="text-align:right;text-group-align:${v}">aaaa<br>aa</p>`,
+          )
+          .join('') +
+        // lines beside a block are the box's they are in
+        '<div style="text-group-align:right"><i id="i">aa</i><p style="width:50px">b</p></div>',
+      300,
+    );
+    const el = view(node);
+    const wide = linesOf(el, 'plain')[0].width;
+    const at = (id: string) => linesOf(el, id).map((l) => Math.round(l.x));
+    const near = (id: string, want: number[]) =>
+      at(id).forEach((x, i) =>
+        assert.ok(Math.abs(x - want[i]) <= 1, `${id}: ${at(id)} for ${want}`),
+      );
+    const room = 300 - wide;
+    near('plain', [0, 0]);
+    near('start', [0, 0]);
+    near('left', [0, 0]);
+    near('end', [room, room]);
+    near('right', [room, room]);
+    near('center', [room / 2, room / 2]);
+    // each line at the right of the four letters' width
+    near('start-r', [room, room + wide / 2]);
+    near('left-r', [0, wide / 2]);
+    near('end-r', [0, wide / 2]);
+    near('center-r', [room / 2, room / 2 + wide / 2]);
+    const rect = el.elementRect(findById(el.document, 'i')!)!;
+    assert.ok(Math.abs(rect.x + rect.width - 300) <= 1, `${rect.x}`);
+  },
+);

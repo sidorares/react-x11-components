@@ -3746,10 +3746,10 @@ metric(
 metric(
   'a balanced clamp evens out the lines it keeps, the ellipsis on the last',
   async () => {
-    // WPT's text-wrap-balance-line-clamp-003 and -004: the clamp first,
-    // its third line displaced by the ellipsis, then balanced; and where
-    // nothing can come down beside the ellipsis, it is alone on the line
-    // it displaced, not after the line before
+    // the clamp first, its third line cut at the letters that fit beside
+    // the ellipsis, as Chromium and Firefox cut it (WPT's
+    // block-ellipsis-043), then balanced: the two lines before it are as
+    // even as they come beside a last line the word fills
     const { node } = await render(
       '<style>body{margin:0} div{font-family:monospace;width:9.1ch;' +
         'text-wrap-style:balance;line-clamp:3}</style>' +
@@ -3758,9 +3758,9 @@ metric(
     );
     const el = view(node);
     const a = lineTextsOf(el, 'a').map((text) => text.trim());
-    assert.deepStrictEqual(a.slice(0, 2), ['1 2 3', '4 5 6']);
+    assert.deepStrictEqual(a.slice(0, 2), ['1 2 3 4 5', '6 7 8 9']);
     assert.strictEqual(a.length, 3);
-    assert.strictEqual(lastRunText(linesOf(el, 'a')[2]), '…');
+    assert.strictEqual(lastRunText(linesOf(el, 'a')[2]), '\u2026');
     const b = lineTextsOf(el, 'b').map((text) => text.trim());
     assert.deepStrictEqual(b.slice(0, 2), ['12345678', '123456']);
     assert.strictEqual(b.length, 3);
@@ -4955,6 +4955,49 @@ metric(
       assert.ok(Math.abs(w - joined - 10) < 0.5, `${w} for ${joined + 10}`);
     }
     assert.ok(Math.abs(apart - one - two - 10) < 0.5, `${apart}`);
+  },
+);
+
+metric(
+  'Arabic letters join the ones beside them in another weight, slant or size',
+  async () => {
+    // WPT's css-text/shaping-002, -003 and -008: an engine shapes what is in
+    // two faces apart, so each letter of a word took the form it has alone
+    const ain = '\u0639';
+    const alef = '\u0627';
+    const widthOf = async (html: string): Promise<number> => {
+      const { node } = await render(
+        `<style>p{font:36px sans-serif}</style><p id="x">${html}</p>`,
+        600,
+      );
+      const el = view(node);
+      // and nothing is put in the document's text for it
+      if (!html.includes('\u200d')) {
+        assert.strictEqual(
+          el.textContent().trim(),
+          html.replace(/<[^>]*>/g, ''),
+        );
+      }
+      const { width } = linesOf(el, 'x')[0];
+      cleanup();
+      return width;
+    };
+    for (const css of ['font-weight:bold', 'font-size:48px']) {
+      const span = (text: string) => `<span style="${css}">${text}</span>`;
+      const got = await widthOf(ain + span(ain) + ain);
+      const want = await widthOf(
+        `${ain}\u200d${span(`\u200d${ain}\u200d`)}\u200d${ain}`,
+      );
+      const apart = await widthOf(
+        `${ain}\u200c${span(`\u200c${ain}\u200c`)}\u200c${ain}`,
+      );
+      assert.ok(Math.abs(want - apart) > 1, `${css}: joining shows`);
+      assert.ok(Math.abs(got - want) < 0.5, `${css}: ${got} for ${want}`);
+      // an alef joins nothing after it
+      const after = await widthOf(alef + span(ain));
+      const alone = await widthOf(`${alef}\u200c${span(`\u200c${ain}`)}`);
+      assert.ok(Math.abs(after - alone) < 0.5, `${css}: after an alef`);
+    }
   },
 );
 

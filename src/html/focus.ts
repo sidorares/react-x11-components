@@ -17,6 +17,10 @@ import {
   SVG_NS,
   ShadowRoot,
   attr,
+  documentAround,
+  isFullscreen,
+  isModal,
+  isRootElement,
   BASE_SELECTS,
   baseListBoxOf,
   baseSelectOf,
@@ -38,6 +42,7 @@ import {
   treeGeneration,
   showsMediaControls,
 } from './dom.js';
+import { INTERACTIVITY } from './css/passive-properties.js';
 import type { AnyNode, ChildNode, Element, ParentNode } from './dom.js';
 import {
   formOwner,
@@ -130,6 +135,10 @@ export function focusableElement(
       return !isDisabled(el);
     case 'summary':
       if (isSummaryOf(el)) return true;
+      break;
+    case 'svg':
+      // the root of an SVG document is, in a frame or not (SVG 2, 15.6)
+      if (isRootElement(el) && namespaceOf(el) === SVG_NS) return true;
       break;
     case 'details':
       // for the summary the user agent gives one that has none
@@ -332,6 +341,43 @@ export function hasSummary(details: Element): boolean {
   );
 }
 
+/** What reads the `interactivity` a document's styles set on an element
+ *  itself, by the document, from the view that draws it. */
+const INTERACTIVITY_READERS = new WeakMap<
+  AnyNode,
+  (el: Element) => string | undefined
+>();
+
+export function readInteractivity(
+  document: AnyNode,
+  read: (el: Element) => string | undefined,
+): void {
+  INTERACTIVITY_READERS.set(document, read);
+}
+
+/** What makes an element inert or not by itself: its `inert` attribute, over
+ *  the `interactivity` its styles set; undefined where its parent says. */
+function ownInteractivity(el: Element): string | undefined {
+  // HTML's attribute, which a formula's or a drawing's element has none of
+  if (attr(el, 'inert') !== undefined && namespaceOf(el) === HTML_NAMESPACE) {
+    return 'inert';
+  }
+  if (!INTERACTIVITY.set) return undefined;
+  const document = documentAround(el);
+  return document ? INTERACTIVITY_READERS.get(document)?.(el) : undefined;
+}
+
+/** An element's computed `interactivity`, `auto` or `inert`, which a modal
+ *  dialog and the fullscreen element start at `auto` (CSS UI 4, 6.3). */
+export function interactivityOf(el: Element): string {
+  for (let at: Element | null = el; at; at = flatParentOf(at)) {
+    const own = ownInteractivity(at);
+    if (own) return own;
+    if (isModal(at) || isFullscreen(at)) return 'auto';
+  }
+  return 'auto';
+}
+
 /** Whether an element is `inert`, or inside one that is in the flat tree,
  *  or a modal dialog blocks it (`blockedByModal`): none of it is a
  *  focusable area, and nothing the pointer is on (HTML 6.3). The modal
@@ -354,10 +400,12 @@ export function inertTest(): (el: Element) => boolean {
     if (known !== undefined) return known;
     if (blocker === undefined) blocker = modalBlockerOf(el);
     let inert: boolean;
-    // HTML's attribute, which a formula's or a drawing's element has none of
-    if (attr(el, 'inert') !== undefined && namespaceOf(el) === HTML_NAMESPACE) {
-      inert = true;
-    } else if (el === blocker) inert = false;
+    const own = ownInteractivity(el);
+    if (own === 'inert') inert = true;
+    // in an inert element but not inert itself, which what blocks the
+    // document still makes it from outside
+    else if (own) inert = blocker !== null && !holds(blocker, el);
+    else if (el === blocker) inert = false;
     else {
       const up = flatParentOf(el);
       inert = up ? of(up) : blocker !== null;

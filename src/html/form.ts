@@ -261,14 +261,15 @@ function ownerOf(
     const named = byId ? (byId.get(id) ?? null) : elementById(root, id);
     return named && tagOf(named) === 'form' ? named : null;
   }
+  // the parser's form pointer associates no form-associated custom element
+  // (HTML 13.2.6.1, "create an element for a token"), and what it did
+  // associate stays so as the two are moved into another form together
+  const parsed = FORM_ASSOCIATED.has(el) ? null : parsedForm(el);
+  if (parsed && rootOf(parsed) === root) return parsed;
   for (let at = el.parent; at && isElement(at); at = at.parent) {
     if (tagOf(at) === 'form') return at;
   }
-  // the parser's form pointer associates no form-associated custom element
-  // (HTML 13.2.6.1, "create an element for a token")
-  if (FORM_ASSOCIATED.has(el)) return null;
-  const parsed = parsedForm(el);
-  return parsed && rootOf(parsed) === root ? parsed : null;
+  return null;
 }
 
 /**
@@ -453,11 +454,14 @@ const OPTIONS_NOT_IN = new Set(['select', 'hr', 'datalist', 'selectedcontent']);
  *  attribute reads it (4.10.10): of the text nodes in it, but those in a
  *  script in it, HTML's or SVG's, whose text is no option's, and those a
  *  script put in an `<img>`. */
-export function optionLabel(option: Element): string {
+export function optionLabel(option: Element, shown = false): string {
   let text = '';
   const walk = (node: AnyNode): void => {
     if (node.type === 'text') text += node.data;
-    else if (
+    // shown, an image is its alternative text (whatwg/html#12218)
+    else if (shown && isElement(node) && isHtmlImage(node)) {
+      text += attr(node, 'alt') ?? '';
+    } else if (
       !isElement(node) ||
       !(tagOf(node) === 'script' ? isStyleOrScript(node) : isHtmlImage(node))
     ) {
@@ -477,7 +481,7 @@ const isHtmlImage = (el: Element): boolean =>
 export function optionShown(option: Element): string {
   const label = htmlAttr(option, 'label');
   if (label) return label;
-  return optionLabel(option);
+  return optionLabel(option, true);
 }
 
 /** An option's value: its `value`, or else its text. */
@@ -751,6 +755,48 @@ export function selectedTakenOut(
   const first = left.find((o) => !optionDisabled(o));
   if (first && isBefore(first, parent, previous)) return [];
   return setSelectedness(shown, true, false);
+}
+
+/**
+ * The option a drop-down box showed with none marked, as others are put in
+ * ahead of it: its selectedness is true, and an insertion sets no option's
+ * where one is selected (HTML 4.10.7), so it is marked, and the box goes on
+ * showing it. `next` is what `added` went in before. What that did to it.
+ */
+export function selectedStays(
+  parent: ParentNode,
+  added: readonly AnyNode[],
+  next: AnyNode | null,
+): HtmlChange[] {
+  // what goes in last is ahead of nothing in most lists, which are filled
+  // an option at a time
+  if (!next && !(isElement(parent) && tagOf(parent) === 'optgroup')) return [];
+  if (!isElement(parent)) return [];
+  const option = added.find((n) => isElement(n)) as Element | undefined;
+  const select = option && selectOf(option);
+  if (!select || isMultiple(select) || !isDropDown(select)) return [];
+  if (noneSelected(select)) return [];
+  const isNew = (o: Element): boolean =>
+    added.some((n) => {
+      for (let at: AnyNode | null = o; at && at !== select; at = at.parent) {
+        if (at === n) return true;
+      }
+      return false;
+    });
+  let ahead = false;
+  for (const o of optionElements(select)) {
+    if (attr(o, 'selected') !== undefined) return [];
+    if (optionDisabled(o)) continue;
+    if (isNew(o)) ahead = true;
+    else if (!ahead) return [];
+    else {
+      const marked = optionElements(select).some(
+        (at) => attr(at, 'selected') !== undefined,
+      );
+      return marked ? [] : setSelectedness(o, true, false);
+    }
+  }
+  return [];
 }
 
 /** Whether `el` comes before the place after `previous` in `parent`. */
@@ -1606,7 +1652,7 @@ export function formSubmission(
       method,
       url: action,
       body: codecs.encodeForForm(encoding, plainText(entries)),
-      contentType: `text/plain;charset=${encoding}`,
+      contentType: 'text/plain',
     };
   }
   return {
@@ -1617,8 +1663,7 @@ export function formSubmission(
       enctype === 'text/plain'
         ? plainText(entries)
         : urlencoded(entries, encoding),
-    contentType:
-      enctype === 'text/plain' ? 'text/plain;charset=UTF-8' : enctype,
+    contentType: enctype,
   };
 }
 
@@ -2635,7 +2680,10 @@ export function isIndeterminate(el: Element): boolean {
   if (tag === 'progress') return attr(el, 'value') === undefined;
   if (tag !== 'input') return false;
   const type = inputType(el);
-  if (type === 'checkbox') return INDETERMINATE.has(el);
+  // a switch is on or off (HTML 4.10.5.1.15)
+  if (type === 'checkbox') {
+    return INDETERMINATE.has(el) && attr(el, 'switch') === undefined;
+  }
   return type === 'radio' && !groupChecked(el);
 }
 

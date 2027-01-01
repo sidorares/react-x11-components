@@ -62,6 +62,7 @@ import {
   snapshot,
   treeOf,
   view,
+  solidPng,
 } from './harness.js';
 import type { LaidBox } from './harness.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
@@ -2350,6 +2351,63 @@ metric(
 );
 
 (SCRIPTS_CONTAINED ? test : test.skip)(
+  'interactivity: inert keeps the focus and the pointer from an element and what it holds, but for what says auto, under the inert attribute and a modal dialog',
+  async () => {
+    // WPT's css-ui/interactivity-inert-*
+    const page = await scriptedPage(
+      `<div id="i" style="interactivity: inert; width: 50px; height: 20px"></div>
+       <input id="out"><div style="interactivity: inert"><input id="in"><div style="interactivity: auto"><input id="auto"></div></div>
+       <div inert id="a"><b id="b">b</b><b id="c" style="interactivity: auto">c</b><dialog id="d">d</dialog></div>
+       <script>
+       var out = [], of = function (id) { return getComputedStyle(document.getElementById(id)).interactivity; };
+       var active = function () { return document.activeElement.id; };
+       document.getElementById('out').focus();
+       document.getElementById('in').focus(); out.push(active());
+       document.getElementById('auto').focus(); out.push(active());
+       var i = document.getElementById('i'), r = i.getBoundingClientRect();
+       var at = function () { return document.elementFromPoint(r.left + 9, r.top + 9) === i; };
+       out.push(at()); i.style.interactivity = 'auto'; out.push(at());
+       out.push(of('a'), of('b'), of('c'), of('d'));
+       document.getElementById('d').showModal(); out.push(of('d'));
+       console.log('out ' + out.join(' '));
+       </script>`,
+    );
+    assert.strictEqual(
+      await page.until('out'),
+      'out auto false true inert inert auto inert auto',
+    );
+    page.result.unmount();
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'a document hears focusreset in the observers’ microtask after its focused element is taken out, unless something is focused first',
+  async () => {
+    // WPT's focus/focusreset
+    const page = await scriptedPage(
+      `<button id="a">a</button><button id="b">b</button><button id="c">c</button><div id="to"></div><script>
+       var out = [], el = function (id) { return document.getElementById(id); };
+       document.onfocusreset = function (e) { out.push('reset:' + e.isTrusted + e.bubbles); };
+       var step = function (s) { return new Promise(function (r) { setTimeout(r, 0); }).then(function () { out.push(s); }); };
+       (async function () {
+         el('a').focus(); el('to').moveBefore(el('a'), null); await step('moved');
+         new MutationObserver(function (l, o) { out.push('seen'); o.disconnect(); }).observe(el('to'), { childList: true });
+         el('a').remove(); out.push('sync'); await step('removed');
+         el('b').focus(); el('b').remove(); el('c').focus(); await step('focused');
+         el('c').blur(); el('c').remove(); await step('blurred');
+         console.log('out ' + out.join(' '));
+       })();
+       </script>`,
+    );
+    assert.strictEqual(
+      await page.until('out'),
+      'moved sync seen reset:truefalse removed focused blurred',
+    );
+    page.result.unmount();
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
   'a page reads focusGroup as a token list over the attribute, and focusGroupStart as a flag, on HTML, SVG and MathML elements',
   async () => {
     // WPT's focusgroup/tentative/idl-reflection
@@ -2390,6 +2448,187 @@ metric(
       'menu',
       true,
     ]);
+    page.result.unmount();
+  },
+);
+
+test("an SVG document's root is focusable, and no svg in it or in HTML is", async () => {
+  // SVG 2, 15.6, and WPT's embedded-document-root-focus
+  const focusable = async (source: string, contentType: string) => {
+    const result = await renderX11(
+      h(Html, { source, contentType, partial: false, 'data-testname': 'doc' }),
+      { backend: 'mock' },
+    );
+    const { document } = view(screen.getByTestName('doc') as DrawnNode);
+    const found = [...elementsIn(document as unknown as DocElement)].filter(
+      (el) => el.name === 'svg',
+    );
+    const out = found.map((el) => focusableElement(el));
+    result.unmount();
+    return out;
+  };
+  const inner = '<svg xmlns="http://www.w3.org/2000/svg"><svg/></svg>';
+  assert.deepStrictEqual(await focusable(inner, 'image/svg+xml'), [
+    true,
+    false,
+  ]);
+  assert.deepStrictEqual(
+    await focusable(`<!doctype html><body>${inner}`, 'text/html'),
+    [false, false],
+  );
+});
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'an open attribute taken away closes its dialog, with close told and the focus given back to nothing',
+  async () => {
+    // WPT's dialog-close-via-attribute
+    const page = await scriptedPage(
+      `<button id="b">b</button><dialog id="d"><button id="in">in</button></dialog><dialog id="n">n</dialog><script>
+       var out = [], el = function (id) { return document.getElementById(id); };
+       ['d', 'n'].forEach(function (id) { ['close', 'cancel'].forEach(function (t) { el(id).addEventListener(t, function () { out.push(id + ':' + t); }); }); });
+       el('b').focus(); el('d').showModal(); el('n').show();
+       el('d').removeAttribute('open'); out.push(el('d').matches(':modal'));
+       el('n').open = false;
+       setTimeout(function () {
+         out.push(document.activeElement.id || document.activeElement.localName);
+         el('d').showModal(); el('d').close();
+         setTimeout(function () { console.log('out ' + out.join(' ')); }, 0);
+       }, 0);
+       </script>`,
+    );
+    const out = (await page.until('out')) as string;
+    assert.match(out, /^false d:close n:close (body|in) d:close$/);
+    page.result.unmount();
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'a form the parser gave controls it does not hold leaves them as it goes, and keeps them as all move together',
+  async () => {
+    // WPT's form-removal-resets-form-owner
+    const page = await scriptedPage(
+      `<div><table id="t"><form id="f"><tr><td><input id="i"></td></tr></table></form></div>
+       <div><table><form id="g"><tr><td><input id="j"></td></tr></table></form></div>
+       <form id="o"></form><script>
+       var el = function (id) { return document.getElementById(id); };
+       var of = function (id) { var f = el(id).form; return f ? f.id : f; };
+       var out = [of('i'), of('j')];
+       el('o').append(el('t')); out.push(of('i'), new FormData(el('f')).has('x'));
+       var f = el('f'); f.remove(); out.push(of('i'));
+       var g = el('g'); g.remove(); out.push(of('j'));
+       document.body.append(g); out.push(of('j'), g.elements.length);
+       console.log('out ' + out.join(' '));
+       </script>`,
+    );
+    assert.strictEqual(await page.until('out'), 'f g f false o   0');
+    page.result.unmount();
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'the small answers of a page’s elements: a switch is never indeterminate, a template’s htmlFor, a text track taken out, a canvas reset clean',
+  async () => {
+    const page = await scriptedPage(
+      `<input id="s" type="checkbox" switch><template id="t" for="x"></template><video id="v"><track></video><script>
+       var el = function (id) { return document.getElementById(id); }, out = [];
+       el('s').indeterminate = true; out.push(el('s').matches(':indeterminate'));
+       el('s').removeAttribute('switch'); out.push(el('s').matches(':indeterminate'));
+       out.push(el('t').htmlFor);
+       var v = el('v'), made = v.addTextTrack('captions'), refused = function (f) { try { f(); return 'no'; } catch (e) { return e.name; } };
+       out.push(v.textTracks.length); v.removeTextTrack(made);
+       out.push(v.textTracks.length, refused(function () { v.removeTextTrack(made); }), refused(function () { v.removeTextTrack(v.textTracks[0]); }), refused(function () { v.removeTextTrack({}); }));
+       v.textTracks.onremovetrack = function (e) { out.push(e.track === made); console.log('out ' + out.join(' ')); };
+       </script>`,
+    );
+    assert.strictEqual(
+      await page.until('out'),
+      'false true x 2 1 NotFoundError NotFoundError TypeError true',
+    );
+    page.result.unmount();
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'a popover attribute taken away as its popover shows tells both toggles, and a popover moved to another document as it hides stays shown there',
+  async () => {
+    // WPT's popover-events and popover-move-documents-during-hide
+    const page = await scriptedPage(
+      `<div id="p" popover><input id="i" autofocus></div><div id="m" popover>m</div><iframe id="f"></iframe><script>
+       var out = [], el = function (id) { return document.getElementById(id); };
+       el('p').addEventListener('toggle', function (e) { out.push(e.oldState + '>' + e.newState); });
+       el('i').addEventListener('focus', function () { el('p').removeAttribute('popover'); }, { once: true });
+       el('p').showPopover();
+       setTimeout(function () {
+         var m = el('m'), other = el('f').contentDocument;
+         m.showPopover();
+         m.addEventListener('beforetoggle', function () { other.body.append(m); m.showPopover(); }, { once: true });
+         try { m.hidePopover(); } catch (e) { out.push(e.name); }
+         out.push(m.ownerDocument === other, m.matches(':popover-open'));
+         console.log('out ' + out.join(' '));
+       }, 0);
+       </script>`,
+    );
+    assert.strictEqual(
+      await page.until('out'),
+      'open>closed closed>open InvalidStateError true true',
+    );
+    page.result.unmount();
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'Tab goes on from where setSequentialFocusStartingPoint() says, and Enter on a box submits its form and ticks nothing',
+  async () => {
+    // WPT's setSequentialFocusStartingPoint and implicit-submission
+    const page = await scriptedPage(
+      `<button id="a">a</button><div id="d">d</div><form id="f"><input id="c" type="checkbox"><button id="s">s</button></form><p id="p" style="position:absolute;top:0;left:150px;margin:0;width:40px;height:20px"></p><script>
+       var el = function (id) { return document.getElementById(id); };
+       el('p').onclick = function () { document.setSequentialFocusStartingPoint(el('d').firstChild); console.log('clicked'); };
+       var refused; try { document.setSequentialFocusStartingPoint(null); } catch (e) { refused = e.name; }
+       el('f').onsubmit = function (e) { e.preventDefault(); console.log('submit ' + (e.submitter && e.submitter.id) + el('c').checked); };
+       el('c').onfocus = function () { console.log('focus c'); };
+       console.log('out ' + refused + (document.activeElement === document.body));
+       </script>`,
+    );
+    assert.strictEqual(await page.until('out'), 'TypeErrortrue');
+    const [node] = screen.all((n) => n.kind === 'htmlview') as DrawnNode[];
+    const at = boxOf(node as unknown as HtmlViewNode, 'p');
+    const from = {
+      dx: at.x + 20 - node.abs.width / 2,
+      dy: at.y + 10 - node.abs.height / 2,
+    };
+    await act(async () => {
+      fireEvent.mouseDown(node, from);
+      fireEvent.mouseUp(node, from);
+    });
+    await page.until('clicked');
+    await userEvent.tab();
+    await page.until('focus');
+    await userEvent.key(XK_RETURN);
+    assert.strictEqual(await page.until('submit'), 'sfalse');
+    page.result.unmount();
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'a canvas reset after another origin’s image was drawn on it is read again',
+  async () => {
+    // WPT's security.reset.cross
+    const url = 'https://elsewhere.example/a.png';
+    const page = await scriptedPage(
+      `<img id="i" src="${url}"><canvas id="c" width="4" height="4"></canvas><script>
+       onload = function () {
+         var c = document.getElementById('c'), x = c.getContext('2d'), out = [];
+         var read = function () { try { c.toDataURL(); return 'read'; } catch (e) { return e.name; } };
+         x.drawImage(document.getElementById('i'), 0, 0); out.push(read());
+         x.reset(); out.push(read());
+         console.log('out ' + out.join(' '));
+       };
+       </script>`,
+      5000,
+      { [url]: solidPng(2, 2, [0, 0, 0]) },
+    );
+    assert.strictEqual(await page.until('out'), 'SecurityError read');
     page.result.unmount();
   },
 );

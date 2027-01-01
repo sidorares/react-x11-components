@@ -49,6 +49,7 @@ import {
   masked,
   scrolls,
   scrollsAlong,
+  setsUpright,
   THICKNESS_FROM_FONT,
   undecorated,
   lineEdgeOf,
@@ -136,6 +137,7 @@ import {
   setUpright,
   uprightInMixed,
 } from './writing.js';
+import { onRowBaseline } from './table.js';
 import { tableGrid } from './grid.js';
 import { endsShort, prettyBreaks, shortLine, spacedWords } from './pretty.js';
 import {
@@ -146,6 +148,8 @@ import {
   breakOpportunities,
   movesBreaks,
 } from './word-break.js';
+import { WRAP_INSIDE } from './wrap-inside.js';
+import { JAPANESE } from './phrases.js';
 import { LineBreaker } from 'linebreak';
 import { languageOf } from '../css/cascade.js';
 import { emBoxOf } from './annotations.js';
@@ -1196,12 +1200,18 @@ export interface InlineOptions {
    *  that `text-spacing-trim` trims at a line's start (`trim-start`,
    *  `space-first` after the first line), and is set at half its width. */
   startTrimmedAt?: readonly number[];
+  /** Where in the document's text a closing punctuation ends a line it is
+   *  set at half its width for (`trimEnds`). */
+  endTrimmedAt?: readonly number[];
   /** Where in the document's text a stop or a comma hangs past its line's
    *  end (`hangEnds`). */
   hungAt?: readonly number[];
   /** Where in the document's text an ogham space mark ends a line, and is
    *  removed (`endingOgham`). */
   oghamAt?: readonly number[];
+  /** The stretches of the document's text no line may end in a hyphen in, as
+   *  too many before it did (`hyphenLimited`). */
+  unhyphenated?: readonly (readonly [number, number])[];
   /** A `::first-line` colour, for the text before `end` — the first line's
    *  end, in the document index — whose colour is `from`, the block's. */
   firstLine?: { color: string; from: string; end: number };
@@ -1810,7 +1820,11 @@ function layoutLines(block: Box, options: InlineOptions): InlineResult {
     options.untrimmedAt,
     trimmedAfter,
     options.startTrimmedAt,
+    options.endTrimmedAt,
   );
+  if (!options.endTrimmedAt && trimsEnds(block, spaced, options)) {
+    return trimEnds(block, options, spaced);
+  }
   const hanging = hangingOf(spaced);
   const items = hanging
     ? hungPunctuation(block, spaced, statics, options)
@@ -1820,6 +1834,7 @@ function layoutLines(block: Box, options: InlineOptions): InlineResult {
     return hangEnds(block, options, items);
   }
   if (options.oghamAt) removeOgham(items, options.oghamAt);
+  if (options.unhyphenated) holdHyphens(items, options.unhyphenated);
   if (!hanging) {
     HUNG_FIRST.delete(block);
     HUNG_ENDS.delete(block);
@@ -1837,6 +1852,8 @@ function layoutLines(block: Box, options: InlineOptions): InlineResult {
   let result = paragraphs
     ? layoutParagraphs(block, options, paragraphs)
     : linesOf(block, roomForCluster(block, options, items), items, floatCount);
+  const held = hyphenLimited(block, result.lines, options.unhyphenated);
+  if (held) return layoutLines(block, { ...options, unhyphenated: held });
   // an ogham space mark a line ends on goes, which is known once it has
   if (
     items.some((item) => item.kind === 'text' && /\u1680/.test(item.run.text))
@@ -2393,7 +2410,9 @@ function layLinesOf(
     block.style.unicodeBidi === 'bidi-override' ||
     block.style.unicodeBidi === 'isolate-override'
       ? bidiControls(block.style, true)
-      : null;
+      : overridesUpright(block)
+        ? LTR_OVERRIDE
+        : null;
   if (own) {
     const first = items.find(isText);
     let last: Extract<Item, { kind: 'text' }> | undefined;
@@ -2413,7 +2432,7 @@ function layLinesOf(
   // reads the paragraph's after its lines knows nothing of them
   const plain = items;
   if (wraps(blockStyle) && !breakSpaced && !vertical) {
-    items = hyphenated(items, fonts);
+    items = hyphenated(items, fonts, options.unhyphenated);
   }
   items = writeOutCapitals(items);
 
@@ -2591,8 +2610,7 @@ function layLinesOf(
     style.textAlign !== 'justify' &&
     lastAlign !== 'justify' &&
     cutOf(style, options.clamp, options.width, over) === null &&
-    breaksOwnWay(items) &&
-    !hasControls(items) &&
+    (breaksOwnWay(items) || wordsCutApart(style, items)) &&
     !fitsWhole(
       items as Extract<Item, { kind: 'text' }>[],
       base,
@@ -2602,7 +2620,7 @@ function layLinesOf(
       fonts,
     ) &&
     movesBreaks(
-      breakRulesOf(items as Extract<Item, { kind: 'text' }>[]),
+      breakRulesOf(items as Extract<Item, { kind: 'text' }>[], style),
       textOfItems(items),
     )
   ) {
@@ -2614,6 +2632,7 @@ function layLinesOf(
       lineHeightMul,
       align,
       fonts,
+      !!options.cutsInNoRoom,
     );
     // each line as tall as `finishLine` makes it, which is all the loop
     // would do with these breaks (`restrutLines`)
@@ -4771,6 +4790,8 @@ function breaksOwnWay(items: readonly Item[]): boolean {
       style.lineBreakAnywhere ||
       style.wordBreak === 'break-all' ||
       style.wordBreak === 'keep-all' ||
+      phrasesOf(item) ||
+      (WRAP_INSIDE.seen && avoidsOf(item.box)) ||
       style.lineBreak === 'loose' ||
       (style.lineBreak !== 'strict' && SMALL_KANA.test(item.run.text)) ||
       DICTIONARY_LETTERS.test(item.run.text)
@@ -4779,6 +4800,20 @@ function breaksOwnWay(items: readonly Item[]): boolean {
     }
   }
   return false;
+}
+
+/** How a text of `word-break: auto-phrase` is set (`BreakRule.phrases`): by
+ *  phrases where it is in Japanese, which is the language they are found in,
+ *  and with its soft hyphens held back in any. */
+function phrasesOf(
+  item: Extract<Item, { kind: 'text' }>,
+): 'japanese' | 'hyphens' | undefined {
+  if (item.box.style.wordBreak !== 'auto-phrase') return undefined;
+  const { text } = item.run;
+  if (JAPANESE.test(text) && /^ja(?:-|$)/i.test(contentLanguage(item.box))) {
+    return 'japanese';
+  }
+  return text.includes('\u00ad') ? 'hyphens' : undefined;
 }
 
 /** Whether a box's text is in the Chinese or Japanese writing system, by
@@ -4814,9 +4849,12 @@ function textOfItems(items: readonly Item[]): string {
 /** The rules each text of a paragraph breaks by (`breakOpportunities`). */
 function breakRulesOf(
   items: readonly Extract<Item, { kind: 'text' }>[],
+  block: ComputedStyle,
 ): BreakRule[] {
   const rules: BreakRule[] = [];
   let at = 0;
+  const apart = wordsCutApart(block, items);
+  let last: Box | null = null;
   for (const item of items) {
     const style = item.box.style;
     const end = at + item.run.text.length;
@@ -4833,10 +4871,71 @@ function breakRulesOf(
         writtenInCjk(item.box),
       keepsSpaces: style.whiteSpace === 'pre-wrap',
       breakSpaces: keepsBreakSpaces(item),
+      phrases: phrasesOf(item),
+      avoids: (WRAP_INSIDE.seen && avoidsOf(item.box)) || undefined,
+      cuts: apart && wraps(style) ? cutOfWords(style) : undefined,
+      cutsBefore:
+        apart && last && !wraps(style) && !wraps(last.style)
+          ? cutBetween(last, item.box)
+          : undefined,
     });
     at = end;
+    if (!item.control) last = item.box;
   }
   return rules;
+}
+
+/** The inline boxes of `wrap-inside: avoid` a text is in, in its own block
+ *  (CSS Text 4, 6.5); null where it is in none. */
+function avoidsOf(box: Box): Set<Box> | null {
+  let out: Set<Box> | null = null;
+  for (let at = box.parent; at && at.kind === 'inline'; at = at.parent) {
+    if (at.style.passive['wrap-inside'] === 'avoid')
+      (out ??= new Set()).add(at);
+  }
+  return out;
+}
+
+/** What cuts a word of a text that no line holds: nothing, or the value of
+ *  `overflow-wrap` that does, `word-break: break-word` being `anywhere`. */
+function cutOfWords(style: ComputedStyle): BreakRule['cuts'] {
+  if (style.wordBreak === 'break-word') return 'anywhere';
+  return style.overflowWrap === 'normal' ? undefined : style.overflowWrap;
+}
+
+/**
+ * Whether `overflow-wrap` cuts some of a paragraph's words and not the rest,
+ * or between two boxes that do not wrap in one that does (CSS Text 3, 5.1
+ * and 5.5): the engine takes one answer for a paragraph, and cuts nowhere
+ * beside text that does not wrap. Asked of every paragraph, so it allocates
+ * nothing.
+ */
+function wordsCutApart(block: ComputedStyle, items: readonly Item[]): boolean {
+  const all = cutOfWords(block) !== undefined;
+  let unwrapped = false;
+  for (const item of items) {
+    if (item.kind !== 'text' || item.control) continue;
+    const style = item.box.style;
+    if (!wraps(style)) {
+      if (all && unwrapped) return true;
+      unwrapped = true;
+      continue;
+    }
+    unwrapped = false;
+    if (!all && cutOfWords(style)) return true;
+  }
+  return false;
+}
+
+/** What cuts between two boxes' text: the nearest box around both. */
+function cutBetween(a: Box, b: Box): BreakRule['cuts'] {
+  const around = new Set<Box>();
+  for (let at = a.parent; at; at = at.parent) around.add(at);
+  for (let at = b.parent; at; at = at.parent) {
+    if (!around.has(at)) continue;
+    return wraps(at.style) ? cutOfWords(at.style) : undefined;
+  }
+  return undefined;
 }
 
 /**
@@ -4887,6 +4986,10 @@ function fitsWhole(
 
 const FORCED_BREAK = /[\n\r\v\f\u0085\u2028\u2029]/;
 
+/** How much a place to break is to be avoided. */
+const rankOf = (place: BreakAt): number =>
+  (place.avoided ?? 0) + (place.within ? 1000 : 0);
+
 function layoutOwnBreaks(
   items: Extract<Item, { kind: 'text' }>[],
   base: Record<string, unknown>,
@@ -4895,6 +4998,10 @@ function layoutOwnBreaks(
   lineHeightMul: number,
   align: string,
   fonts: FontsLike,
+  /** Whether a line too short for a phrase, or for a word `break-word`
+   *  cuts, breaks inside it: not where a width is asked, whose least is
+   *  the widest of them. */
+  cutsWhole: boolean,
 ): InlineResult | null {
   const runs: TextRun[] = [];
   let text = '';
@@ -4906,8 +5013,11 @@ function layoutOwnBreaks(
   const rtl = style.direction === 'rtl';
   if (rtl ? !ONLY_RTL.test(text) : RTL_TEXT.test(text)) return null;
   const starts = runStarts(runs);
-  const rules = breakRulesOf(items);
-  const breaks = breakOpportunities(text, rules);
+  const rules = breakRulesOf(items, style);
+  const places = breakOpportunities(text, rules).filter(
+    (place) => !place.within || cutsWhole || place.within === 'anywhere',
+  );
+  const breaks = places.filter((place) => !place.within && !place.avoided);
   const forced = new Set(breaks.filter((k) => k.required).map((k) => k.at));
   const keepsSpaces = rules.some((r) => r.keepsSpaces && !r.breakSpaces);
   const breakSpacesAt = (at: number): boolean =>
@@ -4928,6 +5038,10 @@ function layoutOwnBreaks(
       (r) =>
         !r.anywhere &&
         !r.breakSpaces &&
+        !r.phrases &&
+        !r.cuts &&
+        !r.cutsBefore &&
+        !r.avoids &&
         r.wordBreak !== 'break-all' &&
         r.wordBreak !== 'keep-all' &&
         r.lineBreak !== 'loose',
@@ -4997,9 +5111,11 @@ function layoutOwnBreaks(
   // two of them overflows — `a‐` in `break-all`, whose hyphen keeps its
   // letter (WPT's line-break-*-hyphens-002). Handed to the engine, which
   // knows nothing of `breaks`, it was cut before the hyphen
-  const cuts = [style, ...items.map((item) => item.box.style)].some(
-    (s) => s.overflowWrap !== 'normal' || s.wordBreak === 'break-word',
-  );
+  const cuts =
+    !rules.some((r) => r.cuts || r.cutsBefore) &&
+    [style, ...items.map((item) => item.box.style)].some(
+      (s) => s.overflowWrap !== 'normal' || s.wordBreak === 'break-word',
+    );
   // where a line ends: the last place that fits from `from`, the first past
   // the room where none does, and a forced break wherever it comes
   let b = 0;
@@ -5019,7 +5135,34 @@ function layoutOwnBreaks(
           : 0;
     const fits = (k: number): boolean =>
       xAt(inkEnd(breaks[k].at, from)) - x0 <= width + FIT_SLACK;
-    if (!fits(b)) return cuts ? -1 : breaks[b].at;
+    if (!fits(b)) {
+      // A line that holds none of those takes the last it holds of the ones
+      // it is to avoid, a place inside the fewest boxes first and a word's
+      // or a phrase's inside after any; past the room, the first of them.
+      // Not at a soft hyphen, whose hyphen is the engine's to draw
+      if (places.length > breaks.length) {
+        let into: BreakAt | null = null;
+        let over = false;
+        for (const place of places) {
+          if (place.at <= from) continue;
+          if (place.at >= breaks[b].at) break;
+          if (xAt(inkEnd(place.at, from)) - x0 > width + FIT_SLACK) {
+            if (!into) {
+              into = place;
+              over = true;
+            }
+            break;
+          }
+          if (!into || rankOf(place) <= rankOf(into)) into = place;
+        }
+        if (into) {
+          return text[into.at - 1] === '\u00ad' || (over && cuts)
+            ? -1
+            : into.at;
+        }
+      }
+      return cuts ? -1 : breaks[b].at;
+    }
     let lo = b;
     let hi = last;
     while (lo < hi) {
@@ -5096,13 +5239,14 @@ function layoutOwnBreaks(
 const ONLY_RTL =
   /^(?:(?![\u200e\u200f\u202a-\u202e\u2066-\u2069])(?:[\u0590-\u065f\u066a-\u06ef\u06fa-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]|[^\p{L}\p{N}]))*$/u;
 
-/** An Arabic letter that joins the one after it, its marks with it: not one
- *  that joins only what is before it, nor a hamza. */
+/** A letter that joins the one after it, with any marks on it: of Arabic's,
+ *  Syriac's, N'Ko's and Mongolian's, and the two that join whatever is beside
+ *  them, a tatweel and a zero-width joiner. */
 const JOINS_NEXT =
-  /(?![\u0621-\u0625\u0627\u0629\u062f-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06c0\u06c3-\u06cb\u06cd\u06cf\u06d2\u06d3\u06d5\u06ee\u06ef])[\u0620-\u064a\u066e-\u06ff\u0750-\u077f]\p{Mn}*$/u;
+  /(?![\u0621-\u0625\u0627\u0629\u062f-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06c0\u06c3-\u06cb\u06cd\u06cf\u06d2\u06d3\u06d5\u06ee\u06ef\u0710\u0715-\u0719\u071e\u0728\u072a\u072c\u072f\u074d\u0759-\u075b\u076b\u076c\u0771\u0773\u0774\u0778\u0779])[\u0620-\u064a\u066e-\u06ff\u0710-\u072f\u074d-\u077f\u07ca-\u07ea\u07fa\u180a\u1820-\u1878\u1887-\u18a8\u200d]\p{Mn}*$/u;
 /** And one that joins the one before it. */
 const JOINS_LAST =
-  /^(?![\u0621\u0674])[\u0620-\u064a\u066e-\u06ff\u0750-\u077f]/;
+  /^(?![\u0621\u0674])[\u0620-\u064a\u066e-\u06ff\u0710-\u072f\u074d-\u077f\u07ca-\u07ea\u07fa\u180a\u1820-\u1878\u1887-\u18a8\u200d]/;
 
 /** Whether the letters either side of a place in a text join there. */
 function joinsAt(text: string, at: number): boolean {
@@ -8165,17 +8309,13 @@ function alignmentLast(box: Box): number | null {
 
 /**
  * A table's baseline: its first row's (CSS 2.1 17.5.3), which is the first
- * line of a cell in the row, or where no cell in it has a line, one
- * synthesized from the row's first cell: the bottom of its padding box,
- * its padding below an empty cell's content taken in, as Chromium and
- * Gecko have it (WPT's synthesized-baseline-table-cell-001), where CSS 2.1
- * named the bottom of its content edge. The first and not the lowest, as
- * Chromium takes it: a row of empty cells of other borders, stretched to
- * the row, stood on the cell with the thinnest (WPT's
- * flex-align-baseline-table-001). Not the table's bottom: a table of
- * empty rows stands on its first one, and the rest hang below the line. A
- * first row of no cells at all gives its top, as in Chromium, however
- * tall it is (WPT's css-tables baseline-table).
+ * line of a cell aligned on it, or where no such cell has a line, the
+ * bottom content edge of the lowest cell in it, one spanning rows only where
+ * every cell does, as Chromium and Gecko have it: a cell's own
+ * `vertical-align` is `middle`, so most tables stand on that. Not the
+ * table's bottom: a table of empty rows stands on its first one, and the
+ * rest hang below the line. A first row of no cells at all gives its top,
+ * as in Chromium, however tall it is (WPT's css-tables baseline-table).
  */
 function tableBaseline(table: Box, last = false): number | null {
   const { rows, cells } = tableGrid(table);
@@ -8183,14 +8323,18 @@ function tableBaseline(table: Box, last = false): number | null {
   let row = 0;
   if (last) for (const cell of cells) row = Math.max(row, cell.row);
   let first: number | null = null;
+  let spanning: number | null = null;
   for (const cell of cells) {
     if (cell.row < row) continue;
     if (cell.row > row) break;
-    const found = firstBaselineIn(cell.box);
-    if (found !== null) return found;
     const b = cell.box;
-    first ??= b.y + b.height - b.borderBottom;
+    const found = onRowBaseline(b) ? firstBaselineIn(b) : null;
+    if (found !== null) return found;
+    const bottom = b.y + b.height - b.borderBottom - b.padBottom;
+    if (cell.rowSpan > 1) spanning = Math.max(spanning ?? bottom, bottom);
+    else first = Math.max(first ?? bottom, bottom);
   }
+  first ??= spanning;
   return first ?? (rows.length && !last ? rows[0].y : null);
 }
 
@@ -8871,9 +9015,10 @@ function collect(
         const inner = groupFades(child) ? 1 : fade * child.style.opacity;
         // `unicode-bidi` as the controls it stands for, inside the box's
         // edges and around its text, where it has any
-        const controls =
-          child.style.unicodeBidi !== 'normal' &&
-          child.subtreeTextEnd > child.subtreeTextStart
+        const controls = overridesUpright(child)
+          ? LTR_OVERRIDE
+          : child.style.unicodeBidi !== 'normal' &&
+              child.subtreeTextEnd > child.subtreeTextStart
             ? bidiControls(child.style, false)
             : null;
         const from = out.length;
@@ -8958,8 +9103,10 @@ function shapeBoxApart(
 /**
  * A joiner either side of an inline box's edge that parts no letters which
  * join (`shapeBoxApart`), where what is on either side of it may be laid out
- * apart, as a line that turns is, a piece at a time. No text of the
- * document's, and none where the two are laid out as one.
+ * apart, as a line that turns is, a piece at a time. And where the two sides
+ * are set in two faces, or at two sizes, which no engine shapes together: a
+ * bold letter in an Arabic word joins the ones beside it (CSS Text 3, 7.3).
+ * No text of the document's, and none where the two are laid out as one.
  */
 function joinedAtEdges(items: Item[], marks: { index: number }[]): Item[] {
   if (
@@ -8998,7 +9145,7 @@ function joinedAtEdges(items: Item[], marks: { index: number }[]): Item[] {
       if (
         last &&
         a &&
-        edged &&
+        (edged || !oneFace(a, b)) &&
         !(a.shapeApart && a.shapeApart !== 'before') &&
         !(b.shapeApart && b.shapeApart !== 'after') &&
         joinsAt(a.text + b.text, a.text.length)
@@ -9024,7 +9171,21 @@ function joinedAtEdges(items: Item[], marks: { index: number }[]): Item[] {
 }
 
 /** An Arabic letter, or one of the scripts whose letters join as its do. */
-const JOINING = /[\u0620-\u064a\u066e-\u06ff\u0750-\u077f]/;
+const JOINING =
+  /[\u0620-\u064a\u066e-\u06ff\u0710-\u072f\u074d-\u077f\u07ca-\u07ea\u1820-\u18a8]/;
+
+/** Whether two runs are set in one face at one size, which an engine shapes
+ *  as one text whatever else they differ in. */
+function oneFace(a: DocumentRun, b: DocumentRun): boolean {
+  return (
+    a.family === b.family &&
+    a.size === b.size &&
+    a.weight === b.weight &&
+    a.style === b.style &&
+    a.stretch === b.stretch &&
+    a.slant === b.slant
+  );
+}
 
 /** What each ruby column was last made to hang over beside it, and the
  *  margins that left it with: a layout of its lines may come again with
@@ -9420,6 +9581,23 @@ function wrappingStyle(style: ComputedStyle): ComputedStyle {
   return out;
 }
 
+const LTR_OVERRIDE: [string, string] = ['\u202D', '\u202C'];
+
+/** Whether a box starts text set upright, every character of which is
+ *  strongly left to right (`setsUpright`), and holds any that is not: the
+ *  outermost inline box of it in a line, or the block. */
+function overridesUpright(box: Box): boolean {
+  if (!framed.any || !setsUpright(box.style)) return false;
+  if (box.kind === 'inline' && box.parent && setsUpright(box.parent.style)) {
+    return false;
+  }
+  const turns = (at: Box): boolean =>
+    at.kind === 'text'
+      ? RTL_TEXT.test(at.text)
+      : (at === box || at.kind === 'inline') && at.children.some(turns);
+  return turns(box);
+}
+
 /** The bidi controls `unicode-bidi` stands for, opening and closing (CSS
  *  Writing Modes 3, 2.4.2), in the direction of the box; null for `normal`.
  *  On a block only an override opens anything: the block's embedding is
@@ -9567,12 +9745,18 @@ function reopenAfterBreaks(items: Item[]): void {
  * (`breaksOwnWay`), with no hyphen in it, and nothing is hyphenated by an
  * engine that would draw none (`drawsHyphens`).
  */
-function hyphenated(items: Item[], fonts: FontsLike): Item[] {
+function hyphenated(
+  items: Item[],
+  fonts: FontsLike,
+  held?: readonly (readonly [number, number])[],
+): Item[] {
   const auto = items.find(
     (item): item is Extract<Item, { kind: 'text' }> =>
       isText(item) &&
       !item.control &&
-      item.box.style.passiveInherited['hyphens'] === 'auto',
+      item.box.style.passiveInherited['hyphens'] === 'auto' &&
+      // which sets its words whole (CSS Text 4, 6.1)
+      item.box.style.wordBreak !== 'auto-phrase',
   );
   if (!auto || breaksOwnWay(items) || !drawsHyphens(fonts, auto.run)) {
     return items;
@@ -9607,6 +9791,15 @@ function hyphenated(items: Item[], fonts: FontsLike): Item[] {
       }
       return known;
     });
+    if (held) {
+      for (let n = places.length - 1; n >= 0; n -= 1) {
+        // one between two items is the end of the first
+        const k = itemAt(places[n] - 1);
+        const item = items[from + k] as Extract<Item, { kind: 'text' }>;
+        const at = item.start + places[n] - (k ? ends[k - 1] : 0);
+        if (isHeld(held, at)) places.splice(n, 1);
+      }
+    }
     if (!places.length) continue;
     out ??= items.slice();
     let next = 0;
@@ -9948,6 +10141,54 @@ function endingOgham(
   return out;
 }
 
+const isHeld = (
+  held: readonly (readonly [number, number])[],
+  at: number,
+): boolean => held.some(([from, to]) => at > from && at <= to);
+
+/**
+ * `hyphenate-limit-lines` (CSS Text 4, 6.4): the stretches no line may end
+ * in a hyphen in, with the first line that is one hyphenated line too many
+ * after the lines before it added, or null where none is. The lines are then
+ * made again, so the next is found where that leaves them.
+ */
+function hyphenLimited(
+  block: Box,
+  lines: readonly LineBox[],
+  held: InlineOptions['unhyphenated'],
+): (readonly [number, number])[] | null {
+  const said = block.style.passiveInherited['hyphenate-limit-lines'];
+  if (!said || said === 'no-limit') return null;
+  const most = Number(said);
+  let row = 0;
+  for (const line of lines) {
+    const last = line.texts[line.texts.length - 1];
+    const runs = last?.layout.lines[last.layoutLine]?.runs as
+      readonly { hyphen?: boolean }[] | undefined;
+    row = runs?.some((run) => run.hyphen) ? row + 1 : 0;
+    if (row <= most) continue;
+    // a line that ends in one all the same is the engine's to have cut
+    if (held && isHeld(held, line.textEnd)) continue;
+    return [...(held ?? []), [line.textStart, line.textEnd]];
+  }
+  return null;
+}
+
+/** A paragraph's soft hyphens in `held` made places no line breaks at. */
+function holdHyphens(
+  items: Item[],
+  held: readonly (readonly [number, number])[],
+): void {
+  for (const item of items) {
+    if (item.kind !== 'text' || item.control) continue;
+    if (!item.run.text.includes('\u00ad')) continue;
+    const text = item.run.text.replace(/\u00ad/g, (soft, k: number) =>
+      isHeld(held, item.start + k + 1) ? '\u2060' : soft,
+    );
+    if (text !== item.run.text) item.run = { ...item.run, text };
+  }
+}
+
 /** A paragraph's text with the ogham space marks at `removed` made the
  *  spaces that go at a line's end. */
 function removeOgham(items: Item[], removed: readonly number[]): void {
@@ -10188,6 +10429,8 @@ function spacingTrimmed(
   after: number[],
   /** Where an opening punctuation starts a line whose start is trimmed. */
   startTrimmed?: readonly number[],
+  /** Where a closing punctuation ends a line it is trimmed for. */
+  endTrimmed?: readonly number[],
 ): Item[] {
   if (
     !items.some((item) => item.kind === 'text' && TRIMMABLE.test(item.run.text))
@@ -10235,7 +10478,10 @@ function spacingTrimmed(
     for (let at = 0; at < text.length;) {
       const cp = text.codePointAt(at)!;
       const kind = trimClass(cp, lang, upright);
-      if (kind === TrimClass.Open && startTrimmed?.includes(item.start + at)) {
+      if (
+        (kind === TrimClass.Open && startTrimmed?.includes(item.start + at)) ||
+        (kind === TrimClass.Close && endTrimmed?.includes(item.start + at))
+      ) {
         if (!spacesItself(item.run.features)) {
           let list = trimmed.get(i);
           if (!list) trimmed.set(i, (list = []));
@@ -10583,6 +10829,104 @@ function hangEnds(
   }
   // the block's last pass is the one it keeps
   return layoutLines(block, { ...options, hungAt: hung });
+}
+
+/** Fullwidth closing punctuation, which a line may end on. */
+const CLOSES_LINE =
+  /[\u3001\u3002\u3009\u300b\u300d\u300f\u3011\u3015\u3017\u3019\u301b\u301e\u301f\uff09\uff0c\uff0e\uff3d\uff5d\uff60]/;
+
+/** Whether a paragraph has a closing punctuation that `text-spacing-trim`
+ *  may trim at a line's end: where its lines are the box's, since a width
+ *  asked of it takes them whole. */
+function trimsEnds(
+  block: Box,
+  items: readonly Item[],
+  options: InlineOptions,
+): boolean {
+  return (
+    !!options.fonts &&
+    !!options.cutsInNoRoom &&
+    Number.isFinite(options.width) &&
+    wraps(block.style) &&
+    items.some(
+      (item) =>
+        item.kind === 'text' &&
+        !item.control &&
+        CLOSES_LINE.test(item.run.text) &&
+        trimsAdjacent(
+          passiveValue(item.box.style.passiveInherited, 'text-spacing-trim'),
+        ),
+    )
+  );
+}
+
+/**
+ * The lines of a paragraph where a closing punctuation is set at half its
+ * width at the end of a line that holds it so and not whole (CSS Text 4,
+ * 9.3.2), which every value but `space-all` does. Found a line at a time, as
+ * `hangEnds` finds what hangs: only a line whose next starts with a word
+ * that ends in one and is short enough is tried, so text with none there is
+ * laid out once, and the trim is kept only where the line then ends on it.
+ */
+function trimEnds(
+  block: Box,
+  options: InlineOptions,
+  items: readonly Item[],
+): InlineResult {
+  const itemAt = (at: number): TextItem | undefined => {
+    for (const item of items) {
+      if (item.kind !== 'text' || item.control) continue;
+      const k = at - item.start;
+      if (k >= 0 && k < item.run.text.length) return item;
+    }
+    return undefined;
+  };
+  const charAt = (at: number): string => {
+    const item = itemAt(at);
+    return item ? item.run.text[at - item.start] : '';
+  };
+  const runAt = (at: number) => itemAt(at)?.run as Face | undefined;
+  let trimmed: number[] = [];
+  let result = layoutLines(block, { ...options, endTrimmedAt: trimmed });
+  let last = trimmed;
+  for (let i = 0; i + 1 < result.lines.length; i += 1) {
+    const line = result.lines[i];
+    const next = result.lines[i + 1];
+    const room = options.width - line.width + FIT_SLACK;
+    if (room <= FIT_SLACK || next.y !== line.y + line.height) continue;
+    if (charAt(line.textEnd - 1) === '\n') continue;
+    // the first closing punctuation of the line after, the last of several,
+    // no further along than there is room for
+    let at = next.textStart;
+    const most = Math.min(
+      next.textEnd,
+      at + Math.ceil((room * 4) / block.style.textSize) + 1,
+    );
+    while (at < most && !CLOSES_LINE.test(charAt(at))) at += 1;
+    if (at >= most) continue;
+    while (at + 1 < most && CLOSES_LINE.test(charAt(at + 1))) at += 1;
+    const word = Math.abs(caretX(next, at) - caretX(next, next.textStart));
+    if (word > room) continue;
+    // as wide as its face sets it there, which is no less in one with no
+    // such alternate
+    const face = runAt(at);
+    if (!face) continue;
+    const char = charAt(at);
+    const half = haltedAdvanceOf(options.fonts!, face, char);
+    if (word + half > room) continue;
+    if (half > advanceOf(options.fonts!, face, char) - 1) continue;
+    const tried = [...trimmed, at];
+    last = tried;
+    const again = layoutLines(block, { ...options, endTrimmedAt: tried });
+    const now = again.lines[i];
+    if (now?.textStart !== line.textStart || now.textEnd !== at + 1) continue;
+    trimmed = tried;
+    result = again;
+  }
+  // the block's last pass is the one it keeps
+  return last === trimmed
+    ? result
+    : layoutLines(block, { ...options, endTrimmedAt: trimmed });
 }
 
 /** Whether a `text-spacing-trim` value trims an opening punctuation at
@@ -12466,7 +12810,14 @@ function combinedItem(
   // WPT's tcy-white-space-processing-003). And so is a line feed that white
   // space keeps, which breaks no line in it (WPT's
   // text-combine-upright-break-inside-001a)
+  // — but white space that collapses goes at either end of it, as at a line's
+  // (WPT's tcy-white-space-processing-001)
   const text = item.run.text.replace(/[ \n]/g, '\u00a0');
+  const shown = /^pre(?:-wrap)?$/.test(item.box.style.whiteSpace)
+    ? text
+    : item.run.text
+        .replace(/^[ \n]+(?=[^ \n])|[ \n]+$/g, '')
+        .replace(/[ \n]/g, '\u00a0');
   const em = item.run.size ?? 16;
   let units = 0;
   for (const ch of text) if (!clings(ch.codePointAt(0)!)) units += 1;
@@ -12487,7 +12838,10 @@ function combinedItem(
     letterSpacing: spacing - HAIR,
     nowrap: item.box,
   };
-  setUpright(run, combinedGlyph(fonts, item.run, text, combinedBidi(item.box)));
+  setUpright(
+    run,
+    combinedGlyph(fonts, item.run, shown || text, combinedBidi(item.box)),
+  );
   return { ...item, run };
 }
 
@@ -14011,28 +14365,38 @@ function ellipsized(
   let end = last.end;
   if (last.width > room) {
     // where the line breaks in the room the ellipsis leaves it, at a soft
-    // wrap opportunity: a line of text that wraps and has none that fits,
-    // its first word as wide as the room, is displaced whole, the ellipsis
-    // alone on it (CSS Overflow 4, 5.4; WPT's `block-ellipsis-016`, and
-    // `webkit-line-clamp-036` for the legacy clamp); `overflow-wrap`
-    // makes no opportunity of its own here
-    const probe = (overflowWrap: string) =>
+    // wrap opportunity, and where it has none that fits, its first word as
+    // wide as the room, there is one before every character (CSS Overflow
+    // 4, 5.4; WPT's `block-ellipsis-043`, and `webkit-line-clamp-036` for
+    // the legacy clamp). A line whose first character does not fit is
+    // displaced whole, the ellipsis alone on it
+    const probe = (): TextLayoutLike['lines'][number] | undefined =>
       fonts.layout(sliceRuns(runs, last.start, last.end), base, {
         ...options,
         maxWidth: Math.max(0, room),
         maxLines: 1,
         overflow: 'clip',
-        overflowWrap,
+        overflowWrap: 'break-word',
         // the line breaks where the ellipsis leaves it room, whether or not
         // its text wraps (5.4): "This happens even inside text-wrap: pre"
         wrap: true,
-      } as Parameters<FontsLike['layout']>[2]);
-    const atWord = wraps(style) ? probe('normal').lines[0] : undefined;
-    if (atWord && atWord.width > room + CUT_SLACK) end = last.start;
-    else if (legacy) {
+      } as Parameters<FontsLike['layout']>[2]).lines[0];
+    if (legacy) {
       end = last.start + fitted(fonts, runs, last.start, last.end, room, base);
-    } else end = last.start + (probe('break-word').lines[0]?.end ?? 0);
+    } else {
+      const fits = probe();
+      end =
+        last.start + (fits && fits.width <= room + CUT_SLACK ? fits.end : 0);
+    }
   }
+  // one that breaks at a soft hyphen shows its hyphen before the ellipsis
+  // (WPT's `block-ellipsis-028`), where there is room for the two
+  const hyphen =
+    textAt(runs, end) !== '' &&
+    textAt(runs, end - 1) === SOFT_HYPHEN &&
+    wraps(style) &&
+    fonts.layout(hyphenAt(sliceRuns(runs, last.start, end)), base, {}).width <=
+      room + CUT_SLACK;
   // the text to the break, less the white space the line ends in — an
   // empty line is the ellipsis alone, after a forced break: the space
   // before it was a break the engine may not take again, where the
@@ -14051,7 +14415,8 @@ function ellipsized(
     trailing += text.length - trimmed;
     if (trimmed) break;
   }
-  const kept = sliceRuns(runs, 0, end - trailing);
+  const upTo = sliceRuns(runs, 0, end - trailing);
+  const kept = hyphen ? hyphenAt(upTo) : upTo;
   // and the spans to match, the ellipsis no text of the document's
   const spans = new SpanMap();
   let at = items.length ? items[0].start : 0;
@@ -14101,10 +14466,29 @@ function ellipsized(
   };
 }
 
+const SOFT_HYPHEN = '\u00ad';
+
+/** The code unit at a place in the joined text of runs, or ''. */
+function textAt(runs: readonly TextRun[], at: number): string {
+  for (const run of runs) {
+    if (at < run.text.length) return run.text[at] ?? '';
+    at -= run.text.length;
+  }
+  return '';
+}
+
+/** Runs that end in a soft hyphen with the hyphen it stands for there: as
+ *  long, so every offset holds. */
+function hyphenAt(runs: TextRun[]): TextRun[] {
+  return runs.map((run, i) =>
+    i === runs.length - 1 ? { ...run, text: `${run.text.slice(0, -1)}-` } : run,
+  );
+}
+
 /** Whether a line has been cut short a piece at a time (`ellipsizeLines`):
  *  until one has, no layout has an atomic a cut took off a line to put
  *  back on it. */
-const ellipsizes = { any: false };
+export const ellipsizes = { any: false };
 
 /** The lines `ellipsizeLines` cut, each wider than it is drawn: what an
  *  intrinsic width reads of them is of what was drawn (`intrinsicWidth`),

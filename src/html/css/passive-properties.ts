@@ -11,6 +11,7 @@
 // set, and a change makes a new record, so a style that shares one with
 // its parent or the initial style changes neither.
 
+import { WRAP_INSIDE } from '../layout/wrap-inside.js';
 import {
   GRAMMARS,
   hangingPunctuation,
@@ -25,6 +26,10 @@ import { fontPaletteComputed, fontPaletteText } from './palette-mix.js';
 import { linkParametersText } from './link-params.js';
 import { lengthIn, parseAngle } from './transform.js';
 import { basicShapeSpecified, shapeOutsideSpecified } from './shape-outside.js';
+
+/** Whether any style in the process has set `interactivity`: what asks
+ *  whether an element is inert reads no style until one has. */
+export const INTERACTIVITY = { set: false };
 
 /** A value of a property in its canonical form, or null for none. */
 type Take = (value: string) => string | null;
@@ -705,6 +710,14 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
       'auto',
       keyword('auto', 'bar', 'block', 'underscore'),
     ),
+    // whether an element and what it holds is inert (CSS UI 4, 6.3): what
+    // is set of it alone, which `interactivityOf` carries down the tree
+    // with the `inert` attribute
+    interactivity: own('auto', (v) => {
+      const value = keyword('auto', 'inert')(v);
+      if (value !== null) INTERACTIVITY.set = true;
+      return value;
+    }),
     'background-blend-mode': own('normal', (v) => {
       const items = v.split(',').map((x) => x.trim().toLowerCase());
       return items.every((x) => BLEND_MODES.includes(x))
@@ -714,6 +727,16 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     // which baseline an inline-level box sits on (CSS Inline 3, 4.1):
     // read by an atomic's own baseline (`ownBaseline` in layout/inline.ts)
     'baseline-source': own('auto', keyword('auto', 'first', 'last')),
+    // CSS Text 4, 7.4: a block's lines aligned as one (`groupAligned`)
+    'text-group-align': own(
+      'none',
+      keyword('none', 'start', 'end', 'left', 'right', 'center'),
+    ),
+    'wrap-inside': own('auto', (value) => {
+      const word = keyword('auto', 'avoid')(value);
+      if (word === 'avoid') WRAP_INSIDE.seen = true;
+      return word;
+    }),
     // read by the columns as well, for a forced break (`forces` in
     // layout/multicol.ts): a change of one is a change of the style, which
     // lays the columns out again as any other does

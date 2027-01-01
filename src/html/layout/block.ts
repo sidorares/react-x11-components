@@ -251,8 +251,9 @@ import { FloatContext } from './floats.js';
 import { REMEMBERED, forget, remember } from './remembered.js';
 import { floatShapeOf, shapeImagesOf } from './float-shape.js';
 import type { ShapeImageSource } from './float-shape.js';
-import { drawingViewport, foreignRect } from '../svg.js';
+import { drawingViewport, foreignRect, setForeignInk } from '../svg.js';
 import {
+  ellipsizes,
   CUT_LINES,
   caretX,
   blockIndent,
@@ -575,6 +576,9 @@ interface Clamp {
      *  line after it is counted. */
     after?: Box;
     afterLines?: number;
+    /** Whether the content is a multicol container's strip
+     *  (`layoutDiscarded`), where a margin makes no column. */
+    strip?: boolean;
   } | null;
   /** A clamp point after a box rather than a line (`fit.after`): every
    *  box in the flow after it is past the clamp point. */
@@ -2528,6 +2532,8 @@ function layoutDocumentPass(
     if (spill > 0) VIEWPORT_SHIFT.set(tree, spill);
     if (spillDown > 0) VIEWPORT_SHIFT_Y.set(tree, spillDown);
   }
+  // ahead of the ink, which what an object shows past its rectangle is in
+  if (tree.foreign) layoutForeign(tree.foreign, fonts, scale);
   // the ink of what nothing laid out or moved, where the layout kept
   // blocks, as the walk after the last layout found it
   const reach = computePaintBounds(
@@ -2612,7 +2618,6 @@ function layoutDocumentPass(
   if (pageReach) bottom = Math.max(bottom, pageReach.bottom);
   if (fixed) FIXED_BOXES.set(tree, fixed);
   else FIXED_BOXES.delete(tree);
-  if (tree.foreign) layoutForeign(tree.foreign, fonts, scale);
   // what this layout laid out holds under another height where it read
   // none of this one's
   ctx.under.read = readsViewportHeight || ctx.readViewportHeight === true;
@@ -2928,6 +2933,18 @@ function layoutForeign(
     // one of no size draws nothing, and is laid out all the same: what it
     // holds is measured, as mermaid sizes an object from its label
     layoutDocument(object.tree, fonts, width, height, scale);
+    const root = object.tree.root;
+    setForeignInk(
+      object.el,
+      object.clips || !(root.boundsWidth > 0)
+        ? null
+        : {
+            x1: root.boundsX / unit,
+            y1: root.boundsY / unit,
+            x2: (root.boundsX + root.boundsWidth) / unit,
+            y2: (root.boundsY + root.boundsHeight) / unit,
+          },
+    );
   }
 }
 
@@ -4442,6 +4459,10 @@ function layoutInlineContent(
       ...faceExtentOf(ctx.fonts, firstLine),
     };
   }
+  const grouped = floats.isEmpty
+    ? groupAligned(box, result.lines, contentWidth)
+    : 0;
+  if (grouped) contentLeft += grouped;
   // The inline pass works in content-box coordinates; move the result into
   // document space now, so nothing below this line has to know the
   // difference.
@@ -4461,6 +4482,37 @@ function layoutInlineContent(
   }
   box.lines = result.lines;
   return result.height + lead;
+}
+
+/**
+ * How far along a block's lines go as one for `text-group-align` (CSS Text 4,
+ * 7.4): the least box that holds them all aligned in the block, each line
+ * where `text-align` has it in that box. An anonymous block's lines are its
+ * container's. None beside a float, whose lines have no one room.
+ */
+function groupAligned(
+  box: Box,
+  lines: readonly LineBox[],
+  width: number,
+): number {
+  let of = box;
+  while (!of.el && !of.pseudo && of.parent) of = of.parent;
+  const said = of.style.passive['text-group-align'];
+  if (!said || said === 'none' || !lines.length || !Number.isFinite(width)) {
+    return 0;
+  }
+  let from = Infinity;
+  let to = -Infinity;
+  for (const line of lines) {
+    from = Math.min(from, line.x);
+    to = Math.max(to, line.x + line.width);
+  }
+  const room = width - (to - from);
+  if (!(room > 0)) return 0;
+  const rtl = of.style.direction === 'rtl';
+  const atRight = said === 'right' || said === (rtl ? 'start' : 'end');
+  const at = said === 'center' ? room / 2 : atRight ? room : 0;
+  return at - from;
 }
 
 /** A block's initial letter, and where it stands on the block's lines. */
@@ -4619,7 +4671,8 @@ function countLines(
         trims && fonts ? roomPast(fonts, line, box.style, startsUnder(box)) : 0;
       const bottom = contentTop + line.y + line.height + past - trim;
       fit.seen += 1;
-      if (bottomIfCut(box, clamp.box, bottom) > fit.floor) fit.over = true;
+      if (bottomIfCut(box, clamp.box, bottom, !fit.strip) > fit.floor)
+        fit.over = true;
       else fit.lines = fit.seen;
     }
     return;
@@ -4637,10 +4690,25 @@ function countLines(
   const last = result.cut ? result.lines[result.lines.length - 1] : null;
   const foot = last ? contentTop + last.y + last.height : contentTop;
   const kept = result.cut ? (last?.textEnd ?? 0) : Infinity;
+  //
+  // as is an image or an inline-block on none of the lines left, which is
+  // nowhere, and was drawn at the corner of the page (`line-clamp-043`)
+  const onLines = new Set<Box>();
+  for (const line of result.lines) {
+    for (const { box: atomic } of line.atomics) onLines.add(atomic);
+  }
   const stack = [...box.children];
   while (stack.length) {
     const at = stack.pop()!;
-    if (at.isFloat && !at.outOfFlow) {
+    if (at.outOfFlow || at.kind === 'text' || at.kind === 'break') continue;
+    if (!at.isFloat && at.kind !== 'inline') {
+      // one on a line is the line's to hide (`ellipsizeLines`), and the next
+      // layout of the lines shows it again
+      if (result.cut && !onLines.has(at)) {
+        hideClamped(at);
+        ellipsizes.any = true;
+      }
+    } else if (at.isFloat) {
       if (!result.cut) continue;
       if (at.y - Math.max(0, at.marginTop) >= foot - 0.01) hideClamped(at);
       else unclampBox(at);
@@ -4807,7 +4875,14 @@ function hideClamped(box: Box): void {
  * however high the line, and one that overflows a box of no height, or of
  * a `max-height`, or of size containment, is not.
  */
-function bottomIfCut(box: Box, container: Box, bottom: number): number {
+function bottomIfCut(
+  box: Box,
+  container: Box,
+  bottom: number,
+  /** Whether the margins after the line count: none makes a column of a
+   *  multicol container's own (WPT's `discard-multicol-008`). */
+  margins = true,
+): number {
   let margin = 0;
   for (let at: Box | null = box; at && at !== container; at = at.parent) {
     const top = at.y + at.borderTop + at.padTop;
@@ -4833,7 +4908,7 @@ function bottomIfCut(box: Box, container: Box, bottom: number): number {
     if (edge || used !== natural) margin = 0;
     margin = Math.max(margin, at.marginBottom);
   }
-  return bottom + margin;
+  return margins ? bottom + margin : bottom;
 }
 
 function closingBelow(box: Box, container: Box): number {
@@ -5799,8 +5874,10 @@ function layoutClamped(
   outerFloats?: FloatContext,
 ): void {
   const frame = framed.any ? FRAMES.get(box) : undefined;
+  // a count with `auto` beside it clamps at whichever comes first (CSS
+  // Overflow 4, 5.3; WPT's `line-clamp-041`)
   const floor =
-    lines !== Infinity
+    lines !== Infinity && !box.style.maxLinesAuto
       ? Infinity
       : frame
         ? framedFloor(box)
@@ -5821,9 +5898,13 @@ function layoutClamped(
   ctx.clamp = { box, left: Infinity, done: false, fit };
   const positioned = ctx.positioned.length;
   layoutBox(box, ctx, borderBoxWidth, x, y, outerFloats);
-  if (!fit.over) return;
+  if (!fit.over && fit.seen <= lines) return;
   ctx.positioned.length = positioned;
-  ctx.clamp = clampFromFit(box, fit);
+  const fitted = fit.over ? clampFromFit(box, fit) : null;
+  ctx.clamp =
+    fitted && (fitted.after ? fit.afterLines! : fitted.left) < lines
+      ? fitted
+      : { box, left: lines, done: false, fit: null };
   layoutBox(box, ctx, borderBoxWidth, x, y, outerFloats);
 }
 
@@ -5855,6 +5936,7 @@ function layoutDiscarded(
   const top = y + box.borderTop + box.padTop;
   const fit: NonNullable<Clamp['fit']> = {
     floor: top + (end - top) * columns.count,
+    strip: true,
     lines: 0,
     seen: 0,
     over: false,
@@ -6984,7 +7066,9 @@ function measuredInlineSize(
     }
   }
   let size = frame.intrinsicMaxContent;
-  if (size > available) {
+  // a `height` of `min-content` is its narrowest here, along its lines
+  const narrowest = box.style.heightKeyword === 'min-content';
+  if (size > available || narrowest) {
     if (frame.intrinsicMinContent < 0) {
       frame.intrinsicMinContent = measureIntrinsicWidth(
         frame,
@@ -6992,7 +7076,9 @@ function measuredInlineSize(
         MIN_CONTENT_PROBE,
       );
     }
-    size = Math.max(frame.intrinsicMinContent, available);
+    size = narrowest
+      ? frame.intrinsicMinContent
+      : Math.max(frame.intrinsicMinContent, available);
   }
   // within its own `min-height` and `max-height`
   return clampHeight(box, size + box.verticalExtra) - box.verticalExtra;
@@ -8567,7 +8653,9 @@ function sizedToLeast(child: Box): boolean {
 
 function handPercentBase(box: Box, base: number): void {
   for (const child of box.children) {
-    child.percentHeightBase = base;
+    // a caption is around the table, whose height is none of its
+    // containing block's (csswg-drafts#4676)
+    child.percentHeightBase = child.kind === 'table-caption' ? NaN : base;
     if (child.kind === 'inline') handPercentBase(child, base);
   }
 }
@@ -18623,7 +18711,9 @@ export function relativeOffset(box: Box): [number, number] {
  * where it moves 10.
  */
 export function relativeWidthBase(box: Box): number {
-  const parent = box.parent;
+  let parent = box.parent;
+  // an inline box is no containing block of what is in it (CSS 2.1 10.1)
+  while (parent?.kind === 'inline') parent = parent.parent;
   if (!parent) return 0;
   if (parent.style.grid || parent.style.gridLanes) {
     const area = GRID_AREA_WIDTH.get(box);
@@ -18688,13 +18778,8 @@ export function resolvedInsets(
       sides[3] = lent.left;
     }
     const across = relativeWidthBase(box);
-    // a percentage on an inline box stays as it was written, as Chrome
-    // answers it, and leaves the side opposite nothing to negate
-    const written = (len: Len) => box.kind === 'inline' && isPct(len);
     const set = sides.map((len, i) =>
-      written(len)
-        ? null
-        : resolveOrNull(len, i % 2 ? across : relativeHeightBase(box)),
+      resolveOrNull(len, i % 2 ? across : relativeHeightBase(box)),
     );
     if (position === 'sticky') {
       // a sticky box's percentages are of its scroll container's content
@@ -18707,16 +18792,13 @@ export function resolvedInsets(
       return sides.map((len, i) =>
         len === AUTO
           ? 'auto'
-          : written(len)
-            ? null
-            : resolveOrNull(len, i % 2 ? portWidth : portHeight),
+          : resolveOrNull(len, i % 2 ? portWidth : portHeight),
       );
     }
     return set.map((v, i) => {
       if (v !== null) return v;
       // a percentage of an indefinite height is the computed value
       if (sides[i] !== AUTO) return null;
-      if (written(sides[(i + 2) % 4])) return 'auto';
       const opposite = set[(i + 2) % 4];
       return opposite === null ? 0 : -opposite;
     });

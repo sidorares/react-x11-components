@@ -1005,7 +1005,7 @@ export function parseWeight(value: string, inherited: number): number {
 
 /** `font-stretch`'s keywords, as the percentages they are (CSS Fonts 4,
  *  2.3). */
-const STRETCHES: Readonly<Record<string, number>> = {
+export const STRETCHES: Readonly<Record<string, number>> = {
   'ultra-condensed': 50,
   'extra-condensed': 62.5,
   condensed: 75,
