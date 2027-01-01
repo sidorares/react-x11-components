@@ -4123,9 +4123,18 @@ function rootOf(node: AnyNode): AnyNode {
   return root;
 }
 
+/** The `<style type="module">`s a parser made, which are no sheets of their
+ *  document's whatever a script makes of their `type`. */
+const MODULE_STYLES = new WeakSet<Element>();
+
+export function noteModuleStyle(el: Element): void {
+  MODULE_STYLES.add(el);
+}
+
 /** Whether a `<style>`'s `type` says CSS: none, the empty string, or
  *  `text/css` in any case, exactly (HTML 4.2.6, "update a style block"). */
 export function styleIsCss(el: Element): boolean {
+  if (MODULE_STYLES.has(el)) return false;
   const type = attr(el, 'type');
   return type === undefined || type === '' || type.toLowerCase() === 'text/css';
 }
