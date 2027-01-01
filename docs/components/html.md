@@ -3892,12 +3892,13 @@ to the property's through a `calc()` of it, which is also what keeps one out
 of the property's range — and append only to a list-valued property.
 What was set is what the map reads back, `opacity`'s `50%` and `step-start` as
 they were, where the block writes `0.5` and `steps(1, start)`.
+`append()` takes `filter` and `backdrop-filter` too, whose list has no commas.
 What numbers a property takes as all of its value, and which of them its
 range holds below nought, is a table of the properties Typed OM 1 knows
 (`typed-om-numbers.ts`): a number of a kind a property does not take is a
 TypeError, as a time on `backdrop-filter` is. A CSS-wide keyword reads as a
 keyword whatever the property, a colour's name as a `CSSStyleValue` where
-`currentcolor` is a keyword, and a family's names, a counter, a grid line or a
+`currentcolor` is a keyword, in a computed value too where `getComputedStyle` has the colour it is used as, and a family's names, a counter, a grid line or a
 `vertical-align` as a `CSSStyleValue`, which Typed OM 1 has no class for. The colour classes are there as well, `CSSRGB` to `CSSOKLCH` and `CSSColor`,
 each holding a channel to what its function takes — a bare number the fraction
 a percentage is, or the number or the degrees it is, by the channel, and
@@ -12130,9 +12131,11 @@ has its header row at the left with the rows under it.
   it: a closing one before a closing or a middle one, an opening one after an
   opening, a closing or a middle one, across inline boxes; a dot, a colon and
   a quote of the class its language's fonts put it in; nothing trimmed for a
-  pair a line breaks between; `space-all` trims nothing, and the trim at a
-  line's start and end, `trim-start`, `space-first`, `trim-both` and
-  `trim-all`, is not yet laid out)
+  pair a line breaks between; an opening one a line starts at with `trim-start`,
+  and with `space-first` but at a first line's start; a closing one a line ends
+  on where the line holds it so and not whole, in a face that has the half
+  width; `space-all` trims nothing, and what `trim-both` and `trim-all` trim at
+  every line's end, and `trim-all` everywhere, is not yet laid out)
 - `letter-spacing` and `word-spacing` (the first is the text engine's; the
   second is spacing added to each space and no-break space, so only text that
   asks for it is split into more runs), and a space that justification or
@@ -12282,6 +12285,10 @@ has its header row at the left with the rows under it.
   with edges the whole paragraph's words are cut; and text in a script written
   without spaces is cut regardless, as the engine finds no words in it —
   CoreText, on macOS, cuts a word too long whatever the style says)
+- `wrap-inside: avoid` on an inline box (CSS Text 4, 6.5), which a line breaks
+  inside only where it may break nowhere outside it, and in the outer of two
+  before the inner; not in a paragraph that holds an image, a float or a box
+  with edges
 - `word-break: auto-phrase`: a line of Japanese ends where a phrase does, a
   word with the particles and endings after it, and breaks inside one only
   where the line holds no phrase whole; in any language no word is hyphenated
@@ -14738,11 +14745,24 @@ a group of links is (below), with each slide its marker's target; the state
 is the marker's, kept apart from its element's own, so a slide that is an
 `<a>` in a group of links has both.
 A click on a marker scrolls its element into view, `start` on both axes,
-in the scroller its group is of, lined up as a snap area where the scroller
-snaps (3.1.5; `activateScrollControlAt`).
+in the scroller its group is of, or lined up as the element's
+`scroll-snap-align` says, whether or not the scroller snaps (3.1.5;
+`activateScrollControlAt`).
+Which marker is active goes by the same lining up, along the scroller's block
+axis first, and a scroll to what has no marker lights the one before it in the
+tree.
+A group that is a scroll container scrolls to show its active marker as that
+changes, snapped to it where the group snaps, and smoothly where its
+`scroll-behavior` says so.
 A click on an enabled button scrolls its element a page its way, 85% of the
 scrollport as in Chrome, at once unless its `scroll-behavior` is `smooth`,
 and on a disabled one does nothing (4).
+One is disabled at the end of what its scroller can come to rest at, a snap
+container's last snap position.
+The buttons and the group are in the scroller's writing mode, as its content
+is.
+A marker is inert as its group is, or by its own rules, and works where only
+the element it is of is inert.
 It takes the focus, and follows no link around the scroller; a button of an
 element that scrolls nothing is no control, and the click is the link's.
 `:hover` and `:active` after a marker, a button or the group are the
@@ -14802,9 +14822,8 @@ How many there are is the layout's to say, so a layout that comes to another
 number builds the group again and lays the document out once more, once; a
 document with no such rule does none of it.
 `getComputedStyle(el, '::column')` answers the column's style.
-Not yet: a `::column` of a `::before` or an `::after`, a group that scrolls to
-keep its active marker in view, `interactivity`, and what is in a slide that is not active
-hidden from an assistive technology.
+Not yet: a `::column` of a `::before` or an `::after`, and what is in a slide
+that is not active hidden from an assistive technology.
 
 **A scroll marker group of links lights the one scrolled to** (CSS Overflow
 5, 3.1.2 and 3.1.7):
@@ -15181,7 +15200,14 @@ part of a table a block. Its baselines are its content's, past its
 `<legend>`: aligned by its first baseline in a flex box or a grid, it
 stands by the first line after the legend.
 
+**A `::before` or an `::after` is a scroll container where its `overflow`
+says so**, as an element is: the wheel and a finger scroll it, it keeps its
+place as the document is built again, and the page hears its `scroll` at the
+element.
+
 **A fieldset's legend is in its border** (HTML 15.3.13).
+A fieldset's `overflow` is of what else it holds: the legend is not clipped by
+it, nor scrolled.
 Its rendered legend is its first `<legend>` child that neither floats nor is
 absolutely positioned, whatever comes before it.
 It is as wide as it needs, placed across the fieldset's content box by its

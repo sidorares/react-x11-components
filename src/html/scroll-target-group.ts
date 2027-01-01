@@ -20,13 +20,14 @@
  * (`scroll-buttons.ts`), since a cascade has no element view: the view
  * works it out after each layout and each scroll (`noteScrollMarkers`)
  * and tells a change as one of `-rx-scroll-marker`, an attribute nothing
- * has. Only the block axis down the page and the inline axis across it
- * are read, as the page has them: a group in a vertical writing mode is
- * read as a horizontal one.
+ * has. The targets are told apart along the scroller's block axis first, and
+ * then along its inline one.
  */
 
 import type { Element } from 'domhandler';
+import { compareDocumentPosition } from 'domutils';
 
+import { verticalMode } from './css/style.js';
 import { flatParentOf } from './dom.js';
 import type { Box } from './layout/boxes.js';
 import { isScroller, scrollStateOf } from './layout/scroll.js';
@@ -56,7 +57,16 @@ export interface MarkerGeometry {
   /** An element's first box, or null for none. */
   boxOf(el: Element): Box | null;
   /** Where a box's border box is, an inline one's around its fragments. */
-  placeOf(box: Box): { x: number; y: number };
+  placeOf(box: Box): { x: number; y: number; width: number; height: number };
+  /** How far from the scrollport's start a box's start is where a scroll
+   *  brings it into view: its `scroll-snap-align`, in the scroller's
+   *  `scroll-padding` and with its `scroll-margin` (CSSOM View 7.1). */
+  alignOf(
+    scroller: Box | null,
+    box: Box,
+    axis: 'x' | 'y',
+    port: number,
+  ): number;
   /** A scroller's current scroll target (CSS Overflow 5, 3.1.6): the
    *  element the scroll that left it where it is brought into view. */
   aimOf(scroller: Box | null): Element | null;
@@ -163,7 +173,11 @@ function axisOf(
       position,
       port,
       range: Math.max(0, size - port),
-      at: (box) => geometry.placeOf(box)[axis] - start + position,
+      at: (box) =>
+        geometry.placeOf(box)[axis] -
+        start +
+        position -
+        geometry.alignOf(scroller, box, axis, port),
     };
   }
   const view = geometry.viewport;
@@ -175,7 +189,8 @@ function axisOf(
     position,
     port,
     range: Math.max(0, size - port),
-    at: (box) => geometry.placeOf(box)[axis],
+    at: (box) =>
+      geometry.placeOf(box)[axis] - geometry.alignOf(null, box, axis, port),
   };
 }
 
@@ -260,7 +275,26 @@ function aimedAt<T extends { targets: { target: Element }[] }>(
       : null;
     if (column) return holding(column);
   }
-  return null;
+  // or the last one before it in the tree, whose section it is in (WPT's
+  // targeted-scroll-marker-selection)
+  if (!aim) return null;
+  let before: T | null = null;
+  let nearest: Element | null = null;
+  for (const item of items) {
+    for (const { target } of item.targets) {
+      if (columnOf(target) || !precedes(target, aim)) continue;
+      if (nearest && !precedes(nearest, target)) continue;
+      nearest = target;
+      before = item;
+    }
+  }
+  return before;
+}
+
+/** Whether `a` comes before `b` in the tree, and holds none of it. */
+function precedes(a: Element, b: Element): boolean {
+  // domutils' PRECEDING without its CONTAINS
+  return (compareDocumentPosition(a, b) & 10) === 2;
 }
 
 /**
@@ -314,7 +348,10 @@ export function activeScrollMarker(
     let chosen = items;
     const aimed = aimedAt(items, geometry.aimOf(scroller), geometry);
     if (aimed) chosen = [aimed];
-    for (const axis of ['y', 'x'] as const) {
+    // the scroller's block axis first (WPT's scroll-marker-selection-in-2d)
+    for (const axis of scroller && verticalMode(scroller.style.writingMode)
+      ? (['x', 'y'] as const)
+      : (['y', 'x'] as const)) {
       if (chosen.length < 2) break;
       const read = axisOf(scroller, axis, geometry);
       if (!read) break;
