@@ -16,7 +16,7 @@
 // and quickly is not, and that is the part worth importing.
 import type { Element } from 'domhandler';
 
-import { parseMath, parseMathNumberWith } from './calc.js';
+import { parseMath, parseMathNumber, parseMathNumberWith } from './calc.js';
 import { hasRandom, representative, validRandoms } from './random.js';
 import { specifiedValue, unescapeIdent } from './specified.js';
 import { requestKeyed, resolveUrl } from '../url.js';
@@ -5485,12 +5485,22 @@ export function familyList(value: string): string | null {
 }
 
 /** A `@font-face`'s `font-weight`: one weight, or the range a variable face
- *  covers. `auto` — the file's own range — is taken to be every weight. */
+ *  covers. `auto` — the file's own range — is taken to be every weight. A
+ *  calculation that comes to no weight makes it `normal`, as in Chrome: what
+ *  it comes to is not known where the value is parsed. */
 function faceWeight(value: string): [number, number] | null {
-  const parts = value.trim().toLowerCase().split(/\s+/);
+  const parts = splitValue(value.trim().toLowerCase());
+  let none = false;
   const one = (p: string): number | null => {
     if (p === 'normal') return 400;
     if (p === 'bold') return 700;
+    if (isMathFunction(p)) {
+      const n = parseMathNumber(p);
+      if (n === null) return null;
+      if (n >= 1 && n <= 1000) return n;
+      none = true;
+      return 400;
+    }
     if (!/^\d+(?:\.\d+)?$/.test(p)) return null;
     const n = Number(p);
     return n >= 1 && n <= 1000 ? n : null;
@@ -5504,6 +5514,7 @@ function faceWeight(value: string): [number, number] | null {
   const a = one(parts[0]);
   const b = one(parts[1]);
   if (a === null || b === null) return null;
+  if (none) return [400, 400];
   return a <= b ? [a, b] : [b, a];
 }
 

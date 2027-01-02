@@ -9,6 +9,7 @@ import { cleanup } from 'react-x11/test';
 import { fontAxes } from '../../src/html/layout/axes.js';
 import type { FaceSettings } from '../../src/html/layout/axes.js';
 import type { DocumentRun, FontsLike } from '../../src/html/layout/inline.js';
+import { faceMatching } from '../../src/html/css/parse.js';
 import { linesOf, metric, render, view } from './harness.js';
 
 afterEach(cleanup);
@@ -145,4 +146,12 @@ metric('a mark is as small as the small capital it is on', async () => {
     spans.map((s) => s.text),
     ['T', 'A\u0300B'],
   );
+});
+
+test("a face's weight of a calculation is the weight it comes to, or normal", () => {
+  const weight = (value: string) => faceMatching({ weight: value })?.weight;
+  assert.deepEqual(weight('calc(300 * 2) 900'), [600, 900]);
+  assert.deepEqual(weight('calc(2000) calc(0)'), [400, 400]);
+  assert.deepEqual(weight('calc(0 / 0)'), [400, 400]);
+  assert.equal(weight('2000'), undefined);
 });
