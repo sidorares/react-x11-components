@@ -5567,3 +5567,54 @@ test('a press on the page activates the frames of its document Picture-in-Pictur
   await s.press();
   assert.equal(await s.until('active'), 'true true');
 });
+
+test('a window is laid out for its opener the moment it is opened, and a Picture-in-Picture one is held under the screen', async () => {
+  const s = await scene(
+    page(`
+      const look = (w) => {
+        const b = w.document.body.appendChild(w.document.createElement('button'));
+        b.textContent = 'press';
+        const r = b.getBoundingClientRect();
+        const hit = w.document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === b;
+        b.remove();
+        return [r.width > 0, hit].join();
+      };
+      const turns = [
+        () => {
+          const w = window.open('', '', 'width=180,height=120');
+          console.log('opened', w.innerWidth, w.innerHeight, look(w));
+        },
+        async () => {
+          self.pip = await documentPictureInPicture.requestWindow();
+          self.first = pip.innerWidth;
+          console.log('first', first < innerWidth, look(pip));
+        },
+        () => {
+          pip.resizeTo(innerWidth * 2, 50);
+          console.log('most', pip.innerWidth < innerWidth, pip.innerWidth > first);
+          self.most = pip.innerWidth;
+        },
+        async () => {
+          pip = await documentPictureInPicture.requestWindow();
+          console.log('kept', pip.innerWidth === most);
+        },
+        async () => {
+          pip = await documentPictureInPicture.requestWindow({ preferInitialWindowPlacement: true });
+          console.log('again', pip.innerWidth === first);
+        },
+      ];
+      addEventListener('mousedown', () => turns.shift()());
+    `),
+    {},
+  );
+  await s.press();
+  assert.equal(await s.until('opened'), '180 120 true,true');
+  await s.press();
+  assert.equal(await s.until('first'), 'true true,true');
+  await s.press();
+  assert.equal(await s.until('most'), 'true true');
+  await s.press();
+  assert.equal(await s.until('kept'), 'true');
+  await s.press();
+  assert.equal(await s.until('again'), 'true');
+});

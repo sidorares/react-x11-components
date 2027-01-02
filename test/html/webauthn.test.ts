@@ -4,9 +4,10 @@
 // waits and what fails at once, and what a page reads of a credential.
 import assert from 'node:assert/strict';
 import { afterEach, test as nodeTest } from 'node:test';
-import { act, cleanup, renderX11 } from 'react-x11/test';
+import { act, cleanup, renderX11, userEvent } from 'react-x11/test';
 
 import { Html, preloadHtmlScripts } from '../../src/html/index.js';
+import type { HtmlDevices, HtmlWalletRequest } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import {
   VirtualAuthenticator,
@@ -357,4 +358,147 @@ test('a digital credential request is checked and then waits for a wallet there 
   assert.equal(await shown.until('bogus'), 'TypeError');
   assert.equal(await shown.until('unactivated'), 'NotAllowedError');
   assert.equal(await shown.until('allows'), 'true false');
+});
+
+/** A page whose every press of Space on its button runs its next step. */
+async function pressed(
+  steps: string,
+  devices: HtmlDevices,
+): Promise<{ logs: string[]; step(until: string): Promise<string> }> {
+  const logs: string[] = [];
+  await renderX11(
+    h(Html, {
+      source: `<!doctype html><button id="b">b</button><script>
+        const ask = (protocol, signal) => ({ digital: { requests: [{ protocol, data: { a: 1 } }] }, signal });
+        const said = (tag, p) => p.then(
+          (c) => console.log(tag, c.constructor.name, JSON.stringify(c.data ?? c.code)),
+          (e) => console.log(tag, e && e.name));
+        const steps = [${steps}];
+        b.onclick = () => steps.shift()();
+        b.focus();
+      </script>`,
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        devices,
+        log: (_level: string, text: string) => void logs.push(text),
+      },
+    }),
+    { width: 300, height: 200 },
+  );
+  return {
+    logs,
+    async step(until) {
+      await userEvent.key(0x20);
+      for (const end = Date.now() + 5000; ;) {
+        const line = logs.find((l) => l.startsWith(`${until} `));
+        if (line) return line.slice(until.length + 1);
+        assert.ok(Date.now() < end, `no ${until}, in:\n${logs.join('\n')}`);
+        await act(() => new Promise((go) => setTimeout(go, 5)));
+      }
+    },
+  };
+}
+
+test('a digital credential request is the host’s wallet’s to answer, one at a time', async () => {
+  const asked: HtmlWalletRequest[] = [];
+  const aborted: boolean[] = [];
+  const answers: (object | null | 'wait')[] = [
+    { protocol: 'org-iso-mdoc', data: { response: [1, { b: 2 }] } },
+    null,
+    { protocol: 'openid4vci', data: 'issued' },
+    'wait',
+    'wait',
+    { protocol: 'org-iso-mdoc', data: 'next' },
+  ];
+  const shown = await pressed(
+    `() => said('given', navigator.credentials.get(ask('org-iso-mdoc'))),
+     () => said('declined', navigator.credentials.get(ask('org-iso-mdoc'))),
+     () => said('issued', navigator.credentials.create(ask('openid4vci'))),
+     () => { self.stop = new AbortController();
+       said('aborted', navigator.credentials.get(ask('org-iso-mdoc', stop.signal))); console.log('asked 1'); },
+     () => { said('second', navigator.credentials.get(ask('org-iso-mdoc')));
+       Promise.resolve().then(() => console.log('microtask 1')); },
+     () => { stop.abort(); const f = document.body.appendChild(document.createElement('iframe'));
+       const nav = f.contentWindow.navigator;
+       said('gone', nav.credentials.get(ask('org-iso-mdoc'))); f.remove(); },
+     () => said('after', navigator.credentials.get(ask('org-iso-mdoc')))`,
+    {
+      wallet: {
+        request: (request, signal) => {
+          asked.push(request);
+          signal.addEventListener('abort', () => aborted.push(true));
+          const answer = answers.shift();
+          return answer === 'wait'
+            ? new Promise(() => {})
+            : Promise.resolve(answer as { protocol: string; data: unknown });
+        },
+      },
+    },
+  );
+  assert.equal(
+    await shown.step('given'),
+    'DigitalCredential {"response":[1,{"b":2}]}',
+  );
+  assert.deepEqual(asked[0], {
+    kind: 'get',
+    requests: [{ protocol: 'org-iso-mdoc', data: { a: 1 } }],
+    origin: 'https://example.test',
+    topOrigin: 'https://example.test',
+  });
+  assert.equal(await shown.step('declined'), 'NotAllowedError');
+  assert.equal(await shown.step('issued'), 'DigitalCredential "issued"');
+  assert.equal(asked[2].kind, 'create');
+  await shown.step('asked');
+  assert.equal(await shown.step('second'), 'NotAllowedError');
+  assert.ok(
+    shown.logs.indexOf('microtask 1') <
+      shown.logs.indexOf('second NotAllowedError'),
+  );
+  assert.equal(asked.length, 4, 'the second never reached the wallet');
+  assert.equal(await shown.step('gone'), 'AbortError');
+  assert.ok(shown.logs.includes('aborted AbortError'));
+  assert.equal(aborted.length, 2);
+  assert.equal(await shown.step('after'), 'DigitalCredential "next"');
+});
+
+test('a one-time code is the host’s to hand over, and no credential of a page’s to store', async () => {
+  const codes = ['123', null];
+  const shown = await pressed(
+    `async () => {
+       const code = navigator.credentials.get({ otp: { transport: ['sms'] } });
+       said('code', code);
+       said('stored', navigator.credentials.store(await code));
+       said('cancelled', navigator.credentials.get({ otp: { transport: ['sms'] } }));
+     }`,
+    {
+      oneTimeCode: (origin) => {
+        assert.equal(origin, 'https://example.test');
+        return Promise.resolve(codes.shift() ?? null);
+      },
+    },
+  );
+  assert.equal(await shown.step('code'), 'OTPCredential "123"');
+  assert.equal(await shown.step('cancelled'), 'AbortError');
+  assert.ok(shown.logs.includes('stored NotSupportedError'));
+});
+
+test('a password is asked for and made by a document of one origin with all around it, and by no opaque one', async () => {
+  const code = (name: string) =>
+    `<script>for (const what of ['get', 'create', 'store']) {
+      const data = { id: 'a', password: 'b' };
+      navigator.credentials[what](what === 'get' ? { password: true }
+        : what === 'create' ? { password: data } : new PasswordCredential(data))
+        .then(() => 'ok', (e) => e.name).then((r) => top.postMessage('${name}-' + what + ' ' + r, '*'));
+    }<\/script>`.replaceAll('"', '&quot;');
+  const shown = await page(
+    `<script>onmessage = (e) => console.log(e.data);</script>
+     <iframe srcdoc="${code('own')}"></iframe>
+     <iframe sandbox="allow-scripts" srcdoc="${code('boxed')}"></iframe>`,
+    [],
+  );
+  for (const what of ['get', 'create', 'store']) {
+    assert.equal(await shown.until(`own-${what}`), 'ok');
+    assert.equal(await shown.until(`boxed-${what}`), 'SecurityError');
+  }
 });

@@ -3159,6 +3159,12 @@ check what they are handed and then reject with `NotAllowedError`, as Chrome's d
 for a site its user has not installed or has refused, so a page goes on as it
 does there.
 
+**What a site says can be read offline is kept, and shown nowhere.**
+`registration.index` (Content Index) keeps each entry a page adds with its
+registration, in the profile too, and lists and deletes them: an entry's URL is
+in the registration's scope and its icons are at HTTP URLs, which are not fetched.
+An application has no list of them yet, so no `contentdelete` is told.
+
 **Private state tokens are there, turned off.**
 `document.hasPrivateToken()` and `hasRedemptionRecord()` answer `false`, a
 request whose `privateToken` would ask an issuer for a token or redeem one
@@ -5429,6 +5435,19 @@ Not here yet: a top-level navigation upgraded by
 redirects held to `form-action`, `navigate-to`, and a policy for an `<object>`
 or an `<embed>`'s plug-in, which no document here has.
 
+### Document Policy
+
+A document's `Document-Policy`, and its `Document-Policy-Report-Only`, are read for four configuration points (WICG's Document Policy), each a boolean, and any other is passed over:
+
+- `sync-xhr=?0` makes every synchronous `XMLHttpRequest` a `NetworkError`.
+- `network-efficiency-guardrails` tells the page of each stylesheet and JSON response that came with no `Content-Encoding`. It blocks nothing.
+- `force-load-at-top` and `expect-no-linked-resources` are about the document's load, and the first two are what is reported.
+
+A violation is a `document-policy-violation` report to the page's `ReportingObserver`s and to the endpoint the policy's `report-to` names, else `default`.
+
+What a frame's document has to have is the frame's `policy` attribute with the `Require-Document-Policy` of the document around it and what that one was itself required to have, the stricter of each.
+It goes with the frame's request as `Sec-Required-Document-Policy`, and a response whose `Document-Policy` does not have it is not shown, as one that refuses to be framed is not.
+
 ### Connection allowlists
 
 **A `Connection-Allowlist` header is the whole of where a document may
@@ -6519,6 +6538,7 @@ It exits as the page calls `exitPictureInPicture()`, as `disablePictureInPicture
 With no popups, nothing opens and the request is refused with `NotAllowedError`.
 Its checks are Document Picture-in-Picture 2.1's: a top-level window, and no Picture-in-Picture window itself, with the user's gesture, which it spends, and a width only with a height.
 One window at a time: the one before closes.
+It is held to four fifths of the screen either way, however it is asked for or resized, and where nothing says its size it is two fifths of it, or what the last one was left at, unless `preferInitialWindowPlacement` asks for the first size again.
 Its document is in its opener's mode, and `enter` is told after the request resolves.
 The window and its opener share the user's activation either way, its `resizeTo()` and `resizeBy()` need it, it shows nothing fullscreen, and it closes as its opener's document goes and as its own does.
 A node a script appends from the opener's document into it is not yet taken out of the opener's.
@@ -6564,7 +6584,8 @@ Nothing is made up, and what tells a page of the machine or its user is asked fo
 - **Badging API**: `navigator.setAppBadge()` and `clearAppBadge()`, in a window and any worker, tell `devices.badge` a count, `'flag'` or null, with the origin. They resolve whether or not anything shows one, and a frame of another origin than its page's is refused.
 - **Window Management**: `getScreenDetails()`, behind `window-management`, answers `devices.screens()`, or the one screen the page's `screen` measures. `screen.isExtended` says whether there are more than one without a permission. `requestFullscreen({ screen })` stays on the screen the window is on.
 - **Input Device Capabilities**: an event of the user's says what made it in `sourceCapabilities`, so a page tells a mouse's event a tap made by its `firesTouchEvents`. A focus event says null.
-- **WebOTP**: `OTPCredential` is there, and a `credentials.get({ otp })` waits until its signal aborts it, since no message reaches a page here.
+- **WebOTP**: `credentials.get({ otp })` resolves with an `OTPCredential` of the code `devices.oneTimeCode(origin, signal)` answers, and rejects with `AbortError` where it answers null.
+  With no such seam it waits until its signal aborts it, since no message reaches a page here.
 
 `devices.watch` tells a page that the `'screens'` or the `'managed'` configuration moved, as it does of the posture and the battery.
 A hidden page is told of no battery event until it is shown.
@@ -6603,7 +6624,9 @@ These are Chromium's where the specification leaves the client a choice:
 
 A password or a federated credential is made and stored nowhere, and `store()` keeps nothing.
 `DigitalCredential` (Digital Credentials) and the `digital` member of `get()` and `create()` check a request as a browser does, in its order: an opaque origin is `SecurityError`, a document the `digital-credentials-get` or `-create` policy does not reach `NotAllowedError`, no request, or none of a protocol here, `TypeError`, no user activation `NotAllowedError`, and data that is no JSON `TypeError`.
-What passes goes to a wallet, of which there is none here, so only its signal ends it.
+What passes is shown to `devices.wallet` (`HtmlWallet`), which answers what the user's wallet did, in the protocol it answered by, or null where they declined, which is `NotAllowedError`.
+With no wallet the request waits until its signal aborts it.
+One request is under way at a time in a page and its frames, a second being `NotAllowedError`, and one ends with `AbortError` as its document goes or is hidden in the back-forward cache.
 `userAgentAllowsProtocol()` is true of OpenID4VP's three presentation protocols, `org-iso-mdoc` and `openid4vci`.
 `conditional` mediation waits for an autofill choice that is never shown, so only its signal ends it.
 
