@@ -597,6 +597,40 @@ const INSTALL = `(function () {
   install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, trackStreams, textTracks, csp, smil, storageManager, pathData, worklets, paintImages, trustedTypes, softNavigation, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, navigatorApis, peripheralApis, machineApis, shapedText, deviceIdl, usbApis, bluetoothApis, sensors, pressure, mediaRecorder, credentials, payment, speech, background, privateTokens, observable, boxQuads, webnn, webnnOps, named, worker, stackNatives);
 })()`;
 
+/** V8's code cache of `INSTALL`, once a realm has been made in this thread
+ *  or one was handed to it. */
+let installCache: Uint8Array | null = null;
+
+/** The cache, for a thread that makes realms of its own: a worker's. */
+export function facadeCache(): Uint8Array | null {
+  return installCache;
+}
+
+export function useFacadeCache(cache: Uint8Array | null | undefined): void {
+  installCache ??= cache ?? null;
+}
+
+/**
+ * Compile `INSTALL` into `context` and run it. A script cannot be shared
+ * between contexts, since its `import()` callback is one engine's, and
+ * `keepCompiledApart` has turned off the cache V8 keeps by a source's text,
+ * so every realm parsed and compiled the whole facade again: 150 ms of the
+ * 300 a worker took to start. V8's code cache carries that work from one
+ * realm to the next, of the thread or another.
+ */
+function installFacade(context: object, importer: unknown): void {
+  const script = new vm.Script(INSTALL, {
+    filename: FACADE,
+    ...(installCache && { cachedData: installCache }),
+    importModuleDynamically: importer as never,
+  });
+  script.runInContext(context);
+  // made after it ran, so the functions the install compiled are in it
+  if (!installCache || script.cachedDataRejected) {
+    installCache = script.createCachedData?.() ?? null;
+  }
+}
+
 /**
  * A promise the context's own queue settles, awaited by entering the
  * context until it has. A module's `evaluate()` answers one: on Node 20, and
@@ -1172,7 +1206,7 @@ export class ScriptEngine {
       this._options.worker === true;
     // under a name of its own, which the page's stacks leave out
     // (`lockStacks`)
-    run(INSTALL, FACADE);
+    installFacade(this._context, this._importer);
     this._promises = run('Promise.prototype') as object;
     this._global = run('globalThis') as object;
     for (
