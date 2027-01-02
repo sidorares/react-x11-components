@@ -7070,6 +7070,17 @@ and in its layout, which is what leaves a scroll and a transform out: anything
 new that moves a box after its layout is taken off in `shownBoxes`' `dx` and
 `dy`, or a page is told of a shift for it.
 
+**A page's `Profiler` shows a frame only where the runtime says its script ran
+in the page's own realm** (`scripts/profiler.ts`). The runtime samples the
+thread, so every sample has the host's frames in it, the facade's and other
+origins'. Three things are load-bearing. **Whose a script is, its context says,
+never its URL**, and that stands on V8's compilation cache being off
+(`keepCompiledApart`). **What it is called is what the host compiled it as**
+(`embedderName`), since a `//# sourceURL` is the script's to claim: so anything
+new the engine compiles into a realm is named `engine:…`, or a page reads its
+functions in a trace. And **anything new that runs another origin's script with
+its errors muted calls `_noteMuted`**, or that script's functions are told.
+
 **A long animation frame is put together on the host, from notes nobody makes
 until a page observes one** (`LongFrames`, `ScriptRunner.noteFrames`). The
 engine tells it each task and each script it runs, the facade each callback
