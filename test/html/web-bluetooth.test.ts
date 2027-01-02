@@ -289,6 +289,151 @@ test('a device forgotten is known no more, and a page that goes lets go of its d
   assert.equal(bluetooth.connections('aa'), 0);
 });
 
+const sig = (hex: string): string => `0000${hex}-0000-1000-8000-00805f9b34fb`;
+
+/** The band with a service of heart rates, and what a page does with it once
+ *  connected, `d` the device. */
+async function banded(go: string, services = "['heart_rate']") {
+  const bluetooth = nearby();
+  const heart = bluetooth.give('aa', HEART);
+  const rate = bluetooth.give('aa', sig('2a37'), heart, ['read', 'notify']);
+  rate.value = Uint8Array.of(1, 2);
+  const limit = bluetooth.give('aa', sig('2a39'), heart, ['write']);
+  const serial = bluetooth.give('aa', sig('2a25'), heart, ['read']);
+  const config = bluetooth.give('aa', sig('2902'), rate);
+  bluetooth.give('aa', sig('180f'));
+  const p = await page(
+    `var d, fail = function (e) { return failed(e); };
+     pressed(function () {
+       if (d) return;
+       navigator.bluetooth.requestDevice({ filters: [{ name: 'Band' }], optionalServices: ${services} }).then(function (got) {
+         d = got; return d.gatt.connect();
+       }).then(go).catch(function (e) { say('threw', failed(e)); });
+     });
+     var go = async function () { ${go} };
+     say('listening', 1);`,
+    bluetooth,
+  );
+  await p.until('listening');
+  await p.press();
+  return { bluetooth, p, heart, rate, limit, serial, config };
+}
+
+test('a page reaches the services it named, and of those nothing that is blocklisted', async () => {
+  const { p } = await banded(
+    `var s = await d.gatt.getPrimaryService('heart_rate'), all = await d.gatt.getPrimaryServices();
+     var c = await s.getCharacteristic(0x2a37), cs = await s.getCharacteristics();
+     var x = await c.getDescriptor('gatt.client_characteristic_configuration');
+     say('had', [all.length, all[0] === s, s.device === d, s.isPrimary, cs.map(function (c) { return c.uuid.slice(4, 8); }),
+       cs[0] === c, c.service === s, c.properties.notify, c.properties.write, c.value, x.characteristic === c, x.uuid.slice(4, 8)]);
+     say('not', await Promise.all([
+       d.gatt.getPrimaryService('battery_service').catch(fail),
+       s.getCharacteristic('serial_number_string').catch(fail),
+       s.getCharacteristic('battery_level').catch(fail),
+       x.writeValue(new Uint8Array(1)).catch(fail),
+       c.writeValueWithResponse(new Uint8Array(1)).catch(fail),
+       c.writeValue(new Uint8Array(513)).catch(fail),
+     ]).then(function (all) { return all.map(function (e) { return e.slice(0, e.indexOf(':')); }); }));`,
+  );
+  assert.deepEqual(await p.until('had'), [
+    1,
+    true,
+    true,
+    true,
+    ['2a37', '2a39'],
+    true,
+    true,
+    true,
+    false,
+    null,
+    true,
+    '2902',
+  ]);
+  assert.deepEqual(await p.until('not'), [
+    'SecurityError',
+    'SecurityError',
+    'NotFoundError',
+    'SecurityError',
+    'NotSupportedError',
+    'InvalidModificationError',
+  ]);
+  cleanup();
+  const { p: none } = await banded(
+    `say('none', await d.gatt.getPrimaryServices().catch(fail));`,
+    '[]',
+  );
+  assert.match(
+    String(await none.until('none')),
+    /^SecurityError: Origin is not allowed to access any service/,
+  );
+});
+
+test('a characteristic is read, written and heard of, its event before its promise', async () => {
+  const { p, bluetooth, rate, limit } = await banded(
+    `var s = await d.gatt.getPrimaryService('heart_rate');
+     var c = await s.getCharacteristic('heart_rate_measurement'), w = await s.getCharacteristic(0x2a39);
+     var seen = [], list = function (v) { return Array.from(new Uint8Array(v.buffer)); };
+     [c, s, d, navigator.bluetooth].forEach(function (on, i) {
+       on.addEventListener('characteristicvaluechanged', function (e) { seen.push(i, e.target === c); });
+     });
+     var v = await c.readValue();
+     say('read', [list(v), v === c.value, seen]); seen = [];
+     await w.writeValue(Uint8Array.of(7, 8)); say('wrote', list(w.value));
+     say('same', (await c.startNotifications()) === c);
+     navigator.bluetooth.oncharacteristicvaluechanged = function (e) { say('heard', list(e.target.value)); };`,
+  );
+  assert.deepEqual(await p.until('read'), [
+    [1, 2],
+    true,
+    [0, true, 1, true, 2, true, 3, true],
+  ]);
+  assert.deepEqual(await p.until('wrote'), [7, 8]);
+  assert.deepEqual([...limit.value], [7, 8]);
+  assert.equal(await p.until('same'), true);
+  await act(async () => {
+    // one nobody asked for is not told
+    bluetooth.send('aa', limit, Uint8Array.of(9));
+    bluetooth.send('aa', rate, Uint8Array.of(3));
+  });
+  assert.deepEqual(await p.until('heard'), [3]);
+});
+
+test('what a device had goes with its connection, and with the service it was of', async () => {
+  const { p, bluetooth, heart } = await banded(
+    `var s = await d.gatt.getPrimaryService('heart_rate'), c = await s.getCharacteristic(0x2a37);
+     var under = c.readValue().catch(fail); d.gatt.disconnect();
+     say('cut', await under);
+     say('off', [await s.getCharacteristics().catch(fail), await d.gatt.getPrimaryServices().catch(fail)]);
+     await d.gatt.connect();
+     var again = await d.gatt.getPrimaryService('heart_rate'); c = await again.getCharacteristic(0x2a37);
+     say('old', [await s.getCharacteristics().catch(fail), again === s]);
+     addEventListener('mousedown', function () { Promise.all([again.getCharacteristics().catch(fail), c.readValue().catch(fail)]).then(function (r) { say('removed', r); }); });
+     say('pressme', 1);`,
+  );
+  assert.match(
+    String(await p.until('cut')),
+    /^NetworkError: GATT Server is disconnected\. Cannot perform GATT operations/,
+  );
+  assert.deepEqual(
+    ((await p.until('off')) as string[]).map((e) => e.slice(0, 76)),
+    [
+      'NetworkError: GATT Server is disconnected. Cannot retrieve characteristics. (Re)',
+      'NetworkError: GATT Server is disconnected. Cannot retrieve services. (Re)con',
+    ].map((e) => e.slice(0, 76)),
+  );
+  assert.deepEqual(await p.until('old'), [
+    `InvalidStateError: Service with UUID ${HEART} is no longer valid. Remember to retrieve the service again after reconnecting.`,
+    false,
+  ]);
+  await p.until('pressme');
+  bluetooth.take('aa', heart);
+  await p.press();
+  assert.deepEqual(
+    await p.until('removed'),
+    new Array(2).fill('InvalidStateError: GATT Service no longer exists.'),
+  );
+});
+
 test('a policy without bluetooth, and a page that is not secure, have none of it', async () => {
   const p = await page(
     `navigator.bluetooth.getAvailability().then(function (v) { say('there', v); });

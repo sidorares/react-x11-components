@@ -47,11 +47,15 @@ export interface StorageManagerDeps {
   };
   WritableStream: unknown;
   WritableStreamDefaultWriter: unknown;
+  /** What a handle to something the user picked asks of the host, and a file
+   *  it answered with (`picked-files.ts`). */
+  picked(what: string, given: unknown): Promise<unknown>;
+  hostFile(told: unknown): unknown;
   /** What else this storage key keeps, for `estimate()`: IndexedDB's bytes,
    *  and the Cache API's and the service worker registrations', which a
    *  worker's page process holds. */
-  idbUsage(): number;
-  cacheUsage(): Promise<{
+  idbUsage(first: boolean): number;
+  cacheUsage(first: boolean): Promise<{
     caches: number;
     serviceWorkerRegistrations?: number;
   }>;
@@ -67,11 +71,18 @@ export function installStorageManager(D: StorageManagerDeps): {
   dedicatedWorker(): Record<string, unknown>;
   /** What only a window has: `persist()`. */
   worker(): void;
+  /** A storage access handle's `getDirectory()` and `estimate()`. */
+  firstDirectory(): Promise<unknown>;
+  firstEstimate(): Promise<unknown>;
   /** A handle as a clone carries it, and made again from one. */
   handles: {
     is(value: unknown): boolean;
     data(value: unknown): { k: string; p: string[]; o: string };
     from(data: { k: string; p: string[]; o: string }): unknown;
+    /** A handle to what the user picked, from the host's word of it, and
+     *  what the host knows a handle by, null for what is none. */
+    picked(told: { r: number; k: string; n: string }): unknown;
+    place(value: unknown): { r?: number; p: string[] } | null;
   };
 } {
   type Any = any;
@@ -233,6 +244,10 @@ export function installStorageManager(D: StorageManagerDeps): {
     kind: 'file' | 'directory';
     /** The names from the root to the entry, the root's empty. */
     path: string[];
+    /** For what the user picked, or what is in it, the host's number for it,
+     *  which the path is from, and what it is called. */
+    root?: number;
+    name?: string;
   }
   const SLOTS = new WeakMap<object, HandleSlot>();
   const slotOf = (self: Any, iface: string, method: string): HandleSlot => {
@@ -247,12 +262,25 @@ export function installStorageManager(D: StorageManagerDeps): {
     }
     return slot;
   };
-  const handleOf = (kind: 'file' | 'directory', path: string[]): Any => {
+  const nameOf = (slot: HandleSlot): string =>
+    nameAt(slot.path) || (slot.name ?? '');
+  const placeOf = (slot: HandleSlot): Any => ({ r: slot.root, p: slot.path });
+  /** A handle to a path, in the file system `of` is in. */
+  const handleOf = (
+    kind: 'file' | 'directory',
+    path: string[],
+    of?: HandleSlot,
+  ): Any => {
     const obj =
       kind === 'file'
         ? new FileSystemFileHandle(TOKEN)
         : new FileSystemDirectoryHandle(TOKEN);
-    SLOTS.set(obj, { kind, path: path.slice() });
+    SLOTS.set(obj, {
+      kind,
+      path: path.slice(),
+      root: of?.root,
+      name: of?.name,
+    });
     defineProperty(obj, BRAND, { value: () => slotData(obj) });
     return obj;
   };
@@ -263,6 +291,7 @@ export function installStorageManager(D: StorageManagerDeps): {
   const BRAND = Symbol.for('react-x11 FileSystemHandle');
   const slotData = (obj: object): { k: string; p: string[] } | null => {
     const slot = SLOTS.get(obj);
+    if (slot?.root !== undefined) return { k: 'picked', p: [] };
     return slot ? { k: slot.kind, p: slot.path.slice() } : null;
   };
   const foreignData = (value: Any): { k: string; p: string[] } | null => {
@@ -278,6 +307,15 @@ export function installStorageManager(D: StorageManagerDeps): {
     }
   };
   const pathText = (path: string[]): string => JSONstringify(path);
+  /** What a path of a storage access handle's root starts with, which no
+   *  entry is named: it is of its origin's own tree, which the host reads it
+   *  by. */
+  const FIRST = '/';
+  /** An entry's name, which a root's path has none of. */
+  const nameAt = (path: string[]): string => {
+    const name = path[path.length - 1] ?? '';
+    return name === FIRST ? '' : name;
+  };
   /** A UUID made from a kind and a path, as Chrome's `getUniqueId()` is the
    *  same for every handle to one entry and another for another kind. */
   const uuidOf = (text: string): string => {
@@ -334,6 +372,35 @@ export function installStorageManager(D: StorageManagerDeps): {
     });
   };
 
+  /** Whether a handle may be read or changed (File System Access, 2.3): the
+   *  private file system's always may. */
+  const permission = (
+    self: Any,
+    method: string,
+    descriptor: Any,
+    ask: boolean,
+  ): Promise<string> =>
+    settle(() => {
+      const slot = slotOf(self, 'FileSystemHandle', method);
+      const mode = enumOf(
+        dictionary(descriptor, method, 'FileSystemHandle').mode,
+        ['read', 'readwrite'],
+        'read',
+        'FileSystemPermissionMode',
+        method,
+        'FileSystemHandle',
+      );
+      return slot.root === undefined
+        ? 'granted'
+        : (D.picked('permission', { ...placeOf(slot), mode, ask }) as Any);
+    });
+  /** What the host does not do for a handle the user picked. */
+  const ownOnly = (slot: HandleSlot, method: string): void => {
+    if (slot.root !== undefined) {
+      throw dom('NotSupportedError', `${method}() is not supported here.`);
+    }
+  };
+
   class FileSystemHandle {
     constructor(token: Any = undefined) {
       if (token !== TOKEN) throw illegal();
@@ -342,8 +409,7 @@ export function installStorageManager(D: StorageManagerDeps): {
       return slotOf(this, 'FileSystemHandle', 'kind').kind;
     }
     get name(): string {
-      const { path } = slotOf(this, 'FileSystemHandle', 'name');
-      return path.length ? path[path.length - 1] : '';
+      return nameOf(slotOf(this, 'FileSystemHandle', 'name'));
     }
     isSameEntry(other: Any = undefined): Promise<boolean> {
       let me: HandleSlot;
@@ -369,26 +435,24 @@ export function installStorageManager(D: StorageManagerDeps): {
       }
       return settle(
         () =>
-          me.kind === them.kind && pathText(me.path) === pathText(them.path),
+          me.kind === them.kind &&
+          me.root === them.root &&
+          pathText(me.path) === pathText(them.path),
       );
     }
     getUniqueId(): Promise<string> {
       return settle(() => {
-        const { kind, path } = slotOf(this, 'FileSystemHandle', 'getUniqueId');
-        return uuidOf(`${kind}\u0000${pathText(path)}`);
+        const slot = slotOf(this, 'FileSystemHandle', 'getUniqueId');
+        const { kind, path, root } = slot;
+        const where = root === undefined ? '' : `\u0000${root}`;
+        return uuidOf(`${kind}\u0000${pathText(path)}${where}`);
       });
     }
     queryPermission(): Promise<string> {
-      return settle(() => {
-        slotOf(this, 'FileSystemHandle', 'queryPermission');
-        return 'granted';
-      });
+      return permission(this, 'queryPermission', arguments[0], false);
     }
     requestPermission(): Promise<string> {
-      return settle(() => {
-        slotOf(this, 'FileSystemHandle', 'requestPermission');
-        return 'granted';
-      });
+      return permission(this, 'requestPermission', arguments[0], true);
     }
     /** The entry removed (Chrome's, File System Access): a directory with
      *  all it holds where `recursive` says so; the root left empty, a fresh
@@ -397,8 +461,9 @@ export function installStorageManager(D: StorageManagerDeps): {
       return settle(() => {
         const slot = slotOf(this, 'FileSystemHandle', 'remove');
         const { recursive } = dictionary(options, 'remove', 'FileSystemHandle');
-        const parent = slot.path.slice(0, -1);
-        const name = slot.path[slot.path.length - 1] ?? '';
+        ownOnly(slot, 'remove');
+        const name = nameAt(slot.path);
+        const parent = name ? slot.path.slice(0, -1) : slot.path;
         const path = slot.path.slice();
         return ongoing([path], () => {
           opfs(
@@ -422,10 +487,12 @@ export function installStorageManager(D: StorageManagerDeps): {
         if (arguments.length < 1) {
           throw argumentsRequired('move', 'FileSystemHandle', 1, 0);
         }
+        ownOnly(slot, 'move');
         let dir: string[];
         let name: string;
         const target = SLOTS.get(destination);
         if (target) {
+          ownOnly(target, 'move');
           if (target.kind !== 'directory') {
             throw failedToExecute(
               'move',
@@ -437,13 +504,13 @@ export function installStorageManager(D: StorageManagerDeps): {
           name =
             arguments.length > 1 && newName !== undefined
               ? usv(newName)
-              : (slot.path[slot.path.length - 1] ?? '');
+              : nameAt(slot.path);
         } else {
           dir = slot.path.slice(0, -1);
           name = usv(destination);
         }
         checkName(name, 'move', 'FileSystemHandle');
-        if (!slot.path.length) {
+        if (!nameAt(slot.path)) {
           throw dom(
             'InvalidModificationError',
             'The root of a file system cannot be moved.',
@@ -467,14 +534,14 @@ export function installStorageManager(D: StorageManagerDeps): {
     getFile(): Promise<Any> {
       return settle(() => {
         const slot = slotOf(this, 'FileSystemFileHandle', 'getFile');
+        if (slot.root !== undefined) {
+          return D.picked('file', placeOf(slot)).then(D.hostFile);
+        }
         const path = pathText(slot.path);
         const told = JSONparse(String(opfs('file', path)));
         const stamp = told.stamp;
-        return D.lazyFile(
-          slot.path[slot.path.length - 1] ?? '',
-          told.modified,
-          told.size,
-          () => D.bytesOfBase64(String(opfs('bytes', path, String(stamp)))),
+        return D.lazyFile(nameAt(slot.path), told.modified, told.size, () =>
+          D.bytesOfBase64(String(opfs('bytes', path, String(stamp)))),
         );
       });
     }
@@ -491,6 +558,12 @@ export function installStorageManager(D: StorageManagerDeps): {
           'createWritable',
           'FileSystemFileHandle',
         );
+        if (slot.root !== undefined) {
+          const option = keep ? 'keep' : '';
+          return D.picked('open', { ...placeOf(slot), option }).then((t) =>
+            makeWritable(String(t), mode, () => D.picked('close', { t })),
+          );
+        }
         checkIdle(slot.path);
         const token = String(
           opfs('wopen', pathText(slot.path), mode, keep ? 'keep' : ''),
@@ -540,14 +613,11 @@ export function installStorageManager(D: StorageManagerDeps): {
   const DirectoryIteratorPrototype = Object.create(AsyncIteratorPrototype);
   const nextOf = (it: Any): Promise<Any> => {
     if (it.done) return Promise_.resolve({ value: undefined, done: true });
-    return settle(() => {
-      const listed: [string, 'file' | 'directory'][] = JSONparse(
-        String(opfs('list', pathText(it.path))),
-      );
+    const step = (listed: [string, 'file' | 'directory'][]): Any => {
       for (const [name, kind] of listed) {
         if (it.seen.has(name)) continue;
         it.seen.add(name);
-        const handle = handleOf(kind, [...it.path, name]);
+        const handle = handleOf(kind, [...it.path, name], it.slot);
         const value =
           it.kind === 'keys'
             ? name
@@ -558,7 +628,12 @@ export function installStorageManager(D: StorageManagerDeps): {
       }
       it.done = true;
       return { value: undefined, done: true };
-    }).catch((error: Any) => {
+    };
+    return settle(() =>
+      it.slot.root === undefined
+        ? step(JSONparse(String(opfs('list', pathText(it.path)))))
+        : D.picked('list', placeOf(it.slot)).then((l) => step(l as Any)),
+    ).catch((error: Any) => {
       it.done = true;
       throw error;
     });
@@ -609,6 +684,7 @@ export function installStorageManager(D: StorageManagerDeps): {
     const it = Object.create(DirectoryIteratorPrototype);
     ITERATORS.set(it, {
       path: slot.path.slice(),
+      slot,
       kind,
       seen: new Set<string>(),
       done: false,
@@ -633,8 +709,15 @@ export function installStorageManager(D: StorageManagerDeps): {
       const n = usv(name);
       const o = dictionary(options, method, 'FileSystemDirectoryHandle');
       checkName(n, method, 'FileSystemDirectoryHandle');
-      opfs('get', pathText(slot.path), n, o.create ? `${kind}+` : kind);
-      return handleOf(kind, [...slot.path, n]);
+      const option = o.create ? `${kind}+` : kind;
+      const made = () => handleOf(kind, [...slot.path, n], slot);
+      if (slot.root !== undefined) {
+        return D.picked('get', { ...placeOf(slot), name: n, option }).then(
+          made,
+        );
+      }
+      opfs('get', pathText(slot.path), n, option);
+      return made();
     });
 
   class FileSystemDirectoryHandle extends FileSystemHandle {
@@ -694,6 +777,14 @@ export function installStorageManager(D: StorageManagerDeps): {
           'FileSystemDirectoryHandle',
         );
         checkName(n, 'removeEntry', 'FileSystemDirectoryHandle');
+        if (slot.root !== undefined) {
+          const option = o.recursive ? 'recursive' : '';
+          return D.picked('remove', {
+            ...placeOf(slot),
+            name: n,
+            option,
+          }).then(() => undefined);
+        }
         opfs(
           'remove',
           pathText(slot.path),
@@ -718,6 +809,7 @@ export function installStorageManager(D: StorageManagerDeps): {
           );
         }
         const mine = slot.path;
+        if (them.root !== slot.root) return null;
         if (them.path.length < mine.length) return null;
         for (let i = 0; i < mine.length; i++) {
           if (them.path[i] !== mine[i]) return null;
@@ -854,7 +946,11 @@ export function installStorageManager(D: StorageManagerDeps): {
     isShared(data) ||
     isView(data);
 
-  const makeWritable = (token: string, mode: string): Any => {
+  const makeWritable = (
+    token: string,
+    mode: string,
+    commit?: () => Promise<unknown>,
+  ): Any => {
     const stream = new FileSystemWritableFileStream(TOKEN);
     const state = { token, mode, offset: 0, open: true };
     WRITABLES.set(stream, state);
@@ -939,6 +1035,7 @@ export function installStorageManager(D: StorageManagerDeps): {
         if (!state.open) return Promise_.resolve(undefined);
         state.open = false;
         return settle(() => {
+          if (commit) return commit().then(() => undefined);
           opfs('wclose', token);
           return undefined;
         });
@@ -1091,6 +1188,26 @@ export function installStorageManager(D: StorageManagerDeps): {
   /** Whether the origin is opaque, which has no storage at all. */
   const opaque = (): boolean => opfs('opaque') === true;
   const QUOTA = 10 * 1024 ** 3;
+  /** What this storage key keeps, or its origin's own key (`first`). */
+  const estimated = (first: boolean): Promise<Any> => {
+    const fileSystem =
+      Number(opfs('usage', first ? pathText([FIRST]) : undefined)) || 0;
+    const indexedDB = D.idbUsage(first);
+    return D.cacheUsage(first).then((kept) => {
+      const caches = kept.caches || 0;
+      const workers = kept.serviceWorkerRegistrations || 0;
+      const usageDetails: Any = {};
+      if (fileSystem) usageDetails.fileSystem = fileSystem;
+      if (indexedDB) usageDetails.indexedDB = indexedDB;
+      if (caches) usageDetails.caches = caches;
+      if (workers) usageDetails.serviceWorkerRegistrations = workers;
+      return {
+        quota: QUOTA,
+        usage: fileSystem + indexedDB + caches + workers,
+        usageDetails,
+      };
+    });
+  };
   class StorageManager {
     constructor(token: Any = undefined) {
       if (token !== TOKEN) throw illegal();
@@ -1110,22 +1227,7 @@ export function installStorageManager(D: StorageManagerDeps): {
     estimate(): Promise<Any> {
       return settle(() => {
         checkManager(this, 'estimate');
-        const fileSystem = Number(opfs('usage')) || 0;
-        const indexedDB = D.idbUsage();
-        return D.cacheUsage().then((kept) => {
-          const caches = kept.caches || 0;
-          const workers = kept.serviceWorkerRegistrations || 0;
-          const usageDetails: Any = {};
-          if (fileSystem) usageDetails.fileSystem = fileSystem;
-          if (indexedDB) usageDetails.indexedDB = indexedDB;
-          if (caches) usageDetails.caches = caches;
-          if (workers) usageDetails.serviceWorkerRegistrations = workers;
-          return {
-            quota: QUOTA,
-            usage: fileSystem + indexedDB + caches + workers,
-            usageDetails,
-          };
-        });
+        return estimated(false);
       });
     }
     getDirectory(): Promise<Any> {
@@ -1217,6 +1319,10 @@ export function installStorageManager(D: StorageManagerDeps): {
       }
       return manager;
     },
+    /** A storage access handle's `getDirectory()` and `estimate()`: its
+     *  origin's own. */
+    firstDirectory: () => settle(() => handleOf('directory', [FIRST])),
+    firstEstimate: () => settle(() => estimated(true)),
     dedicatedWorker() {
       defineProperty(FileSystemFileHandle.prototype, 'createSyncAccessHandle', {
         value: createSyncAccessHandle,
@@ -1230,15 +1336,33 @@ export function installStorageManager(D: StorageManagerDeps): {
       delete (StorageManager.prototype as Any).persist;
     },
     handles: {
+      picked: ({ r, k, n }) =>
+        handleOf(k === 'file' ? 'file' : 'directory', [], {
+          kind: 'directory',
+          path: [],
+          root: r,
+          name: n,
+        }),
+      place: (value) => {
+        const slot = SLOTS.get(value as object);
+        return slot ? placeOf(slot) : null;
+      },
       is: (value) => SLOTS.has(value as object) || foreignData(value) !== null,
       // a handle names its origin's file system, and no other origin's
       // realm can make one of it (File System, 2.2: a handle's storage key)
       data: (value) => {
         const d = slotData(value as object) ?? foreignData(value)!;
-        return { ...d, o: String(opfs('origin')) };
+        // the host knows what was picked by this document's number for it
+        if (d.k === 'picked') {
+          throw dom(
+            'DataCloneError',
+            'A handle to what the user picked cannot be cloned.',
+          );
+        }
+        return { ...d, o: String(opfs('origin', pathText(d.p))) };
       },
       from: (data) => {
-        const here = String(opfs('origin'));
+        const here = String(opfs('origin', pathText(data.p.map(String))));
         if (here === 'null' || data.o !== here) {
           throw dom(
             'DataCloneError',

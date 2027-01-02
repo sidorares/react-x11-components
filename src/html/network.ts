@@ -58,7 +58,7 @@ import {
   sniffDocumentEncoding,
   sniffXmlEncoding,
 } from './encoding.js';
-import type { CookieJar } from './cookies.js';
+import type { CookieJar, CookieJarOptions } from './cookies.js';
 import type { HtmlClientHints, HtmlClientHintValues } from './client-hints.js';
 import { NetworkErrorLog } from './network-error-logging.js';
 import type { NetworkOutcome } from './network-error-logging.js';
@@ -141,6 +141,9 @@ import {
 } from './scripts/fetch-hops.js';
 import { linksOf } from './link-header.js';
 import { nodeModule } from './scripts/platform.js';
+import { originSite } from './scripts/agent-cluster.js';
+import { clearStorage } from './storage.js';
+import type { HtmlStorage } from './storage.js';
 import { signedKeys } from './sri-signatures.js';
 import { MediaRelay } from './media-relay.js';
 import { lenientFetch, parseFailed, unsendable } from './lenient-http.js';
@@ -326,6 +329,13 @@ export interface HtmlNetworkOptions {
    * same one goes to `<Html scripts={{ serviceWorkers }}>`. Default none.
    */
   serviceWorkers?: HtmlServiceWorkers;
+  /**
+   * Where the documents this network loads keep what they store, which a
+   * server's `Clear-Site-Data: "storage"` empties for its origin. The same
+   * one goes to `<Html scripts={{ storage }}>`. Absent, a server clears
+   * only its service workers and their caches.
+   */
+  storage?: HtmlStorage;
   /** How many bytes the cache keeps in memory before it forgets the
    *  oldest. Default 256 MB. */
   cacheBytes?: number;
@@ -429,6 +439,8 @@ export interface HtmlSyncNetwork {
   cookies: CookieJar | null;
   /** Whether the jar has the Public Suffix List. */
   publicSuffix: boolean;
+  /** What else the jar there is made with (`CookieJar.policy`). */
+  jar?: Partial<CookieJarOptions>;
   /** A module to import on that thread first. */
   setup?: string;
 }
@@ -455,6 +467,8 @@ interface CookieRequest {
   /** Whether it is held to be of another site whatever its site is: a shared
    *  worker's that has `SameSite=None` cookies alone. */
   crossSite?: boolean;
+  /** `CookieContext.crossAncestor`. */
+  crossAncestor?: boolean;
 }
 
 /** The header fields that make a request conditional: a page that sends
@@ -523,16 +537,18 @@ const REASONS: Record<number, string> = {
 /** The methods that change nothing a cache keeps (RFC 9110, 9.2.1). */
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'TRACE']);
 
-/** A body that says it is no longer than this, and may be kept, is read as
- *  it comes whether or not the page reads it (`readAhead`): it fits what a
- *  browser holds of a response ahead of its reader. */
+/** A body that does not say it is longer than this, and may be kept, is read
+ *  as it comes whether or not the page reads it (`readAhead`), this far ahead
+ *  of its reader: it fits what a browser holds of a response. */
 const READ_AHEAD = 512 * 1024;
 /** How long a request waits for one of the same URL whose body is on its
  *  way to be kept, as long as Chrome waits on its cache. */
 const ARRIVING_MS = 20_000;
 
 /** The chunks of `body`, read as they come and handed over as they are asked
- *  for, and a promise that `body` is over, whole or not. */
+ *  for, and a promise that `body` is over, whole or not, or that it ran
+ *  further ahead of its reader than `READ_AHEAD`: from there it comes only
+ *  as it is read, and nobody waits for it. */
 function readAhead(body: AsyncIterable<Uint8Array>): {
   chunks: AsyncIterable<Uint8Array>;
   over: Promise<void>;
@@ -542,24 +558,39 @@ function readAhead(body: AsyncIterable<Uint8Array>): {
   let ended = false;
   let failed: { error: unknown } | null = null;
   const waiting: { go: (() => void) | null } = { go: null };
-  const over = (async () => {
+  let ahead = 0;
+  const room: { go: (() => void) | null } = { go: null };
+  let settle!: () => void;
+  const over = new Promise<void>((done) => (settle = done));
+  void (async () => {
     try {
       for (;;) {
         const { done, value } = await source.next();
         if (done) break;
         read.push(value);
+        ahead += value.length;
         waiting.go?.();
+        if (ahead > READ_AHEAD) {
+          settle();
+          await new Promise<void>((go) => (room.go = go));
+          room.go = null;
+        }
       }
     } catch (error) {
       failed = { error };
     }
     ended = true;
+    settle();
     waiting.go?.();
   })();
   const chunks = async function* (): AsyncGenerator<Uint8Array> {
     try {
       for (;;) {
-        for (let next = read.shift(); next; next = read.shift()) yield next;
+        for (let next = read.shift(); next; next = read.shift()) {
+          ahead -= next.length;
+          if (ahead <= READ_AHEAD) room.go?.();
+          yield next;
+        }
         if (failed) throw (failed as { error: unknown }).error;
         if (ended) return;
         await new Promise<void>((go) => (waiting.go = go));
@@ -568,6 +599,7 @@ function readAhead(body: AsyncIterable<Uint8Array>): {
     } finally {
       // a reader that lets go of it lets the rest go too
       if (!ended) void source.return?.()?.catch?.(() => {});
+      room.go?.();
     }
   };
   return { chunks: chunks(), over };
@@ -829,6 +861,9 @@ export interface HtmlPrefetchRequest {
   noVarySearchHint?: string | null;
   /** Its `Sec-Speculation-Tags`, where a rule set or a rule has a tag. */
   tags?: string | null;
+  /** Where a redirect is followed to, or null where the document that asked
+   *  may not connect there (`Connection-Allowlist`). */
+  nextHop?: (url: string) => string | null;
 }
 
 /** How long a prefetch is kept for a navigation to use: Chrome's five
@@ -968,6 +1003,7 @@ export class HtmlNetwork {
     { loaded: Promise<Loaded>; clock: ResourceClock; until: number }
   >();
   private readonly _store: HtmlHttpCacheStore | null;
+  private readonly _storage: HtmlStorage | null;
   /** When `clear()` was last called: a response asked for before it is
    *  not used again, nor asked about. */
   private _clearedAt = -Infinity;
@@ -1008,16 +1044,24 @@ export class HtmlNetwork {
   }
 
   /** A secure response that clears its origin's storage (Clear Site Data
-   *  4.2.3, `"storage"` or `"*"`): the service workers registered there go at
-   *  once. Asked for by a page of its own site alone, since another site's
-   *  frame has a partition of its own, which is no first-party page's. The
-   *  storage of the pages themselves is not this network's to reach. */
+   *  4.2.3, `"storage"` or `"*"`), in the partition its request was made in,
+   *  as a page's frame of its origin keeps it: another site's page clears
+   *  what it sees of the origin, and nothing its own pages keep. The service
+   *  workers go for the origin's own site alone. */
   private _clearsStorage(got: ResponseLike, url: string, page: string): void {
     const field = got.headers.get('clear-site-data');
     if (!field || !/"(?:storage|\*)"/.test(field) || !trustworthy(url)) return;
     const site = (at: string): string =>
       this._cookies?.site(at) ?? originOf(at);
-    if (site(page) === site(url)) this._serviceWorkers?.clear(originOf(url));
+    const origin = originOf(url);
+    const own = site(page) === site(url);
+    if (own) this._serviceWorkers?.clear(origin);
+    if (!this._storage) return;
+    clearStorage(
+      this._storage,
+      // as `DomHost.storageKey` has it
+      own ? origin : `${origin}^${originSite(originOf(page))}^x`,
+    );
   }
 
   /** What servers may be told of the browser (`clientHints`). */
@@ -1120,6 +1164,7 @@ export class HtmlNetwork {
     this._limit = options.cacheBytes ?? 256 * 1024 * 1024;
     this._resourceLimit = options.resourceBytes ?? MAX_RESOURCE;
     this._store = options.httpCache ?? null;
+    this._storage = options.storage ?? null;
     this._language = acceptLanguage();
     this._userAgent = options.userAgent ?? HTML_USER_AGENT;
     this._gpc = options.globalPrivacyControl === true;
@@ -1343,6 +1388,7 @@ export class HtmlNetwork {
       },
       cookies: this._cookies,
       publicSuffix: this._cookies?.hasPublicSuffix ?? false,
+      ...(this._cookies && { jar: this._cookies.policy }),
       ...(this._threadSetup && { setup: this._threadSetup }),
     };
   }
@@ -1798,6 +1844,7 @@ export class HtmlNetwork {
                 topLevel: carrying.cookies.topLevel,
                 method,
                 top: carrying.cookies.site,
+                crossAncestor: carrying.cookies.crossAncestor,
                 storageAccess:
                   !!carrying.cookies.storageAccess &&
                   [...before, at].every(
@@ -3059,7 +3106,11 @@ export class HtmlNetwork {
       prefetched?: readonly number[];
       /** It is a prefetch (`prefetch`): its `Referer`, and the tags of the
        *  rules that asked for it. */
-      prefetch?: { referrer: string | null; tags: string | null };
+      prefetch?: {
+        referrer: string | null;
+        tags: string | null;
+        nextHop?: (url: string) => string | null;
+      };
       /** What a `blob:` URL named as the navigation began
        *  (`HtmlNavigationSource.blob`), which answers it. */
       blob?: { type: string; bytes: Uint8Array };
@@ -3274,6 +3325,7 @@ export class HtmlNetwork {
             }),
           ...clientHints,
         },
+        options.prefetch?.nextHop,
       );
     } catch (error) {
       stall.stop();
@@ -3354,6 +3406,7 @@ export class HtmlNetwork {
             prefetch: {
               referrer: request.referrer,
               tags: request.tags ?? null,
+              nextHop: request.nextHop,
             },
           })
       )
@@ -3550,6 +3603,8 @@ export class HtmlNetwork {
       /** The address whose site is its site for cookies, where `page` is
        *  not it (`FetchRequest.site`). */
       site?: string;
+      /** `FetchRequest.crossAncestor`. */
+      crossAncestor?: boolean;
       /** Whether its document has storage access
        *  (`FetchRequest.storageAccess`). */
       storageAccess?: boolean;
@@ -3813,6 +3868,7 @@ export class HtmlNetwork {
             // top-level `about:blank`'s site is its creator's, which the host
             // says (`FetchRequest.site`)
             site: request.opaqueOrigin ? null : (request.site ?? page),
+            crossAncestor: request.crossAncestor,
             topLevel: false,
             initiator: null,
             // a frame's navigation is same-site only where what started it is
@@ -3954,10 +4010,10 @@ export class HtmlNetwork {
       }
       const going = keptAsItGoes(body, this._resourceLimit, store);
       const length = Number(headerOf(entries, 'content-length') ?? NaN);
-      if (!(length <= READ_AHEAD)) {
+      if (length > READ_AHEAD) {
         return { ...answer, bytes: new Uint8Array(0), chunks: going };
       }
-      // a small one is kept though the page reads none of it: a page that
+      // a small one, or one that does not say, is kept though the page reads none of it: a page that
       // asks twice and looks at the headers alone is answered from the
       // cache the second time (WPT's accept-ch/cache-revalidation)
       const { chunks, over } = readAhead(going);

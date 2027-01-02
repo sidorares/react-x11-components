@@ -642,6 +642,8 @@ export function installEncodedTransform(
     } else if (e === 'detach') {
       s.attached = false;
     } else if (e === 'frame') {
+      // read before the frame's bytes are, whose time is none of its age
+      const here = D.now();
       const bytes = D.bytesOfBase64(String(v?.d ?? ''));
       const metadata = { ...(v?.m ?? {}) };
       // a time is the host's clock's, and a frame's is this realm's: it is
@@ -650,7 +652,6 @@ export function installEncodedTransform(
       // another thread's, whose origin is not the page process's, so no
       // origin both share converts one into the other
       const sent = Number(v?.t);
-      const here = D.now();
       for (const key of ['receiveTime', 'captureTime']) {
         if (typeof metadata[key] === 'number') {
           metadata[key] = Number.isFinite(sent)
