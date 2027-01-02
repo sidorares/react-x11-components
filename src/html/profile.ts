@@ -186,6 +186,20 @@ CREATE TABLE IF NOT EXISTS cookies (
   last_access_utc REAL NOT NULL,
   PRIMARY KEY (host_key, path, name)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS partitioned_cookies (
+  top_frame_site_key TEXT NOT NULL,
+  host_key TEXT NOT NULL,
+  name TEXT NOT NULL,
+  path TEXT NOT NULL,
+  value TEXT NOT NULL,
+  expires_utc INTEGER,
+  is_secure INTEGER NOT NULL,
+  is_httponly INTEGER NOT NULL,
+  samesite TEXT NOT NULL,
+  creation_utc REAL NOT NULL,
+  last_access_utc REAL NOT NULL,
+  PRIMARY KEY (host_key, path, name, top_frame_site_key)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS local_storage (
   origin TEXT NOT NULL,
   key TEXT NOT NULL,
@@ -411,12 +425,16 @@ export class HtmlProfile {
   ): void {
     const keep = options.keepTabs ?? [];
     this.transaction(() => {
-      if (!options.keepSessionCookies) {
-        this._db.prepare('DELETE FROM cookies WHERE expires_utc IS NULL').run();
+      for (const table of ['cookies', 'partitioned_cookies']) {
+        if (!options.keepSessionCookies) {
+          this._db
+            .prepare(`DELETE FROM ${table} WHERE expires_utc IS NULL`)
+            .run();
+        }
+        this._db
+          .prepare(`DELETE FROM ${table} WHERE expires_utc <= ?`)
+          .run(Date.now());
       }
-      this._db
-        .prepare('DELETE FROM cookies WHERE expires_utc <= ?')
-        .run(Date.now());
       if (keep.length) {
         this._db
           .prepare(
@@ -1064,10 +1082,24 @@ class ProfileCookies implements HtmlCookieStore {
   private _put: Statement;
   private _delete: Statement;
   private _all: Statement;
+  /** A `Partitioned` cookie's, which a table of its own keeps, since a
+   *  profile's first one names a cookie by its host, path and name. */
+  private _putApart: Statement;
+  private _deleteApart: Statement;
   constructor(
     private readonly _profile: HtmlProfile,
     db: Database,
   ) {
+    this._putApart = db.prepare(
+      `INSERT OR REPLACE INTO partitioned_cookies (host_key, name, path, value,
+         expires_utc, is_secure, is_httponly, samesite, creation_utc,
+         last_access_utc, top_frame_site_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    this._deleteApart = db.prepare(
+      `DELETE FROM partitioned_cookies WHERE host_key = ? AND path = ?
+         AND name = ? AND top_frame_site_key = ?`,
+    );
     this._put = db.prepare(
       `INSERT OR REPLACE INTO cookies (host_key, name, path, value,
          expires_utc, is_secure, is_httponly, samesite, creation_utc,
@@ -1076,7 +1108,12 @@ class ProfileCookies implements HtmlCookieStore {
     this._delete = db.prepare(
       'DELETE FROM cookies WHERE host_key = ? AND path = ? AND name = ?',
     );
-    this._all = db.prepare('SELECT * FROM cookies');
+    const columns = `host_key, name, path, value, expires_utc, is_secure,
+      is_httponly, samesite, creation_utc, last_access_utc`;
+    this._all = db.prepare(
+      `SELECT ${columns}, NULL AS top_frame_site_key FROM cookies UNION ALL
+       SELECT ${columns}, top_frame_site_key FROM partitioned_cookies`,
+    );
   }
   load(): HtmlCookie[] {
     this._seen = this._profile.generation();
@@ -1098,6 +1135,9 @@ class ProfileCookies implements HtmlCookieStore {
             : 'default',
         created: Number(row.creation_utc),
         lastAccess: Number(row.last_access_utc),
+        ...(row.top_frame_site_key !== null && {
+          partition: String(row.top_frame_site_key),
+        }),
       };
     });
   }
@@ -1105,7 +1145,7 @@ class ProfileCookies implements HtmlCookieStore {
     return this._profile.generation() !== this._seen;
   }
   put(c: HtmlCookie): void {
-    this._put.run(
+    const row = [
       hostKey(c),
       c.name,
       c.path,
@@ -1116,10 +1156,14 @@ class ProfileCookies implements HtmlCookieStore {
       c.sameSite,
       c.created,
       c.lastAccess,
-    );
+    ];
+    if (c.partition) this._putApart.run(...row, c.partition);
+    else this._put.run(...row);
   }
   delete(c: HtmlCookie): void {
-    this._delete.run(hostKey(c), c.path, c.name);
+    const row = [hostKey(c), c.path, c.name];
+    if (c.partition) this._deleteApart.run(...row, c.partition);
+    else this._delete.run(...row);
   }
 }
 
