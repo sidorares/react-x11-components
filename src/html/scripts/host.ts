@@ -270,7 +270,6 @@ import {
   markXmlDocument,
   parserError,
   tagOf,
-  UNENDED,
   typeNameOf,
   enableLink,
   setEditedImport,
@@ -547,7 +546,7 @@ import {
   settleTyped,
   textareaDefault,
   typedText,
-  controlsOf,
+  formDangles,
   selectNone,
   selectOf,
   selectedDefault,
@@ -20089,12 +20088,7 @@ export class DomHost {
     [
       'formDangling',
       function (op, a) {
-        return controlsOf(this._node(a) as Element).some(
-          (el) =>
-            UNENDED.has(el) ||
-            (tagOf(el) === 'select' &&
-              DomUtils.findAll((o) => UNENDED.has(o), el.children).length > 0),
-        );
+        return formDangles(this._node(a) as Element);
       },
     ],
     [

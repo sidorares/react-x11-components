@@ -22899,7 +22899,7 @@ export function installDom(
       if (firingSubmission.has(this)) return;
       // a form that cannot navigate, one in no document, tells no `submit`
       // (HTML 4.10.21.3, step 1)
-      if (!this.isConnected) return;
+      if (!this.isConnected || dangles(this)) return;
       // what its `submit` listeners submit gives way to its own submission
       const held = holdSubmissions(this);
       try {
@@ -40130,7 +40130,11 @@ export function installDom(
         if (role === 'reset') form._resetForm();
         else {
           if (form.noValidate || owner.hasAttribute('formnovalidate')) {
-            if (form.isConnected && !firingSubmission.has(form)) {
+            if (
+              form.isConnected &&
+              !firingSubmission.has(form) &&
+              !dangles(form)
+            ) {
               const ev = new SubmitEvent('submit', {
                 bubbles: true,
                 composed: true,
@@ -68456,6 +68460,14 @@ export function installDom(
   const heldSubmissions = new Map<number, (() => void) | null>();
   /** Hold a form's submissions, where nothing holds them yet: its id, to
    *  hand `releaseSubmissions` as what held them ends. */
+  /** Whether a document ended in the middle of a control of a form's, which
+   *  then sends nothing and is told an `error` before any `submit`, as Chrome
+   *  has it: what the control holds is the page that came after it. */
+  const dangles = (form: Any): boolean => {
+    if (call('formDangling', form._id) !== true) return false;
+    dispatch(form, trusted(new Event('error')));
+    return true;
+  };
   const holdSubmissions = (form: Any): number | undefined => {
     const id: number | undefined = form?._id;
     if (id === undefined || heldSubmissions.has(id)) return undefined;
@@ -68496,12 +68508,7 @@ export function installDom(
     const sandboxed = (): boolean =>
       call('formsSandboxed', form.ownerDocument._id) === true;
     if (sandboxed()) return;
-    // nor one a document ended in the middle of, as Chrome has it, which
-    // tells the form
-    if (call('formDangling', form._id) === true) {
-      dispatch(form, trusted(new Event('error')));
-      return;
-    }
+    if (dangles(form)) return;
     // with the entry list the page made, where it made one, which its
     // `formdata` listeners may have added to (HTML 4.10.21.4)
     const submit = (made?: Any) =>
@@ -83238,6 +83245,7 @@ export function installDom(
           trusted(new Event('select', { bubbles: true })),
         );
       case 'submit': {
+        if (dangles(target)) return false;
         const submitter = e.submitter ? wrap(e.submitter) : null;
         const go = dispatchTask(
           target,
