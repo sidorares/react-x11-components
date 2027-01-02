@@ -332,7 +332,7 @@ test('a finger’s touchstart and touchmove are cancelable only where a listener
     );
     await p.swipe([
       [20, 20],
-      [24, 24],
+      [30, 30],
     ]);
     await p.step(50);
     assert.deepEqual(
@@ -349,6 +349,36 @@ test('a finger’s touchstart and touchmove are cancelable only where a listener
   await p.swipe([[20, 20]]);
   await p.step(50);
   assert.deepEqual(p.log, ['true']);
+});
+
+test('a finger that has hardly moved is told as a pointer’s move and no touchmove, and its tap’s mousemove counts no click', async () => {
+  // WPT's touch-events/touchmove-within-slop and mouseevents-after-touchend
+  const p = await page(
+    `<div id="t" style="width:200px;height:150px"></div><script>for (const n of ['pointermove', 'touchmove', 'mousemove', 'mousedown', 'click']) t.addEventListener(n, (e) => console.log(n + ' ' + e.detail));</script>`,
+  );
+  await p.swipe([
+    [20, 20],
+    [22, 20],
+  ]);
+  await p.step(50);
+  assert.deepEqual(p.log, [
+    'pointermove 0',
+    'mousemove 0',
+    'mousedown 1',
+    'click 1',
+  ]);
+  // and once it has gone further, every move is told, a small one as well
+  p.log.length = 0;
+  await p.swipe([
+    [20, 20],
+    [30, 20],
+    [31, 20],
+  ]);
+  await p.step(50);
+  assert.deepEqual(
+    p.log.filter((l) => /^(pointer|touch)move/.test(l)),
+    ['pointermove 0', 'touchmove 0', 'pointermove 0', 'touchmove 0'],
+  );
 });
 
 test('a cancelled touchstart keeps the mouse’s events back, and the click with them', async () => {
@@ -383,8 +413,7 @@ test('a finger that pans ends its touch with a touchcancel after the pointer’s
   assert.deepEqual(p.log, [
     'pointerdown@r3',
     'touchstart@r3 false 1,1,1,r3,0,true',
-    'touchmove@r3 false 1,1,1,r3,0,true',
-    // the move past the slop is heard as a touch before the pan
+    // the first move, of 5px, is the pointer's alone, and the move past the slop is heard as a touch before the pan
     'touchmove@r3 false 1,1,1,r3,0,true',
     'pointercancel@r3',
     'touchcancel@r3 false 0,0,1,r3,0,true',

@@ -263,9 +263,17 @@ test("an InputEvent keeps a page's target ranges live, and its own are told in t
        [ed, host, document].forEach(function (at) {
          at.addEventListener('beforeinput', function (e) { out.push(e.getTargetRanges().length); });
        });
+       // one a page dispatches is heard so too
+       var heard = [];
+       [ed, host].forEach(function (at) {
+         at.addEventListener('input', function (e) { if (!e.isTrusted) heard.push(e.getTargetRanges().length); });
+       });
+       ed.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, targetRanges: [new StaticRange({ startContainer: ed.firstChild, startOffset: 0, endContainer: ed.firstChild, endOffset: 1 })] }));
+       console.log('heard ' + heard);
        console.log('ready'); addEventListener('keyup', function () { console.log('out ' + out); });
      </script>`,
   );
+  assert.equal(await page.until('heard'), '1,0');
   await page.until('ready');
   await press(XK_SPACE);
   assert.equal(

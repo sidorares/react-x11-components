@@ -73962,6 +73962,15 @@ export function installDom(
     deleteByCut: 'delete',
     insertParagraph: 'insertparagraph',
     insertLineBreak: 'insertlinebreak',
+    formatBold: 'bold',
+    formatItalic: 'italic',
+    formatUnderline: 'underline',
+  };
+  /** The edit a letter with the primary modifier is in a rich host. */
+  const STYLE_CHORDS: Record<string, string | undefined> = {
+    b: 'formatBold',
+    i: 'formatItalic',
+    u: 'formatUnderline',
   };
   const editedByCommand = (host: Any, inputType: string): boolean => {
     const name = KEY_COMMANDS[inputType];
@@ -74859,6 +74868,21 @@ export function installDom(
     ];
     if (range.collapsed && inputType.startsWith('delete')) {
       const back = inputType.endsWith('Backward');
+      const word = /^deleteWord/.test(inputType)
+        ? editSelection._moved(back ? 'backward' : 'forward', 'word')
+        : null;
+      if (word) {
+        if (back) [sc, so] = word;
+        else [ec, eo] = word;
+        return [
+          new StaticRange({
+            startContainer: sc,
+            startOffset: so,
+            endContainer: ec,
+            endOffset: eo,
+          }),
+        ];
+      }
       const keeps = keepsLines(host);
       let unit = unitBeside(host, keeps, sc, so, back, false);
       if (!unit) return [];
@@ -75228,6 +75252,26 @@ export function installDom(
     if (caretKey(host, key, e)) return true;
     const undoing = historyChord(e);
     if (undoing) return undoOrRedo(undoing, true) || true;
+    // all of the host, where the document's own would select the page around
+    // it, which no edit then reaches
+    if (
+      chord &&
+      !e.altKey &&
+      !e.shiftKey &&
+      (platform !== 'MacIntel' || e.metaKey)
+    ) {
+      const letter = key.toLowerCase();
+      if (letter === 'a') {
+        editSelection.selectAllChildren(host);
+        return true;
+      }
+      // and the chords every browser styles a rich host's text by
+      const style = plainHost() ? undefined : STYLE_CHORDS[letter];
+      if (style) {
+        edit(host, style, null);
+        return true;
+      }
+    }
     // a chord deletes a word from a caret, and what is selected as a key
     // does
     if (chord && key !== 'Backspace' && key !== 'Delete') return false;
