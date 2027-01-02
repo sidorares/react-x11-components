@@ -84,8 +84,8 @@ async function page(
         dx: 0,
         dy: 80,
       }),
-    async until(prefix: string): Promise<string> {
-      const end = Date.now() + 5000;
+    async until(prefix: string, wait = 5000): Promise<string> {
+      const end = Date.now() + wait;
       for (;;) {
         const line = logs.find((l) => l.startsWith(`log: ${prefix}`));
         if (line) return line.slice(`log: ${prefix}`.length).trim();
@@ -324,4 +324,37 @@ test('a window asked for as a split view is a tab, unless it is a popup as well'
     ].map(popup),
     [false, true, true, true, false],
   );
+});
+
+test('a frame of another origin is no name of the window’s, and the window controls overlay is never visible', async () => {
+  const s = await page(
+    `<iframe name="far" src="https://other.test/"></iframe><iframe name="near" src="${APP}near"></iframe><script>
+      onload = () => {
+        const o = navigator.windowControlsOverlay, r = o.getTitlebarAreaRect();
+        console.log('names ' + [typeof window.far, window.near === frames[1], 'far' in window, o.visible, r instanceof DOMRect, r.width, o.ongeometrychange]);
+      };
+    </script>`,
+    {
+      'https://other.test/': { body: 'far' },
+      [`${APP}near`]: { body: 'near' },
+    },
+  );
+  assert.equal(await s.until('names'), 'undefined,true,false,false,true,0,');
+});
+
+test('a worker’s frame callbacks each have their microtasks run before the next', async () => {
+  const s = await page(
+    `<script>
+      const source = \`onmessage = () => {
+        const out = [];
+        for (const n of [1, 2]) requestAnimationFrame(() => { out.push(n); Promise.resolve().then(() => { out.push('m' + n); if (n === 2) postMessage(out.join()); }); });
+        cancelAnimationFrame(requestAnimationFrame(() => out.push('cancelled')));
+      }\`;
+      const worker = new Worker(URL.createObjectURL(new Blob([source])));
+      worker.onmessage = (e) => console.log('ran ' + e.data);
+      worker.postMessage('');
+    </script>`,
+    {},
+  );
+  assert.equal(await s.until('ran', 20_000), '1,m1,2,m2');
 });

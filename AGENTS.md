@@ -9777,7 +9777,7 @@ closes a way out a DOM binding opens by accident:
   frame is a name by its navigable's target name before any element's
   (`childTargetNames`), which its own document's script may have set in a
   realm of its own, so the first frame of a name decides, and one of another
-  origin-domain its container does not name so answers nothing; what it
+  origin-domain answers nothing, whatever its container calls it; what it
   answers is kept for the task, since another realm's `window.name` moves no
   count of this one's. A page's request is made a hop at a time in `_fetchFor`, so **anything
   new a request owes at a redirect goes in that loop**, and a preflight in

@@ -56823,6 +56823,7 @@ export function installDom(
    *  (`__becomeWorker`). */
   const WINDOW_ONLY = new Set([
     'PaymentManager',
+    'WindowControlsOverlay',
     'PermissionsPolicy',
     // the DOM's nodes and what is made of them, and what HTML has of a
     // document, a media element, a form and a history: a script tells a
@@ -64954,6 +64955,27 @@ export function installDom(
       ? 'webkit'
       : 'gecko';
   /** The schemes a page may hand to a handler of its own (HTML 8.9.1.3). */
+  /** `navigator.windowControlsOverlay` (Window Controls Overlay): a page is in
+   *  no title bar here, so it is never visible and its area is none. */
+  class WindowControlsOverlay extends EventTarget {
+    get visible(): boolean {
+      if (this !== windowControlsOverlay) {
+        throw new TypeError('Illegal invocation');
+      }
+      return false;
+    }
+    getTitlebarAreaRect(): Any {
+      if (this !== windowControlsOverlay) {
+        throw new TypeError('Illegal invocation');
+      }
+      return new DOMRect(0, 0, 0, 0);
+    }
+  }
+  handlerProperty(WindowControlsOverlay.prototype, 'geometrychange');
+  idlAttributes(WindowControlsOverlay);
+  idlOperations(WindowControlsOverlay, { getTitlebarAreaRect: 0 });
+  const windowControlsOverlay: Any = new WindowControlsOverlay();
+
   const SAFELISTED_SCHEMES = new Set([
     'bitcoin',
     // and those Chromium takes besides (whatwg/html#5482)
@@ -65106,6 +65128,7 @@ export function installDom(
       protocolHandler(this, scheme, url, null);
     },
     userActivation: new UserActivation(ACTIVATION_KEY),
+    windowControlsOverlay,
     permissions: madePermissions(),
   };
   /** Each window's navigator, and the document it is that window's for: the
@@ -79038,6 +79061,7 @@ export function installDom(
   };
   // CSS Sizing 4, 5.3.2: the `<iframe>` the document is shown in given its
   // size, where it is shown in one and opted in to
+  define('WindowControlsOverlay', WindowControlsOverlay);
   define('requestResize', () => {
     if (!call('requestResize', '')) resizeRefused();
   });
@@ -79368,7 +79392,7 @@ export function installDom(
       if (!doc) return undefined;
       // a child navigable by its target name first, which its document's
       // own script may have set: the first of a name decides, and one of
-      // another origin-domain its container does not name so answers
+      // another origin-domain, whatever its container calls it, answers
       // nothing, the frames after it shadowed (HTML 7.2.3.3, "document-tree
       // child navigable target name property set")
       const frames = framesOf();
@@ -84073,15 +84097,23 @@ export function installDom(
         frameCallbacks.clear();
         dueFrameCallbacks = due;
         const t = now();
-        for (const [id, fn] of [...due]) {
-          if (!due.delete(id)) continue;
-          try {
-            fn(t);
-          } catch (error) {
-            reportFor(fn, error);
+        // each in a task of its own, so that the microtasks one queues run
+        // before the next (HTML 8.1.4.4), which a context does as a task ends
+        const next = (): void => {
+          for (const [id, fn] of due) {
+            due.delete(id);
+            if (due.size) setTimer(next, 0, [], false);
+            else if (dueFrameCallbacks === due) dueFrameCallbacks = null;
+            try {
+              fn(t);
+            } catch (error) {
+              reportFor(fn, error);
+            }
+            return;
           }
-        }
-        dueFrameCallbacks = null;
+          if (dueFrameCallbacks === due) dueFrameCallbacks = null;
+        };
+        next();
       };
       // what the page just posted is what the next frame draws, so a frame
       // that waits for its tick is brought forward to the message: a scroll

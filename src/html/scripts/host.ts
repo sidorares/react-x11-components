@@ -16820,9 +16820,9 @@ export class DomHost {
       },
     ],
     // the target names of a document's child navigables, in tree order, and
-    // whether each is one of another origin-domain that its container does
-    // not name so (HTML 7.2.3.3, "document-tree child navigable target name
-    // property set")
+    // whether each is one of another origin-domain, which is no name of the
+    // window's whatever its container calls it (HTML 7.2.3.3, "document-tree
+    // child navigable target name property set")
     [
       'childTargetNames',
       function (op, a, b, c, d) {
@@ -16834,10 +16834,7 @@ export class DomHost {
             continue;
           }
           const name = this.frameName(frame);
-          out.push([
-            name,
-            !!name && frame.attribs.name !== name && !this._scriptable(frame),
-          ]);
+          out.push([name, !!name && !this._scriptable(frame)]);
         }
         return JSON.stringify(out);
       },
