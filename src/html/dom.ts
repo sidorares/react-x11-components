@@ -281,6 +281,10 @@ export function blocksParser(el: Element, scripting: boolean): boolean {
   return true;
 }
 
+/** What a `<link>` made of a `Link` header was written with, whose `href`
+ *  holds the URL it came to: what a URL hash is of (`CspRequest.written`). */
+export const WRITTEN_HREF = new WeakMap<Element, string>();
+
 /** Where a `<script>` says its source is: a drawing's in `href` or
  *  `xlink:href` (SVG 2, 15.3), which an XML parser says it is (HTML's says
  *  nothing of a `<script>` in a drawing). */

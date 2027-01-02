@@ -424,7 +424,7 @@ export function nonceMatches(list: readonly string[], nonce: string): boolean {
   return list.some((e) => NONCE.exec(e)?.[1] === trimmed);
 }
 
-const SCRIPT_LIKE = new Set([
+export const SCRIPT_LIKE = new Set([
   'script',
   'xslt',
   'audioworklet',
@@ -439,6 +439,9 @@ const SCRIPT_LIKE = new Set([
  *  made that element. */
 export interface CspRequest {
   url: string;
+  /** The URL as the page wrote it, a `src`'s value, which a URL hash is of:
+   *  `url` where nothing says. */
+  written?: string;
   destination: string;
   nonce?: string;
   /** SRI metadata, as `integrity` writes it. */
@@ -470,9 +473,13 @@ export function requestMatches(
   }
   if (SCRIPT_LIKE.has(request.destination)) {
     if (nonceMatches(list, request.nonce ?? '')) return true;
-    // the hash of the URL it was asked for, a source CSP is still to take
-    // (WebAppSec's URL hashes, tentative in WPT)
-    if (hash && prefixedHashMatches(list, 'url', request.url, hash)) {
+    // the hash of the URL as it was written, a source CSP is still to take
+    // (w3c/webappsec-csp#784 and #826, tentative in WPT)
+    if (
+      hash &&
+      /^https?:/i.test(request.url) &&
+      prefixedHashMatches(list, 'url', writtenUrl(request), hash)
+    ) {
       return true;
     }
     const sri = parseIntegrity(request.integrity ?? '');
@@ -490,10 +497,18 @@ export function requestMatches(
     }
     if (has(list, "'strict-dynamic'")) return !request.parserInserted;
     // a list that names a URL's hash has no say by host (tentative)
-    if (list.some((e) => /^'url-/i.test(e))) return false;
+    // but what a script put in, which `'strict-dynamic-url'` trusts
+    if (has(list, "'strict-dynamic-url'") && !request.parserInserted) {
+      return true;
+    }
+    if (namesHash(list, 'url')) return false;
   }
   return matchesSourceList(list, url, self);
 }
+
+/** What a URL hash is the hash of: the URL as written, with no fragment. */
+export const writtenUrl = (request: CspRequest): string =>
+  (request.written ?? request.url).replace(/#.*$/s, '');
 
 /** SRI's "parse metadata": the hashes an `integrity` names, in algorithms it
  *  knows. */
@@ -556,7 +571,10 @@ export function inlineMatches(
     has(list, "'unsafe-inline'") &&
     !nonced &&
     !hashes.length &&
-    !(scripty && has(list, "'strict-dynamic'"))
+    !(
+      scripty &&
+      (has(list, "'strict-dynamic'") || has(list, "'strict-dynamic-url'"))
+    )
   ) {
     return true;
   }
@@ -582,7 +600,8 @@ export function evalMatches(
   hash?: (algorithm: 'sha256' | 'sha384' | 'sha512', text: string) => string,
 ): boolean {
   return (
-    has(list, "'unsafe-eval'") ||
+    // which a list that names a string's hash does not mean (tentative)
+    (has(list, "'unsafe-eval'") && !namesHash(list, 'eval')) ||
     (wasm && has(list, "'wasm-unsafe-eval'")) ||
     (!wasm &&
       source !== undefined &&
@@ -592,7 +611,10 @@ export function evalMatches(
 }
 
 const PREFIXED_HASH =
-  /^'(url|eval)-(sha256|sha384|sha512)-([A-Za-z0-9+/_=-]+)'$/i;
+  /^'(url|eval)-(sha256|sha384|sha512)-([A-Za-z0-9+/_-]+={0,2})'$/i;
+
+const namesHash = (list: readonly string[], prefix: 'url' | 'eval'): boolean =>
+  list.some((e) => PREFIXED_HASH.exec(e)?.[1].toLowerCase() === prefix);
 
 /** Whether a list names the hash of `text` under a prefix: `'url-…'` or
  *  `'eval-…'`. */

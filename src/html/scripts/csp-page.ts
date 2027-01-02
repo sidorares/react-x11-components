@@ -68,6 +68,8 @@ export function installCsp(deps: CspDeps) {
     _statusCode: number;
     _lineNumber: number;
     _columnNumber: number;
+    _urlHash: string;
+    _evalHash: string;
     constructor(type: string, init: Any = {}) {
       if (arguments.length === 0) {
         throw new TypeError(
@@ -98,6 +100,8 @@ export function installCsp(deps: CspDeps) {
       this._statusCode = (Number(d.statusCode) || 0) & 0xffff;
       this._lineNumber = Number(d.lineNumber) >>> 0;
       this._columnNumber = Number(d.columnNumber) >>> 0;
+      this._urlHash = d.urlHash === undefined ? '' : String(d.urlHash);
+      this._evalHash = d.evalHash === undefined ? '' : String(d.evalHash);
       MADE.add(this);
     }
     get documentURI(): string {
@@ -135,6 +139,12 @@ export function installCsp(deps: CspDeps) {
     }
     get columnNumber(): number {
       return this._columnNumber;
+    }
+    get urlHash(): string {
+      return this._urlHash;
+    }
+    get evalHash(): string {
+      return this._evalHash;
     }
   }
   for (const name of [

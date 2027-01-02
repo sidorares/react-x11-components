@@ -50506,7 +50506,7 @@ export function installDom(
               mode === 'no-cors' ? 'request-no-cors' : 'request',
             );
       const duplex = init.duplex;
-      const signal = init.signal ?? request?.signal;
+      const signal = init.signal === undefined ? request?._signal : init.signal;
       const aborted = () =>
         signal?.reason ??
         new DOMException('The operation was aborted.', 'AbortError');

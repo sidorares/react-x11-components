@@ -3079,6 +3079,7 @@ export class ScriptRunner {
     return this.host.csp.request(
       {
         url,
+        written: scriptUrlOf(element) ?? undefined,
         destination: 'script',
         nonce: this.host.nonceOf(element),
         integrity: element.attribs.integrity ?? '',
@@ -3304,6 +3305,8 @@ export class ScriptRunner {
     // of the script they are imported from, and as no parser's
     const csp: CspRequest = {
       url: sent,
+      // a module's import is of no attribute, and goes by its URL
+      written: (element && scriptUrlOf(element)) ?? undefined,
       destination:
         worklet?.destination ??
         (type === 'javascript' ? 'script' : type === 'css' ? 'style' : type),

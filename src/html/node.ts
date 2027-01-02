@@ -180,6 +180,7 @@ import {
   indicatedElement,
   isDropDown,
   isElement,
+  WRITTEN_HREF,
   isForeign,
   isClassicScriptType,
   isStyleOrScript,
@@ -4754,6 +4755,7 @@ export class HtmlViewNode extends Node {
     const self = this._selfOrigin();
     const csp = {
       url: absolute,
+      written: kind === 'script' ? written : undefined,
       destination,
       nonce: attr(el, 'nonce') ?? '',
       integrity: attr(el, 'integrity') ?? '',
@@ -5449,6 +5451,7 @@ export class HtmlViewNode extends Node {
         }
         attribs.href = base ? resolveUrl(href, base) : href;
         const link = new Element('link', attribs);
+        WRITTEN_HREF.set(link, href);
         if (module || hostPreload(link)) {
           // held to the document's policies as the realm fetches it
           if (early) {
@@ -5469,6 +5472,7 @@ export class HtmlViewNode extends Node {
             policies,
             {
               url: attribs.href,
+              written: href,
               destination: kind === 'stylesheet' ? 'style' : kind,
               nonce: attribs.nonce ?? '',
               integrity: attribs.integrity ?? '',

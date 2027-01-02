@@ -43,7 +43,7 @@ import type {
 import type { ScriptsOptions } from './runner.js';
 import type { Popup, PopupAsk } from './popups.js';
 import { arriveAt } from './session.js';
-import { madeByParser, tagOf } from '../dom.js';
+import { WRITTEN_HREF, madeByParser, scriptUrlOf, tagOf } from '../dom.js';
 import { fireDomEvent } from '../dom-events.js';
 import { HtmlServiceWorkers } from '../service-workers.js';
 import { readyFor } from '../encoding.js';
@@ -249,6 +249,11 @@ export async function throughWorker(
       nonce: request.element ? doc.nonceOf(request.element) : '',
       // what a script directive asks of a script's preload, as of a script
       ...(destination === 'script' && {
+        written: request.element
+          ? (WRITTEN_HREF.get(request.element) ??
+            scriptUrlOf(request.element) ??
+            request.element.attribs.href)
+          : undefined,
         integrity: request.element?.attribs.integrity ?? '',
         parserInserted: !!request.element && madeByParser(request.element),
       }),
