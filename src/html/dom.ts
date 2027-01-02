@@ -4794,6 +4794,12 @@ export interface ParserCustom {
   /** What a `<template for>` takes out of the tree, each node by the steps
    *  a script's removal runs, where it is still in one. */
   take(nodes: readonly ChildNode[]): void;
+  /** The adoption agency is about to take a node out of where it is, which
+   *  live ranges, iterators and the selection move off as at any removal
+   *  (DOM 4.2.3, "remove"), */
+  leaving(node: ChildNode): void;
+  /** and has, whose slots may be assigned other nodes for it. */
+  left(parent: ParentNode): void;
   /** Something was foster parented into a `<script>`, whose children
    *  changed steps prepare it there and then (HTML 4.12.1.1). */
   fed(script: Element): void;
@@ -8768,23 +8774,27 @@ class DocumentParser extends Parser {
         cbs.openFormatting.delete(node);
         cbs.openFormatting.add(clone);
         bookmark ??= replaced;
-        putNode(clone, lastNode);
+        this._moving(lastNode, () => putNode(clone, lastNode));
         cbs.moved();
         lastNode = clone;
       }
       // what is left goes where the common ancestor would take it
       if (this._foster && FOSTERING.has(isElement(common) ? common.name : '')) {
         const place = this._fosterPlace();
-        moveNode(place.parent, lastNode, place.before, cbs.inDocument());
+        this._moving(lastNode, () =>
+          moveNode(place.parent, lastNode, place.before, cbs.inDocument()),
+        );
       } else {
         const place = cbs.patchAt(common) ?? { parent: common, before: null };
-        moveNode(place.parent, lastNode, place.before, cbs.inDocument());
+        this._moving(lastNode, () =>
+          moveNode(place.parent, lastNode, place.before, cbs.inDocument()),
+        );
       }
       cbs.moved();
       // and the formatting element is made again in the furthest block
       const made = cbs.made(feEntry.name, { ...feEntry.attribs });
       const kids = fb.children.slice();
-      for (const kid of kids) putNode(made, kid);
+      for (const kid of kids) this._moving(kid, () => putNode(made, kid));
       putNode(fb, made);
       const entry = { el: made, name: feEntry.name, attribs: feEntry.attribs };
       list.splice(list.indexOf(feEntry), 1);
@@ -8797,6 +8807,17 @@ class DocumentParser extends Parser {
       cbs.openFormatting.add(made);
       cbs.breakText();
     }
+  }
+
+  /** A node moved as the adoption agency moves one, the page's scripts told
+   *  of where it was: nobody, where none run. */
+  private _moving(node: ChildNode, move: () => void): void {
+    const { custom } = (this as unknown as ParserInternals).cbs;
+    const from = node.parent;
+    if (!custom || !from) return move();
+    custom.leaving(node);
+    move();
+    custom.left(from);
   }
 
   /** Whether an element is on the list of active formatting elements. */

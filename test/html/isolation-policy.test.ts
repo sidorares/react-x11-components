@@ -697,3 +697,49 @@ test('document.open() ends a parse that waits at a script still to come, which n
   come({ kind: 'script', text: 'window.ran = true' });
   assert.equal(await s.until('after'), 'false,false,open,complete');
 });
+
+test('what the adoption agency takes out of the tree takes live ranges, iterators and the selection with it, and is a slotchange', async () => {
+  // WPT's adoption-agency-remove-steps
+  const s = await page(
+    `<iframe id="f"></iframe><script>
+      const out = [];
+      const start = (doc) => {
+        doc.open();
+        doc.write('<!doctype html><p>ab</p><div><b><section><span>cd</span>');
+        const p = doc.querySelector('p'), section = doc.querySelector('section');
+        doc.body.append(section);
+        section.append(doc.querySelector('div'));
+        return [p, section.firstChild];
+      };
+      const one = document.implementation.createHTMLDocument('');
+      const [p, span] = start(one);
+      const range = one.createRange();
+      range.selectNodeContents(span);
+      const walk = one.createNodeIterator(one.body, NodeFilter.SHOW_ELEMENT);
+      while (walk.nextNode() !== span);
+      one.write('</b>');
+      one.close();
+      out.push(span.isConnected, range.startContainer === one.body, range.collapsed, walk.referenceNode === p.firstChild);
+      const two = f.contentDocument, sel = f.contentWindow.getSelection();
+      const [q, held] = start(two);
+      sel.setBaseAndExtent(q.firstChild, 0, held.firstChild, 2);
+      two.write('</b>');
+      two.close();
+      out.push(sel.focusNode === two.body);
+      const three = document.implementation.createHTMLDocument('');
+      three.open();
+      three.write('<div id="o"><b><section id="c">hello');
+      const host = three.createElement('div'), c = three.getElementById('c');
+      three.body.append(host);
+      const slot = host.attachShadow({ mode: 'open' }).appendChild(three.createElement('slot'));
+      host.append(c);
+      setTimeout(() => {
+        slot.addEventListener('slotchange', () => console.log('moved ' + out + ' ' + slot.assignedNodes().length));
+        three.write('</b>');
+        three.close();
+      }, 0);
+    </script>`,
+    {},
+  );
+  assert.equal(await s.until('moved'), 'false,true,true,true,true 0');
+});

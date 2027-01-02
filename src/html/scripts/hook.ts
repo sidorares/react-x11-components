@@ -928,6 +928,8 @@ export function useScripts(
         runner.current?.parserCustom.construct(name, attribs, parent) ?? null,
       inserted: (el) => runner.current?.parserCustom.inserted(el),
       take: (nodes) => runner.current?.parserCustom.take(nodes),
+      leaving: (node) => runner.current?.parserCustom.leaving(node),
+      left: (parent) => runner.current?.parserCustom.left(parent),
       fed: (script) => runner.current?.parserCustom.fed(script),
     }),
     [],

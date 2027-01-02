@@ -23985,6 +23985,21 @@ export class DomHost {
     }
   }
 
+  /** The parser is about to move a node out of where it is (`ParserCustom`'s
+   *  `leaving`), */
+  parserLeaving(node: ChildNode): void {
+    this._ranges.removing(node);
+    this._iterators.removing(node);
+  }
+  /** and has. */
+  parserLeft(parent: ParentNode): void {
+    this._slotsMoved(parent);
+    if (parent instanceof Element) {
+      const root = shadowRootOf(parent);
+      if (root) this._slotsMoved(root);
+    }
+  }
+
   /** A node taken out of its parent, recorded. */
   private _take(node: ChildNode): void {
     const parent = node.parent!;
@@ -28591,6 +28606,8 @@ export class DomHost {
         return typeof id === 'number' && id ? this.elementById(id) : null;
       },
       inserted: told,
+      leaving: (node) => this.parserLeaving(node),
+      left: (parent) => this.parserLeft(parent),
       take: (nodes) => {
         this._frameParsed(doc, parser);
         for (const node of nodes) if (node.parent) this._take(node);

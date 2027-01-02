@@ -2421,6 +2421,8 @@ export class ScriptRunner {
         this.engine.call('__parserInserted', [made.body, made.media, false]);
       }
     },
+    leaving: (node) => this.host.parserLeaving(node),
+    left: (parent) => this.host.parserLeft(parent),
     fed: (script) => {
       this._parserInserted(true);
       // one the view met as it read the tree, to run once the parse ends, is
