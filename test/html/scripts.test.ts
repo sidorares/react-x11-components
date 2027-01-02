@@ -2019,9 +2019,11 @@ test("a History member called on a same-origin frame's History acts in the frame
 
 test("an animation runs on the document timeline of a same-origin frame's realm, and answers with it", async () => {
   // WPT's web-animations/timing-model/timelines/sibling-iframe-timeline: the
-  // frame's is of another realm's class, and was no timeline here
+  // frame's is of another realm's class, and was no timeline here. The frame
+  // is loaded late, so its document's time origin is well after the page's
   const { text, logs } = await hostedFrames(
-    '<p id="out"></p><div id="t" style="height: 10px">t</div><iframe id="f" src="f.html"></iframe><script>' +
+    '<p id="out"></p><div id="t" style="height: 10px">t</div><iframe id="f"></iframe><script>' +
+      'setTimeout(function () {' +
       'f.onload = function () {' +
       '  var there = f.contentWindow.document.timeline, r = [there === document.timeline];' +
       '  var a = t.animate({ opacity: [1, 0] }, { duration: 1000, timeline: there });' +
@@ -2031,6 +2033,7 @@ test("an animation runs on the document timeline of a same-origin frame's realm,
       '    a.timeline = null; r.push(a.timeline); a.timeline = there; r.push(a.timeline === there);' +
       '    try { new Animation(null, {}); } catch (e) { r.push(e.name); }' +
       '    out.textContent = r.join(); }); };' +
+      'f.src = "f.html"; }, 700);' +
       '</script>',
     { 'f.html': '<script>var x = 1;</script>' },
   );

@@ -254,6 +254,13 @@ when:
   late sheet restyles the document. A host that never answers a head sheet
   leaves the document undrawn, as a browser that never hears back does; a
   host that cannot fetch one returns `null`.
+- **Animation frames follow the display.**
+  A page's `requestAnimationFrame` callbacks run at the refresh rate of the
+  display its window is on, 120 times a second on a 120Hz panel, and 16ms
+  apart where no window says a rate.
+  A frame is due a period after the one before it was due, not after that
+  one's work ended, and never under 4ms after it was asked for, which lets
+  the window paint what the last one changed.
 - **Render-blocking holds animation frames**, as HTML's render-blocking
   element set has it. A page's animation frames, and the first
   `PerformancePaintTiming` entries (`first-paint`,

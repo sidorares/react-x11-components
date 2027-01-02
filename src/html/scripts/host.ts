@@ -1401,6 +1401,9 @@ export interface ElementBoxSpace {
 }
 
 export interface HandleInternals {
+  /** The frame period of the display the document's window is on, in ms,
+   *  null where no window says one. */
+  framePeriod?(): number | null;
   /** `setControlValue` of a checkbox or a radio button for a page's script:
    *  what it changed is handed to `tell`, to be said with the rest of the
    *  task's changes, where `setControlValue` tells the document at once. */
@@ -5943,6 +5946,14 @@ export const timerClock = {
     clearTimeout(handle);
   },
 };
+
+/** A frame's period where no window says its display's. */
+const FRAME_PERIOD_MS = 16;
+/** The least a frame waits after it was asked for, which lets the window
+ *  paint what the last one changed, however long that one took. */
+const FRAME_GAP_MS = 4;
+/** With no frame for this long, the next is a whole period away. */
+const FRAME_IDLE_MS = 100;
 
 /** A bare `:host` in a selector, which `withoutHostArguments` leaves. */
 const BARE_HOST = /:host(?![\w(-])/i;
@@ -10629,6 +10640,30 @@ export class DomHost {
           }, LONGEST_WAIT)
         : timerClock.arm(() => this._runDue(id), ms),
     );
+  }
+
+  /** The frame period of the window the document is drawn in. */
+  private _framePeriod(): number {
+    const view = this._seams.handle as
+      (HtmlHandle & Partial<HandleInternals>) | null;
+    const period = view?.framePeriod?.();
+    return period && period > 0 ? period : FRAME_PERIOD_MS;
+  }
+
+  /** How long until the next frame, rounded up since a timer counts whole
+   *  milliseconds. */
+  private _frameWait(period: number): number {
+    const since = timerClock.now() - this._frameSlot;
+    if (!(since < FRAME_IDLE_MS)) return Math.ceil(period);
+    return Math.ceil(Math.max(FRAME_GAP_MS, period - since));
+  }
+
+  /** A frame's timer came: its slot is the one it was due at, or now where
+   *  it is a whole frame late. */
+  private _frameCame(period: number): void {
+    const now = timerClock.now();
+    this._frameSlot =
+      now - this._frameSlot < 2 * period ? this._frameSlot + period : now;
   }
 
   /** The order timers were armed in, which breaks a tie in when they are
@@ -21650,9 +21685,15 @@ export class DomHost {
         const by = page ? this._callerKnown() : null;
         // what the page's realm clamped already, by the timer's nesting
         // level (HTML 8.6), and an interval's repeats past five levels
-        const ms = Math.max(0, Number(b) || 0);
+        let ms = Math.max(0, Number(b) || 0);
         let repeats = 0;
+        // a rendering opportunity is on the display's grid, whatever the
+        // realm asked for
+        const frame = !!(bits & 8);
+        const period = frame ? this._framePeriod() : 0;
+        if (frame) ms = this._frameWait(period);
         const fire = () => {
+          if (frame) this._frameCame(period);
           // an interval is armed again as it fires, from before its
           // callback runs, as Node arms one
           if (repeat) {
@@ -35467,6 +35508,9 @@ export class DomHost {
   /** The script whose top level set the page's timer now running, by its
    *  URL. */
   private _timerBy: string | null = null;
+  /** When the last frame was due, which the next one's wait counts from:
+   *  the display's grid, so a late timer or a long frame moves no rate. */
+  private _frameSlot = -Infinity;
 
   /** The script that called for what runs now, where that is known with no
    *  look at the stack: a classic script at its top level, or what set the

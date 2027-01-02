@@ -292,3 +292,52 @@ test("timers of one realm due together are tasks apart: what the first resolves 
   }
   assert.deepEqual(logs, ['saw first']);
 });
+
+test("an animation frame follows the display's rate, counted from the frame before and not from the end of its work", async (t) => {
+  // a clock the test moves a millisecond at a time
+  let time = 0;
+  const waiting = new Map<object, { step: () => void; at: number }>();
+  t.mock.method(timerClock, 'now', () => time);
+  t.mock.method(timerClock, 'arm', (step: () => void, ms: number) => {
+    const handle = {};
+    waiting.set(handle, { step, at: time + ms });
+    return handle;
+  });
+  t.mock.method(timerClock, 'disarm', (handle: object) => {
+    waiting.delete(handle);
+  });
+  const frames: number[] = [];
+  const view = await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><body><script>' +
+        'requestAnimationFrame(function f() {' +
+        '  console.log("frame");' +
+        '  requestAnimationFrame(f);' +
+        '});' +
+        '</script>',
+      partial: false,
+      scripts: {
+        log: (level: string) => void (level === 'log' && frames.push(time)),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  // a display at 120Hz
+  (
+    view.windowNode as unknown as { window: { frameInterval: number } }
+  ).window.frameInterval = 1000 / 120;
+  for (let i = 0; i < 2000 && frames.length < 60; i += 1) {
+    time += 1;
+    const due = [...waiting].filter(([, timer]) => timer.at <= time);
+    await act(async () => {
+      for (const [handle, timer] of due) {
+        waiting.delete(handle);
+        timer.step();
+      }
+    });
+  }
+  const last = frames.slice(-40);
+  const each = (last.at(-1)! - last[0]!) / (last.length - 1);
+  assert.ok(Math.abs(each - 1000 / 120) < 0.5, `a frame every ${each}ms`);
+});
