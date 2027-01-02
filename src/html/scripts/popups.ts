@@ -1385,6 +1385,8 @@ export function windowOps(
     noreferrer: boolean,
     post: FramePost | null,
     policy?: ReferrerPolicy,
+    /** What the link's `windowfeatures` ask of it. */
+    features?: HtmlPopupFeatures | null,
   ): boolean;
 } {
   /** The group this document can reach: none once its window has left it,
@@ -1802,7 +1804,7 @@ export function windowOps(
         ? JSON.stringify({ url: made.from.url, body: made.from.body })
         : '';
     },
-    follow(url, target, noopener, noreferrer, post, policy = '') {
+    follow(url, target, noopener, noreferrer, post, policy = '', features) {
       // what comes of it may be no window at all, and is never a tab
       const flags = runner.host.popupSandbox;
       const popups = runner.seams.popups;
@@ -1829,7 +1831,7 @@ export function windowOps(
       const ask = {
         url,
         name,
-        features: { popup: false, noreferrer },
+        features: { popup: false, ...features, noreferrer },
         post,
         policy,
       };

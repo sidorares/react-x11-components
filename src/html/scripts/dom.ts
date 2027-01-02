@@ -42551,6 +42551,7 @@ export function installDom(
   const HYPERLINK = {
     href: ADDRESS,
     target: TEXT,
+    windowFeatures: TEXT,
     download: TEXT,
     ping: USV_TEXT,
     rel: TEXT,
@@ -42837,6 +42838,7 @@ export function installDom(
       HTMLFormElement,
       {
         acceptCharset: named('accept-charset', TEXT),
+        windowFeatures: TEXT,
         action: ACTION,
         autocomplete: keyword(['on', 'off'], 'on'),
         enctype: ENCTYPE,
@@ -68140,10 +68142,18 @@ export function installDom(
     if (!doc) return '';
     for (const base of Array.from(doc.querySelectorAll('base[target]'))) {
       if ((base as Any).namespaceURI === HTML_NS) {
-        return checked(str((base as Any).getAttribute('target') ?? ''));
+        const target = str((base as Any).getAttribute('target') ?? '');
+        if (target) return checked(target);
+        break;
       }
     }
-    return '';
+    return opensDeclared(anchor) ? '_blank' : '';
+  };
+  /** Whether a link's or a form's `windowfeatures` ask for a window, which
+   *  one with no `target` then opens (`declaredFeatures`). */
+  const opensDeclared = (el: Any): boolean => {
+    const features = el.getAttribute('windowfeatures');
+    return !!features && call('windowFeatures', str(features), true) !== 'null';
   };
 
   /** Whether a target names the navigable an element's document is shown
@@ -68300,6 +68310,7 @@ export function installDom(
           anchor.getAttribute('rel') ?? '',
           userInitiated && address() === written(),
           linkReferrerPolicy({ sourceElement: anchor }),
+          str(anchor.getAttribute('windowfeatures') ?? ''),
         );
       }
       if (goesNowhere(anchor)) return false;
@@ -68515,7 +68526,9 @@ export function installDom(
       submitter?.hasAttribute?.(own)
         ? submitter.getAttribute(own)
         : form.getAttribute(form_);
-    const target = (attr('formtarget', 'target') ?? '').trim();
+    const target =
+      (attr('formtarget', 'target') ?? '').trim() ||
+      (opensDeclared(form) ? '_blank' : '');
     const method = (attr('formmethod', 'method') ?? '').trim().toLowerCase();
     const action = attr('formaction', 'action');
     // aimed at its own navigable: `_self`, none, or its window's name

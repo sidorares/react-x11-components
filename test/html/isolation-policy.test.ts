@@ -608,3 +608,48 @@ test('a frame’s window is another once it turns credentialless, and a window i
   assert.equal(await s.until('kept'), 'true undefined');
   assert.equal(await s.until('opened'), 'true null');
 });
+
+test('a link’s and a form’s windowfeatures open a window where there is no target, and make a popup of it only where they say so', async () => {
+  // WPT's declarative-windowfeatures
+  const opened: [string, boolean, number | undefined][] = [];
+  let all = () => {};
+  const every = new Promise<void>((resolve) => (all = resolve));
+  const s = await page(
+    `<a id="a" href="/a" rel="opener">a</a><form id="f" action="/f" rel="opener"></form><script>
+      a.windowFeatures = 'split';
+      a.click();
+      a.windowFeatures = 'popup, width=400';
+      a.click();
+      a.target = '_blank';
+      a.windowFeatures = 'width=400, toolbar=0';
+      a.click();
+      f.windowFeatures = 'split';
+      f.submit();
+      console.log('said ' + a.getAttribute('windowfeatures') + ' ' + f.getAttribute('windowfeatures'));
+    </script>`,
+    {},
+    [],
+    {
+      popups: {
+        unblocked: true,
+        open: (popup) => {
+          opened.push([
+            new URL(popup.url).pathname,
+            popup.features.popup,
+            popup.features.width,
+          ]);
+          if (opened.length === 4) all();
+          return true;
+        },
+      },
+    },
+  );
+  assert.equal(await s.until('said'), 'width=400, toolbar=0 split');
+  await every;
+  assert.deepEqual(opened, [
+    ['/a', false, undefined],
+    ['/a', true, 400],
+    ['/a', false, undefined],
+    ['/f', false, undefined],
+  ]);
+});

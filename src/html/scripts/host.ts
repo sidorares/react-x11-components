@@ -574,7 +574,7 @@ import {
 } from './ranges.js';
 import type { CharacterData } from './ranges.js';
 import { linkOpener, linkTarget, navigableFor } from './target.js';
-import { parseWindowFeatures } from '../popups.js';
+import { declaredFeatures, parseWindowFeatures } from '../popups.js';
 import type { HtmlNavigationSource, HtmlPopup, HtmlPopups } from '../popups.js';
 import type { PopupAsk, WindowGroup, windowOps } from './popups.js';
 import { expandRange } from './range-expand.js';
@@ -20846,7 +20846,9 @@ export class DomHost {
     [
       'windowFeatures',
       function (op, a, b, c, d) {
-        return JSON.stringify(parseWindowFeatures(text(a)));
+        return JSON.stringify(
+          b === true ? declaredFeatures(text(a)) : parseWindowFeatures(text(a)),
+        );
       },
     ],
     [
@@ -21099,13 +21101,15 @@ export class DomHost {
       function (op, a, b, c, d) {
         if (this.sandbox & SB_POPUPS) return true;
         const { noopener, noreferrer } = linkOpener(text(b), text(c));
+        const [policy, features] = JSON.parse(text(d)) as [string, string];
         const made = this.windows?.follow(
           text(a),
           text(b),
           noopener,
           noreferrer,
           null,
-          referrerPolicyOf(text(d)),
+          referrerPolicyOf(policy),
+          declaredFeatures(features),
         );
         return made ?? false;
       },

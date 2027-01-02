@@ -23,6 +23,7 @@ import * as DomUtils from 'domutils';
 import type { AnyNode, ChildNode, Element, ParentNode } from 'domhandler';
 
 import type { HtmlFile } from './files.js';
+import { declaredFeatures } from './popups.js';
 import type { HtmlNavigationSource } from './popups.js';
 import {
   ATTRIBUTE_SPACES,
@@ -1646,7 +1647,8 @@ export function formSubmission(
     : documentUrl;
   const enctype = enctypeOf(pick('formenctype', 'enctype'));
   const target = targetChecked(
-    pick('formtarget', 'target') ?? baseTarget(rootOf(form)),
+    (pick('formtarget', 'target') ?? baseTarget(rootOf(form))) ||
+      (declaredFeatures(attr(form, 'windowfeatures')) ? '_blank' : ''),
   );
 
   const encoding = formEncoding(form, context.encoding);
