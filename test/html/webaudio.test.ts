@@ -2002,6 +2002,7 @@ test('the host takes a string or a number from a worklet scope’s hook and noth
   const worklets = new PageWorklets({
     fetch: async () => null,
     compiles: () => ({ strings: false, wasm: false }),
+    now: () => performance.now(),
   });
   type Hooked = {
     _scope(id: number, kind: string, sampleRate: number): { context: object };
@@ -2034,6 +2035,7 @@ test("a worklet scope's hook is compiled once, however often it is called", asyn
   const worklets = new PageWorklets({
     fetch: async () => null,
     compiles: () => ({ strings: false, wasm: false }),
+    now: () => performance.now(),
   });
   type Hooked = {
     _scope(id: number, kind: string, sampleRate: number): { context: object };
