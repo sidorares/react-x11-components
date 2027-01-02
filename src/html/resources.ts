@@ -69,7 +69,7 @@ import {
   serializedOrigin,
 } from './url.js';
 import type { DocumentOrigin } from './url.js';
-import { answeredBytes, sriMatches } from './sri.js';
+import { answeredBytes, sriHashes, sriMatches } from './sri.js';
 import type { UrlResolver } from './url.js';
 import type { ResourceClock } from './resource-timing.js';
 import type { Element } from 'domhandler';
@@ -371,6 +371,9 @@ interface Entry {
   bytes?: Uint8Array;
   charset?: string;
   decoded?: { fallbacks: string; sheet: DecodedStylesheet };
+  /** Whether a stylesheet is what each link's `integrity` says, by that
+   *  metadata and whether the link may be told (`sheetState`). */
+  held?: Map<string, 'pending' | 'ready' | 'failed'>;
   /** Whether it is the document a `<use>` names an element of
    *  (`ResourceRequest.markup`). */
   markup?: true;
@@ -551,12 +554,11 @@ export class ResourceStore {
   get pending(): number {
     let n = 0;
     for (const entry of this._entries.values()) {
-      if (
-        entry.state === 'pending' &&
-        !entry.lazily &&
-        !entry.preload &&
-        !entry.abandoned
-      ) {
+      // or a sheet's bytes are being held to its link's `integrity`
+      const coming =
+        entry.state === 'pending' ||
+        (entry.held && [...entry.held.values()].includes('pending'));
+      if (coming && !entry.lazily && !entry.preload && !entry.abandoned) {
         n += 1;
       }
     }
@@ -1107,6 +1109,44 @@ export class ResourceStore {
   stylesheetResponse(url: string): ImageResponse | null {
     const entry = this._entries.get(this._key(url));
     return entry?.state === 'ready' ? (entry.response ?? null) : null;
+  }
+
+  /**
+   * What a link's stylesheet came to: `state`'s answer, held to the link's
+   * `integrity` (SRI 3.3.5), under which a sheet that is not what it says
+   * failed, as does another origin's that no CORS let through. Two links of
+   * one URL share its answer, and each is held to its own metadata.
+   */
+  sheetState(
+    url: string,
+    integrity: string,
+    cors: boolean,
+  ): 'pending' | 'ready' | 'failed' | null {
+    const key = this._key(url);
+    const entry = this._entries.get(key);
+    if (entry?.state !== 'ready' || !sriHashes(integrity).length) {
+      return entry?.state ?? null;
+    }
+    const held = (entry.held ??= new Map());
+    const by = `${cors} ${integrity}`;
+    const known = held.get(by);
+    if (known) return known;
+    held.set(by, 'pending');
+    const { type, through } = entry.response ?? {};
+    const eligible =
+      cors ||
+      type === 'basic' ||
+      type === 'cors' ||
+      (!type && !through && this._own(entry.url ?? key));
+    sriMatches(integrity, answeredBytes(entry), eligible)
+      .catch(() => false)
+      .then((holds) => {
+        held.set(by, holds ? 'ready' : 'failed');
+        if (this._destroyed) return;
+        this._tell(key, entry, 'stylesheet', true);
+        this._done(key);
+      });
+    return 'pending';
   }
 
   stylesheet(
