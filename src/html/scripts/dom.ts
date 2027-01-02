@@ -59314,13 +59314,26 @@ export function installDom(
   /** What a database of a storage access handle's is named by here and at the
    *  host: one of its origin's own. */
   const IDB_FIRST_NAME = '\u0000first:';
-  const IDB_FIRST = new WeakSet<object>();
+  /** And one of a storage bucket's, by the bucket's mark. */
+  const idbBucketName = (mark: string): string => `\u0000${mark}:`;
+  const IDB_MARKED = new WeakMap<object, string>();
   const idbNamed = (factory: object, name: string): string =>
-    IDB_FIRST.has(factory) ? IDB_FIRST_NAME + name : name;
+    (IDB_MARKED.get(factory) ?? '') + name;
+  const idbMarked = (name: string): boolean => /^\0(?:first|b\d+):/.test(name);
   const idbShown = (name: string): string =>
-    name.startsWith(IDB_FIRST_NAME) ? name.slice(IDB_FIRST_NAME.length) : name;
-  const idbUsage = (first: boolean): number =>
-    Number(call('idb', 'usage', first ? IDB_FIRST_NAME : undefined)) || 0;
+    name.replace(/^\0(?:first|b\d+):/, '');
+  const idbUsage = (first: boolean | string): number =>
+    Number(
+      call(
+        'idb',
+        'usage',
+        typeof first === 'string'
+          ? idbBucketName(first)
+          : first
+            ? IDB_FIRST_NAME
+            : undefined,
+      ),
+    ) || 0;
 
   /** Keys as their encodings, which sort as the keys do (`idb-codec.ts`):
    *  what the host keeps records and index entries by. */
@@ -60267,6 +60280,8 @@ export function installDom(
           'warn',
           `IndexedDB: '${data.name}' was not kept: ${str((error as Any)?.message)}`,
         );
+        // a storage bucket's quota
+        if ((error as Any)?.name === 'QuotaExceededError') return error;
         return new DOMException(
           'The transaction could not be committed.',
           'UnknownError',
@@ -60503,7 +60518,7 @@ export function installDom(
           // the host keeps a blob apart by this document's own key
           const { text, aside, ids } = idbSerialize(
             clone,
-            !tx._db._data.name.startsWith(IDB_FIRST_NAME),
+            !idbMarked(tx._db._data.name),
           );
           tx._writes += 1;
           const refused = call(
@@ -61281,6 +61296,8 @@ export function installDom(
       'Access to the IndexedDB API is denied in this context.',
       'SecurityError',
     );
+  /** A storage bucket's stores, and what says a bucket is gone. */
+  const BUCKET_STORES = new WeakMap<object, () => Any>();
   class IDBFactory {
     open(name: Any, version?: Any): Any {
       const dbName = idbNamed(this, str(name));
@@ -61300,12 +61317,15 @@ export function installDom(
         let data = idbCurrent(dbName);
         const old = data ? data.version : 0;
         const target = wanted ?? (data ? data.version : 1);
-        if (target < old) {
+        const gone = BUCKET_STORES.get(this)?.();
+        if (gone || target < old) {
           request._done = true;
-          request._error = new DOMException(
-            `The requested version (${target}) is less than the existing version (${old}).`,
-            'VersionError',
-          );
+          request._error =
+            gone ??
+            new DOMException(
+              `The requested version (${target}) is less than the existing version (${old}).`,
+              'VersionError',
+            );
           fireAt(
             [request],
             new Event('error', { bubbles: true, cancelable: true }),
@@ -61419,7 +61439,7 @@ export function installDom(
       if (idbOpaque()) return Promise.reject(idbRefused());
       const all = new Map<string, number>();
       try {
-        const first = IDB_FIRST.has(this) ? IDB_FIRST_NAME : undefined;
+        const first = IDB_MARKED.get(this);
         for (const d of JSON.parse(str(call('idb', 'list', first)) || '[]')) {
           all.set(str(d.name), Number(d.version));
         }
@@ -65700,8 +65720,9 @@ export function installDom(
   /** The lock managers this realm made, which an operation is called on or
    *  rejects with a `TypeError` (Web IDL 3.7.6, a promise operation). */
   const LOCK_MANAGERS = new WeakSet<object>();
-  /** And a storage access handle's, whose locks are its origin's own. */
-  const FIRST_LOCKS = new WeakSet<object>();
+  /** And a storage access handle's, whose locks are its origin's own, and a
+   *  storage bucket's. */
+  const MARKED_LOCKS = new WeakMap<object, boolean | string>();
   const locksInactive = (on: string): Any =>
     new DOMException(
       `Failed to execute '${on}' on 'LockManager': The document is not fully active.`,
@@ -65776,7 +65797,7 @@ export function installDom(
           return;
         }
         const id = (lockSeq += 1);
-        const first = FIRST_LOCKS.has(this);
+        const first = MARKED_LOCKS.get(this) ?? false;
         let held = false;
         let stolen = false;
         const release = (): void => {
@@ -65820,7 +65841,7 @@ export function installDom(
             reject(signal.reason);
           });
         }
-        const flags = `${ifAvailable ? 'i' : ''}${steal ? 's' : ''}${first ? 'f' : ''}`;
+        const flags = `${ifAvailable ? 'i' : ''}${steal ? 's' : ''}${first === true ? 'f' : first || ''}`;
         let asked: Any;
         try {
           asked = call(
@@ -65851,7 +65872,7 @@ export function installDom(
       if (!locksActive(this)) return Promise.reject(locksInactive('query'));
       try {
         return Promise.resolve(
-          JSON.parse(str(call('lockQuery', FIRST_LOCKS.has(this)))),
+          JSON.parse(str(call('lockQuery', MARKED_LOCKS.get(this) ?? false))),
         );
       } catch (error) {
         return Promise.reject(error);
@@ -70255,14 +70276,14 @@ export function installDom(
     get indexedDB(): Any {
       return keptFirst(this, 'indexedDB', () => {
         const factory = new IDBFactory();
-        IDB_FIRST.add(factory);
+        IDB_MARKED.set(factory, IDB_FIRST_NAME);
         return factory;
       });
     }
     get locks(): Any {
       return keptFirst(this, 'locks', () => {
         const manager = madeLockManager();
-        FIRST_LOCKS.add(manager);
+        MARKED_LOCKS.set(manager, true);
         return manager;
       });
     }
@@ -77691,8 +77712,18 @@ export function installDom(
     WritableStreamDefaultWriter,
     picked: (what: string, given: Any) => machine().picked(what, given),
     hostFile: (told: Any) => hostFile(told),
-    idbUsage: (first: boolean) => idbUsage(first),
-    cacheUsage: (first: boolean) => CACHES.usage(first),
+    idbUsage,
+    cacheUsage: (first: boolean | string) => CACHES.usage(first),
+    bucketStores: (mark: string, gone: () => Any) => {
+      const indexedDB = new IDBFactory();
+      IDB_MARKED.set(indexedDB, idbBucketName(mark));
+      BUCKET_STORES.set(indexedDB, gone);
+      const locks = madeLockManager();
+      MARKED_LOCKS.set(locks, mark);
+      return { indexedDB, locks, caches: CACHES.firstCaches(mark) };
+    },
+    docOf: (nav: object) => NAVIGATOR_DOCS.get(nav)?.(),
+    active: (doc: Any) => !!doc && (doc === document || activeToTheTop(doc)),
     task: (fn: () => void) => {
       setTimer(fn, 0, [], false);
     },
@@ -77703,19 +77734,26 @@ export function installDom(
   let storageSecure = false;
   const placeStorage = (): void => {
     const proto = Object.getPrototypeOf(navigator);
-    for (const on of [navigator, proto]) delete (on as Any).storage;
-    if (!storageSecure) return;
     const target = proto === Object.prototype ? navigator : proto;
-    const get = function (this: Any) {
-      if (!NAVIGATOR_DOCS.has(this)) throw new TypeError('Illegal invocation');
-      return STORAGE.storage();
-    };
-    Object.defineProperty(get, 'name', { value: 'get storage' });
-    Object.defineProperty(target, 'storage', {
-      get,
-      enumerable: true,
-      configurable: true,
-    });
+    for (const [name, of] of [
+      ['storage', () => STORAGE.storage()],
+      ['storageBuckets', (nav: Any) => STORAGE.buckets(nav)],
+    ] as [string, (nav: Any) => Any][]) {
+      for (const on of [navigator, proto]) delete (on as Any)[name];
+      if (!storageSecure) continue;
+      const get = function (this: Any) {
+        if (!NAVIGATOR_DOCS.has(this)) {
+          throw new TypeError('Illegal invocation');
+        }
+        return of(this);
+      };
+      Object.defineProperty(get, 'name', { value: `get ${name}` });
+      Object.defineProperty(target, name, {
+        get,
+        enumerable: true,
+        configurable: true,
+      });
+    }
   };
   const storageGlobals = (secure: boolean): void => {
     for (const name of Object.keys(STORAGE.interfaces)) delete G[name];
