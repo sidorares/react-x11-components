@@ -33525,6 +33525,10 @@ export class DomHost {
       if (topOrigin === 'null') return false;
       if (topLevel || origin === topOrigin) return true;
       if (sameSite) return this._hasStorageAccess;
+      // where the jar holds no other site's cookies back, it has its own
+      if (this._seams.cookies?.allowsThirdParty?.(this.url, this.top)) {
+        return true;
+      }
       if (this._permissionState('storage-access') === 'granted') {
         return this._hasStorageAccess;
       }

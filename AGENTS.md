@@ -11699,6 +11699,8 @@ connection meets that first.
   Storage Access API 3.2): `hasStorageAccess()` and `requestStorageAccess()`
   ask it, and the realm only settles their promises. A top-level or
   same-site document has access; another site's frame has it by the
+  jar's leave, where it holds no other site's cookies back
+  (`CookieJar.allowsThirdParty`), and by the
   `storage-access` permission, asked of a host's seam only behind a press or
   a key the host saw (`_transientlyActive`), never on the realm's say. A
   sandbox without `allow-storage-access-by-user-activation` asks for

@@ -2274,6 +2274,13 @@ test("storage access is the host's to decide: a top-level or same-site document 
   assert.equal(other.bridge('storageAccess', 'request', 1, 2), 'denied');
   assert.equal(other.bridge('permission', 'storage-access'), 'prompt');
   assert.equal(other.bridge('storageAccess', 'has', 1, 0), false);
+  // nor is there anything to ask for where the jar holds no cookies back
+  const seams = (other as unknown as { _seams: { cookies?: CookieJar } })
+    ._seams;
+  seams.cookies = new CookieJar();
+  assert.equal(other.bridge('storageAccess', 'has', 1, 0), true);
+  seams.cookies = new CookieJar({ thirdParty: false });
+  assert.equal(other.bridge('storageAccess', 'has', 1, 0), false);
   // asked behind a press, and granted by the user
   delete states['storage-access'];
   assert.equal(other.bridge('storageAccess', 'request', 1, 3), 'asking');

@@ -115,6 +115,9 @@ export interface CookieListItem {
  * is held back from another site's frame (6265bis 5.2).
  */
 export interface HtmlDocumentCookies {
+  /** Whether another site's document, in a page at `top`, has its cookies
+   *  with no more asked, which `hasStorageAccess()` says. */
+  allowsThirdParty?(url: string, top: string): boolean;
   documentCookie(url: string, top: string | null, access?: boolean): string;
   setDocumentCookie(
     url: string,
@@ -717,6 +720,12 @@ export class CookieJar implements HtmlDocumentCookies {
       return;
     }
     this._thirdPartyRules.unshift({ origin, embedding, allowed });
+  }
+
+  /** Whether another site's document under one at `top` has its cookies
+   *  with no more asked. */
+  allowsThirdParty(url: string, top: string): boolean {
+    return this._crossSiteAllowed(url, { http: true, sameSite: false, top });
   }
 
   /** Whether a request that is not same-site with its top-level document
