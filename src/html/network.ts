@@ -141,6 +141,9 @@ import {
 } from './scripts/fetch-hops.js';
 import { linksOf } from './link-header.js';
 import { nodeModule } from './scripts/platform.js';
+import { originSite } from './scripts/agent-cluster.js';
+import { clearStorage } from './storage.js';
+import type { HtmlStorage } from './storage.js';
 import { MediaRelay } from './media-relay.js';
 import { lenientFetch, parseFailed, unsendable } from './lenient-http.js';
 import {
@@ -325,6 +328,13 @@ export interface HtmlNetworkOptions {
    * same one goes to `<Html scripts={{ serviceWorkers }}>`. Default none.
    */
   serviceWorkers?: HtmlServiceWorkers;
+  /**
+   * Where the documents this network loads keep what they store, which a
+   * server's `Clear-Site-Data: "storage"` empties for its origin. The same
+   * one goes to `<Html scripts={{ storage }}>`. Absent, a server clears
+   * only its service workers and their caches.
+   */
+  storage?: HtmlStorage;
   /** How many bytes the cache keeps in memory before it forgets the
    *  oldest. Default 256 MB. */
   cacheBytes?: number;
@@ -967,6 +977,7 @@ export class HtmlNetwork {
     { loaded: Promise<Loaded>; clock: ResourceClock; until: number }
   >();
   private readonly _store: HtmlHttpCacheStore | null;
+  private readonly _storage: HtmlStorage | null;
   /** When `clear()` was last called: a response asked for before it is
    *  not used again, nor asked about. */
   private _clearedAt = -Infinity;
@@ -1007,16 +1018,24 @@ export class HtmlNetwork {
   }
 
   /** A secure response that clears its origin's storage (Clear Site Data
-   *  4.2.3, `"storage"` or `"*"`): the service workers registered there go at
-   *  once. Asked for by a page of its own site alone, since another site's
-   *  frame has a partition of its own, which is no first-party page's. The
-   *  storage of the pages themselves is not this network's to reach. */
+   *  4.2.3, `"storage"` or `"*"`), in the partition its request was made in,
+   *  as a page's frame of its origin keeps it: another site's page clears
+   *  what it sees of the origin, and nothing its own pages keep. The service
+   *  workers go for the origin's own site alone. */
   private _clearsStorage(got: ResponseLike, url: string, page: string): void {
     const field = got.headers.get('clear-site-data');
     if (!field || !/"(?:storage|\*)"/.test(field) || !trustworthy(url)) return;
     const site = (at: string): string =>
       this._cookies?.site(at) ?? originOf(at);
-    if (site(page) === site(url)) this._serviceWorkers?.clear(originOf(url));
+    const origin = originOf(url);
+    const own = site(page) === site(url);
+    if (own) this._serviceWorkers?.clear(origin);
+    if (!this._storage) return;
+    clearStorage(
+      this._storage,
+      // as `DomHost.storageKey` has it
+      own ? origin : `${origin}^${originSite(originOf(page))}^x`,
+    );
   }
 
   /** What servers may be told of the browser (`clientHints`). */
@@ -1119,6 +1138,7 @@ export class HtmlNetwork {
     this._limit = options.cacheBytes ?? 256 * 1024 * 1024;
     this._resourceLimit = options.resourceBytes ?? MAX_RESOURCE;
     this._store = options.httpCache ?? null;
+    this._storage = options.storage ?? null;
     this._language = acceptLanguage();
     this._userAgent = options.userAgent ?? HTML_USER_AGENT;
     this._gpc = options.globalPrivacyControl === true;
