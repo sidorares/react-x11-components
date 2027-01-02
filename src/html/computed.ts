@@ -439,7 +439,7 @@ function positionVisibilityText(bits: number): string {
 }
 
 /** `position-try-fallbacks` as it computes: each option a name before
- *  its tactics, or a `position-area` in canonical form. */
+ *  its tactics, or a `position-area` as one computes. */
 function tryFallbacksText(
   options: ComputedStyle['positionTryFallbacks'],
 ): string {
@@ -447,7 +447,7 @@ function tryFallbacksText(
   return options
     .map((o) =>
       o.area
-        ? (o.area.text ?? o.text)
+        ? positionAreaComputed(o.area.text ?? o.text)
         : [o.name, ...o.tactics].filter(Boolean).join(' '),
     )
     .join(', ');

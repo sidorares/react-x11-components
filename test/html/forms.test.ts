@@ -6724,6 +6724,29 @@ metric(
   },
 );
 
+test('a customizable drop-down’s own styles read as Chromium’s do, and a disabled one’s button takes no focus', async () => {
+  // WPT's select-base-appearance-computed-style and select-disabled
+  const page = await scriptedPage(
+    `<style>select, ::picker(select) { appearance: base-select }
+       #p { line-height: 13px; font-weight: 500 }</style>
+     <div id="p"><select id="s"><button id="b">b</button><optgroup><legend id="l">l</legend>
+       <option>one</option></optgroup></select></div><script>
+       const r = [], cs = (id, p) => getComputedStyle(document.getElementById(id), p);
+       r.push(cs('s').lineHeight, cs('b').lineHeight, cs('l').fontWeight, cs('s').cursor,
+         cs('s', '::picker(select)').positionTryFallbacks);
+       s.disabled = true;
+       r.push(cs('s').cursor);
+       b.focus();
+       r.push(document.activeElement.nodeName);
+       console.log('R ' + r.join(' | '));
+     </script>`,
+  );
+  assert.equal(
+    await page.until('R'),
+    '13px | 13px | 700 | default | self-start span-self-end, self-end span-self-start, self-start span-self-start | not-allowed | BODY',
+  );
+});
+
 test("a customizable select's ::checkmark and ::picker-icon read as their own styles, a script's animation of them in it", async () => {
   // WPT's customizable-select/checkmark-animation: getComputedStyle with
   // either answered the element's own style, and an effect of either was

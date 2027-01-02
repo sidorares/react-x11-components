@@ -587,7 +587,7 @@ select:-rx-base-dropdown:disabled {
 }
 select:-rx-base-dropdown > button:first-child { all: unset; display: contents; }
 select:-rx-base-dropdown::picker-icon {
-  content: counter(-rx-picker-icon, disclosure-open);
+  content: counter(fake-counter-name, disclosure-open);
   display: block; margin-inline-start: auto;
 }
 select:-rx-base-dropdown::picker(select) {
@@ -611,7 +611,7 @@ select:-rx-base-picker::picker(select) { color: CanvasText; }
    every tick of a radio in the document */
 option:-rx-base-option:not(:-rx-option-selected)::checkmark { visibility: hidden; }
 optgroup:-rx-base-option legend {
-  padding-inline: 0.5em; min-block-size: 1lh; font-weight: bolder;
+  padding-inline: 0.5em; min-block-size: 1lh;
 }
 select:enabled optgroup:-rx-base-option:disabled legend {
   color: color-mix(currentColor 50%, transparent);
