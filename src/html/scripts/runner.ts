@@ -141,6 +141,7 @@ import {
 } from './agent-cluster.js';
 import type {
   HtmlSessionHistory,
+  NotRestored,
   SessionArrival,
   SessionRecord,
 } from './session.js';
@@ -954,6 +955,7 @@ export class ScriptRunner {
           }
         },
         reactivate: (view) => this.reactivate(view),
+        notRestored: () => this._notRestored(),
         destroy: () => this.dispose(),
       });
     }
@@ -2880,6 +2882,9 @@ export class ScriptRunner {
     hiding = false,
   ): boolean {
     if (this._disposed || this._ready !== 'complete') return false;
+    // a parse a script stopped leaves no document to go back to, and an
+    // error page is asked for again (HTML 7.4.1, "not restored reasons")
+    if (this.host.parserAborted || this._refusedStatus()) return false;
     if (hiding ? this.host.heldBeside : this.host.connected) return false;
     // a window another reaches stays where it can be reached, as Chrome
     // keeps such a page out of its cache
@@ -2888,6 +2893,68 @@ export class ScriptRunner {
       if (!seat.runner.salvageable(hiding)) return false;
     }
     return true;
+  }
+
+  /** Whether the response the document came in was no `ok` one. */
+  private _refusedStatus(): boolean {
+    const status = this.host.navigationTiming?.hops.at(-1)?.status;
+    return status !== undefined && (status < 200 || status > 299);
+  }
+
+  /**
+   * What would keep the document as it stands out of the back-forward cache,
+   * and its frames' documents (HTML 7.4.1, "not restored reasons"), which
+   * the one a step back makes again reads in its navigation entry. A frame's
+   * of another origin says nothing but how its element is written, and that
+   * it is what kept the page out is `masked` at the top.
+   */
+  private _notRestored(): NotRestored {
+    const top = this.host;
+    let masked = false;
+    const named = (frame: Element) => ({
+      src: frame.attribs.src ?? null,
+      id: frame.attribs.id ?? null,
+      name: frame.attribs.name ?? null,
+    });
+    const reasonsOf = (runner: ScriptRunner): string[] => {
+      const { host } = runner;
+      const why: string[] = [];
+      if (host.parserAborted) why.push('parser-aborted');
+      if (runner._refusedStatus()) why.push('response-status-not-ok');
+      if (host.socketsOpen) why.push('websocket');
+      why.push(...host.heldReasons);
+      return why;
+    };
+    const childrenOf = (runner: ScriptRunner, doc: Document): NotRestored[] =>
+      runner.host.framesIn(doc).map((shown) => {
+        const seat = runner._seats.get(shown.document)?.runner;
+        const own = seat
+          ? seat.host.origin === top.origin && top.origin !== 'null'
+          : runner.host.origin === top.origin && shown.own;
+        const children = seat
+          ? childrenOf(seat, seat.host.document)
+          : childrenOf(runner, shown.document);
+        const reasons = seat ? reasonsOf(seat) : [];
+        if (own) {
+          // a `srcdoc` document's realm is at its container's address
+          const local = !seat || shown.url.startsWith('about:');
+          const url = local ? shown.url : seat.host.url;
+          return { url, ...named(shown.frame), reasons, children };
+        }
+        if (reasons.length) masked = true;
+        const hidden = { url: null, reasons: null, children: null };
+        return { ...hidden, ...named(shown.frame) };
+      });
+    const children = childrenOf(this, top.document);
+    const reasons = reasonsOf(this);
+    const said = (of: NotRestored): boolean =>
+      !!of.reasons?.length || !!of.children?.some(said);
+    // and what has no name of its own in HTML: a window another reaches, a
+    // document not loaded yet, one the cache let go of since
+    if (masked || (!reasons.length && !children.some(said))) {
+      reasons.push('masked');
+    }
+    return { url: top.url, src: null, id: null, name: null, reasons, children };
   }
 
   /** Whether this document or a frame's in a realm of its own has a

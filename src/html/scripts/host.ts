@@ -5657,6 +5657,27 @@ function rereferred(
   };
 }
 
+/** What of a navigation entry is a time on this thread's clock. */
+const NAVIGATION_TIMES = [
+  ...ENTRY_TIMES,
+  'unloadEventStart',
+  'unloadEventEnd',
+  'domInteractive',
+  'domContentLoadedEventStart',
+  'domContentLoadedEventEnd',
+  'domComplete',
+  'loadEventStart',
+  'loadEventEnd',
+  'duration',
+];
+
+/** `DomShared.frameTimes`'s. */
+interface FrameTimes {
+  parsed: number;
+  load?: { start: number; end: number };
+  unloaded?: { start: number; end: number };
+}
+
 export class DomShared {
   /** The page's shared workers, by the origin that made each, its script
    *  and its name (HTML 10.2.6.4, "the SharedWorker constructor"): one
@@ -5692,6 +5713,10 @@ export class DomShared {
    *  (HTML 7.4.2.2, "navigate": the initiator origin snapshot and the about
    *  base URL), whatever the document around it is. */
   readonly blankInitiators = new WeakMap<Document, BlankInitiator>();
+  /** When each frame's document came to be and its load got where, on this
+   *  thread's clock, and when the one before it in the frame unloaded where
+   *  the way here let it know (Navigation Timing 2, 4). */
+  readonly frameTimes = new WeakMap<Document, FrameTimes>();
   /** The base URL of the document around each `srcdoc` one as that was made
    *  (HTML 7.1.1, the about base URL), whatever it comes to later. A base
    *  alone, which a `<base>` may name any site in: whose origin such a
@@ -10997,6 +11022,30 @@ export class DomHost {
    *  close (`ScriptRunner.freeze`). */
   get socketsOpen(): boolean {
     return !!this._socketsMade?.open;
+  }
+
+  /** Whether a script stopped the document's parse (`window.stop()`). */
+  parserAborted = false;
+
+  /** Why each connection of `heldBeside` keeps the document out of the
+   *  back-forward cache, as HTML names them. */
+  get heldReasons(): string[] {
+    const why: string[] = [];
+    if (this._peersMade?.open) why.push('rtc');
+    if (this.workers?.connected) why.push('websocket');
+    return why;
+  }
+
+  /** The frames in one of this realm's documents and what each shows, in
+   *  the document's order, with whether a document with no realm of its own
+   *  is of this one's origin. */
+  framesIn(doc: Document): (FrameShown & { own: boolean })[] {
+    const shown = this.frames().filter((f) => documentHolding(f.frame) === doc);
+    return this._inDocOrder(shown).map((f) => ({
+      ...f,
+      url: this._frameAt.get(f.frame) ?? 'about:blank',
+      own: this._reaches(f.frame),
+    }));
   }
 
   /** Whether a connection but its own WebSockets is open. */
@@ -16830,7 +16879,10 @@ export class DomHost {
           this._frameLoads.set(frame, (this._frameLoads.get(frame) ?? 0) + 1);
           this._frameDone(frame);
         }
-        if (doc === this.document) this._seams.stopWindow?.();
+        if (doc === this.document) {
+          if (b) this.parserAborted = true;
+          this._seams.stopWindow?.();
+        }
         return null;
       },
     ],
@@ -17571,18 +17623,43 @@ export class DomHost {
           : node instanceof Document
             ? (this._frameClocks.get(node) ?? null)
             : null;
-        const fields =
-          clock &&
-          navigationFields(
-            clock,
-            own ? this._origin() : this._originOfDocument(node as Document),
-          );
-        if (!fields) return '';
-        for (const key of ENTRY_TIMES) {
-          const times = fields as unknown as Record<string, number>;
-          if (times[key]) times[key] = this.local(times[key]);
+        const times: Record<string, unknown> = {
+          ...(clock &&
+            navigationFields(
+              clock,
+              own ? this._origin() : this._originOfDocument(node as Document),
+            )),
+        };
+        const at = this._s.frameTimes.get(node as Document);
+        const unloaded = (own && this.arrival?.unloaded) || at?.unloaded;
+        if (unloaded) {
+          times.unloadEventStart = unloaded.start;
+          times.unloadEventEnd = unloaded.end;
         }
-        return JSON.stringify(fields);
+        // a document with a realm of its own times its own parse and load
+        if (at && !own) {
+          times.domInteractive = at.parsed;
+          times.domContentLoadedEventStart = at.parsed;
+          times.domContentLoadedEventEnd = at.parsed;
+          if (at.load) times.domComplete = at.load.start;
+          if (at.load) times.loadEventStart = at.load.start;
+          if (at.load) times.loadEventEnd = at.load.end;
+          if (at.load) times.duration = at.load.end;
+        }
+        for (const key of NAVIGATION_TIMES) {
+          if (times[key]) times[key] = this.local(times[key] as number);
+        }
+        return JSON.stringify(times);
+      },
+    ],
+    [
+      'notRestored',
+      function (op, a, b, c, d) {
+        // what kept the document a step back loaded again from being shown
+        // as it was left (`./session.ts`)
+        const kept =
+          this._node(a) === this.document && this.arrival?.notRestored;
+        return kept ? JSON.stringify(kept) : '';
       },
     ],
     [
@@ -26795,7 +26872,10 @@ export class DomHost {
       if (owed) this._fragmentOwed.add(owed);
       // its window first, where this realm runs its document
       if (doc && !this._s.realms.has(doc)) {
+        const start = performance.now();
         this.entries.call('__frameWindowLoad', [this.idOf(frame)]);
+        const times = this._s.frameTimes.get(doc);
+        if (times) times.load = { start, end: performance.now() };
       }
       this._fireFrameLoad(frame);
       this._frameDone(frame);
@@ -27146,7 +27226,11 @@ export class DomHost {
     // sent it (Navigation Timing 2, 4): kept by the document it brings
     const told = !this._frameSent.has(frame);
     const clock: ResourceClock | null = /^https?:/i.test(src)
-      ? { start: performance.now(), hops: [] }
+      ? {
+          start: performance.now(),
+          hops: [],
+          ...(referrerPolicy === 'no-referrer' && { unreferred: true }),
+        }
       : null;
     const initiatorUrl = clock && this.initiatorUrl();
     // the redirects it goes by, which its container's embedder policies are
@@ -28105,7 +28189,23 @@ export class DomHost {
       this._s.activated.add(doc);
     }
     // the one it shows unloads first, while it is still the frame's
+    const left = this._frames.get(frame);
+    const near =
+      !!left &&
+      !this._initialBlank.has(left) &&
+      origin !== 'null' &&
+      this._originOfDocument(left) === origin;
+    const clock = this._frameClocks.get(doc);
+    const went = performance.now();
     this._unloadFrameDocument(frame, { next: address });
+    const gone = performance.now();
+    this._s.frameTimes.set(doc, {
+      parsed: gone,
+      ...(near &&
+        (clock?.hops ?? []).every((hop) => originOf(hop.url) === origin) && {
+          unloaded: { start: went, end: gone },
+        }),
+    });
     this._tellFrameSteps();
     if (this._disposed) return;
     // HTML has a frame's `load` wait for its document to be completely

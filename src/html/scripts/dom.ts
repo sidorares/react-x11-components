@@ -53136,7 +53136,7 @@ export function installDom(
     clone: (value: Any) => structuredCopy(value, new Map()),
     navigationId: () => (workerGlobal ? 0 : navigationId),
     inWindow: () => !workerGlobal,
-    timing: (name: string) => Number(legacyTiming()[name] ?? 0),
+    timing: (name: string) => Number(timesOf(timingObject)[name] ?? 0),
     entries: () => entries,
     error: (message: string, name: string) => new DOMException(message, name),
   });
@@ -53212,22 +53212,20 @@ export function installDom(
     static readonly TYPE_RELOAD = 1;
     static readonly TYPE_BACK_FORWARD = 2;
     static readonly TYPE_RESERVED = 255;
-    _type: number;
-    _redirects: number;
+    #type: number;
+    #redirects: number;
     constructor(token?: Any, type = 0, redirects = 0) {
       if (token !== LEGACY_NAVIGATION) {
         throw new TypeError('Illegal constructor');
       }
-      this._type = type;
-      this._redirects = redirects;
-      Object.defineProperty(this, '_type', { enumerable: false });
-      Object.defineProperty(this, '_redirects', { enumerable: false });
+      this.#type = type;
+      this.#redirects = redirects;
     }
     get type(): number {
-      return this._type;
+      return this.#type;
     }
     get redirectCount(): number {
-      return this._redirects;
+      return this.#redirects;
     }
     toJSON(): Any {
       return { type: this.type, redirectCount: this.redirectCount };
@@ -53246,6 +53244,7 @@ export function installDom(
       Object.defineProperty(target, name, { value, enumerable: true });
     }
   }
+  Object.defineProperty(PerformanceNavigation, 'length', { value: 0 });
   for (const name of ['type', 'redirectCount', 'toJSON']) {
     Object.defineProperty(PerformanceNavigation.prototype, name, {
       enumerable: true,
@@ -53263,27 +53262,12 @@ export function installDom(
       { navigate: 0, reload: 1, back_forward: 2 }[navigationTypeOf(arrived)],
       redirects,
     );
-  /** Navigation Timing 2: a document's `navigation` entry, which says how
-   *  it came to be shown (`type`) and when its parse and its load got
-   *  where. What no network here says — the hops, the bytes — is 0. */
-  class PerformanceNavigationTiming {
-    constructor(token?: Any) {
-      if (token !== TOKEN) throw new TypeError('Illegal constructor');
-    }
-    toJSON(): Any {
-      return { ...this };
-    }
-  }
-  Object.defineProperty(
-    PerformanceNavigationTiming.prototype,
-    Symbol.toStringTag,
-    { value: 'PerformanceNavigationTiming', configurable: true },
-  );
   /** Each document's navigation entry, one for its life, its times filled
    *  in as its parse and its load get there (`noteReadiness`). */
   const navigationTimings = new WeakMap<object, Any>();
-  /** Each navigation entry's document, the other way. */
-  const documentOfNavigation = new WeakMap<object, Any>();
+  /** Each navigation entry's attributes, which it reads as they stand, and
+   *  its document. */
+  const navigationRecords = new WeakMap<object, Any>();
   const navigationTimingOf = (
     doc: Any,
     url: string,
@@ -53291,10 +53275,8 @@ export function installDom(
   ): Any => {
     let entry = navigationTimings.get(doc);
     if (!entry) {
-      entry = Object.assign(new PerformanceNavigationTiming(TOKEN), {
-        ...resourceTiming.internals.numbered(),
+      const record = {
         name: url,
-        entryType: 'navigation',
         startTime: 0,
         duration: 0,
         initiatorType: 'navigation',
@@ -53302,6 +53284,14 @@ export function installDom(
         nextHopProtocol: '',
         renderBlockingStatus: 'non-blocking',
         contentType: 'text/html',
+        contentEncoding: '',
+        initiatorUrl: '',
+        workerRouterEvaluationStart: 0,
+        workerCacheLookupStart: 0,
+        workerMatchedRouterSource: '',
+        workerFinalRouterSource: '',
+        firstInterimResponseStart: 0,
+        finalResponseHeadersStart: 0,
         workerStart: 0,
         redirectStart: 0,
         redirectEnd: 0,
@@ -53334,10 +53324,15 @@ export function installDom(
         redirectCount: 0,
         activationStart: 0,
         criticalCHRestart: 0,
-      });
+      };
+      const why = String(call('notRestored', doc._id) ?? '');
+      entry = resourceTiming.internals.navigation(
+        record,
+        why ? JSON.parse(why) : null,
+      );
       navigationTimings.set(doc, entry);
-      documentOfNavigation.set(entry, doc);
-      fetchTimed(entry, doc);
+      navigationRecords.set(entry, { doc, record });
+      fetchTimed(entry);
     }
     return entry;
   };
@@ -53345,9 +53340,10 @@ export function installDom(
    *  stamped it (`navigationTiming`), into its navigation entry: asked as
    *  the entry is made and again as its parse and its load get where they
    *  go, since a body may still be arriving as the realm starts. */
-  const fetchTimed = (entry: Any, doc: Any): void => {
+  const fetchTimed = (entry: Any): void => {
+    const { doc, record } = navigationRecords.get(entry);
     const said = String(call('navigationTiming', doc._id) ?? '');
-    if (said) Object.assign(entry, JSON.parse(said));
+    if (said) Object.assign(record, JSON.parse(said));
   };
   /** A document's parse or load got where `state` says, at `at`. */
   const noteReadiness = (
@@ -53355,25 +53351,26 @@ export function installDom(
     state: 'interactive' | 'complete',
     at: number,
   ): void => {
-    const doc = documentOfNavigation.get(entry);
-    if (doc) fetchTimed(entry, doc);
+    fetchTimed(entry);
+    const { record } = navigationRecords.get(entry);
     if (state === 'interactive') {
-      entry.domInteractive = at;
-      entry.domContentLoadedEventStart = at;
-      entry.domContentLoadedEventEnd = at;
+      record.domInteractive = at;
+      record.domContentLoadedEventStart = at;
+      record.domContentLoadedEventEnd = at;
     } else {
       // and its `load` handlers have yet to run: their end is told after
       // them (`loadEnded`)
-      entry.domComplete = at;
-      entry.loadEventStart = at;
+      record.domComplete = at;
+      record.loadEventStart = at;
     }
   };
   /** A document's `load` was told at `at`, its handlers all run: its
    *  navigation entry is complete, and queued to the observers that hear
    *  it (Navigation Timing 2, 5.3, after "the end"'s load event). */
   const loadEnded = (entry: Any, at: number): void => {
-    entry.loadEventEnd = at;
-    entry.duration = at;
+    const { record } = navigationRecords.get(entry);
+    record.loadEventEnd = at;
+    record.duration = at;
     queueEntry(entry);
   };
   /** The resource timing entries of what each frame's document with no
@@ -53388,12 +53385,16 @@ export function installDom(
     if (made) return made;
     const nav = (): Any => {
       const session = frameSessions.get(doc)?.session;
-      return navigationTimingOf(
+      const entry = navigationTimingOf(
         doc,
         String(call('frameLocation', frame._id)),
         session?.arrived?.type ?? null,
       );
+      // its load is the host's to time, which tells this realm nothing of it
+      if (!entry.loadEventEnd) fetchTimed(entry);
+      return entry;
     };
+    const timing = makeTiming(nav);
     // the state it was made in, which it is in from its start
     const shown = resourceTiming.internals.visibility(doc.visibilityState, 0);
     const own = (): Any[] => [nav(), shown, ...(frameResources.get(doc) ?? [])];
@@ -53416,9 +53417,11 @@ export function installDom(
         get: () =>
           legacyNavigation(
             frameSessions.get(doc)?.session?.arrived?.type ?? null,
+            nav().redirectCount,
           ),
         configurable: true,
       },
+      timing: { value: timing, configurable: true },
     });
     framePerformances.set(doc, made);
     return made;
@@ -77954,10 +77957,7 @@ export function installDom(
   /** Navigation Timing 1's `PerformanceTiming`, from the page's
    *  navigation entry: each time since the epoch, and 0 for what has not
    *  happened. */
-  const legacyTiming = (): Record<string, number> => {
-    const nav = workerGlobal
-      ? null
-      : navigationTimingOf(document, String(call('location')), pageArrival());
+  const legacyTiming = (nav: Any): Record<string, number> => {
     const at = (field: string): number => {
       const v = Number(nav?.[field] ?? 0);
       return v > 0 ? timeOrigin + v : 0;
@@ -77993,13 +77993,20 @@ export function installDom(
    *  `performance.timing` is: an attribute a time, read from the page's
    *  navigation entry as it is asked, and a `toJSON` of all of them. */
   const LEGACY_TIMING = Symbol('legacy timing');
-  const TIMING_KEYS = Object.keys(legacyTiming());
+  const TIMING_KEYS = Object.keys(legacyTiming(null));
+  /** What each answers from: its document's navigation entry. */
+  const timingEntries = new WeakMap<object, () => Any>();
+  const timesOf = (self: Any): Record<string, number> => {
+    const nav = timingEntries.get(self);
+    if (!nav) throw new TypeError('Illegal invocation');
+    return legacyTiming(nav());
+  };
   class PerformanceTiming {
     constructor(token?: Any) {
       if (token !== LEGACY_TIMING) throw new TypeError('Illegal constructor');
     }
     toJSON(): Any {
-      const times = legacyTiming();
+      const times = timesOf(this);
       const out: Record<string, number> = {};
       for (const key of TIMING_KEYS) out[key] = times[key];
       return out;
@@ -78007,10 +78014,7 @@ export function installDom(
   }
   for (const key of TIMING_KEYS) {
     const get = function (this: Any): number {
-      if (!(this instanceof PerformanceTiming)) {
-        throw new TypeError('Illegal invocation');
-      }
-      return legacyTiming()[key];
+      return timesOf(this)[key];
     };
     Object.defineProperty(get, 'name', { value: `get ${key}` });
     Object.defineProperty(PerformanceTiming.prototype, key, {
@@ -78026,9 +78030,19 @@ export function installDom(
     value: 'PerformanceTiming',
     configurable: true,
   });
+  Object.defineProperty(PerformanceTiming, 'length', { value: 0 });
   define('PerformanceTiming', PerformanceTiming);
-  // `[SameObject]`: one for the page's life
-  const timingObject = new PerformanceTiming(LEGACY_TIMING);
+  /** Each window's own, for its document's life (`[SameObject]`). */
+  function makeTiming(nav: () => Any): Any {
+    const made = new PerformanceTiming(LEGACY_TIMING);
+    timingEntries.set(made, nav);
+    return made;
+  }
+  const timingObject = makeTiming(() =>
+    workerGlobal
+      ? null
+      : navigationTimingOf(document, String(call('location')), pageArrival()),
+  );
   /** `performance`, the one `Performance` there is, and its members. */
   const performanceMembers = {
     now,
@@ -78063,15 +78077,15 @@ export function installDom(
             ).redirectCount,
       );
     },
-    // the default `toJSON` (Web IDL 3.7.7.1): its attributes of a JSON
-    // type, the legacy timing and navigation by their own `toJSON`
+    // the default `toJSON` (Web IDL 3.7.7.1): its attributes, the legacy
+    // timing and navigation as they are, whose own `toJSON` writes them
     toJSON(this: Any) {
       return workerGlobal
         ? { timeOrigin: this.timeOrigin }
         : {
             timeOrigin: this.timeOrigin,
-            timing: timingObject.toJSON(),
-            navigation: this.navigation.toJSON(),
+            timing: timingObject,
+            navigation: this.navigation,
           };
     },
   };
@@ -78152,7 +78166,8 @@ export function installDom(
       },
     );
   }
-  define('performance', resourceTiming.internals.makePerformance());
+  const performanceObject = resourceTiming.internals.makePerformance();
+  getter('performance', () => performanceObject);
   const screenObject = {
     get width() {
       return viewport().width;
@@ -78212,7 +78227,6 @@ export function installDom(
   // `History` is an interface of its own (`makeSession`), since a frame's
   // `history` is one as well.
   define('History', History);
-  define('PerformanceNavigationTiming', PerformanceNavigationTiming);
   for (const [name, object] of [
     ['Location', location],
     ['Navigator', navigator],
@@ -78889,7 +78903,7 @@ export function installDom(
     if (running?.event?._dispatching) running.event.preventDefault();
     abortOngoing(s);
     // and what its frames are loading, each keeping what it has
-    call('stopFrames', document._id);
+    call('stopFrames', document._id, document._parserAborted ? '1' : '');
     // and the document's fetches: an `XMLHttpRequest` under way hears
     // `abort` in a task of its own, which an `open()` before it takes back
     // (XHR 3.6.6, "handle errors", over Fetch's aborted network error)

@@ -10,6 +10,7 @@ import { act, cleanup, renderX11 } from 'react-x11/test';
 import { Html, preloadHtmlScripts } from '../../src/html/index.js';
 import type { ResourceClock } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { navigationFields } from '../../src/html/resource-timing.js';
 import { scriptedPage } from './harness.js';
 
 afterEach(cleanup);
@@ -204,4 +205,104 @@ test('performance.now() counts from the document’s own time origin, in the pag
   const host = performance.timeOrigin + performance.now();
   assert.ok(Math.abs(host - absolute) < 1000, `${absolute} against ${host}`);
   assert.deepEqual([later, stamped, response], [true, true, true]);
+});
+
+test('a frame’s navigation entry has its document’s own times, the unload of the one before it where that was of its origin, and stays as it was once the frame is gone', async () => {
+  const logs: string[] = [];
+  const page = await scriptedPage(
+    `<iframe id="f" src="one.html"></iframe>
+    <script>
+      var f = document.getElementById('f');
+      var entry = function () { return f.contentWindow.performance.getEntriesByType('navigation')[0]; };
+      var out = [];
+      f.onload = function () {
+        setTimeout(function () {
+          var first = entry();
+          out.push(first.unloadEventStart === 0, first.loadEventEnd >= first.domInteractive && first.domInteractive > 0);
+          f.onload = function () {
+            setTimeout(function () {
+              var e = entry();
+              var t = f.contentWindow.performance.timing;
+              out.push(e.name, e.unloadEventStart > 0, e.unloadEventEnd >= e.unloadEventStart,
+                e.loadEventEnd >= e.loadEventStart, e.loadEventStart >= e.domInteractive,
+                t === f.contentWindow.performance.timing, t === performance.timing,
+                t.loadEventEnd === performance.timeOrigin + e.loadEventEnd,
+                e instanceof PerformanceResourceTiming, Object.keys(e).length,
+                e.toJSON().loadEventEnd === e.loadEventEnd);
+              f.remove();
+              out.push(e.loadEventEnd > 0, e.type);
+              console.log('out ' + JSON.stringify(out));
+            }, 0);
+          };
+          f.src = 'two.html';
+        }, 0);
+      };
+    </script>`,
+    5000,
+    {},
+    1,
+    '<!doctype html>',
+    {},
+    {
+      scripts: {
+        log: (_level: string, text: string) => void logs.push(text),
+        fetch: async (request: { url: string }) => ({
+          url: request.url,
+          status: 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [['content-type', 'text/html']],
+          body: '<p>a page',
+        }),
+      },
+    },
+  );
+  const end = Date.now() + 5000;
+  while (!logs.some((l) => l.startsWith('out ')) && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  const out = JSON.parse(logs.find((l) => l.startsWith('out '))!.slice(4));
+  page.result.unmount();
+  assert.equal(new URL(out[2]).pathname.split('/').pop(), 'two.html');
+  out[2] = 'two';
+  assert.deepEqual(out, [
+    ...[true, true, 'two', true, true, true, true],
+    ...[true, false, true, true, 0, true, true, 'navigate'],
+  ]);
+});
+
+test('a navigation’s redirects are told where each was of the document’s origin or let it see, and its response has no end while it arrives', () => {
+  const to = (...urls: [string, string?][]) => ({
+    start: 1,
+    hops: urls.map(([url, allow], i) => ({
+      url,
+      sent: 2 + i * 2,
+      answered: 3 + i * 2,
+      status: i < urls.length - 1 ? 302 : 200,
+      headers: allow
+        ? [['Timing-Allow-Origin', allow] as [string, string]]
+        : [],
+    })),
+    end: 20,
+  });
+  const own = 'https://a.test';
+  const count = (clock: ResourceClock) =>
+    navigationFields(clock, own)!.redirectCount;
+  const end = `${own}/end`;
+  assert.equal(count(to([`${own}/x`], [end])), 1);
+  assert.equal(count(to(['https://b.test/x'], [end])), 0);
+  assert.equal(count(to(['https://b.test/x', own], [end])), 1);
+  assert.equal(count(to(['https://b.test/x', '*'], [end])), 1);
+  assert.equal(count(to(['https://b.test/x', 'https://c.test'], [end])), 0);
+  assert.equal(
+    count(to(['https://b.test/x'], ['https://b.test/y', own], [end])),
+    0,
+  );
+  assert.equal(
+    count({ ...to(['https://b.test/x', own], [end]), unreferred: true }),
+    0,
+  );
+  const { end: _, ...arriving } = to([end]);
+  const fields = navigationFields(arriving, own)!;
+  assert.deepEqual([fields.responseStart, fields.responseEnd], [3, 0]);
 });
