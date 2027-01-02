@@ -1104,6 +1104,8 @@ export interface InternalHtmlProps extends HtmlProps {
   _onMediaEvent?: MediaEventHandler;
   /** A press in a media element's bar (`HtmlViewProps.onMediaControl`). */
   _onMediaControl?: (element: Element, action: MediaAction) => boolean;
+  /** A press on a number field's spin buttons (`FormsOptions.onStep`). */
+  _onStep?: (element: Element, up: boolean) => boolean;
   /** Whether a video's bar offers picture-in-picture. */
   _mediaPictureInPicture?: boolean;
   /** Whether the document may be left, as its scripts answer: what the
@@ -1834,6 +1836,7 @@ export function useScriptedHtml(
     _onHeaderLink: scripts.headerLink,
     _onMediaEvent: scripts.mediaEvent,
     _onMediaControl: scripts.mediaControl,
+    _onStep: scripts.stepField,
     _mediaPictureInPicture: !!config.pictureInPicture,
     _unloadCheck: unloadCheck,
     _evaluate: evaluate,

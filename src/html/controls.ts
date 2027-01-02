@@ -29,6 +29,7 @@ import { codeUnitOffsets } from '../internal/text.js';
 import {
   controlValue,
   inputType,
+  isDisabled,
   optionElements,
   optionShown,
   optionValue,
@@ -284,6 +285,8 @@ export interface ControlRect {
    * font. And on every range, whose box a widget never draws.
    */
   bare?: BareField;
+  /** On a number field with spin buttons (`spins`). */
+  spins?: true;
   /**
    * How opaque the widget is drawn, where it is less than 1: the element's
    * own `opacity` times every ancestor's, since each fades what is in it as
@@ -551,6 +554,9 @@ export function controlRectsOf(
               ? 'ellipsis'
               : (JSON.stringify(box.style.textOverflowMark) as `"${string}"`),
         }),
+      ...(box.replaced === 'input' &&
+        inputType(box.el) === 'number' &&
+        spins(box.el, box.style, partOf) && { spins: true as const }),
       // a text area whose lines do not wrap (`white-space: pre` or
       // `nowrap`, as `wrap="off"` sets it), which the widget otherwise
       // wraps at its width
@@ -871,6 +877,29 @@ function rangeLook(box: Box, scale: number, partOf?: PartStyles): RangeLook {
 
 /** A range's thumb's or track's style, or a file input's button's
  *  (`Cascade.partStyle`). */
+/** Whether a number field has spin buttons: one a user can change, which
+ *  neither `appearance: textfield` or `none` on the field nor a rule for its
+ *  `::-webkit-inner-spin-button` takes them from, as most design systems'
+ *  sheets do. */
+function spins(
+  el: Element,
+  style: ComputedStyle,
+  partOf?: PartStyles,
+): boolean {
+  if (isDisabled(el) || attr(el, 'readonly') !== undefined) return false;
+  if (style.appearance === 'none' || style.appearanceText === 'textfield') {
+    return false;
+  }
+  const part = partOf?.(el, style, 'spin-button');
+  return !(
+    part &&
+    (part.appearance === 'none' ||
+      part.display === 'none' ||
+      part.visibility !== 'visible' ||
+      part.opacity === 0)
+  );
+}
+
 type PartStyles = (
   el: Element,
   style: ComputedStyle,

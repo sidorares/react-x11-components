@@ -1189,6 +1189,9 @@ export interface HtmlViewProps {
    *  scripts run: true where the page's element does it, as its own method
    *  would, and tells the player what follows. */
   onMediaControl?: (element: Element, action: MediaAction) => boolean;
+  /** A press on a number field's spin buttons, where a page's scripts run:
+   *  true where the page's realm steps the field and tells of it. */
+  onStep?: (element: Element, up: boolean) => boolean;
   /** Whether a video's bar offers picture-in-picture. */
   mediaPictureInPicture?: boolean;
   /**
@@ -38001,6 +38004,7 @@ function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
       p.breakSpaces !== q.breakSpaces ||
       p.keepsWords !== q.keepsWords ||
       p.noWrap !== q.noWrap ||
+      p.spins !== q.spins ||
       p.buttonCursor !== q.buttonCursor ||
       JSON.stringify(p.buttonLook) !== JSON.stringify(q.buttonLook) ||
       p.opacity !== q.opacity ||

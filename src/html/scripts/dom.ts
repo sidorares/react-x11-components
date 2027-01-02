@@ -75091,10 +75091,16 @@ export function installDom(
     const key = String(e.key ?? '');
     if (key !== 'ArrowUp' && key !== 'ArrowDown') return false;
     if (e.ctrlKey || e.metaKey || e.altKey) return false;
+    numberStep(field, key === 'ArrowUp');
+    return true;
+  };
+  /** A number field stepped for the user, by an arrow key or a press on its
+   *  spin buttons, and the page told of it. */
+  const numberStep = (field: Any, up: boolean): boolean => {
     if (field.disabled || (field as Any).readOnly) return true;
     const old = field.value;
     try {
-      if (key === 'ArrowUp') field.stepUp();
+      if (up) field.stepUp();
       else field.stepDown();
     } catch {
       return true;
@@ -84366,6 +84372,13 @@ export function installDom(
       quietly(REQUEST_PICTURE.call(el));
     }
   };
+  // a press on a number field's spin buttons (`SpinField`, in `widgets.ts`)
+  entry('__stepField', () => {
+    const [id, up] = input();
+    const el = wrap(id);
+    if (el) numberStep(el, up === true);
+    return true;
+  });
   // a press in the bar of one of its media elements (`media-controls.ts`)
   entry('__mediaControl', () => {
     const [id, action] = input();

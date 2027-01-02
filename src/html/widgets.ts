@@ -23,11 +23,13 @@ import type { MarkContext } from './resizer.js';
 import {
   Button,
   Checkbox,
+  Icon,
   ProgressBar,
   Radio,
   RadioGroup,
   Select,
   ThemeProvider,
+  useTheme,
 } from 'react-x11';
 import type {
   DrawnNode,
@@ -135,6 +137,7 @@ import {
   setSelectedness,
   setUserValidity,
   shownText,
+  steppedNumber,
 } from './form.js';
 import type { FieldSelection, FormSubmission, SubmittedEntry } from './form.js';
 import {
@@ -167,6 +170,9 @@ export interface FormsOptions {
   onSubmit?: (submission: FormSubmission) => void;
   /** Ask the user for files, for a file input: `HtmlProps.onPickFiles`. */
   onPickFiles?: HtmlPickFiles;
+  /** A press on a number field's spin buttons, where a page's scripts run:
+   *  true where its realm steps the field and tells of it. */
+  onStep?: (element: Element, up: boolean) => boolean;
   /** What happened, before what it does: `onDomEvent` (`dom-events.ts`). */
   onDomEvent?: DomEventHandler;
   /** A text area's text scrolled: `HtmlProps.onElementScroll`. */
@@ -411,6 +417,7 @@ export function useForms(options: FormsOptions): Forms {
     onControlChange,
     onSubmit,
     onPickFiles,
+    onStep,
     onDomEvent,
     onElementScroll,
     touch,
@@ -1662,6 +1669,20 @@ export function useForms(options: FormsOptions): Forms {
       userEdited.current.add(el);
     },
     watchSelection,
+    step: (el, up) => {
+      if (onStep?.(el, up)) return;
+      const next = steppedNumber(el, up);
+      if (next === null) return;
+      const was = answers(el);
+      forms.setTyped(el, next);
+      const field = widgets.fieldOf(el);
+      if (field) field.value = next;
+      const moved = answersMoved(el, was);
+      if (moved) touch(moved);
+      onControlChange?.(el, next);
+      fire('input', el);
+      fire('change', el);
+    },
     selected: (el) => {
       showValidity(el);
       fire('input', el);
@@ -2467,10 +2488,89 @@ interface ControlContext {
   watchSelection: (el: Element) => void;
   /** A `<select>` was given another option: its `input` and `change`. */
   selected: (el: Element) => void;
+  /** A number field's spin button was pressed. */
+  step: (el: Element, up: boolean) => void;
   /** What a range was moved to is settled: its `change`. */
   settled: (el: Element) => void;
   /** Enter in a text field: its form's implicit submission. */
   submitFrom: (field: Element) => void;
+}
+
+/** How wide a number field's spin buttons are, as Chromium's. */
+const SPIN_WIDTH = 15;
+
+/**
+ * A number field with its spin buttons at its line's end, which come as the
+ * pointer is over it, as Chrome draws them, over the end of a value that
+ * reaches so far. A press steps the field, on the press, and the field
+ * takes the focus.
+ */
+function SpinField(props: {
+  on: boolean;
+  /** At the field's left: its lines run right to left. */
+  start: boolean;
+  ink: string | undefined;
+  step: (up: boolean) => void;
+  children?: ReactNode;
+}): ReactElement {
+  const theme = useTheme();
+  const [over, setOver] = React.useState(false);
+  const button = (up: boolean): ReactNode =>
+    hx(
+      'box',
+      {
+        key: up ? 'up' : 'down',
+        'aria-hidden': true,
+        style: {
+          flexGrow: 1,
+          flexBasis: 0,
+          minHeight: 0,
+          alignItems: 'center',
+          justifyContent: 'center',
+          cursor: 'default',
+          ':active': { backgroundColor: theme.surfaceActive },
+        },
+        onMouseDown: (ev: X11MouseEvent<DrawnNode>) => {
+          if (ev.button !== 1 || ev.defaultPrevented) return;
+          // the press is the button's: it moves no caret, and the focus goes
+          // to the field and not to the document around it
+          ev.preventDefault();
+          ev.stopPropagation();
+          props.step(up);
+        },
+      },
+      h(Icon, {
+        name: up ? 'chevronUp' : 'chevronDown',
+        size: 8,
+        color: props.ink ?? theme.textMuted,
+      }),
+    );
+  return hx(
+    'box',
+    {
+      style: { flexGrow: 1 },
+      onMouseEnter: () => setOver(true),
+      onMouseLeave: () => setOver(false),
+    },
+    props.children,
+    props.on && over
+      ? hx(
+          'box',
+          {
+            key: 'spin',
+            style: {
+              position: 'absolute',
+              top: 0,
+              bottom: 0,
+              ...(props.start ? { left: 2 } : { right: 2 }),
+              width: SPIN_WIDTH,
+            },
+          },
+          button(true),
+          button(false),
+        )
+      : null,
+  );
 }
 
 /** One form control, as a real widget at the rectangle layout reserved for
@@ -2950,6 +3050,21 @@ function renderControl(
         onFocus: () => ctx.focused(el, true),
         onBlur: () => ctx.focused(el, false),
       });
+      if (type === 'number') {
+        widget = h(
+          SpinField,
+          {
+            on: !!rect.spins,
+            start: rect.direction === 'rtl',
+            ink: rect.bare?.color,
+            step: (up: boolean) => {
+              ctx.step(el, up);
+              ctx.widgets.focus(el);
+            },
+          },
+          widget,
+        );
+      }
       break;
     }
     default:

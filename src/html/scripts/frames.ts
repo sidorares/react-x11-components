@@ -799,6 +799,9 @@ function FrameDocument({
         _onHeaderLink: scripts.headerLink,
         _onMediaEvent: scripts.mediaEvent,
         _onMediaControl: scripts.mediaControl,
+        _onStep: realm
+          ? scripts.stepField
+          : (el: Element, up: boolean) => context.parent.stepField(el, up),
         ...(context.seams.clipboard && {
           _readClipboard: () => context.seams.clipboard!.read(),
         }),

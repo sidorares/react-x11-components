@@ -2496,6 +2496,12 @@ export class ScriptRunner {
     return this.host.mediaControl(element, action);
   }
 
+  /** A press on a number field's spin buttons (`FormsOptions.onStep`). */
+  stepField(element: Element, up: boolean): boolean {
+    if (this._disposed) return false;
+    return this.host.stepField(element, up);
+  }
+
   /** What a player with no picture said (`HtmlViewProps.onMediaEvent`),
    *  for the page's media element, whose clock follows it. */
   mediaEvent(

@@ -10491,6 +10491,14 @@ export class DomHost {
     this.entries.call('__player', [this.idOf(el), src, kind, value]);
   }
 
+  /** A press on a number field's spin buttons (`numberStep`, in `dom.ts`):
+   *  false where no realm is up to step it. */
+  stepField(el: Element, up: boolean): boolean {
+    if (this._disposed || !this.entries) return false;
+    this.entries.call('__stepField', [this.idOf(el), up]);
+    return true;
+  }
+
   /** A press in the bar of one of the page's media elements
    *  (`mediaControlled`, in `dom.ts`): false where no realm is up to do it. */
   mediaControl(el: Element, action: MediaAction): boolean {
