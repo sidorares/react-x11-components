@@ -4018,6 +4018,13 @@ is already there**, never one that fetches, navigates or writes outside the
 document. `onScript` still runs nothing, for an application with an engine
 of its own.
 
+**A key an `integrity` names is checked where the answer is used, as well as in
+the network** (`sri-signatures.ts`, `signedKeys`). `HtmlNetwork` refuses a
+response whose signature is not its own, whoever asked, but a host may answer
+through a seam of its own, which verified nothing. So **anything new that holds
+a body to `integrity` asks `signedKeys` itself**, and never reads the keys off
+the headers.
+
 **A document's integrity policies are asked before a script or a sheet is
 asked for** (`integrity-policy.ts`, `DomHost.integrityBlocked`; SRI 2):
 `Integrity-Policy` and `Integrity-Policy-Report-Only`, read once a document
