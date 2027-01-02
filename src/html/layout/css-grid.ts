@@ -1177,6 +1177,7 @@ function layoutGridDown(
       rows: heights.map((h, i) => [tops[i], tops[i] + Math.max(0, h)]),
       areas: items.map((item) => [item.col, item.cols, item.row, item.rows]),
       items: items.map((item) => item.box),
+      heldRows: fixedRows.map((fixed) => fixed !== null),
     },
   });
 

@@ -236,6 +236,9 @@ interface Parallel {
   /** Whether a subgrid is among its items: an item of the rows around it as
    *  tall as they are, which a gap dropped inside it makes no shorter. */
   subgrid?: boolean;
+  /** The rows of a grid its items are in, each set where the one before it
+   *  came to (`rowsFill`). */
+  rows?: GridRows;
 }
 
 /** Where `fill` set a unit of a lane: the columns it starts and ends in,
@@ -254,6 +257,26 @@ interface LanePlace {
   /** How far down the strip what cannot break hangs out of each column of
    *  the lane's own. */
   hang?: number[];
+  /** Where a grid's item ends, which its rows say (`rowsFill`). */
+  stop?: RowEnd;
+}
+
+/** A column, and how far down it. */
+interface RowEnd {
+  column: number;
+  offset: number;
+}
+
+/** The rows of a grid a set of its items is in (`Parallel.rows`). */
+interface GridRows {
+  /** Where each starts and ends down the strip. */
+  tracks: [number, number][];
+  /** By lane: its item's first row and last, whether a break in it makes
+   *  its row taller, and the margin under it where its rows stretch it, or
+   *  null where it is as tall as it says. */
+  /** Whether they are row lanes. */
+  lanes: boolean;
+  items: { from: number; to: number; grows: boolean; under: number | null }[];
 }
 
 interface Group {
@@ -1456,6 +1479,198 @@ function rowGaps(box: Box): [number, number][] | undefined {
     ]);
 }
 
+/**
+ * The rows of a grid set down the columns one at a time: each starts where
+ * the one before it came to, or the next column where a break comes between
+ * them, and its items are set from there, each on its own account (CSS Grid
+ * 1, 12). A row that grows (`rowsAmong`) is as tall as the break in it made
+ * its item, and takes with it what spans it and has not ended in a column
+ * before; one a break moved on leaves what spans it as tall as it was. Null
+ * where the first row goes on whole, or nothing of it breaks.
+ */
+function rowsFill(
+  set: Parallel,
+  { tracks, items, lanes }: GridRows,
+  k: number,
+  columnTop: number,
+  before: boolean,
+  tall: (column: number) => number,
+  lay: (
+    lane: Unit[],
+    index: number,
+    from: { k: number; columnTop: number; start: number; before: boolean },
+  ) => {
+    own: Map<Unit, LanePlace>;
+    column: number;
+    top: number;
+    bottom: number;
+  } | null,
+): (RowEnd & { placed: Map<Unit, LanePlace>[]; last: number }) | null {
+  /** How far past each column's foot what cannot break hangs out of it,
+   *  which its rows go down with. */
+  let hung: number[] = [];
+  const deep = (c: number): number => tall(c) + (hung[c] ?? 0);
+  const advance = (from: RowEnd, by: number): RowEnd => {
+    let { column, offset } = from;
+    offset += by;
+    for (let n = 0; offset > deep(column) + EPS && n < MOST_COLUMNS; n += 1) {
+      offset -= deep(column);
+      column += 1;
+    }
+    return { column, offset };
+  };
+  const past = (a: RowEnd, b: RowEnd): number => {
+    let by = a.offset - b.offset;
+    for (let c = b.column; c < a.column; c += 1) by += deep(c);
+    for (let c = a.column; c < b.column; c += 1) by -= deep(c);
+    return by;
+  };
+  // rows a break goes before for one after them it is avoided before
+  const sooner = new Set<number>();
+  for (let pass = 0; pass <= tracks.length; pass += 1) {
+    const starts: RowEnd[] = [];
+    const ends: RowEnd[] = [];
+    const grown: number[] = [];
+    const cameTo: RowEnd[] = [];
+    /** Where an item of more rows than one ends. */
+    const spanned = (item: GridRows['items'][number]): RowEnd => {
+      let end = advance(
+        starts[item.from],
+        tracks[item.to][1] - tracks[item.from][0],
+      );
+      for (let r = item.from; r <= item.to; r += 1) {
+        if (grown[r] > EPS && end.column >= starts[r].column) {
+          end = advance(end, grown[r]);
+        }
+      }
+      return end;
+    };
+    const placed: Map<Unit, LanePlace>[] = [];
+    hung = [];
+    let again = false;
+    for (let r = 0; r < tracks.length && !again; r += 1) {
+      const [from, to] = tracks[r];
+      let at: RowEnd;
+      let had = before;
+      if (r === 0) at = { column: k, offset: from - columnTop };
+      else {
+        const { column, offset } = ends[r - 1];
+        const gap = Math.max(0, from - tracks[r - 1][1]);
+        // the gap a break falls in goes with it
+        at =
+          offset + gap >= deep(column) - EPS
+            ? { column: column + 1, offset: 0 }
+            : { column, offset: offset + gap };
+        had = at.offset > EPS;
+      }
+      const mine = items.flatMap((item, i) => (item.from === r ? [i] : []));
+      const units = mine.map((i) => set.lanes[i][0]).filter(Boolean);
+      const moveOn = (): void => {
+        at = { column: at.column + 1, offset: 0 };
+        had = false;
+      };
+      if (had && (sooner.has(r) || units.some((u) => u.forced !== undefined))) {
+        if (r === 0) return null;
+        moveOn();
+      }
+      let laid: ReturnType<typeof lay>[] = [];
+      for (let turn = 0; turn < 2; turn += 1) {
+        const columnAt = from - at.offset;
+        laid = mine.map((i) =>
+          lay(set.lanes[i], i, {
+            k: at.column,
+            columnTop: columnAt,
+            start: from,
+            before: had,
+          }),
+        );
+        if (laid.every(Boolean)) break;
+        if (r === 0 || !had) return null;
+        // the break goes before the row, or before the one ahead of it where
+        // it is avoided here
+        if (
+          units.some((u) => u.avoid) &&
+          !sooner.has(r - 1) &&
+          starts[r - 1].column === at.column &&
+          (r > 1 ? starts[r - 1].offset > EPS : false)
+        ) {
+          sooner.add(r - 1);
+          again = true;
+          break;
+        }
+        moveOn();
+      }
+      if (again) break;
+      starts.push(at);
+      for (const done of laid) {
+        for (const [unit, { first: c, last, tops }] of done!.own) {
+          if (unit.sliced || c !== last) continue;
+          const by = unit.bottom - tops.get(c)! - tall(c);
+          if (by > EPS) hung[c] = Math.max(hung[c] ?? 0, by);
+        }
+      }
+      const natural = advance(at, to - from);
+      let end = natural;
+      mine.forEach((i, n) => {
+        const done = laid[n]!;
+        placed[i] = done.own;
+        if (!items[i].grows) return;
+        // — in lanes with the margin under it, which a grid's row is not as
+        // tall for (WPT's css-break/grid/grid-lanes/row-expansion-001)
+        const came = {
+          column: done.column,
+          offset: done.bottom - done.top + (lanes ? (items[i].under ?? 0) : 0),
+        };
+        cameTo[i] = { column: done.column, offset: done.bottom - done.top };
+        if (past(came, end) > EPS) end = came;
+      });
+      grown.push(past(end, natural));
+      // and a row is as tall as what goes on across the gap before it, which
+      // a break dropped, leaves it (WPT's css-gaps/grid/subgrid/fragmentation/
+      // subgrid-gap-decorations-fragmentation-021)
+      for (const item of items) {
+        if (item.to !== r || item.from === r || item.under === null) continue;
+        const across = spanned(item);
+        if (past(across, end) > EPS) end = across;
+      }
+      ends.push(end);
+    }
+    if (again) continue;
+    let last = ends[ends.length - 1].column;
+    items.forEach((item, i) => {
+      const own = placed[i];
+      let stop: RowEnd | undefined;
+      if (item.under !== null) {
+        stop = item.from === item.to ? ends[item.to] : spanned(item);
+        // under its margin, but for one whose own content made the row as
+        // tall, which takes none of it
+        const own = item.from === item.to ? cameTo[i] : undefined;
+        const offset = Math.max(
+          stop.offset - item.under,
+          own?.column === stop.column ? own.offset : -Infinity,
+        );
+        stop =
+          offset >= 0 || stop.column === starts[item.from].column
+            ? { column: stop.column, offset }
+            : { column: stop.column - 1, offset: deep(stop.column - 1) };
+        last = Math.max(last, stop.column);
+      }
+      for (const place of own.values()) {
+        place.stop = stop;
+        last = Math.max(last, place.last);
+      }
+      if (!stop) return;
+      // and its columns as far as it goes
+      for (const at of new Set([...own.values()].map((p) => p.tops))) {
+        let c = Math.max(...at.keys());
+        for (; c < stop.column; c += 1) at.set(c + 1, at.get(c)! + deep(c));
+      }
+    });
+    return { ...ends[ends.length - 1], placed, last };
+  }
+  return null;
+}
+
 /** Where each item of a grid starts and ends its area down the strip, the
  *  start of the first row it spans and the end of the last: none for column
  *  lanes, whose items are placed down their lanes rather than in rows. */
@@ -1474,6 +1689,51 @@ function gridAreaSpans(box: Box): Map<Box, [number, number]> | null {
     ]);
   }
   return spans;
+}
+
+/**
+ * The rows of a grid its items `among` are in. A break in an item makes its
+ * row taller where it is in that one row, which is no length at its
+ * greatest, and is as tall as what it holds — as Blink expands a row (CSS
+ * Grid 1, 12; WPT's css-break/grid/grid-lanes/row-expansion-001): what
+ * overflows any other is overflow, and the rows after it stay where they
+ * were.
+ */
+function rowsAmong(grid: Box, among: Box[]): GridRows | undefined {
+  const tracks = GRID_TRACKS.get(grid);
+  if (!tracks || stacksDown(tracks.lanes.stack)) return undefined;
+  const { rows, areas, items, heldRows } = tracks.lanes;
+  const found = among.map((box) => {
+    const at = items.indexOf(box);
+    return at < 0 ? null : areas[at];
+  });
+  let first = Infinity;
+  let last = -Infinity;
+  for (const area of found) {
+    if (!area || !rows[area[2]] || !rows[area[2] + area[3] - 1])
+      return undefined;
+    first = Math.min(first, area[2]);
+    last = Math.max(last, area[2] + area[3] - 1);
+  }
+  return {
+    lanes: grid.style.gridLanes,
+    tracks: rows
+      .slice(first, last + 1)
+      .map(([a, b]) => [grid.contentY + a, grid.contentY + b]),
+    items: among.map((box, i) => {
+      const [, , row, span] = found[i]!;
+      const auto = box.style.height === AUTO && !box.style.heightSize;
+      const end = grid.contentY + rows[row + span - 1][1];
+      const stretched =
+        auto && box.y + box.height + Math.max(0, box.marginBottom) >= end - EPS;
+      return {
+        from: row - first,
+        to: row + span - 1 - first,
+        grows: auto && span === 1 && !heldRows?.[row],
+        under: stretched ? Math.max(0, box.marginBottom) : null,
+      };
+    }),
+  };
 }
 
 /** A unit of a grid item cut at the end of its area: the item is broken as
@@ -1748,6 +2008,13 @@ function laneSets(
               })
             : undefined,
         gaps: parent ? rowGaps(parent) : undefined,
+        rows:
+          parent && lanes.length === row.length
+            ? rowsAmong(
+                parent,
+                row.map((item) => item.box),
+              )
+            : undefined,
         subgrid: row.some((item) => rowSubgrid(item.box)),
       });
     }
@@ -2538,6 +2805,13 @@ function fill(
     const ends: { column: number; top: number; bottom: number }[] = [];
     let short = Infinity;
     let hung = false;
+    interface Origin {
+      k: number;
+      columnTop: number;
+      start: number;
+      before: boolean;
+    }
+    const origin: Origin = { k, columnTop, start: set.top, before };
     /** One lane set from the row's column on, breaking before each unit in
      *  `force` as well as where its units do not fit: what it set, where it
      *  ends, and a line `orphans` or `widows` would have it break before
@@ -2546,6 +2820,9 @@ function fill(
       lane: Unit[],
       index: number,
       force: Set<Unit>,
+      /** Where it starts: a column, where that starts down the strip, where
+       *  the lane's row does, and whether something comes before it there. */
+      { k, columnTop, start, before }: Origin = origin,
     ): {
       own: Map<Unit, LanePlace>;
       column: number;
@@ -2629,7 +2906,7 @@ function fill(
                 (n === 0 &&
                   (set.lines
                     ? index > 0 && set.flex
-                    : unit.top > set.top + EPS)))))
+                    : unit.top > start + EPS)))))
         ) {
           const at = unit.forced ?? unit.top;
           on(set.lines ? at : Math.min(at, unit.top));
@@ -2647,10 +2924,10 @@ function fill(
           if (
             column === k &&
             !has &&
-            set.top >= top + tall(column) - EPS &&
-            unit.top >= set.top - EPS
+            start >= top + tall(column) - EPS &&
+            unit.top >= start - EPS
           ) {
-            on(set.top);
+            on(start);
           }
           // a break avoided before it, where it starts at the column's foot,
           // goes before the unit ahead of it in its lane (CSS Fragmentation
@@ -2690,7 +2967,7 @@ function fill(
         // the first of its lane, set past the foot of the row's column by
         // its alignment: what is over it there is the row's own, which goes
         // on down the columns to it
-        if (n === 0 && column === k && unit.top > set.top + EPS) {
+        if (n === 0 && column === k && unit.top > start + EPS) {
           while (unit.top >= top + tall(column) - EPS) on(top + tall(column));
           if (column > k && unit.bottom - top <= tall(column) + EPS) {
             put(unit, column);
@@ -2768,19 +3045,45 @@ function fill(
       }
       return { own, column, top, bottom };
     };
-    for (const [index, lane] of set.lanes.entries()) {
+    const settled = (
+      lane: Unit[],
+      index: number,
+      from?: Origin,
+    ): ReturnType<typeof simulate> => {
       const force = new Set<Unit>();
-      let done = simulate(lane, index, force);
+      let done = simulate(lane, index, force, from);
       for (let pass = 0; done?.instead && pass < 8; pass += 1) {
         force.add(done.instead);
-        done = simulate(lane, index, force);
+        done = simulate(lane, index, force, from);
       }
-      if (!done) return false;
-      placed.push(done.own);
-      ends.push({ column: done.column, top: done.top, bottom: done.bottom });
-      end = Math.max(end, done.column);
+      return done;
+    };
+    if (set.rows) {
+      const rowsEnd = rowsFill(
+        set,
+        set.rows,
+        k,
+        columnTop,
+        before,
+        tall,
+        settled,
+      );
+      if (!rowsEnd) return false;
+      placed.push(...rowsEnd.placed);
+      end = rowsEnd.column;
+      reach = rowsEnd.offset;
+      beside = Math.max(beside, rowsEnd.last);
+      if (rowsEnd.last === k) return false;
+    } else {
+      for (const [index, lane] of set.lanes.entries()) {
+        const done = settled(lane, index);
+        if (!done) return false;
+        placed.push(done.own);
+        ends.push({ column: done.column, top: done.top, bottom: done.bottom });
+        end = Math.max(end, done.column);
+      }
     }
-    if (end === k) return false;
+    if (!set.rows && end === k) return false;
     if (short < shortage) shortage = short;
     if (hung) over = true;
     if (set.flow !== undefined) {
@@ -6318,6 +6621,14 @@ function roomWithin(box: Box, to: Placing): boolean {
 function lanePlacing(to: Placing, lane: LanePlace): Placing {
   const base = to.base ?? to;
   const tops = base.tops.map((t, c) => lane.tops.get(c) ?? t);
+  if (lane.set.rows) {
+    // and what overflows it goes on down the columns after from there,
+    // wherever the rows below it start in them (WPT's css-break/grid/
+    // grid-lanes/row-breaks-012)
+    for (let c = Math.max(...lane.tops.keys()) + 1; c < tops.length; c += 1) {
+      tops[c] = tops[c - 1] + base.room(c - 1) - base.tops[c - 1];
+    }
+  }
   // and what is positioned against a box in the lane goes by the lane's own
   // columns down the strip, as `heldStrip` has a broken box's (WPT's
   // css-break/flexbox/multi-line-column-flex-fragmentation-037: 60px over
@@ -6804,7 +7115,12 @@ function growToRow(box: Box, lane: LanePlace, top: number): void {
   const from = box.y - Math.max(0, box.marginTop);
   if (!lane.set.gaps?.some(([, to]) => Math.abs(to - from) <= EPS)) return;
   const reach = inSubgrid(box) ? lane.within : lane.reach;
-  const by = (reach ?? 0) - (box.y + box.height + box.marginBottom - top);
+  growTo(box, (reach ?? 0) + top - box.marginBottom);
+}
+
+/** Make an item taller, to `end` down the strip. */
+function growTo(box: Box, end: number): void {
+  const by = end - box.y - box.height;
   if (!(by > EPS)) return;
   box.height += by;
   box.layoutSerial = -Math.abs(box.layoutSerial);
@@ -6883,8 +7199,16 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       (box.style.height !== AUTO || !!box.style.heightSize)
     ) &&
     box.y + box.height >= laned.set.bottom - EPS;
-  if (stretched) last = Math.max(last, laned.end);
-  if (span && first === last && !gathered.loose.has(box)) {
+  const stop = laned && LANE_BOXES.has(box) ? laned.stop : undefined;
+  if (stop) last = stop.column;
+  else if (stretched && !laned.set.rows) last = Math.max(last, laned.end);
+  if (
+    span &&
+    first === last &&
+    !gathered.loose.has(box) &&
+    // nor an item its rows end in this column, whose content goes on past it
+    !(stop && (to.lanes?.get(span[1])?.last ?? last) > last)
+  ) {
     // a box that goes whole for the breaks, and overflows a box that ends
     // it sooner for them (`clipped`) past the room of its column: what runs
     // on is cut into the columns after it, as an out-of-flow box's is
@@ -6920,7 +7244,8 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       const foot = to.room(first);
       const end = box.y + box.height;
       const top = box.y;
-      if (stretched && laned.set.gaps && first === laned.end) {
+      if (stop) growTo(box, stop.offset + to.tops[first]);
+      else if (stretched && laned.set.gaps && first === laned.end) {
         growToRow(box, laned, to.tops[first]);
       }
       shift(box, first, to);
@@ -7062,14 +7387,20 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
     // does, past where its lane's content does, and fills each column
     // before it to the foot: where it ends is said in the last column's
     // terms, which an earlier column's are not
-    const toRowEnd = stretched && laned !== undefined && last === laned.end;
+    const toRowEnd =
+      !!stop ||
+      (stretched &&
+        laned !== undefined &&
+        !laned.set.rows &&
+        last === laned.end);
     if (toRowEnd) {
       // — and a subgrid where its own last row does, which a gap a break
       // dropped between its rows brings up, and not the rows around it
-      end =
-        laned.set.subgrid && laned.within !== undefined && inSubgrid(box)
-          ? laned.within + to.tops[last]
-          : laned.set.bottom - (to.base ?? to).tops[last] + to.tops[last];
+      end = stop
+        ? stop.offset + to.tops[last]
+        : laned!.set.subgrid && laned!.within !== undefined && inSubgrid(box)
+          ? laned!.within + to.tops[last]
+          : laned!.set.bottom - (to.base ?? to).tops[last] + to.tops[last];
     }
     const clone = box.style.boxDecorationBreak === 'clone';
     /** The edges of the boxes a break clones that are this one or inside

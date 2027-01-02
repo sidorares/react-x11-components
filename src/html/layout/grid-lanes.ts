@@ -1225,6 +1225,9 @@ export function layoutGridLanes(
         return rows ? [0, 1, from, p.span] : [from, p.span, 0, 1];
       }),
       items: placed.map((p) => p.item.box),
+      heldRows: rows
+        ? kept.map((track) => typeof sizing(track, definite).max === 'number')
+        : undefined,
       stack: {
         areas: placed.map((p, k) => [
           p.pos,
