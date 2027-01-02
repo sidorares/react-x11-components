@@ -636,8 +636,11 @@ button, input[type=button], input[type=submit], input[type=reset],
   color: ButtonText;
   text-align: center;
 }
-/* an input button's label is one line, which it does not wrap */
-input[type=button], input[type=submit], input[type=reset] { white-space: pre; }
+/* an input button's label is one line, which it does not wrap, and is cut
+   at its edge */
+input[type=button], input[type=submit], input[type=reset] {
+  white-space: pre; overflow: clip;
+}
 button[disabled], input[type=button][disabled], input[type=submit][disabled],
 input[type=reset][disabled], ::scroll-button(*):disabled { color: GrayText; }
 /* HTML's (15.3.13): a groove in the system's face colour, and as wide as

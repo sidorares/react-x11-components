@@ -17427,11 +17427,10 @@ export function installDom(
     }
     /** No access key is assigned (HTML 6.7.2): the empty string. */
     get accessKeyLabel(): string {
-      // HTML 6.7.3: the chord that presses it, where it has a key
-      const token = String(this.getAttribute('accesskey') ?? '')
-        .split(/[ \t\n\f\r]+/)
-        .find((t: string) => [...t].length === 1);
-      if (!token) return '';
+      // HTML 6.7.3: the chord that presses it, where it has a key. Said of
+      // one key alone, as Chromium says it (WPT's access-key-label)
+      const token = String(this.getAttribute('accesskey') ?? '');
+      if ([...token].length !== 1 || token.trim() === '') return '';
       return `${platform === 'MacIntel' ? '⌃⌥' : 'Alt+Shift+'}${token.toUpperCase()}`;
     }
     /** HTML 3.2.6.7: an element's own `yes` or `no`, its parent's where it

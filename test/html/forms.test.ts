@@ -891,6 +891,11 @@ metric(
       return [width, height, style.backgroundColor, style.borderTopColor];
     };
     assert.deepStrictEqual(looks('plain'), looks('same'), 'as a <button>');
+    // and cut at its edge, where its `text-overflow` marks it
+    const { style } = boxOf(el, 'plain') as unknown as {
+      style: { overflowX: string };
+    };
+    assert.strictEqual(style.overflowX, 'clip');
     assert.ok(el.textContent().includes('Go'), "its label is the document's");
     const go = boxOf(el, 'go');
     assert.ok(go.width < 90, `its label and padding wide: ${go.width}`);

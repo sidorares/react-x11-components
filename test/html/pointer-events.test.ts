@@ -1138,6 +1138,9 @@ test('an access key’s chord clicks its element as the keyboard does, at no poi
     console.log(navigator.platform);
     const b = document.getElementById('b');
     console.log(b.accessKeyLabel.length > 0);
+    const two = document.createElement('b');
+    two.accessKey = 's 0';
+    if (two.accessKeyLabel !== '') console.log('a label of two keys');
     for (const n of ['pointerdown', 'mousedown', 'click'])
       b.addEventListener(n, (e) =>
         console.log(n, e.isTrusted, e.pointerId, e.clientX, e.screenY, e.offsetX));
