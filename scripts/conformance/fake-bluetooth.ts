@@ -13,6 +13,10 @@ export class RunnerBluetooth extends FakeBluetooth {
   private _prompt = 0;
   private readonly _attempts = new Map<string, ((code: number) => void)[]>();
 
+  /** The peripherals connected to, which a page that lets go of one leaves so:
+   *  only `simulate_gatt_disconnection` ends it, as in Chromium. */
+  private readonly _connected = new Set<string>();
+
   constructor() {
     super();
     this.choosing = async (devices, request) => {
@@ -30,6 +34,7 @@ export class RunnerBluetooth extends FakeBluetooth {
       return devices.find((d) => d.id === id) ?? null;
     };
     this.connecting = async (address) => {
+      if (this._connected.has(address)) return;
       const code = await new Promise<number>((go) => {
         const waiting = this._attempts.get(address) ?? [];
         waiting.push(go);
@@ -37,6 +42,7 @@ export class RunnerBluetooth extends FakeBluetooth {
         this._push('gatt_connection_attempted', { address });
       });
       if (code) throw new Error(`Connection failed: ${code}`);
+      this._connected.add(address);
     };
   }
 
@@ -63,6 +69,7 @@ export class RunnerBluetooth extends FakeBluetooth {
       case 'disable_simulation':
         for (const id of this.peripherals.keys()) this.disconnect(id);
         this.peripherals.clear();
+        this._connected.clear();
         for (const go of this._prompts.values()) go(null);
         this.setPresent(false);
         return;
@@ -88,6 +95,7 @@ export class RunnerBluetooth extends FakeBluetooth {
         this._attempts.get(address)?.shift()?.(Number(p.code));
         return;
       case 'simulate_gatt_disconnection':
+        this._connected.delete(address);
         this.disconnect(address);
         return;
       case 'simulate_gatt_mtu_change':
