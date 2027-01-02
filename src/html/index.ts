@@ -15,22 +15,22 @@
 // and what they fetch still goes through the application's seams. Off, which
 // is the default, that is the whole security posture, and it is a property
 // of the design rather than a setting.
-import React from 'react';
-import type { ReactElement, ReactNode } from 'react';
+import React from "react";
+import type { ReactElement, ReactNode } from "react";
 import {
   canPlayMediaType,
   useDesktopSettings,
   useSystemAppearance,
   useTheme,
   useWindowState,
-} from 'react-x11';
+} from "react-x11";
 import type {
   DrawnNode,
   KeyboardEvent as X11KeyboardEvent,
   MouseEvent as X11MouseEvent,
   Rect,
   WheelEvent as X11WheelEvent,
-} from 'react-x11';
+} from "react-x11";
 import {
   XK_DOWN,
   XK_ESCAPE,
@@ -45,15 +45,15 @@ import {
   XK_SPACE,
   XK_TAB,
   XK_UP,
-} from 'react-x11/keysyms';
-import { tint } from 'react-x11/style';
-import type { Style } from 'react-x11/style';
+} from "react-x11/keysyms";
+import { tint } from "react-x11/style";
+import type { Style } from "react-x11/style";
 
-import type {} from 'react-x11/jsx-runtime';
+import type {} from "react-x11/jsx-runtime";
 
-import { useLinkClicks, useSelectionMenu } from '../richtext/index.js';
-import { useFontPrewarm } from '../internal/prewarm.js';
-import { hx } from './hx.js';
+import { useLinkClicks, useSelectionMenu } from "../richtext/index.js";
+import { useFontPrewarm } from "../internal/prewarm.js";
+import { hx } from "./hx.js";
 import {
   attr,
   flatParentOf,
@@ -63,22 +63,22 @@ import {
   shadowRootOf,
   tagOf,
   showsMediaControls,
-} from './dom.js';
+} from "./dom.js";
 import {
   focusableElement,
   isEditable,
   shadowIncludingInclusiveAncestor,
-} from './focus.js';
-import { TopLayer } from './top-layer.js';
+} from "./focus.js";
+import { TopLayer } from "./top-layer.js";
 import {
   documentReferrerPolicy,
   linkReferrerPolicy,
   referrerPolicyOf,
-} from './referrer.js';
-import type { Document, Element, HtmlChange } from './dom.js';
-import { markerPlace } from './marker-stand-ins.js';
-import type { AnyNode } from 'domhandler';
-import { litHighlight } from './css/color.js';
+} from "./referrer.js";
+import type { Document, Element, HtmlChange } from "./dom.js";
+import { markerPlace } from "./marker-stand-ins.js";
+import type { AnyNode } from "domhandler";
+import { litHighlight } from "./css/color.js";
 import {
   ELEMENT,
   HtmlViewNode,
@@ -86,14 +86,14 @@ import {
   registerHtmlView,
   snapClock,
   wheelClock,
-} from './node.js';
+} from "./node.js";
 import type {
   DocumentInteraction,
   HtmlViewProps,
   IndicatedPart,
   OffsetRect,
   ScriptRequest,
-} from './node.js';
+} from "./node.js";
 import {
   clipboardChord,
   documentPoint,
@@ -106,41 +106,41 @@ import {
   modifiersOf,
   modifiersOfKey,
   NO_MODIFIERS,
-} from './dom-events.js';
+} from "./dom-events.js";
 import type {
   DomEventHandler,
   DomEventInit,
   HtmlDomEventType,
-} from './dom-events.js';
-import { inputType, isDisabled } from './form.js';
-import type { RootLook } from './css/style.js';
+} from "./dom-events.js";
+import { inputType, isDisabled } from "./form.js";
+import type { RootLook } from "./css/style.js";
 import type {
   MatchedRule as HtmlMatchedRule,
   ViewportOverflow,
-} from './css/cascade.js';
+} from "./css/cascade.js";
 import type {
   FontFaceInit,
   SheetSource as HtmlSheetSource,
-} from './css/parse.js';
-import type { ControlRect } from './controls.js';
-import type { ElementScroll } from './layout/scroll.js';
-import type { FieldSelection, FormSubmission, SubmittedEntry } from './form.js';
-import type { HtmlFile, HtmlPickFiles } from './files.js';
-import { CLICK_SLOP, madeUpByCore, useForms } from './widgets.js';
-import { useVideos } from './videos.js';
-import { useSounds } from './sounds.js';
-import type { MediaState } from './media.js';
-import type { MediaEventKind } from './media.js';
-import type { StreamShown } from './media-devices.js';
-import { useEmbedded } from './embedded.js';
-import type { Embedded, RenderEmbedded } from './embedded.js';
-import type { HtmlClipboardData } from './clipboard.js';
-import { useDocumentDrag } from './drag.js';
-import type { HtmlDownloadHandler, HtmlDownloadRequest } from './download.js';
-import type { HtmlDrop } from './drag.js';
-import { syntheticClick, useFocusStops, useFocusableMarkup } from './stops.js';
-import { readyFor } from './encoding.js';
-import { useScriptedHtml } from './scripts/scripted.js';
+} from "./css/parse.js";
+import type { ControlRect } from "./controls.js";
+import type { ElementScroll } from "./layout/scroll.js";
+import type { FieldSelection, FormSubmission, SubmittedEntry } from "./form.js";
+import type { HtmlFile, HtmlPickFiles } from "./files.js";
+import { CLICK_SLOP, madeUpByCore, useForms } from "./widgets.js";
+import { useVideos } from "./videos.js";
+import { useSounds } from "./sounds.js";
+import type { MediaState } from "./media.js";
+import type { MediaEventKind } from "./media.js";
+import type { StreamShown } from "./media-devices.js";
+import { useEmbedded } from "./embedded.js";
+import type { Embedded, RenderEmbedded } from "./embedded.js";
+import type { HtmlClipboardData } from "./clipboard.js";
+import { useDocumentDrag } from "./drag.js";
+import type { HtmlDownloadHandler, HtmlDownloadRequest } from "./download.js";
+import type { HtmlDrop } from "./drag.js";
+import { syntheticClick, useFocusStops, useFocusableMarkup } from "./stops.js";
+import { readyFor } from "./encoding.js";
+import { useScriptedHtml } from "./scripts/scripted.js";
 import {
   SB_DOWNLOADS,
   SB_ORIGIN,
@@ -148,76 +148,76 @@ import {
   SB_PROPAGATES,
   SB_SCRIPTS,
   sandboxOfPolicy,
-} from './scripts/sandbox.js';
-import { linkTarget, navigableFor } from './scripts/target.js';
-import { corsSetting, fontAllowed } from './scripts/script-origin.js';
-import { isOwnAddress, NO_ADDRESS, originAt, serializedOrigin } from './url.js';
-import type { DocumentOrigin } from './url.js';
-import { embedderPolicyOf } from './scripts/coop.js';
-import { trustworthy } from './fetch-metadata.js';
+} from "./scripts/sandbox.js";
+import { linkTarget, navigableFor } from "./scripts/target.js";
+import { corsSetting, fontAllowed } from "./scripts/script-origin.js";
+import { isOwnAddress, NO_ADDRESS, originAt, serializedOrigin } from "./url.js";
+import type { DocumentOrigin } from "./url.js";
+import { embedderPolicyOf } from "./scripts/coop.js";
+import { trustworthy } from "./fetch-metadata.js";
 import type {
   ConsoleProperty,
   ConsoleResult,
   HtmlScripts,
   InternalHtmlProps,
   RemoteAsk,
-} from './scripts/scripted.js';
-import type { HandleInternals } from './scripts/host.js';
-import type { MarginLength } from './paint.js';
-import { useParsedOnceLaidOut, type ImageOutcome } from './parsed.js';
-import type { ResourceRequest, ResourceResult } from './resources.js';
+} from "./scripts/scripted.js";
+import type { HandleInternals } from "./scripts/host.js";
+import type { MarginLength } from "./paint.js";
+import { useParsedOnceLaidOut, type ImageOutcome } from "./parsed.js";
+import type { ResourceRequest, ResourceResult } from "./resources.js";
 
 export {
   ELEMENT as HTMLVIEW_ELEMENT,
   HtmlViewNode,
   registerHtmlView,
-} from './node.js';
+} from "./node.js";
 export type {
   HtmlViewProps,
   IndicatedPart,
   OffsetRect,
   ScriptRequest,
-} from './node.js';
-export type { ElementScroll } from './layout/scroll.js';
-export type { AccessibleElement } from './accessibility.js';
-import type { AccessibleElement } from './accessibility.js';
+} from "./node.js";
+export type { ElementScroll } from "./layout/scroll.js";
+export type { AccessibleElement } from "./accessibility.js";
+import type { AccessibleElement } from "./accessibility.js";
 export type {
   DomEventHandler,
   HtmlDomEvent,
   HtmlDomEventType,
-} from './dom-events.js';
+} from "./dom-events.js";
 export type {
   AudioSource,
   ImageOrigin,
   ResourceRequest,
   ResourceResult,
   VideoSource,
-} from './resources.js';
-export type { ResourceClock, ResourceHop } from './resource-timing.js';
-export type { BareField, ControlRect } from './controls.js';
+} from "./resources.js";
+export type { ResourceClock, ResourceHop } from "./resource-timing.js";
+export type { BareField, ControlRect } from "./controls.js";
 export type {
   EmbeddedKind,
   EmbeddedRect,
   MediaRect,
   MediaState,
-} from './media.js';
-export type { RenderEmbedded } from './embedded.js';
+} from "./media.js";
+export type { RenderEmbedded } from "./embedded.js";
 export type {
   FieldSelection,
   FormEnctype,
   FormMethod,
   FormSubmission,
   SubmitContext,
-} from './form.js';
-export { formSubmission } from './form.js';
-export { downloadSource } from './network.js';
+} from "./form.js";
+export { formSubmission } from "./form.js";
+export { downloadSource } from "./network.js";
 export {
   acceptFilters,
   fileTypeOf,
   readHtmlFiles,
   useHtmlFilePicker,
-} from './files.js';
-export type { HtmlFile, HtmlFileRequest, HtmlPickFiles } from './files.js';
+} from "./files.js";
+export type { HtmlFile, HtmlFileRequest, HtmlPickFiles } from "./files.js";
 export type {
   ConsoleProperty,
   ConsoleResult,
@@ -225,22 +225,22 @@ export type {
   HtmlScripts,
   RemoteAsk,
   ScriptViewport,
-} from './scripts/scripted.js';
+} from "./scripts/scripted.js";
 export type {
   FetchRequest,
   FetchResponse,
   HtmlVisibility,
-} from './scripts/host.js';
-export type { AbortSignalLike } from './scripts/platform.js';
-export { preloadHtmlScripts } from './scripts/hook.js';
-export { HtmlSessionHistory } from './scripts/session.js';
+} from "./scripts/host.js";
+export type { AbortSignalLike } from "./scripts/platform.js";
+export { preloadHtmlScripts } from "./scripts/hook.js";
+export { HtmlSessionHistory } from "./scripts/session.js";
 export type {
   HtmlNavigationType,
   HtmlSessionEntry,
   HtmlSessionOptions,
   HtmlSessionRestore,
-} from './scripts/session.js';
-export { NO_WEBTRANSPORT } from './transport.js';
+} from "./scripts/session.js";
+export { NO_WEBTRANSPORT } from "./transport.js";
 export type {
   HtmlWebTransport,
   WebTransportConnectRequest,
@@ -252,32 +252,32 @@ export type {
   WebTransportStreamEvents,
   WebTransportStreamLike,
   WebTransportStreamStats,
-} from './transport.js';
-export { NO_WEBSOCKET } from './socket.js';
-export { memoryClipboard, useHtmlClipboard } from './clipboard.js';
-export type { HtmlClipboard, HtmlClipboardData } from './clipboard.js';
-export type { HtmlDragData, HtmlDrop } from './drag.js';
-export { dispositionOf, downloadName, safeFilename } from './download.js';
+} from "./transport.js";
+export { NO_WEBSOCKET } from "./socket.js";
+export { memoryClipboard, useHtmlClipboard } from "./clipboard.js";
+export type { HtmlClipboard, HtmlClipboardData } from "./clipboard.js";
+export type { HtmlDragData, HtmlDrop } from "./drag.js";
+export { dispositionOf, downloadName, safeFilename } from "./download.js";
 export type {
   HtmlDownloadHandler,
   HtmlDownloadRequest,
   HtmlDownloadSource,
-} from './download.js';
-export type { HtmlPermissions, HtmlPermissionState } from './permissions.js';
-export { memoryNotifications, useHtmlNotifications } from './notifications.js';
-export { useHtmlWakeLock } from './wake-lock.js';
-export type { HtmlWakeLock } from './wake-lock.js';
+} from "./download.js";
+export type { HtmlPermissions, HtmlPermissionState } from "./permissions.js";
+export { memoryNotifications, useHtmlNotifications } from "./notifications.js";
+export { useHtmlWakeLock } from "./wake-lock.js";
+export type { HtmlWakeLock } from "./wake-lock.js";
 export type {
   HtmlPictureInPicture,
   HtmlPictureInPicturePicture,
   HtmlPictureInPictureSize,
   HtmlPictureInPictureVideo,
-} from './picture-in-picture.js';
-export { usePictureInPictureWindow } from './picture-in-picture-window.js';
+} from "./picture-in-picture.js";
+export { usePictureInPictureWindow } from "./picture-in-picture-window.js";
 export type {
   PictureInPictureWindow,
   PictureInPictureWindowOptions,
-} from './picture-in-picture-window.js';
+} from "./picture-in-picture-window.js";
 export type {
   HtmlXR,
   HtmlXRDevice,
@@ -289,7 +289,7 @@ export type {
   HtmlXRSession,
   HtmlXRSessionEvents,
   HtmlXRView,
-} from './webxr.js';
+} from "./webxr.js";
 export type {
   HtmlDevices,
   HtmlBatteryStatus,
@@ -319,15 +319,18 @@ export type {
   HtmlContactAddress,
   HtmlContactProperty,
   HtmlScreen,
-} from './devices.js';
+} from "./devices.js";
 export type {
   HtmlBluetooth,
   HtmlBluetoothAdvertisement,
+  HtmlBluetoothAttribute,
+  HtmlBluetoothCharacteristic,
   HtmlBluetoothConnection,
   HtmlBluetoothConnectionEvents,
   HtmlBluetoothDevice,
+  HtmlBluetoothProperty,
   HtmlBluetoothRequest,
-} from './bluetooth.js';
+} from "./bluetooth.js";
 export type {
   HtmlUsb,
   HtmlUsbAlternate,
@@ -345,32 +348,32 @@ export type {
   HtmlUsbRequest,
   HtmlUsbSetup,
   HtmlUsbTransferStatus,
-} from './usb.js';
+} from "./usb.js";
 // `devices.usb` over the `usb` package, an optional peer
-export { nodeUsb } from './node-usb.js';
-export type { NodeUsbOptions } from './node-usb.js';
+export { nodeUsb } from "./node-usb.js";
+export type { NodeUsbOptions } from "./node-usb.js";
 export type {
   HtmlPayments,
   HtmlPaymentAnswer,
   HtmlPaymentApp,
   HtmlPaymentPicture,
   HtmlPaymentTransaction,
-} from './payments.js';
+} from "./payments.js";
 // a software authenticator a host attaches through `devices.authenticators`
-export { VirtualAuthenticator } from './webauthn.js';
+export { VirtualAuthenticator } from "./webauthn.js";
 export type {
   AuthenticatorProtocol,
   AuthenticatorTransport,
   VirtualAuthenticatorOptions,
   VirtualCredential,
-} from './webauthn.js';
+} from "./webauthn.js";
 import type {
   HtmlDisplay,
   HtmlDisplayFeature,
   HtmlOrientationType,
   HtmlScreenOrientation,
   ViewportSegment,
-} from './display.js';
+} from "./display.js";
 export type {
   HtmlDisplay,
   HtmlDisplayFeature,
@@ -378,29 +381,29 @@ export type {
   HtmlScreenOrientation,
   ViewportSegment,
 };
-export { orientationAngle } from './display.js';
-export { parseWindowFeatures } from './popups.js';
+export { orientationAngle } from "./display.js";
+export { parseWindowFeatures } from "./popups.js";
 export type {
   HtmlNavigationSource,
   HtmlPopup,
   HtmlPopupFeatures,
   HtmlPopups,
   WindowFeatures,
-} from './popups.js';
+} from "./popups.js";
 export type {
   HtmlNotification,
   HtmlNotificationEvents,
   HtmlNotifications,
   HtmlShownNotification,
-} from './notifications.js';
+} from "./notifications.js";
 export type {
   HtmlWebSocket,
   WebSocketConnectRequest,
   WebSocketConnectionLike,
   WebSocketEvents,
   WebSocketOpened,
-} from './socket.js';
-export { NO_WEBRTC, rtcError } from './rtc.js';
+} from "./socket.js";
+export { NO_WEBRTC, rtcError } from "./rtc.js";
 export type {
   HtmlWebRTC,
   RTCCandidateLike,
@@ -432,13 +435,13 @@ export type {
   RTCTransceiverLike,
   RTCTransceiverState,
   RTCTransportStateLike,
-} from './rtc.js';
+} from "./rtc.js";
 export {
   NO_MEDIA_DEVICES,
   idleSource,
   mediaError,
   toI420,
-} from './media-devices.js';
+} from "./media-devices.js";
 export type {
   EchoCancellationMode,
   HtmlMediaDevices,
@@ -468,15 +471,15 @@ export type {
   DisplayWants,
   ShownSource,
   StreamShown,
-} from './media-devices.js';
-export { fakeMediaDevices } from './fake-media.js';
-export { coreMediaDevices, coreTrackSource } from './core-media.js';
-export type { CoreMediaOptions } from './core-media.js';
-export { gpuWebGL } from './webgl.js';
-export { dawnWebGPU } from './webgpu.js';
-export type { HtmlWebGPU } from './webgpu.js';
-export { onnxWebNN } from './onnx.js';
-export type { OnnxWebNNOptions } from './onnx.js';
+} from "./media-devices.js";
+export { fakeMediaDevices } from "./fake-media.js";
+export { coreMediaDevices, coreTrackSource } from "./core-media.js";
+export type { CoreMediaOptions } from "./core-media.js";
+export { gpuWebGL } from "./webgl.js";
+export { dawnWebGPU } from "./webgpu.js";
+export type { HtmlWebGPU } from "./webgpu.js";
+export { onnxWebNN } from "./onnx.js";
+export type { OnnxWebNNOptions } from "./onnx.js";
 export type {
   HtmlWebNN,
   HtmlWebNNContext,
@@ -488,16 +491,16 @@ export type {
   WebNNDescriptor,
   WebNNOptions,
   WebNNSupport,
-} from './webnn.js';
+} from "./webnn.js";
 export type {
   HtmlGLCommand,
   HtmlGLContext,
   HtmlGLOptions,
   HtmlWebGL,
-} from './webgl.js';
-export type { FakeMediaDevices, FakeMediaOptions } from './fake-media.js';
-export { linkTarget, navigableFor } from './scripts/target.js';
-export type { Navigable } from './scripts/target.js';
+} from "./webgl.js";
+export type { FakeMediaDevices, FakeMediaOptions } from "./fake-media.js";
+export { linkTarget, navigableFor } from "./scripts/target.js";
+export type { Navigable } from "./scripts/target.js";
 export {
   HTML_USER_AGENT,
   HtmlNetwork,
@@ -513,7 +516,7 @@ export {
   sniffCharset,
   useHtmlNetwork,
   videoSource,
-} from './network.js';
+} from "./network.js";
 export {
   encodingOf,
   htmlTextDecoder,
@@ -521,10 +524,10 @@ export {
   sniffDocumentEncoding,
   sniffEncoding,
   sniffXmlEncoding,
-} from './encoding.js';
-export type { HtmlTextDecoder } from './encoding.js';
-export { threadTransport } from './thread-transport.js';
-export type { ThreadTransportOptions } from './thread-transport.js';
+} from "./encoding.js";
+export type { HtmlTextDecoder } from "./encoding.js";
+export { threadTransport } from "./thread-transport.js";
+export type { ThreadTransportOptions } from "./thread-transport.js";
 export type {
   DocumentResponse,
   HtmlDocumentHop,
@@ -539,14 +542,14 @@ export type {
   PlatformPlays,
   PostData,
   ResourceKind,
-} from './network.js';
-export { BounceTracking } from './bounce-tracking.js';
-export { HtmlClientHints } from './client-hints.js';
+} from "./network.js";
+export { BounceTracking } from "./bounce-tracking.js";
+export { HtmlClientHints } from "./client-hints.js";
 export type {
   HtmlClientHintValues,
   HtmlClientHintsOptions,
-} from './client-hints.js';
-export type { BounceTrackingOptions } from './bounce-tracking.js';
+} from "./client-hints.js";
+export type { BounceTrackingOptions } from "./bounce-tracking.js";
 export {
   CookieJar,
   defaultPath,
@@ -555,7 +558,7 @@ export {
   parseSetCookie,
   pathMatch,
   publicSuffixList,
-} from './cookies.js';
+} from "./cookies.js";
 export type {
   CookieContext,
   CookieInit,
@@ -567,13 +570,13 @@ export type {
   HtmlDocumentCookies,
   ParsedCookie,
   PublicSuffix,
-} from './cookies.js';
+} from "./cookies.js";
 export {
   MemoryStorageArea,
   STORAGE_QUOTA,
   defaultStorage,
   memoryStorage,
-} from './storage.js';
+} from "./storage.js";
 export type {
   HtmlIdbBlobs,
   HtmlIdbCommit,
@@ -586,7 +589,7 @@ export type {
   HtmlStorage,
   HtmlStorageArea,
   HtmlStorageChange,
-} from './storage.js';
+} from "./storage.js";
 export {
   CACHE_FILE,
   IDB_BLOBS_FILE,
@@ -594,14 +597,14 @@ export {
   PROFILE_FILE,
   PROFILE_VERSION,
   WORKERS_FILE,
-} from './profile.js';
-export type { HtmlProfileHttpCache, HtmlProfileOptions } from './profile.js';
+} from "./profile.js";
+export type { HtmlProfileHttpCache, HtmlProfileOptions } from "./profile.js";
 export type {
   HtmlCachedHead,
   HtmlCachedResponse,
   HtmlHttpCacheStore,
-} from './http-cache.js';
-export { HtmlServiceWorkers, memoryServiceWorkers } from './service-workers.js';
+} from "./http-cache.js";
+export { HtmlServiceWorkers, memoryServiceWorkers } from "./service-workers.js";
 export type {
   HtmlServiceWorkerRecord,
   HtmlServiceWorkerRequest,
@@ -610,22 +613,22 @@ export type {
   HtmlServiceWorkerUpdateViaCache,
   HtmlServiceWorkerVersion,
   HtmlServiceWorkersOptions,
-} from './service-workers.js';
-export { memoryCaches } from './cache-storage.js';
+} from "./service-workers.js";
+export { memoryCaches } from "./cache-storage.js";
 export type {
   HtmlCacheAddition,
   HtmlCacheEntry,
   HtmlCacheRequest,
   HtmlCacheResponse,
   HtmlCacheStore,
-} from './cache-storage.js';
-export type { ComputedStyle, RootLook } from './css/style.js';
+} from "./cache-storage.js";
+export type { ComputedStyle, RootLook } from "./css/style.js";
 export type {
   MatchedRule as HtmlMatchedRule,
   RuleSource as HtmlRuleSource,
-} from './css/cascade.js';
-export type { SheetSource as HtmlSheetSource } from './css/parse.js';
-export type { ViewportOverflow } from './css/cascade.js';
+} from "./css/cascade.js";
+export type { SheetSource as HtmlSheetSource } from "./css/parse.js";
+export type { ViewportOverflow } from "./css/cascade.js";
 export type {
   AnyNode,
   ChildNode,
@@ -635,7 +638,7 @@ export type {
   ParentNode,
   ShadowRoot,
   ShadowRootMode,
-} from './dom.js';
+} from "./dom.js";
 export {
   isXmlType,
   appendChild,
@@ -646,7 +649,7 @@ export {
   removeNode,
   replaceNode,
   shadowRootOf,
-} from './dom.js';
+} from "./dom.js";
 
 const h = React.createElement;
 
@@ -744,7 +747,7 @@ export interface HtmlProps {
    * answers `@media (prefers-color-scheme)` and the scheme `light dark`
    * takes, which are the reader's preference.
    */
-  defaultColorScheme?: 'light' | 'dark';
+  defaultColorScheme?: "light" | "dark";
   /**
    * The colour scheme the reader prefers, which `@media
    * (prefers-color-scheme)`, `matchMedia` and a `light dark` scheme are
@@ -754,7 +757,7 @@ export interface HtmlProps {
    * or a capture that has to come out the same on every machine. A frame's
    * document is told its element's scheme, whatever this says.
    */
-  preferredColorScheme?: 'light' | 'dark';
+  preferredColorScheme?: "light" | "dark";
   /** Extra author stylesheets, applied after the document's own. */
   stylesheet?: string | string[];
   /**
@@ -1031,7 +1034,7 @@ export interface HtmlProps {
    * `scrollbar={false}`. See [Scroll
    * containers](docs/components/html.md#scroll-containers).
    */
-  scrollbars?: 'overlay' | 'classic';
+  scrollbars?: "overlay" | "classic";
   /** The root `<box>`'s style. */
   style?: Style | Style[];
   /**
@@ -1041,26 +1044,26 @@ export interface HtmlProps {
    * `<htmlview>`, so what lands in it is the node that owns the document.
    */
   ref?: React.Ref<unknown>;
-  'data-testname'?: string;
+  "data-testname"?: string;
 }
 
 /** A scroll control as a pseudo-element's name (CSS Overflow 5): a
  *  `::scroll-button()` by its direction, a `::scroll-marker` and the
  *  `::scroll-marker-group`. */
 export type ScrollPseudo =
-  | 'column'
-  | 'scroll-marker'
-  | 'scroll-marker-group'
+  | "column"
+  | "scroll-marker"
+  | "scroll-marker-group"
   | `scroll-button(${string})`;
 
 /** A highlight pseudo-element as `HtmlHandle.computedStyle` names it,
  *  without its colons: a custom highlight's by its name, unescaped. */
 export type HighlightPseudo =
-  | 'selection'
-  | 'target-text'
-  | 'spelling-error'
-  | 'grammar-error'
-  | 'search-text'
+  | "selection"
+  | "target-text"
+  | "spelling-error"
+  | "grammar-error"
+  | "search-text"
   | `highlight(${string})`;
 
 /** What an application holds to read or change the document it rendered. */
@@ -1199,7 +1202,7 @@ export interface HtmlHandle {
     /** A relative scroll, `scrollBy()`'s, which a snap container snaps
      *  in the direction it went; `step` for a step of a smooth one before
      *  its last, which goes that way and does not snap. */
-    relative?: boolean | 'step',
+    relative?: boolean | "step",
     /** The element the scroll brings into view — `scrollIntoView()`'s,
      *  a fragment's — lined up as its `scroll-snap-align` says where it
      *  is one of the container's snap areas. */
@@ -1233,17 +1236,17 @@ export interface HtmlHandle {
   computedStyle(
     element: Element,
     pseudo?:
-      | 'before'
-      | 'after'
-      | 'backdrop'
-      | 'marker'
-      | 'first-line'
-      | 'first-letter'
-      | 'file-selector-button'
-      | 'placeholder'
-      | 'picker(select)'
-      | 'checkmark'
-      | 'picker-icon'
+      | "before"
+      | "after"
+      | "backdrop"
+      | "marker"
+      | "first-line"
+      | "first-letter"
+      | "file-selector-button"
+      | "placeholder"
+      | "picker(select)"
+      | "checkmark"
+      | "picker-icon"
       | ScrollPseudo
       | HighlightPseudo
       | `view-transition${string}`
@@ -1260,11 +1263,11 @@ export interface HtmlHandle {
     element: Element,
     name: string,
     pseudo?:
-      | 'before'
-      | 'after'
-      | 'marker'
-      | 'first-line'
-      | 'first-letter'
+      | "before"
+      | "after"
+      | "marker"
+      | "first-line"
+      | "first-letter"
       | ScrollPseudo
       | HighlightPseudo
       | null,
@@ -1356,7 +1359,7 @@ export interface HtmlHandle {
    * tools offer as a class or an id is typed. The element is not changed,
    * and nothing the document keeps is. Sorted; empty with no document.
    */
-  namesThatStyle(element: Element, attribute: 'class' | 'id'): string[];
+  namesThatStyle(element: Element, attribute: "class" | "id"): string[];
   /**
    * The rules that match an element, as a developer's tools list them: its
    * own `style` first, then its tree's rules in the order they win — the
@@ -1409,7 +1412,7 @@ export interface HtmlHandle {
     element: Element,
     start: number,
     end: number,
-    direction?: FieldSelection['direction'],
+    direction?: FieldSelection["direction"],
   ): boolean;
   /**
    * Scroll a text area as a page's `scrollLeft` and `scrollTop` do, in its
@@ -1508,24 +1511,24 @@ function deriveLook(
   theme: Record<string, unknown>,
   props: HtmlProps,
 ): RootLook {
-  const text = String(theme.text ?? '#2d3436');
+  const text = String(theme.text ?? "#2d3436");
   return {
     color: text,
-    fontFamily: props.fontFamily ?? 'sans-serif',
+    fontFamily: props.fontFamily ?? "sans-serif",
     fontSize: props.fontSize ?? Number(theme.fontSize ?? 14),
-    monoFamily: props.monoFamily ?? 'monospace',
-    linkColor: String(theme.accent ?? '#2980b9'),
-    borderColor: String(theme.border ?? '#b2bec3'),
-    mutedColor: String(theme.textMuted ?? '#7f8c8d'),
-    background: String(theme.background ?? 'white'),
-    colorScheme: theme.scheme === 'dark' ? 'dark' : 'light',
+    monoFamily: props.monoFamily ?? "monospace",
+    linkColor: String(theme.accent ?? "#2980b9"),
+    borderColor: String(theme.border ?? "#b2bec3"),
+    mutedColor: String(theme.textMuted ?? "#7f8c8d"),
+    background: String(theme.background ?? "white"),
+    colorScheme: theme.scheme === "dark" ? "dark" : "light",
     selection:
       props.selectionColor ??
       litHighlight(
         String(
-          theme.selection ?? tint(String(theme.accent ?? '#2980b9'), 0.35),
+          theme.selection ?? tint(String(theme.accent ?? "#2980b9"), 0.35),
         ),
-        theme.scheme === 'dark' ? 'dark' : 'light',
+        theme.scheme === "dark" ? "dark" : "light",
       ),
     ...(props.selectionColor !== undefined && { selectionGiven: true }),
     ...(props.defaultColorScheme && { normalScheme: props.defaultColorScheme }),
@@ -1535,19 +1538,19 @@ function deriveLook(
         (props as InternalHtmlProps)._preferredScheme ??
         props.preferredColorScheme,
     }),
-    surface: String(theme.surface ?? theme.background ?? 'white'),
+    surface: String(theme.surface ?? theme.background ?? "white"),
     controlPadY: Number(theme.paddingY ?? 6),
     controlBorder: Number(theme.borderWidth ?? 1),
     controlRadius: Number(theme.radius ?? 4),
     // not `fontSize` and `fontFamily`, which a host sets to the web's
     // `medium` and the face it reads pages in
     controlFontSize: Number(theme.fontSize ?? 14),
-    controlFontFamily: String(theme.fontFamily ?? 'sans-serif'),
-    ...(typeof theme.focusRing === 'string' && { focusRing: theme.focusRing }),
-    ...(typeof theme.focusRingWidth === 'number' && {
+    controlFontFamily: String(theme.fontFamily ?? "sans-serif"),
+    ...(typeof theme.focusRing === "string" && { focusRing: theme.focusRing }),
+    ...(typeof theme.focusRingWidth === "number" && {
       focusRingWidth: theme.focusRingWidth,
     }),
-    ...(typeof theme.focusRingOffset === 'number' && {
+    ...(typeof theme.focusRingOffset === "number" && {
       focusRingOffset: theme.focusRingOffset,
     }),
   };
@@ -1565,11 +1568,11 @@ const CODE_MARKUP = /<(?:code|pre|kbd|samp|tt|listing|xmp)\b|monospace/i;
  * read whole. Once found, found: warming a face twice warms nothing.
  */
 function useCodeFamily(source: string, family: string): string | null {
-  const read = React.useRef({ source: '', found: false });
+  const read = React.useRef({ source: "", found: false });
   const seen = read.current;
   if (!seen.found && source !== seen.source) {
     const from = source.startsWith(seen.source)
-      ? Math.max(0, seen.source.length - 'monospace'.length)
+      ? Math.max(0, seen.source.length - "monospace".length)
       : 0;
     seen.found = CODE_MARKUP.test(from ? source.slice(from) : source);
     seen.source = source;
@@ -1582,7 +1585,7 @@ function useCodeFamily(source: string, family: string): string | null {
 /** The elements a `referrerpolicy` attribute says the referrer of what
  *  they load for (HTML 2.5.5): an image's, a script's and a link's, and a
  *  drawing's `<image>`'s (SVG 2, 12.3). */
-const REFERRING = new Set(['img', 'image', 'script', 'link']);
+const REFERRING = new Set(["img", "image", "script", "link"]);
 
 /**
  * A rendered HTML document. Text selects across the whole of it — mouse
@@ -1618,7 +1621,7 @@ function ScriptedHtml(props: HtmlProps): ReactElement {
   const ref = React.useCallback(
     (node: unknown) => {
       (handle.ref as React.RefObject<unknown>).current = node;
-      if (typeof outer === 'function') outer(node);
+      if (typeof outer === "function") outer(node);
       else if (outer) (outer as React.RefObject<unknown>).current = node;
     },
     [outer, handle],
@@ -1667,7 +1670,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
   const documentOrigin = React.useCallback(
     (): DocumentOrigin =>
       sandbox & SB_ORIGIN
-        ? 'null'
+        ? "null"
         : // what runs a document nobody gave an address has it at `about:blank`
           !baseUrl
           ? NO_ADDRESS
@@ -1685,8 +1688,8 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     const embedder =
       headers && baseUrl
         ? embedderPolicyOf(headers, trustworthy(baseUrl))
-        : 'unsafe-none';
-    const credentialless = embedder === 'credentialless';
+        : "unsafe-none";
+    const credentialless = embedder === "credentialless";
     return (resource: ResourceRequest) => {
       const origin =
         opaque || baseUrl || props._documentOrigin ? documentOrigin() : null;
@@ -1699,10 +1702,10 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
         (resource.referrer !== undefined && resource.referrerPolicy) ||
         referrerPolicyOf(
           REFERRING.has(tagOf(resource.element))
-            ? attr(resource.element, 'referrerpolicy')
+            ? attr(resource.element, "referrerpolicy")
             : null,
         ) ||
-        (resource.speculative ? resource.referrerPolicy : '') ||
+        (resource.speculative ? resource.referrerPolicy : "") ||
         documentReferrerPolicy(resource.element, headers);
       const request = policy
         ? { ...resource, referrerPolicy: policy }
@@ -1711,28 +1714,28 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
       // a `no-cors` request alone: a CORS one, a sheet's or a script's
       // whose element says how (`crossorigin`), goes by its own mode
       const noCors =
-        !request.cors && attr(request.element, 'crossorigin') === undefined;
+        !request.cors && attr(request.element, "crossorigin") === undefined;
       const asked = !noCors
         ? marked
         : credentialless
           ? { ...marked, credentialless: true }
-          : embedder === 'require-corp'
+          : embedder === "require-corp"
             ? { ...marked, requireCorp: true }
             : marked;
       // a sheet is asked for by CORS as its link's `crossorigin` says, and
       // what the sheet names is not, but where its `url()` says so
       const sheetMode =
-        request.kind !== 'stylesheet'
+        request.kind !== "stylesheet"
           ? null
           : (request.cors?.mode ??
             (!request.referrer &&
             !!request.element &&
-            tagOf(request.element) === 'link'
-              ? corsSetting(attr(request.element, 'crossorigin'))
+            tagOf(request.element) === "link"
+              ? corsSetting(attr(request.element, "crossorigin"))
               : null));
       const mode =
-        request.kind === 'font'
-          ? (request.cors?.mode ?? 'anonymous')
+        request.kind === "font"
+          ? (request.cors?.mode ?? "anonymous")
           : sheetMode;
       if (!mode || origin === null || ownFont(request.url, origin)) {
         return given(asked);
@@ -1745,19 +1748,19 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
       return Promise.resolve(given({ ...asked, cors })).then((result) => {
         // a service worker's answer says what it is, and is judged there
         const judged =
-          result?.kind === 'font' ||
-          (result?.kind === 'stylesheet' && !result.type);
+          result?.kind === "font" ||
+          (result?.kind === "stylesheet" && !result.type);
         if (!judged) return result;
         const allowed = fontAllowed(
           result,
           request.url,
           named,
-          mode === 'use-credentials' ? 'include' : 'same-origin',
+          mode === "use-credentials" ? "include" : "same-origin",
         );
         if (!allowed) return null;
         // a sheet its answer let the page have is the page's to read
-        return result.kind === 'stylesheet' && result.headers
-          ? { ...result, type: 'cors' as const }
+        return result.kind === "stylesheet" && result.headers
+          ? { ...result, type: "cors" as const }
           : result;
       });
     };
@@ -1781,11 +1784,11 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
       // one goes nowhere: no tab carries its flags
       if (
         refuses & (SB_POPUPS | SB_PROPAGATES) &&
-        navigableFor(document, linkTarget(anchor, document)) === 'tab'
+        navigableFor(document, linkTarget(anchor, document)) === "tab"
       ) {
         return;
       }
-      const name = anchor && attr(anchor, 'download');
+      const name = anchor && attr(anchor, "download");
       if (name === undefined || name === null || !sameOriginAs(href, baseUrl)) {
         onLink(href, ev);
         return;
@@ -1854,7 +1857,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
           evaluateScript.current?.(ask) ?? Promise.resolve(null);
         node.testReport = (message) => testReport.current?.(message) ?? false;
       }
-      if (typeof outerRef === 'function') outerRef(node);
+      if (typeof outerRef === "function") outerRef(node);
       else if (outerRef) (outerRef as React.RefObject<unknown>).current = node;
     },
     [outerRef, interactive],
@@ -1989,7 +1992,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
   /** A press, or its release, as the top layer's light dismiss hears it:
    *  at the control whose widget it is on, or what the document draws
    *  under it — not on a scroll bar, nor in a frame's document. */
-  const lightDismiss = (type: 'down' | 'up', ev: X11MouseEvent<DrawnNode>) => {
+  const lightDismiss = (type: "down" | "up", ev: X11MouseEvent<DrawnNode>) => {
     const node = viewNode.current;
     if (!topLayer || !node || events.onBar()) return;
     const target = ev.target as DrawnNode;
@@ -2050,7 +2053,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
   // to: told as the page's `load` or `error` at the element, after the fact
   const handleSheet = React.useCallback(
     (element: Element, outcome: ImageOutcome) => {
-      if (outcome !== 'none') void fireDomEvent(onDomEvent, outcome, element);
+      if (outcome !== "none") void fireDomEvent(onDomEvent, outcome, element);
     },
     [onDomEvent],
   );
@@ -2145,7 +2148,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     // grown with the component, where an application grows it: the root's
     // background covers the whole of it, as a page's covers the window
     style: {
-      alignSelf: 'stretch',
+      alignSelf: "stretch",
       flexGrow: 1,
       // and what it draws past its width is under the pointer too: the
       // element is no wider than the pane, so once the pane was scrolled
@@ -2156,7 +2159,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
   };
 
   const children: ReactNode[] = [
-    h(ELEMENT, { key: 'view', ...viewProps } as Record<string, unknown>),
+    h(ELEMENT, { key: "view", ...viewProps } as Record<string, unknown>),
     // what keeps a key in the document while a focus a script asked for
     // has nothing to take it, which only a page that hears keys needs
     ...(onDomEvent ? [stops.keyHolder()] : []),
@@ -2174,15 +2177,15 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     // window was cut at its right edge
     ...(scrollReach > 0
       ? [
-          hx('box', {
-            key: 'reach',
+          hx("box", {
+            key: "reach",
             style: {
-              position: 'absolute',
+              position: "absolute",
               left: scrollReach,
               top: 0,
               width: 0,
               height: 0,
-              pointerEvents: 'none',
+              pointerEvents: "none",
             },
           }),
         ]
@@ -2213,11 +2216,11 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
   for (const { node } of placed) children.push(node);
   children.push(message);
   if (props._frames)
-    children.push(h(React.Fragment, { key: 'frames' }, props._frames));
+    children.push(h(React.Fragment, { key: "frames" }, props._frames));
 
-  const rootStyle: Style = { flexDirection: 'column', position: 'relative' };
+  const rootStyle: Style = { flexDirection: "column", position: "relative" };
   return hx(
-    'box',
+    "box",
     {
       style: style
         ? [rootStyle, ...(Array.isArray(style) ? style : [style])]
@@ -2245,7 +2248,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
         // WPT's keyboard-click-event), and dismisses no popover
         if (madeUpByCore(ev)) return;
         events.onMouseDownCapture(ev);
-        lightDismiss('down', ev);
+        lightDismiss("down", ev);
       },
       onMouseUpCapture: (ev: X11MouseEvent<DrawnNode>) => {
         if (madeUpByCore(ev)) return;
@@ -2255,7 +2258,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
         // check its radio (WPT's inert-form-control)
         forms.noteRelease(ev);
         events.onMouseUpCapture(ev);
-        lightDismiss('up', ev);
+        lightDismiss("up", ev);
       },
       onContextMenuCapture: events.onContextMenuCapture,
       onKeyDownCapture: events.onKeyDownCapture,
@@ -2368,7 +2371,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
         if (selectable && !ev.defaultPrevented) events.menuTakes(ev);
         menu.onContextMenu(ev);
       },
-      'data-testname': props['data-testname'],
+      "data-testname": props["data-testname"],
     } as Record<string, unknown>,
     ...children,
   );
@@ -2431,7 +2434,7 @@ export function makeHtmlHandle(
     },
     imageLoadingChanged: (element) =>
       nodeRef.current?.imageLoadingChanged(element),
-    imageSelected: (element) => nodeRef.current?.imageSelected(element) ?? '',
+    imageSelected: (element) => nodeRef.current?.imageSelected(element) ?? "",
     imagePixels: (element, wide, unstyled) =>
       nodeRef.current?.imagePixels(element, wide, unstyled) ?? null,
     imagePixelsAt: (element, width, height) =>
@@ -2449,7 +2452,7 @@ export function makeHtmlHandle(
         available: false,
         width: 0,
         height: 0,
-        src: '',
+        src: "",
       },
     clientBox: (element: Element) =>
       nodeRef.current?.clientBoxOf(element) ?? null,
@@ -2469,21 +2472,21 @@ export function makeHtmlHandle(
     drawnAtViewport: (element: Element) =>
       nodeRef.current?.atViewport(element) ?? false,
     viewportMoves: (element: Element) =>
-      nodeRef.current?.viewportMoves(element) ?? 'xy',
+      nodeRef.current?.viewportMoves(element) ?? "xy",
     elementRects: (element: Element) =>
       nodeRef.current?.elementRects(element) ?? null,
     boxSpace: (element: Element) => nodeRef.current?.boxSpace(element) ?? null,
     pseudoElementRect: (
       element: Element,
       which: string,
-      edge: 'margin' | 'border' | 'padding' | 'content',
+      edge: "margin" | "border" | "padding" | "content",
     ) => nodeRef.current?.pseudoElementRect(element, which, edge) ?? null,
-    snapChanged: (element: Element | null, kind: 'change' | 'changing') =>
+    snapChanged: (element: Element | null, kind: "change" | "changing") =>
       nodeRef.current?.snapChanged(element, kind) ?? null,
     takeSnapsLaidOut: () => nodeRef.current?.takeSnapsLaidOut() ?? [],
     playsMedia: () => {
       const app = nodeRef.current?.app;
-      return !app || canPlayMediaType(app, 'video/mp4') !== false;
+      return !app || canPlayMediaType(app, "video/mp4") !== false;
     },
     textFragmentElement: () => nodeRef.current?.textFragmentElement() ?? null,
     textFragmentHidden: () => nodeRef.current?.textFragmentHidden() ?? null,
@@ -2507,7 +2510,7 @@ export function makeHtmlHandle(
       nodeRef.current?.showStream(element, shown),
     videoSized: (element: Element, width: number, height: number) =>
       nodeRef.current?.videoSized(element, width, height),
-    geometryKey: () => nodeRef.current?.geometryKey() ?? '',
+    geometryKey: () => nodeRef.current?.geometryKey() ?? "",
     frameSized: (size: { width: number; height: number }) =>
       nodeRef.current?.frameSized(size),
     snapshotCanvases: () => nodeRef.current?.snapshotCanvases(),
@@ -2529,7 +2532,7 @@ export function makeHtmlHandle(
     layoutShift: () => nodeRef.current?.layoutShift() ?? null,
     timeWork: (told) => nodeRef.current?.timeWork(told),
     contentCandidates: () => nodeRef.current?.contentCandidates() ?? [],
-    contentKey: () => nodeRef.current?.contentKey() ?? '',
+    contentKey: () => nodeRef.current?.contentKey() ?? "",
     layoutPending: () => nodeRef.current?.layoutPending() ?? false,
     barRoom: (element: Element) => nodeRef.current?.barRoomOf(element) ?? null,
     frameFit: (element: Element) =>
@@ -2546,7 +2549,7 @@ export function makeHtmlHandle(
     lazyNear: (element) => nodeRef.current?.lazyNear(element) ?? null,
     mountsEmbedded: (element) =>
       nodeRef.current?.mountsEmbedded(element) ?? null,
-    selectionKey: () => nodeRef.current?.selectionKey() ?? '',
+    selectionKey: () => nodeRef.current?.selectionKey() ?? "",
     hoverAgain: () => nodeRef.current?.hoverAgain(),
     fragmentShown: (url: string) => nodeRef.current?.fragmentShown(url),
     addressMoved: (url: string) => nodeRef.current?.addressMoved(url),
@@ -2606,7 +2609,7 @@ export function makeHtmlHandle(
       return (
         node?.fieldRangeRects(
           element,
-          String(node.interactive?.controlValue(element) ?? ''),
+          String(node.interactive?.controlValue(element) ?? ""),
           start,
           end,
         ) ?? null
@@ -2627,7 +2630,7 @@ export function makeHtmlHandle(
       x: number,
       y: number,
       target: Element | null,
-      relative: boolean | 'step',
+      relative: boolean | "step",
       named?: boolean,
     ) => nodeRef.current?.scrollViewport(x, y, target, relative, named),
     snapViewport: (x, y, target, relative, from, named) =>
@@ -2677,7 +2680,7 @@ export function makeHtmlHandle(
     viewAdjust: (element, vertical, insets) =>
       nodeRef.current?.viewAdjustOf(element, vertical, insets) ?? null,
     timelineAxis: (element, axis) =>
-      nodeRef.current?.timelineAxisOf(element, axis) ?? '',
+      nodeRef.current?.timelineAxisOf(element, axis) ?? "",
     timelineSource: (element, axis) =>
       nodeRef.current?.timelineSourceOf(element, axis),
     cancelCss: (kind, key) => nodeRef.current?.cancelCss(kind, key),
@@ -2687,19 +2690,19 @@ export function makeHtmlHandle(
     keyframesRule: (name) => nodeRef.current?.keyframesRule(name) ?? null,
     focusStartAt: (element) => nodeRef.current?.startAt(element),
     transitionCaptureOld: (scope, roots) =>
-      nodeRef.current?.transitionCaptureOld(scope, roots) ?? '',
+      nodeRef.current?.transitionCaptureOld(scope, roots) ?? "",
     transitionOutbound: () => nodeRef.current?.transitionOutbound() ?? null,
     transitionInbound: (token) =>
       nodeRef.current?.transitionInbound(token) ?? false,
     transitionCaptureNew: (scope) =>
-      nodeRef.current?.transitionCaptureNew(scope) ?? '',
+      nodeRef.current?.transitionCaptureNew(scope) ?? "",
     transitionRemaining: (scope) =>
       nodeRef.current?.transitionRemaining(scope) ?? 0,
     transitionEnd: (scope) => nodeRef.current?.transitionEnd(scope),
     transitionScope: (scope, on) => nodeRef.current?.transitionScope(scope, on),
     importedCss: (href) => nodeRef.current?.importedCss(href) ?? null,
     selectionPoints: () => nodeRef.current?.selectionPoints() ?? null,
-    selectedText: () => nodeRef.current?.parent?.selectedText?.() ?? '',
+    selectedText: () => nodeRef.current?.parent?.selectedText?.() ?? "",
     findText: (query, from, options) =>
       nodeRef.current?.findText(query, from, options) ?? null,
     selectionText: (sc, so, ec, eo) =>
@@ -2751,13 +2754,13 @@ export function makeHtmlHandle(
     computedStyle: (
       element: Element,
       pseudo?:
-        'before' | 'after' | 'marker' | ScrollPseudo | HighlightPseudo | null,
+        "before" | "after" | "marker" | ScrollPseudo | HighlightPseudo | null,
     ) => nodeRef.current?.computedStyle(element, pseudo ?? null) ?? null,
     customProperty: (
       element: Element,
       name: string,
       pseudo?:
-        'before' | 'after' | 'marker' | ScrollPseudo | HighlightPseudo | null,
+        "before" | "after" | "marker" | ScrollPseudo | HighlightPseudo | null,
     ) => nodeRef.current?.customProperty(element, name, pseudo ?? null) ?? null,
     matchMedia: (query: string) => nodeRef.current?.matchMedia(query) ?? false,
     renderBlocked: () => nodeRef.current?.renderBlocked() ?? false,
@@ -2785,7 +2788,7 @@ export function makeHtmlHandle(
     preference: (name: string) => nodeRef.current?.preference(name) ?? null,
     overridePreference: (name: string, value: string | null) =>
       nodeRef.current?.overridePreference(name, value),
-    mediaEnvironment: () => nodeRef.current?.mediaEnvironment() ?? '',
+    mediaEnvironment: () => nodeRef.current?.mediaEnvironment() ?? "",
     pictureOf: (element: Element) =>
       nodeRef.current?.pictures?.pictureOf(element),
     releasePicture: (element: Element) =>
@@ -2802,7 +2805,7 @@ export function makeHtmlHandle(
       nodeRef.current?.evaluateScript?.(ask) ?? Promise.resolve(null),
     generateTestReport: (message: string) =>
       nodeRef.current?.testReport?.(message) ?? false,
-    namesThatStyle: (element: Element, attribute: 'class' | 'id') =>
+    namesThatStyle: (element: Element, attribute: "class" | "id") =>
       nodeRef.current?.namesThatStyle(element, attribute) ?? [],
     matchedRules: (element: Element) =>
       nodeRef.current?.matchedRules(element) ?? [],
@@ -2840,15 +2843,15 @@ export function makeHtmlHandle(
       element: Element,
       start: number,
       end: number,
-      direction?: FieldSelection['direction'],
+      direction?: FieldSelection["direction"],
     ) =>
       nodeRef.current?.interactive?.setControlSelection(element, {
         start,
         end,
         direction:
-          direction === 'forward' || direction === 'backward'
+          direction === "forward" || direction === "backward"
             ? direction
-            : 'none',
+            : "none",
       }) ?? false,
     scrollControl: (element: Element, x?: number, y?: number) =>
       nodeRef.current?.interactive?.scrollControl?.(element, x, y) ?? false,
@@ -2914,17 +2917,17 @@ export function makeHtmlHandle(
  *  axis, a line, a page or to the end, and which way (`scrollForKey`). */
 const SCROLL_KEYS: Record<
   number,
-  ['x' | 'y', 'line' | 'page' | 'end', 1 | -1]
+  ["x" | "y", "line" | "page" | "end", 1 | -1]
 > = {
-  [XK_DOWN]: ['y', 'line', 1],
-  [XK_UP]: ['y', 'line', -1],
-  [XK_RIGHT]: ['x', 'line', 1],
-  [XK_LEFT]: ['x', 'line', -1],
-  [XK_PAGE_DOWN]: ['y', 'page', 1],
-  [XK_PAGE_UP]: ['y', 'page', -1],
-  [XK_SPACE]: ['y', 'page', 1],
-  [XK_HOME]: ['y', 'end', -1],
-  [XK_END]: ['y', 'end', 1],
+  [XK_DOWN]: ["y", "line", 1],
+  [XK_UP]: ["y", "line", -1],
+  [XK_RIGHT]: ["x", "line", 1],
+  [XK_LEFT]: ["x", "line", -1],
+  [XK_PAGE_DOWN]: ["y", "page", 1],
+  [XK_PAGE_UP]: ["y", "page", -1],
+  [XK_SPACE]: ["y", "page", 1],
+  [XK_HOME]: ["y", "end", -1],
+  [XK_END]: ["y", "end", 1],
 };
 
 /** What the handle reaches through `interactive`, as this render has it. */
@@ -2933,7 +2936,7 @@ interface Live {
   stops: ReturnType<typeof useFocusStops>;
   onLink?: (href: string, ev: X11MouseEvent<DrawnNode>) => void;
   onDownload?: HtmlDownloadHandler;
-  drag: ReturnType<typeof useDocumentDrag>['external'];
+  drag: ReturnType<typeof useDocumentDrag>["external"];
 }
 
 /** The node core's window has focused, where the element is in a window. */
@@ -2953,14 +2956,14 @@ function focusedNode(view: HtmlViewNode | null): DrawnNode | null {
  * every engine does.
  */
 function pressFocuses(el: Element): boolean {
-  if (attr(el, 'tabindex') !== undefined) return true;
+  if (attr(el, "tabindex") !== undefined) return true;
   switch (tagOf(el)) {
-    case 'a':
-    case 'area':
-      return attr(el, 'href') === undefined;
-    case 'button':
+    case "a":
+    case "area":
+      return attr(el, "href") === undefined;
+    case "button":
       return false;
-    case 'input':
+    case "input":
       return !/^(?:button|submit|reset|image)$/.test(inputType(el));
   }
   return true;
@@ -3098,7 +3101,7 @@ function documentInteraction(
       if (
         !took &&
         root.current &&
-        ((tagOf(el) === 'dialog' && attr(el, 'open') !== undefined) ||
+        ((tagOf(el) === "dialog" && attr(el, "open") !== undefined) ||
           (!focusableElement(el) && !!view.current?.scrollableRegion(el)))
       ) {
         // what had it hears it go now, so that its getting it back when
@@ -3209,17 +3212,17 @@ function documentInteraction(
 
 /** The form controls a disabled one hears nothing at: no press reaches
  *  it, as none reaches one in a browser. */
-const CONTROLS = new Set(['button', 'input', 'select', 'textarea']);
+const CONTROLS = new Set(["button", "input", "select", "textarea"]);
 
 /** What a press on a control's widget ticks or presses: its click is the
  *  widget's to tell, after the box changes (`widgets.ts`). */
 const CLICKS_ITSELF = new Set([
-  'file',
-  'checkbox',
-  'radio',
-  'submit',
-  'reset',
-  'button',
+  "file",
+  "checkbox",
+  "radio",
+  "submit",
+  "reset",
+  "button",
 ]);
 
 /**
@@ -3333,7 +3336,7 @@ function useDocumentEvents(
   };
   const mouse = (ev: X11MouseEvent<DrawnNode>): DomEventInit => ({
     ...(isTouch(ev) && {
-      pointerType: 'touch' as const,
+      pointerType: "touch" as const,
       windowX: ev.x,
       windowY: ev.y,
       ...contactOf(ev),
@@ -3398,7 +3401,7 @@ function useDocumentEvents(
     return node.document ? bodyOf(node.document) : null;
   };
   const key =
-    (type: 'keydown' | 'keyup') => (ev: X11KeyboardEvent<DrawnNode>) => {
+    (type: "keydown" | "keyup") => (ev: X11KeyboardEvent<DrawnNode>) => {
       // a key a composition takes is the composition's, which types its text
       if (!onDomEvent || ev.composing) return;
       // a key typed in an `<iframe>`'s document is that document's: the
@@ -3411,19 +3414,19 @@ function useDocumentEvents(
         { keycode?: number; buttons?: number; repeat?: boolean } | undefined;
       const keycode = native?.keycode ?? ev.keysym ?? 0;
       const repeat =
-        type === 'keydown' && (native?.repeat ?? keysDown.current.has(keycode));
-      if (type === 'keydown') keysDown.current.add(keycode);
+        type === "keydown" && (native?.repeat ?? keysDown.current.has(keycode));
+      if (type === "keydown") keysDown.current.add(keycode);
       else keysDown.current.delete(keycode);
       const go = fire(type, target, {
         key: names.key,
         code: names.code,
         repeat,
         locks: domLocks(native?.buttons ?? 0),
-        ...modifiersOfKey(modifiersOf(ev), names.key, type === 'keydown'),
+        ...modifiersOfKey(modifiersOf(ev), names.key, type === "keydown"),
       });
       if (!go) ev.preventDefault();
     };
-  const keyDown = key('keydown');
+  const keyDown = key("keydown");
   /** An arrow key on a radio button, the page having let it be: the next
    *  radio of its group, or the one before, focused and checked, and the
    *  key kept from the widget, whose group holds the one radio. */
@@ -3444,19 +3447,19 @@ function useDocumentEvents(
       view.current?.focusedElement ??
       forms.controlOf(ev.target as DrawnNode) ??
       keyedAt(ev.target as DrawnNode);
-    if (!el || tagOf(el) !== 'input') return;
-    const type = (attr(el, 'type') ?? '').trim().toLowerCase();
+    if (!el || tagOf(el) !== "input") return;
+    const type = (attr(el, "type") ?? "").trim().toLowerCase();
     // Enter on a box or a radio is the form's, and ticks nothing (HTML
     // 4.10.21.2)
-    if (enter && (type === 'checkbox' || type === 'radio')) {
+    if (enter && (type === "checkbox" || type === "radio")) {
       forms.submitFrom(el);
-    } else if (type === 'radio' && forward !== null) {
+    } else if (type === "radio" && forward !== null) {
       forms.radioStep(el, forward);
     } else return;
     ev.preventDefault();
     ev.stopPropagation();
   };
-  const keyUp = key('keyup');
+  const keyUp = key("keyup");
   /** Whether what is `:active` is so by a held Space, which a release of
    *  the pointer leaves alone. */
   const keyActive = React.useRef(false);
@@ -3506,7 +3509,7 @@ function useDocumentEvents(
   };
   /** What a composition is at, told as a key is: where the focus is. */
   const composition =
-    (type: 'compositionstart' | 'compositionupdate' | 'compositionend') =>
+    (type: "compositionstart" | "compositionupdate" | "compositionend") =>
     (ev: X11KeyboardEvent<DrawnNode> & { data?: string }) => {
       if (!onDomEvent || embedded.contains(ev.target as DrawnNode)) return;
       const target = keyedAt(ev.target as DrawnNode);
@@ -3525,18 +3528,18 @@ function useDocumentEvents(
     // a paste as plain text is a paste of the text alone: the page hears
     // no other type, and inserts what it is handed (WPT's tentative
     // paste-as-plaintext-data)
-    const plain = chord === 'pasteText';
-    const type = plain ? 'paste' : chord;
-    if (type === 'paste' && readClipboard) {
+    const plain = chord === "pasteText";
+    const type = plain ? "paste" : chord;
+    if (type === "paste" && readClipboard) {
       ev.preventDefault();
       const told = (clipboard: HtmlClipboardData) => {
         if (!view.current) return;
-        const text = clipboard['text/plain'];
-        fire('paste', target, {
+        const text = clipboard["text/plain"];
+        fire("paste", target, {
           clipboard: !plain
             ? clipboard
-            : typeof text === 'string'
-              ? { 'text/plain': text }
+            : typeof text === "string"
+              ? { "text/plain": text }
               : {},
         });
       };
@@ -3557,7 +3560,7 @@ function useDocumentEvents(
     if (f.samples.length > 8) f.samples.shift();
     if (f.still) {
       const target = pressed.current;
-      if (onDomEvent && target) fire('touchmove', target, mouse(ev));
+      if (onDomEvent && target) fire("touchmove", target, mouse(ev));
       return true;
     }
     if (!f.panning) {
@@ -3567,7 +3570,7 @@ function useDocumentEvents(
       // and may keep it a press, as Chromium tells a touch before it
       // scrolls (Touch Events 2, 8)
       const target = pressed.current;
-      if (onDomEvent && target && !fire('touchmove', target, mouse(ev))) {
+      if (onDomEvent && target && !fire("touchmove", target, mouse(ev))) {
         f.held = true;
         return false;
       }
@@ -3579,15 +3582,15 @@ function useDocumentEvents(
       }
       // a pan of nothing, where nothing can scroll that way: the pointer is
       // the browser's all the same, and the touch goes on being told
-      if (pans === 'still') {
+      if (pans === "still") {
         f.still = true;
         if (onDomEvent && target) {
-          fire('pointercancel', target, { ...mouse(ev), touchGoesOn: true });
+          fire("pointercancel", target, { ...mouse(ev), touchGoesOn: true });
         }
         return true;
       }
       f.panning = true;
-      if (onDomEvent && target) fire('pointercancel', target, mouse(ev));
+      if (onDomEvent && target) fire("pointercancel", target, mouse(ev));
       return true;
     }
     node.touchPan(ev.x - last[1], ev.y - last[2]);
@@ -3614,7 +3617,7 @@ function useDocumentEvents(
       // what is done in a media element's controls is the user agent's,
       // and no page hears it (HTML 4.8.11.13)
       if (view.current?.playback.elementOf(ev.target)) return;
-      forms.userInput('pointer');
+      forms.userInput("pointer");
       pressed.current = null;
       panned.current = false;
       // a press on the corner a box is resized by is the corner's: no page
@@ -3653,7 +3656,7 @@ function useDocumentEvents(
         // scrolling (WPT's pointerevent_mouse-pointer-on-scrollbar)
         barOwner.current = node.scrollBarOwnerAt(ev.x, ev.y);
         if (barOwner.current && onDomEvent) {
-          fire('mousedown', barOwner.current, mouse(ev));
+          fire("mousedown", barOwner.current, mouse(ev));
         }
         return;
       }
@@ -3685,7 +3688,7 @@ function useDocumentEvents(
       if (ev.target === (node as unknown)) ev.capturePointer?.();
       const pseudo = pseudoAt(ev, target);
       pressedPseudo.current.set(ev.button, pseudo);
-      if (!fire('mousedown', target, { ...mouse(ev), pseudo })) {
+      if (!fire("mousedown", target, { ...mouse(ev), pseudo })) {
         ev.preventDefault();
         return;
       }
@@ -3701,7 +3704,7 @@ function useDocumentEvents(
           ev.y,
           ev.detail - countFrom.current > 1,
         ) &&
-        !fire('selectstart', target, modifiersOf(ev))
+        !fire("selectstart", target, modifiersOf(ev))
       ) {
         node.selectsNothing();
       }
@@ -3714,7 +3717,7 @@ function useDocumentEvents(
       const target = pressed.current ?? pointedAt(ev);
       if (
         target &&
-        !fire('contextmenu', target, {
+        !fire("contextmenu", target, {
           ...mouse(ev),
           pseudo: pseudoAt(ev, target),
         })
@@ -3755,7 +3758,7 @@ function useDocumentEvents(
       if (barPress.current) {
         const owner = barOwner.current;
         barOwner.current = null;
-        if (owner && onDomEvent) fire('mouseup', owner, mouse(ev));
+        if (owner && onDomEvent) fire("mouseup", owner, mouse(ev));
         return;
       }
       if (!onDomEvent) return;
@@ -3765,7 +3768,7 @@ function useDocumentEvents(
       const pseudo = pseudoAt(ev, target);
       releasedPseudo.current = pseudo;
       // nothing to keep from happening: a cancelled release still clicks
-      fire('mouseup', target, {
+      fire("mouseup", target, {
         ...mouse(ev),
         pseudo,
         ...(panned.current && { swiped: true }),
@@ -3777,7 +3780,7 @@ function useDocumentEvents(
       // a modifier alone, or a chord, is no move through the document:
       // Ctrl+C after a click leaves a script's focus without its ring
       if (!(ev.ctrlKey || ev.altKey || ev.metaKey || isModifierKey(ev))) {
-        forms.userInput('keyboard');
+        forms.userInput("keyboard");
       }
       keyDown(ev);
       // once the page has heard it, and only where it let it be
@@ -3789,9 +3792,9 @@ function useDocumentEvents(
       if (!embedded.contains(ev.target as DrawnNode)) spaceActive(ev, false);
       keyUp(ev);
     },
-    onCompositionStartCapture: composition('compositionstart'),
-    onCompositionUpdateCapture: composition('compositionupdate'),
-    onCompositionEndCapture: composition('compositionend'),
+    onCompositionStartCapture: composition("compositionstart"),
+    onCompositionUpdateCapture: composition("compositionupdate"),
+    onCompositionEndCapture: composition("compositionend"),
     onMouseMoveCapture: (ev: X11MouseEvent<DrawnNode>) => {
       const node = view.current;
       if (cornerPress.current) {
@@ -3832,19 +3835,19 @@ function useDocumentEvents(
       if (frame) {
         // a finger's moves are the view's it pressed wherever it goes, so
         // one through a frame may be over none (`DomHost._fingerMoves`)
-        if (!isTouch(ev)) fire('mouseover', frame, mouse(ev));
+        if (!isTouch(ev)) fire("mouseover", frame, mouse(ev));
         return;
       }
       const target = pointedAt(ev) ?? (pressed.current && offDocument());
       if (!target) return;
-      fire('mousemove', target, moved(ev));
+      fire("mousemove", target, moved(ev));
     },
     onMouseLeave: (ev: X11MouseEvent<DrawnNode>) => {
       view.current?.notePointer(null);
       view.current?.pointerLeft();
       if (!onDomEvent || movesHeard?.() === false) return;
       const at = offDocument();
-      if (at) fire('mouseleave', at, mouse(ev));
+      if (at) fire("mouseleave", at, mouse(ev));
     },
     onWheelCapture: (ev: X11WheelEvent<DrawnNode>) => {
       // where it turned, for the scroll container under it to take it
@@ -3884,7 +3887,7 @@ function useDocumentEvents(
       };
       // a page that takes the wheel for itself keeps the pane from
       // scrolling with it, as a canvas does
-      const go = fire('wheel', target, {
+      const go = fire("wheel", target, {
         ...documentPoint(ev, view.current?.getClientRects()[0]),
         ...modifiersOf(ev as unknown as Partial<X11MouseEvent<DrawnNode>>),
         deltaX: ev.deltaX,
@@ -3956,7 +3959,7 @@ function useDocumentEvents(
       const target = pressed.current;
       pressed.current = null;
       pressedBy.current.delete(ev.button);
-      if (onDomEvent && target) fire('pointercancel', target, mouse(ev));
+      if (onDomEvent && target) fire("pointercancel", target, mouse(ev));
     },
     clicked: (ev: X11MouseEvent<DrawnNode>): boolean => {
       const down = pressedBy.current.get(ev.button);
@@ -3972,7 +3975,7 @@ function useDocumentEvents(
       // the others' click is a click of no default (UI Events 3.5), which
       // a disabled control hears too, as in every engine
       if (ev.button !== 1) {
-        fire('auxclick', target, mouse(ev));
+        fire("auxclick", target, mouse(ev));
         return true;
       }
       // a disabled control hears no click (HTML 4.10.18.5)
@@ -3980,7 +3983,7 @@ function useDocumentEvents(
       // a checkbox's, a radio's and a button's widget tell their own click
       // as they tick or press (`widgets.ts`)
       if (
-        tagOf(target) === 'input' &&
+        tagOf(target) === "input" &&
         CLICKS_ITSELF.has(inputType(target)) &&
         forms.controlOf(ev.target as DrawnNode)
       ) {
@@ -3999,8 +4002,8 @@ function useDocumentEvents(
             : undefined,
         ...(view.current?.scrollControlAt(ev.x, ev.y) && { scrolls: true }),
       };
-      const go = fire('click', target, init);
-      if (init.detail === 2) fire('dblclick', target, init);
+      const go = fire("click", target, init);
+      if (init.detail === 2) fire("dblclick", target, init);
       return go;
     },
   };
@@ -4019,7 +4022,7 @@ function pseudoAround(a?: string, b?: string): string | undefined {
 function isTouch(ev: { nativeEvent?: unknown }): boolean {
   return (
     (ev.nativeEvent as { pointerType?: string } | undefined)?.pointerType ===
-    'touch'
+    "touch"
   );
 }
 
@@ -4029,11 +4032,11 @@ function isTouch(ev: { nativeEvent?: unknown }): boolean {
 function contactOf(ev: {
   nativeEvent?: unknown;
   target?: unknown;
-}): Pick<DomEventInit, 'width' | 'height' | 'pressure'> {
+}): Pick<DomEventInit, "width" | "height" | "pressure"> {
   const native = ev.nativeEvent as
     { width?: number; height?: number; pressure?: number } | undefined;
   const scale = (ev.target as DrawnNode | null)?.scale ?? 1;
-  const out: Pick<DomEventInit, 'width' | 'height' | 'pressure'> = {};
+  const out: Pick<DomEventInit, "width" | "height" | "pressure"> = {};
   if (Number(native?.width) > 0) out.width = Number(native!.width) / scale;
   if (Number(native?.height) > 0) out.height = Number(native!.height) / scale;
   if (Number(native?.pressure) > 0) out.pressure = Number(native!.pressure);
@@ -4060,9 +4063,9 @@ function ownFont(url: string, origin: DocumentOrigin): boolean {
 function linkAround(el: Element | null | undefined): Element | null {
   // one a `<use>` draws a copy of, before any around the `<use>`
   const copied = el && instancedBy(el);
-  if (copied && tagOf(copied) === 'a') return copied;
+  if (copied && tagOf(copied) === "a") return copied;
   for (let at = el ?? null; at; at = flatParentOf(at)) {
-    if (tagOf(at) === 'a' || tagOf(at) === 'area') return at;
+    if (tagOf(at) === "a" || tagOf(at) === "area") return at;
   }
   return null;
 }
@@ -4074,7 +4077,7 @@ declare const URL: new (url: string) => { origin: string };
 function sameOriginAs(href: string, base: string | null | undefined): boolean {
   if (/^(?:blob|data):/i.test(href)) return true;
   try {
-    return new URL(href).origin === new URL(base ?? '').origin;
+    return new URL(href).origin === new URL(base ?? "").origin;
   } catch {
     return false;
   }
@@ -4094,17 +4097,17 @@ function sharedAncestor(a: Element, b: Element): Element | null {
  *  box: what it is `:active` while held on. */
 function activatedBySpace(el: Element): boolean {
   const tag = tagOf(el);
-  if (tag === 'button') return true;
-  if (tag !== 'input') return false;
-  return SPACE_ACTIVATED.has((attr(el, 'type') ?? '').trim().toLowerCase());
+  if (tag === "button") return true;
+  if (tag !== "input") return false;
+  return SPACE_ACTIVATED.has((attr(el, "type") ?? "").trim().toLowerCase());
 }
 const SPACE_ACTIVATED = new Set([
-  'submit',
-  'reset',
-  'button',
-  'image',
-  'checkbox',
-  'radio',
+  "submit",
+  "reset",
+  "button",
+  "image",
+  "checkbox",
+  "radio",
 ]);
 
 /** The document's first element. */
@@ -4121,16 +4124,16 @@ function bodyOf(doc: Document): Element | null {
   for (const child of doc.children) {
     if (!isElement(child)) continue;
     first ??= child;
-    if (tagOf(child) !== 'html') continue;
+    if (tagOf(child) !== "html") continue;
     for (const inner of child.children) {
-      if (isElement(inner) && tagOf(inner) === 'body') return inner;
+      if (isElement(inner) && tagOf(inner) === "body") return inner;
     }
     return child;
   }
   return first;
 }
 
-declare module 'react-x11/jsx-runtime' {
+declare module "react-x11/jsx-runtime" {
   namespace JSX {
     interface IntrinsicElements {
       htmlview: HtmlViewProps & {
@@ -4161,7 +4164,7 @@ const WHEEL_TRANSACTION_MS = 500;
 function inDocument(el: Element): boolean {
   let at: { parent: unknown; type?: unknown } = el;
   while (at.parent) at = at.parent as typeof at;
-  return at.type === 'root';
+  return at.type === "root";
 }
 
 /** What the page has as its active element for what has the focus: a
