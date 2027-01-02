@@ -42406,9 +42406,24 @@ export function installDom(
         // frame is in a fully active document and shows it (HTML 8.4.2,
         // step 12)
         const frame = Number(call('frameElement', this._id));
-        if (this._ownUrl === undefined && frame && openedActive(this)) {
+        // — a frame's document of this realm's too, whose script runs here
+        // (`entryDocument`), and none where that is this one
+        const entry = entryDocument();
+        if (
+          this._ownUrl === undefined &&
+          frame &&
+          entry !== this &&
+          openedActive(this)
+        ) {
           // with its fragment null (HTML 8.4.2, step 12)
-          this._ownUrl = String(call('location')).split('#')[0];
+          this._ownUrl = (
+            entry === document ? String(call('location')) : str(entry.URL)
+          ).split('#')[0];
+          // and its base with it, where that is an `about:blank`, as it is
+          // now (WPT's document-base-url-changes-about-srcdoc-2)
+          if (/^about:/i.test(this._ownUrl)) {
+            this._baseFallback = this._baseCopied = str(entry.baseURI);
+          }
           // and its window's `location` with it, which the host keeps by the
           // frame (`frameLocation`)
           call('setFrameLocation', frame, this._ownUrl);

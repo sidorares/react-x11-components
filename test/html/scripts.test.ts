@@ -3116,6 +3116,34 @@ test("document.open() sets a frame document's URL to the entry document's, its f
   );
 });
 
+test("document.open() called by a frame's script sets the URL to that frame's document's, and keeps its base as it was then", async () => {
+  // WPT's document-base-url-changes-about-srcdoc-2
+  const doc = await hosted(
+    '<p id=out></p><iframe id=f></iframe><script>' +
+      'var child = document.getElementById("f").contentDocument, out = [];' +
+      'window.start = function (d) {' +
+      '  var inner = d.getElementById("foo").contentDocument;' +
+      '  out.push(inner.URL); inner.open("", "");' +
+      '  out.push(inner.URL, inner.baseURI);' +
+      '  var base = d.createElement("base"); base.href = "https://other.test/"; d.head.append(base);' +
+      '  out.push(d.baseURI, inner.baseURI);' +
+      '  document.getElementById("out").textContent = out.join("|");' +
+      '};' +
+      'child.body.innerHTML = \'<iframe srcdoc="foo" id="foo"></iframe>\';' +
+      'child.getElementById("foo").onload = function () {' +
+      '  this.onload = null;' +
+      '  var s = child.createElement("script"); s.textContent = "parent.start(document)";' +
+      '  child.body.append(s);' +
+      '};' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    `about:srcdoc|about:blank|${PAGE}|https://other.test/|${PAGE}`,
+    doc.logs.join('\n'),
+  );
+});
+
 test("document.open() of a frame realm's own document, called by the page's code, sets its URL to the page's", async () => {
   // HTML 8.4.2, step 12: the entry document is the page's, whose code
   // called the frame's function (WPT's url-entry-document-sync-call.window)
