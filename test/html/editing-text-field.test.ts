@@ -106,3 +106,15 @@ test('the document’s settings are its own, set from a field only in an editing
     [true, 'p'],
   ]);
 });
+
+test('insertHTML in a text area has a line for each block and nothing not displayed', async () => {
+  const out = await inPage(
+    `var t = document.createElement('textarea');
+     document.body.append(t);
+     t.focus();
+     document.execCommand('insertHTML', false,
+       '<div>one</div><div>two<br>three</div><p style="display:none">no</p><b>four</b>');
+     return t.value;`,
+  );
+  assert.equal(out, 'one\ntwo\nthree\nfour');
+});
