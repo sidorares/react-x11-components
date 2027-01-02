@@ -218,16 +218,16 @@ test('a profiler holds as many samples as it was asked to, says so, and stops on
     [[], [{}], [{ sampleInterval: 10 }], [{ maxBufferSize: 1 }], [{ sampleInterval: -1, maxBufferSize: 1 }]].forEach(function (args) {
       try { Reflect.construct(Profiler, args); console.log('no throw'); } catch (e) { console.log(e.name); }
     });
+    var from = performance.now(); // the first sample is taken as it starts
     var small = new Profiler({ sampleInterval: 1, maxBufferSize: 2 });
     console.log('made', small.sampleInterval, small.stopped);
-    var from = performance.now();
     small.addEventListener('samplebufferfull', async function (e) {
       console.log('full', e.isTrusted, small.stopped);
       var t = await small.stop();
-      console.log('holds', t.samples.length, small.stopped, t.samples.every(function (s, i) {
-        return s.timestamp <= performance.now() && s.timestamp > from - 5 &&
-          (!i || s.timestamp >= t.samples[i - 1].timestamp) && Math.round(s.timestamp * 1000) % 100 === 0;
-      }));
+      var at = t.samples.map(function (s) { return s.timestamp; }), now = performance.now();
+      console.log('holds', at.length, small.stopped, at.every(function (t, i) {
+        return t <= now && t >= from && (!i || t >= at[i - 1]) && Math.round(t * 1000) % 100 === 0;
+      }) ? 'in time' : [from].concat(at, now).join());
       small.stop().catch(function (e) { console.log('again', e.name); });
     });
     spin(80);`,
@@ -241,9 +241,40 @@ test('a profiler holds as many samples as it was asked to, says so, and stops on
     'RangeError',
     'made 10 false',
     'full true false',
-    'holds 2 true true',
+    'holds 2 true in time',
     'again InvalidStateError',
   ]);
+});
+
+test('samples the runtime lists out of order are told in the order they were taken', async (t) => {
+  const { Session } = await import('node:inspector');
+  const post = Session.prototype.post as (...args: unknown[]) => void;
+  t.after(() => (Session.prototype.post = post as never));
+  // the runtime's own trace, with its third sample listed before its second
+  Session.prototype.post = function (this: unknown, ...args: unknown[]) {
+    const done = args[2] as
+      | ((e: unknown, r: { profile: { timeDeltas: number[] } }) => void)
+      | undefined;
+    if (args[0] === 'Profiler.stop' && done) {
+      args[2] = ((error, result) => {
+        result.profile.timeDeltas.splice(0, 4, 1000, 20_000, -10_000, 15_000);
+        done(error, result);
+      }) as typeof done;
+    }
+    post.apply(this, args);
+  } as never;
+  const logs = await saying(
+    'js-profiling',
+    `${SPIN}
+    var p = new Profiler({ sampleInterval: 10, maxBufferSize: 100 });
+    spin(80);
+    p.stop().then(function (t) {
+      var at = t.samples.slice(0, 4).map(function (s) { return s.timestamp; });
+      console.log('gaps', at.slice(1).map(function (t, i) { return Math.round(t - at[i]); }).join());
+    });`,
+    'gaps',
+  );
+  assert.deepEqual(logs, ['gaps 10,10,5']);
 });
 
 const TRIES =

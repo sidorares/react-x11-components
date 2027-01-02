@@ -150,6 +150,17 @@ test('a deleted bucket is gone to whoever holds it, and its name is free', () =>
     'UnknownError UnknownError UnknownError InvalidStateError InvalidStateError UnknownError UnknownError InvalidStateError 0 0 NotFoundError 0',
   ));
 
+test('what changes in a bucket is told to who observes it, and to nobody who observes the page’s own', () =>
+  both(
+    'buckets-observed',
+    'const dir = await (await B.open("b")).getDirectory(), own = await navigator.storage.getDirectory(), said = [];' +
+      'const see = (name) => new FileSystemObserver((rs) => { for (const r of rs) said.push(name + ":" + r.type + ":" + r.relativePathComponents.join("/")); });' +
+      'await see("own").observe(own, { recursive: true }); await see("bucket").observe(dir, { recursive: true });' +
+      'await own.getFileHandle("f", { create: true }); await new Promise((r) => setTimeout(r, 200)); await write(dir, "f", "x"); await new Promise((r) => setTimeout(r, 200));' +
+      'return said.join(" ");',
+    'own:appeared:f bucket:appeared:f bucket:modified:f',
+  ));
+
 test('a sync access handle writes within its bucket’s quota', async () => {
   const [, inWorker] = await inBoth(
     'buckets-sync',

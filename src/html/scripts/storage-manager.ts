@@ -68,6 +68,8 @@ export interface StorageManagerDeps {
   ): { indexedDB: unknown; caches: unknown; locks: unknown };
   docOf(navigator: object): unknown;
   active(document: unknown): boolean;
+  /** What a callback of the page's threw, reported. */
+  report(fn: unknown, error: unknown): void;
   /** `fn` in a task the user agent queues, which is no timer's. */
   task(fn: () => void): void;
 }
@@ -85,6 +87,8 @@ export function installStorageManager(D: StorageManagerDeps): {
   /** A storage access handle's `getDirectory()` and `estimate()`. */
   firstDirectory(): Promise<unknown>;
   firstEstimate(): Promise<unknown>;
+  /** What this realm observes changed, as `opfs.ts` tells it. */
+  changed(changes: string): void;
   /** A handle as a clone carries it, and made again from one. */
   handles: {
     is(value: unknown): boolean;
@@ -838,6 +842,112 @@ export function installStorageManager(D: StorageManagerDeps): {
     configurable: true,
   });
 
+  // --- `FileSystemObserver` ------------------------------------------------------
+
+  /** An observation by its number: whose it is and the entry it is of. */
+  const WATCHED = new Map<
+    number,
+    { observer: Any; kind: HandleSlot['kind']; path: string[] }
+  >();
+  let watches = 0;
+  const OBSERVERS = new WeakMap<object, Any>();
+  const callbackOf = (self: Any, method: string): Any => {
+    const callback = OBSERVERS.get(self);
+    if (!callback) {
+      throw failedToExecute(method, 'FileSystemObserver', 'Illegal invocation');
+    }
+    return callback;
+  };
+  const unwatch = (ours: (watch: Any) => boolean): void => {
+    for (const [id, watch] of [...WATCHED]) {
+      if (!ours(watch)) continue;
+      WATCHED.delete(id);
+      opfs('unwatch', id);
+    }
+  };
+  const handleArgument = (value: Any, method: string): HandleSlot => {
+    const slot = SLOTS.get(value);
+    if (slot) return slot;
+    throw failedToExecute(
+      method,
+      'FileSystemObserver',
+      "parameter 1 is not of type 'FileSystemHandle'.",
+    );
+  };
+  /** Chrome's, in no standard yet: what changes in the file system under an
+   *  entry, whoever changes it, told a moment after as a list of records. */
+  class FileSystemObserver {
+    constructor(callback: Any = undefined) {
+      if (typeof callback !== 'function') {
+        throw typeError(
+          "Failed to construct 'FileSystemObserver': parameter 1 is not of type 'Function'.",
+        );
+      }
+      OBSERVERS.set(this, callback);
+    }
+    observe(handle: Any = undefined, options: Any = undefined): Promise<Any> {
+      return settle(() => {
+        callbackOf(this, 'observe');
+        const slot = handleArgument(handle, 'observe');
+        // its path is from the pick, and another entry's in this file system
+        ownOnly(slot, 'observe');
+        const { kind, path } = slot;
+        const o = dictionary(options, 'observe', 'FileSystemObserver');
+        const id = ++watches;
+        opfs('watch', pathText(path), kind, `${id}${o.recursive ? '+' : ''}`);
+        // one of the same entry takes the place of the last
+        reflectApply(unobserve, this, [handle]);
+        WATCHED.set(id, { observer: this, kind, path: path.slice() });
+        return undefined;
+      });
+    }
+    unobserve(handle: Any = undefined): void {
+      callbackOf(this, 'unobserve');
+      const { kind, path, root } = handleArgument(handle, 'unobserve');
+      if (root !== undefined) return;
+      const at = pathText(path);
+      unwatch(
+        (watch) =>
+          watch.observer === this &&
+          watch.kind === kind &&
+          pathText(watch.path) === at,
+      );
+    }
+    disconnect(): void {
+      callbackOf(this, 'disconnect');
+      unwatch((watch) => watch.observer === this);
+    }
+  }
+  const unobserve = FileSystemObserver.prototype.unobserve;
+  const changed = (changes: string): void => {
+    const told = new Map<Any, Any[]>();
+    for (const [id, type, kind, path, from] of JSONparse(changes)) {
+      const watch = WATCHED.get(id);
+      if (!watch) continue;
+      let records = told.get(watch.observer);
+      if (!records) told.set(watch.observer, (records = []));
+      records[records.length] = {
+        root: handleOf(watch.kind, watch.path),
+        // what is gone has no handle
+        changedHandle:
+          type === 'disappeared'
+            ? null
+            : handleOf(kind, [...watch.path, ...path]),
+        relativePathComponents: Object.freeze(path),
+        type,
+        relativePathMovedFrom: from ? Object.freeze(from) : null,
+      };
+    }
+    for (const [observer, records] of told) {
+      const callback = OBSERVERS.get(observer);
+      try {
+        reflectApply(callback, observer, [records, observer]);
+      } catch (error) {
+        D.report(callback, error);
+      }
+    }
+  };
+
   // --- the writable stream -------------------------------------------------------
 
   const WRITABLES = new WeakMap<object, Any>();
@@ -1450,6 +1560,8 @@ export function installStorageManager(D: StorageManagerDeps): {
     [FileSystemDirectoryHandle, 'getDirectoryHandle', 1],
     [FileSystemDirectoryHandle, 'removeEntry', 1],
     [FileSystemDirectoryHandle, 'resolve', 1],
+    [FileSystemObserver, 'observe', 1],
+    [FileSystemObserver, 'unobserve', 1],
     [FileSystemWritableFileStream, 'write', 1],
     [FileSystemWritableFileStream, 'seek', 1],
     [FileSystemWritableFileStream, 'truncate', 1],
@@ -1469,12 +1581,14 @@ export function installStorageManager(D: StorageManagerDeps): {
     FileSystemDirectoryHandle,
     FileSystemWritableFileStream,
     FileSystemSyncAccessHandle,
+    FileSystemObserver,
     StorageManager,
     StorageBucketManager,
     StorageBucket,
   ]) {
     webIdl(Kind);
   }
+  defineProperty(FileSystemObserver, 'length', { value: 1 });
 
   return {
     interfaces: {
@@ -1485,6 +1599,7 @@ export function installStorageManager(D: StorageManagerDeps): {
       FileSystemFileHandle,
       FileSystemDirectoryHandle,
       FileSystemWritableFileStream,
+      FileSystemObserver,
     },
     buckets(nav: object) {
       let made = NAV_BUCKETS.get(nav);
@@ -1494,6 +1609,7 @@ export function installStorageManager(D: StorageManagerDeps): {
       }
       return made;
     },
+    changed,
     storage() {
       if (!manager) {
         manager = new StorageManager(TOKEN);

@@ -57,10 +57,14 @@ interface Lock {
   type: LockType;
   owner: string;
   file: FsFile;
+  /** Where the file is, which nothing moves while it is locked. */
+  path: string[];
   /** A writable's swap file, which its close commits. */
   swap?: { bytes: Uint8Array; size: number };
-  /** The storage key whose quota it writes against. */
+  /** The storage key whose quota it writes against, and its file system: an op
+   *  on a lock names the lock alone, which may be a storage bucket's. */
   origin?: string;
+  root?: FsDir;
 }
 
 const SYSTEMS = new Map<string, FsDir>();
@@ -195,12 +199,17 @@ const touched = (file: FsFile): void => {
   file.stamp = ++stamps;
 };
 
-const take = (file: FsFile, type: LockType, owner: string): Lock => {
+const take = (
+  file: FsFile,
+  path: string[],
+  type: LockType,
+  owner: string,
+): Lock => {
   for (const lock of file.locks.values()) {
     if (lock.type !== type || !SHARED.has(type)) throw locked();
   }
   const token = `l${++tokens}`;
-  const lock: Lock = { token, type, owner, file };
+  const lock: Lock = { token, type, owner, file, path };
   file.locks.set(token, lock);
   LOCKS.set(token, lock);
   return lock;
@@ -221,18 +230,21 @@ const release = (token: string, owner: string): void => {
   lock.file.locks.delete(token);
 };
 
-/** Every lock an owner holds let go: a worker that ended, a document that went. */
+/** Every lock an owner holds let go, and what it observes: a worker that
+ *  ended, a document that went. */
 export function releaseOwner(owner: string): void {
   for (const [token, lock] of LOCKS)
     if (lock.owner === owner) {
       release(token, owner);
     }
+  WATCHES.delete(owner);
+  DUE.delete(owner);
 }
 
 /** A writable stream over bytes that are in no tree, which the ops write to
  *  as to any (`PickedFiles`), and what it came to, its lock let go. */
 export function openLoose(owner: string, bytes: Uint8Array): string {
-  const lock = take(newFile(), 'wfs:siloed', owner);
+  const lock = take(newFile(), [], 'wfs:siloed', owner);
   lock.swap = { bytes: bytes.slice(), size: bytes.length };
   return lock.token;
 }
@@ -258,10 +270,83 @@ const entriesIn = (dir: FsDir): number => {
   return count;
 };
 /** Throws where a storage bucket has no room for a file to grow by `more`. */
-const roomFor = ({ origin }: Lock, more: number): void => {
-  const root = origin && SYSTEMS.get(origin);
-  if (!root || more <= 0) return;
+const roomFor = ({ origin, root }: Lock, more: number): void => {
+  if (!origin || !root || more <= 0) return;
   holdToQuota(origin, more + entriesIn(root) * ENTRY_SIZE);
+};
+
+// --- `FileSystemObserver` ------------------------------------------------------------
+
+/** A change as an observer's realm is told of it: which observation it is of,
+ *  what happened, the entry's kind, its path from what is observed, and where
+ *  it was for one that moved. */
+export type FsChange = [
+  watch: number,
+  type: 'appeared' | 'disappeared' | 'modified' | 'moved',
+  kind: string,
+  path: string[],
+  from?: string[],
+];
+interface Watch {
+  root: FsDir;
+  path: string[];
+  recursive: boolean;
+  tell: (changes: string) => void;
+}
+/** What is observed, by who observes it and its number there. */
+const WATCHES = new Map<string, Map<number, Watch>>();
+/** What each of them is yet to be told, in order. */
+const DUE = new Map<string, FsChange[]>();
+/** How long changes are gathered for before they are told: a browser hears
+ *  of them from the operating system, a moment after. */
+const TELL_MS = 20;
+declare const setTimeout: (fn: () => void, ms: number) => unknown;
+
+/** Where a path is under what is observed, or null where it is out of its
+ *  scope: the entry itself, what is in it, and what is in that where the
+ *  observation is recursive. */
+const within = (watch: Watch, path: string[]): string[] | null =>
+  path.length >= watch.path.length &&
+  (watch.recursive || path.length <= watch.path.length + 1) &&
+  watch.path.every((name, i) => path[i] === name)
+    ? path.slice(watch.path.length)
+    : null;
+
+/** A change told to everyone who observes it. A move out of what one observes
+ *  is a disappearance to it, and one into it an appearance. */
+const changed = (
+  root: FsDir,
+  type: FsChange[1],
+  kind: string,
+  path: string[],
+  from?: string[],
+): void => {
+  for (const [owner, watches] of WATCHES) {
+    for (const [id, watch] of watches) {
+      if (watch.root !== root) continue;
+      const to = within(watch, path);
+      const was = from ? within(watch, from) : null;
+      const change: FsChange | null = !from
+        ? to && [id, type, kind, to]
+        : to && was
+          ? [id, type, kind, to, was]
+          : to
+            ? [id, 'appeared', kind, to]
+            : was && [id, 'disappeared', kind, was];
+      if (!change) continue;
+      const due = DUE.get(owner);
+      if (due) {
+        due.push(change);
+        continue;
+      }
+      DUE.set(owner, [change]);
+      setTimeout(() => {
+        const told = DUE.get(owner);
+        DUE.delete(owner);
+        if (told && WATCHES.has(owner)) watch.tell(JSON.stringify(told));
+      }, TELL_MS);
+    }
+  }
 };
 
 /** How much an origin's file system holds, in bytes. */
@@ -273,7 +358,8 @@ export function fileSystemUsage(origin: string): number {
 /**
  * One op of a page's. `owner` is who holds what it locks: a document's host,
  * or a worker of one. The arguments are strings: paths as JSON arrays of
- * names, `c` what else the op takes.
+ * names, `c` what else the op takes. `tell` is how the owner hears of what it
+ * observes, a list of `FsChange` as JSON, never from inside an op.
  */
 export function opfsOp(
   origin: string,
@@ -282,6 +368,7 @@ export function opfsOp(
   a = '',
   b = '',
   c = '',
+  tell?: (changes: string) => void,
 ): Primitive {
   if (op === 'bucket') return bucketOp(origin, a, b, c);
   bucketStands(origin);
@@ -304,6 +391,7 @@ export function opfsOp(
           ? newFile()
           : { kind: 'directory', children: new Map() },
       );
+      changed(root, 'appeared', kind, [...pathOf(a), name]);
       return true;
     }
     // whether an entry of that kind is at the path
@@ -328,6 +416,9 @@ export function opfsOp(
       const recursive = how === 'recursive';
       if (!b && !path.length) {
         if (holdsLock(root)) throw locked();
+        for (const [name, child] of root.children) {
+          changed(root, 'disappeared', child.kind, [name]);
+        }
         root.children.clear();
         return true;
       }
@@ -343,6 +434,7 @@ export function opfsOp(
         );
       }
       dir.children.delete(b);
+      changed(root, 'disappeared', entry.kind, [...path, b]);
       return true;
     }
     case 'move': {
@@ -379,6 +471,7 @@ export function opfsOp(
       }
       parent.children.delete(name);
       to.children.set(c, entry);
+      changed(root, 'moved', entry.kind, [...toPath, c], from);
       return true;
     }
     case 'file': {
@@ -404,8 +497,8 @@ export function opfsOp(
     // file holds
     case 'wopen': {
       const file = fileAt(root, pathOf(a));
-      const lock = take(file, `wfs:${b || 'siloed'}`, owner);
-      lock.origin = origin;
+      const lock = take(file, pathOf(a), `wfs:${b || 'siloed'}`, owner);
+      Object.assign(lock, { origin, root });
       lock.swap =
         c === 'keep'
           ? { bytes: file.bytes.slice(0, file.size), size: file.size }
@@ -431,6 +524,7 @@ export function opfsOp(
       file.bytes = swap.bytes;
       file.size = swap.size;
       touched(file);
+      changed(lock.root ?? root, 'modified', 'file', lock.path);
       return true;
     }
     case 'wabort':
@@ -439,8 +533,8 @@ export function opfsOp(
     // an access handle in `b`'s mode
     case 'sopen': {
       const file = fileAt(root, pathOf(a));
-      const lock = take(file, `sah:${b || 'readwrite'}`, owner);
-      lock.origin = origin;
+      const lock = take(file, pathOf(a), `sah:${b || 'readwrite'}`, owner);
+      Object.assign(lock, { origin, root });
       return lock.token;
     }
     case 'sread': {
@@ -454,21 +548,23 @@ export function opfsOp(
     }
     case 'swrite': {
       const lock = lockOf(a, owner);
-      const file = lock.file;
+      const { file, path } = lock;
       const data = fromBase64(c);
       roomFor(lock, (Number(b) || 0) + data.length - file.size);
       writeInto(file, Number(b) || 0, data);
       touched(file);
+      changed(lock.root ?? root, 'modified', 'file', path);
       return data.length;
     }
     case 'ssize':
       return lockOf(a, owner).file.size;
     case 'struncate': {
       const lock = lockOf(a, owner);
-      const file = lock.file;
+      const { file, path } = lock;
       roomFor(lock, (Number(b) || 0) - file.size);
       truncateTo(file, Number(b) || 0);
       touched(file);
+      changed(lock.root ?? root, 'modified', 'file', path);
       return true;
     }
     case 'sclose':
@@ -476,6 +572,28 @@ export function opfsOp(
       return true;
     case 'usage':
       return fileSystemUsage(origin);
+    // an entry observed, `b` its kind and `c` the observation's number, with
+    // a `+` after it where it is recursive
+    case 'watch': {
+      const path = pathOf(a);
+      const entry = find(root, path);
+      if (!entry || entry.kind !== b) throw notFound();
+      let watches = WATCHES.get(owner);
+      if (!watches) WATCHES.set(owner, (watches = new Map()));
+      const recursive = c.endsWith('+');
+      watches.set(parseInt(c, 10), {
+        root,
+        path,
+        recursive,
+        tell: tell ?? (() => {}),
+      });
+      return true;
+    }
+    case 'unwatch': {
+      const watches = WATCHES.get(owner);
+      if (watches?.delete(Number(a)) && !watches.size) WATCHES.delete(owner);
+      return true;
+    }
     default:
       return null;
   }

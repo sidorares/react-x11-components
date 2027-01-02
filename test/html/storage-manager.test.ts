@@ -261,6 +261,79 @@ test('a dedicated worker reads and writes the file its window made, synchronousl
   );
 });
 
+const OBSERVING =
+  'const said = (r) => [r.type, r.relativePathComponents.join("/"),' +
+  '  r.relativePathMovedFrom && r.relativePathMovedFrom.join("/"),' +
+  '  r.changedHandle && r.changedHandle.name, r.root.name].join(":");' +
+  'const wait = (ms) => new Promise((r) => setTimeout(r, ms));';
+
+test('a FileSystemObserver hears what changes in its scope, in order, until it disconnects', async () => {
+  const doc = await page(
+    OBSERVING +
+      '(async () => {' +
+      '  const root = await navigator.storage.getDirectory();' +
+      '  const dir = await root.getDirectoryHandle("d", { create: true });' +
+      '  const sub = await dir.getDirectoryHandle("s", { create: true });' +
+      '  const other = await root.getDirectoryHandle("o", { create: true });' +
+      '  const near = [], deep = [];' +
+      '  const a = new FileSystemObserver((rs, self) => near.push(...rs.map(said), self === a));' +
+      '  const b = new FileSystemObserver((rs) => deep.push(...rs.map(said)));' +
+      '  await a.observe(dir); await b.observe(dir, { recursive: true });' +
+      '  const f = await dir.getFileHandle("f", { create: true });' +
+      '  await dir.getFileHandle("f", { create: true });' +
+      '  const w = await f.createWritable(); await w.write("x"); await w.close();' +
+      '  await f.move(sub, "g"); await f.move(other, "h"); await f.move(dir, "i");' +
+      '  const before = near.length;' +
+      '  await f.remove(); await wait(60);' +
+      '  a.disconnect(); await dir.getFileHandle("late", { create: true }); await wait(60);' +
+      '  const gone = await dir.getFileHandle("late"); await gone.remove();' +
+      '  const c = new FileSystemObserver(() => {});' +
+      '  const no = await c.observe(gone).catch((e) => e.name);' +
+      '  out([near.join(" "), deep.join(" "), no].join(" | "));' +
+      '})().catch(fail);',
+    'https://storage-observer.test/',
+  );
+  assert.equal(
+    (await said(doc)).replace(/ true(?= |$)/g, ''),
+    'appeared:f::f:d modified:f::f:d disappeared:f:::d appeared:i::i:d disappeared:i:::d' +
+      ' | appeared:f::f:d modified:f::f:d moved:s/g:f:g:d disappeared:s/g:::d appeared:i::i:d' +
+      ' disappeared:i:::d appeared:late::late:d | NotFoundError',
+  );
+});
+
+test("a worker's FileSystemObserver hears its page's writes and each of its own", async () => {
+  const worker =
+    OBSERVING +
+    'onmessage = async (e) => {' +
+    '  try {' +
+    '    const r = [];' +
+    '    const o = new FileSystemObserver((rs) => r.push(...rs.map(said)));' +
+    '    await o.observe(e.data);' +
+    '    const h = await e.data.createSyncAccessHandle();' +
+    '    h.write(new Uint8Array(3)); h.truncate(1); h.flush(); h.close();' +
+    '    await wait(80); postMessage("write"); await wait(300);' +
+    '    postMessage(r.join(" "));' +
+    '  } catch (err) { postMessage("error " + err.name + ": " + err.message); }' +
+    '};';
+  const doc = await page(
+    '(async () => {' +
+      '  const root = await navigator.storage.getDirectory();' +
+      '  const file = await root.getFileHandle("w", { create: true });' +
+      `  const worker = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(worker)}], { type: "application/javascript" })));` +
+      '  worker.onmessage = async (e) => {' +
+      '    if (e.data !== "write") return out(e.data);' +
+      '    const w = await file.createWritable(); await w.write("hi"); await w.close();' +
+      '  };' +
+      '  worker.postMessage(file);' +
+      '})().catch(fail);',
+    'https://storage-observer-worker.test/',
+  );
+  assert.equal(
+    await said(doc, 15000),
+    'modified:::w:w modified:::w:w modified:::w:w',
+  );
+});
+
 test('a store keeps locks by mode and lets an owner go', () => {
   const origin = 'https://store.test';
   opfsOp(origin, 'a', 'get', '[]', 'f', 'file+');
