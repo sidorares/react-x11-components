@@ -32,11 +32,7 @@ export function parseDocumentPolicy(text: string): DocumentPolicy {
     const m = MEMBER.exec(member.trim());
     if (!m || !Object.hasOwn(DEFAULTS, m[1])) continue;
     const value =
-      m[2] === undefined || m[2] === '?1'
-        ? true
-        : m[2] === '?0'
-          ? false
-          : null;
+      m[2] === undefined || m[2] === '?1' ? true : m[2] === '?0' ? false : null;
     if (value === null) continue;
     const reportTo = /;\s*report-to="?([^";,\s]+)"?/.exec(m[3])?.[1];
     out.set(m[1], { value, ...(reportTo && { reportTo }) });
