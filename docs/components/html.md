@@ -5880,7 +5880,8 @@ in every context, the `__Secure-`, `__Host-`, `__Http-` and `__Host-Http-`
 prefixes — a `__Host-` cookie says `Path=/` itself, and an `__Http-` one is
 `HttpOnly` and `Secure`, so HTTP's alone — and Chrome's caps.
 A cookie that names no `SameSite` is `None`'s, as Firefox and Safari have
-it; `thirdParty: false` sends none on another site's request. The Public
+it, or `Lax` with `laxByDefault: true`, as Chrome has it.
+`thirdParty: false` sends none on another site's request. The Public
 Suffix List comes from the optional peer `tldts` through
 `publicSuffixList()`; without it only a top-level domain is a suffix. Its
 cookies live in an `HtmlCookieStore` — memory by default — which the jar
