@@ -3370,6 +3370,47 @@ test('a one-off sync is told to its worker, and a periodic sync and a background
   );
 });
 
+test("a registration's index keeps what its site says can be read offline, and refuses what is not in its scope", async (t) => {
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': `<!doctype html><p id="out"></p><script>
+        (async () => {
+          const out = [];
+          const said = (p) => p.then((v) => JSON.stringify(v), (e) => e.name);
+          const r = await navigator.serviceWorker.ready;
+          const entry = (more) => ({ id: 'a', title: 't', description: 'd', url: '/read', ...more });
+          out.push(r.index instanceof ContentIndex && r.index === r.index);
+          out.push(await said(r.index.add(entry({ category: 'poem' }))));
+          out.push(await said(r.index.add(entry({ title: '' }))));
+          out.push(await said(r.index.add(entry({ icons: [{ src: 'file:///a.png' }] }))));
+          out.push(await said(r.index.add(entry({ url: 'https://elsewhere.test/' }))));
+          out.push(await said(r.index.getAll()));
+          await r.index.add(entry({ title: 'first' }));
+          await r.index.add(entry({ category: 'article', icons: [{ src: '/a.png' }] }));
+          await r.index.add(entry({ id: 'b' }));
+          await r.index.delete('b');
+          await r.index.delete('nobody');
+          const [only, ...rest] = await r.index.getAll();
+          out.push(rest.length, only.id, only.title, only.category, only.url, JSON.stringify(only.icons));
+          document.getElementById('out').textContent = out.join(' ');
+        })();
+      </script>`,
+      '/sw.js': `onfetch = () => {};`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  t.after(() => keeper.dispose());
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'true TypeError TypeError TypeError TypeError [] 0 a t article /read [{"src":"/a.png"}]',
+  );
+});
+
 test('a sync whose work failed is told again as it is asked for again', async (t) => {
   const site = await serve(
     {

@@ -10,6 +10,10 @@
 // in the refusal a browser gives a site its user has not installed: a
 // periodic sync and a background fetch are both `NotAllowedError`, once what
 // was asked for is found to be well formed, and there is none to list.
+//
+// And Content Index (`index`), what of a site a reader has with no network:
+// the registry keeps each description with its registration, for the page to
+// list, and an application shows it nowhere, so no `contentdelete` is told.
 
 /** What `installServiceWorkers` hands this. */
 export interface BackgroundDeps {
@@ -19,6 +23,9 @@ export interface BackgroundDeps {
   ExtendableEvent: unknown;
   DOMException: unknown;
   Request: unknown;
+  URL: unknown;
+  /** What a relative URL of the page's is resolved against. */
+  base(): string;
   ask(request: Record<string, unknown>): unknown;
   handlerProperty(proto: unknown, type: string): void;
   idlAttributes(target: unknown): void;
@@ -37,7 +44,7 @@ export interface BackgroundInternals {
   events: Record<string, unknown>;
   /** The types of those events, each an `on…` of the worker's global. */
   types: readonly string[];
-  /** A registration's three attributes, put on its interface. */
+  /** A registration's attributes for these, put on its interface. */
   attach(Registration: unknown): void;
   /** The `sync` event the registry tells a worker. */
   sync(tag: string, lastChance: boolean): unknown;
@@ -135,6 +142,104 @@ export function installBackgroundApis(
     'register',
     'getTags',
     'unregister',
+  ]);
+
+  const CATEGORIES = ['', 'homepage', 'article', 'video', 'audio'];
+  /** A dictionary's members as Web IDL reads them, in the order given. */
+  const read = (given: Any, names: string[], needs: string[], of: Any): Any => {
+    if (
+      given != null &&
+      typeof given !== 'object' &&
+      typeof given !== 'function'
+    )
+      throw new TypeError(`The provided value is not of type '${of}'.`);
+    const out: Any = {};
+    for (const name of names) {
+      const v = given?.[name];
+      if (v !== undefined) out[name] = name === 'icons' ? v : `${v}`;
+      else if (needs.includes(name)) {
+        throw new TypeError(
+          `Failed to read the '${name}' property from '${of}': Required member is undefined.`,
+        );
+      }
+    }
+    return out;
+  };
+  /** What `add()` is handed, or a `TypeError`: an entry with a URL of the
+   *  registration's scope, and icons a network could bring. */
+  const described = (given: Any, scope: string): Any => {
+    const needs = ['id', 'title', 'description', 'url'];
+    const d = read(
+      given,
+      ['category', 'description', 'icons', 'id', 'title', 'url'],
+      needs,
+      'ContentDescription',
+    );
+    d.category ??= '';
+    if (!CATEGORIES.includes(d.category)) {
+      throw new TypeError(
+        `The provided value '${d.category}' is not a valid enum value of type ContentCategory.`,
+      );
+    }
+    d.icons = [...(d.icons ?? [])].map((icon: Any) =>
+      read(icon, ['label', 'sizes', 'src', 'type'], ['src'], 'ImageResource'),
+    );
+    for (const name of needs) {
+      if (!d[name]) throw new TypeError(`The ${name} is empty.`);
+    }
+    for (const icon of d.icons) {
+      if (!/^https?:$/.test(new D.URL(icon.src, D.base()).protocol)) {
+        throw new TypeError('An icon URL is not an HTTP one.');
+      }
+    }
+    if (!new D.URL(d.url, D.base()).href.startsWith(scope)) {
+      throw new TypeError("The URL is not in the service worker's scope.");
+    }
+    return d;
+  };
+  class ContentIndex {
+    constructor(...args: Any[]) {
+      own(this, args);
+    }
+    add(description: Any): Any {
+      const registration = owners.get(this);
+      const entry = described(description, registration._scope);
+      if (!registration._active) {
+        throw new TypeError(
+          'No active registration available on the ServiceWorkerRegistration.',
+        );
+      }
+      return D.ask({
+        op: 'contentIndex',
+        registration: registration._id,
+        what: 'add',
+        id: entry.id,
+        entry: JSON.stringify(entry),
+      }).then(() => undefined);
+    }
+    delete(id: Any): Any {
+      return D.ask({
+        op: 'contentIndex',
+        registration: owners.get(this)._id,
+        what: 'delete',
+        id: `${id}`,
+      }).then(() => undefined);
+    }
+    getAll(): Any {
+      return D.ask({
+        op: 'contentIndex',
+        registration: owners.get(this)._id,
+        what: 'get',
+        id: '',
+      }).then((answer: Any) =>
+        answer.list.map((entry: string) => JSON.parse(entry)),
+      );
+    }
+  }
+  D.idlOperations(ContentIndex, { add: 1, delete: 1 }, [
+    'add',
+    'delete',
+    'getAll',
   ]);
 
   class BackgroundFetchManager {
@@ -306,6 +411,17 @@ export function installBackgroundApis(
       return this._tag;
     }
   }
+  class ContentIndexEvent extends ExtendableEvent {
+    _entry: string;
+    constructor(type: Any, init: Any) {
+      const id = required('ContentIndexEvent', arguments.length, init, 'id');
+      super(type, init);
+      this._entry = `${id}`;
+    }
+    get id(): string {
+      return this._entry;
+    }
+  }
   const fetchRegistration = (kind: string, count: number, init: Any): Any => {
     const given = required(kind, count, init, 'registration');
     if (!(given instanceof BackgroundFetchRegistration)) {
@@ -342,7 +458,12 @@ export function installBackgroundApis(
       );
     }
   }
-  for (const Kind of [SyncEvent, PeriodicSyncEvent, BackgroundFetchEvent]) {
+  for (const Kind of [
+    SyncEvent,
+    PeriodicSyncEvent,
+    BackgroundFetchEvent,
+    ContentIndexEvent,
+  ]) {
     D.idlAttributes(Kind);
   }
   D.idlOperations(BackgroundFetchUpdateUIEvent, {}, ['updateUI']);
@@ -351,6 +472,7 @@ export function installBackgroundApis(
     PeriodicSyncEvent,
     BackgroundFetchEvent,
     BackgroundFetchUpdateUIEvent,
+    ContentIndexEvent,
   };
   for (const name of Object.keys(events)) {
     Object.defineProperty(events[name].prototype, Symbol.toStringTag, {
@@ -366,6 +488,7 @@ export function installBackgroundApis(
       BackgroundFetchManager,
       BackgroundFetchRegistration,
       BackgroundFetchRecord,
+      ContentIndex,
     },
     events,
     types: [
@@ -375,6 +498,7 @@ export function installBackgroundApis(
       'backgroundfetchfail',
       'backgroundfetchabort',
       'backgroundfetchclick',
+      'contentdelete',
     ],
     attach(Registration: Any): void {
       const made = new WeakMap<object, Record<string, Any>>();
@@ -395,6 +519,7 @@ export function installBackgroundApis(
       attribute('sync', SyncManager);
       attribute('periodicSync', PeriodicSyncManager);
       attribute('backgroundFetch', BackgroundFetchManager);
+      attribute('index', ContentIndex);
     },
     sync: (tag: string, lastChance: boolean) =>
       new SyncEvent('sync', { tag, lastChance }),

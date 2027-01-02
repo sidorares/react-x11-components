@@ -220,3 +220,34 @@ test("a change made after a frame's document was read runs its transition once t
   );
   assert.equal(await page.until('ran'), '0 started true 400 300 1');
 });
+
+test("a point in a frame's document is hit from the moment the document is there", async () => {
+  // test_driver presses a button in a frame by asking what is at its centre,
+  // straight after the frame's `load`, while its view was yet to have a size
+  const page = await scriptedPage(
+    '<script>' +
+      'const look = (doc) => {' +
+      '  const b = doc.body.appendChild(doc.createElement("button"));' +
+      '  b.textContent = "press";' +
+      '  const r = b.getBoundingClientRect();' +
+      '  const x = r.x + r.width / 2, y = r.y + r.height / 2;' +
+      '  const hit = doc.elementFromPoint(x, y) === b;' +
+      '  const all = doc.elementsFromPoint(x, y).map((e) => e.localName).join();' +
+      '  b.remove();' +
+      '  return hit + ":" + all;' +
+      '};' +
+      'onload = async () => {' +
+      '  const f = document.body.appendChild(document.createElement("iframe"));' +
+      '  const said = [look(f.contentDocument)];' +
+      '  for (const ms of [0, 0, 5, 30]) {' +
+      '    await new Promise((go) => setTimeout(go, ms));' +
+      '    said.push(look(f.contentDocument));' +
+      '  }' +
+      '  console.log("hits " + said.join(" "));' +
+      '};' +
+      '</script>',
+    10000,
+  );
+  const said = (await page.until('hits')).split(' ');
+  assert.deepEqual(said, Array(5).fill('true:button,body,html'));
+});

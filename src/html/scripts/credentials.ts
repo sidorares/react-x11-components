@@ -484,6 +484,22 @@ export function installCredentials(
   const contextOf = (doc: Any): Any =>
     parse(String(call('webauthn', 'context', D.docId(doc)) ?? '{}'));
 
+  /** What refuses a document the credentials a browser stores for an origin:
+   *  an opaque origin, which has none, and a document around it of another
+   *  origin (Credential Management, 2.5 and 3.3, "same-origin with its
+   *  ancestors"). Null where nothing does. */
+  const originBound = (doc: Any): Any => {
+    const place = contextOf(doc);
+    return place.opaque
+      ? new DOMException(
+          'Credentials of an origin cannot be used in an opaque one.',
+          'SecurityError',
+        )
+      : place.sameOrigin
+        ? null
+        : notAllowed();
+  };
+
   const pending = new Map<number, (said: Any) => void>();
   let lastRequest = 0;
   D.entry('__webauthn', () => {
@@ -626,15 +642,15 @@ export function installCredentials(
       return slot(this).protocol;
     }
   }
-  /** A one-time code from a message (WebOTP): none ever reaches one here, so
-   *  a request for one waits until its page gives it up. */
+  /** A one-time code from a message (WebOTP), which is the host's to hand
+   *  over (`HtmlDevices.oneTimeCode`). */
   class OTPCredential extends Credential {
     get code(): string {
       return slot(this).code;
     }
   }
   /** The presentation and issuance protocols a wallet here would be asked
-   *  in (Digital Credentials, 4.1), though none is ever asked. */
+   *  in (Digital Credentials, 4.1). */
   const PRESENTATION_PROTOCOLS = [
     'openid4vp-v1-unsigned',
     'openid4vp-v1-signed',
@@ -1622,9 +1638,9 @@ export function installCredentials(
    * opaque origin is refused first, then a document the policy does not
    * reach, then no requests, or none of a protocol here, then a call with no
    * user activation behind it, and only then a request whose data is not
-   * JSON. What is left goes to a wallet, of which
-   * there is none here, so only its signal ends it; its mediation is
-   * implicitly `required`, and no timer runs.
+   * JSON. What is left goes to the host's wallet (`HtmlDevices.wallet`), and
+   * where there is none only its signal ends it; its mediation is implicitly
+   * `required`, and no timer runs.
    */
   const digital = (
     doc: Any,
@@ -1667,23 +1683,44 @@ export function installCredentials(
       );
     }
     if (!D.hasTransientActivation()) return P.reject(notAllowed());
+    const asked: string[] = [];
     for (const r of kept) {
+      let data: string | undefined;
       try {
-        if (stringify(r.data) === undefined) throw new TypeError('not JSON');
-      } catch {
+        data = stringify(r.data);
+      } catch (error) {
+        // what the page's own `toJSON` threw is its own to hear
+        return P.reject(error);
+      }
+      // what it is as JSON is an object still, whatever its `toJSON` says
+      if (!/^[{[]/.test(data ?? '')) {
         return P.reject(
           new TypeError(
             `Failed to execute '${create ? 'create' : 'get'}' on 'CredentialsContainer': A request's data cannot be serialized as JSON.`,
           ),
         );
       }
+      asked.push(`{"protocol":${stringify(r.protocol)},"data":${data}}`);
     }
+    // which may have given the request up, or taken its document out
+    if (abortSignal && D.aborted(abortSignal)) {
+      return P.reject(D.reason(abortSignal));
+    }
+    if (!D.active(doc)) return notActive();
     D.consumeActivation();
-    return new P((resolve: Any, reject: Any) => {
-      if (abortSignal) {
-        D.onAbort(abortSignal, () => reject(D.reason(abortSignal)));
-      }
-    });
+    return ceremony(
+      'digital',
+      { create, doc: D.docId(doc), requests: parse(`[${asked.join(',')}]`) },
+      null,
+      abortSignal,
+      (result: Any) =>
+        make(DigitalCredential, {
+          id: '',
+          type: 'digital',
+          protocol: `${result.protocol}`,
+          data: result.data,
+        }),
+    );
   };
 
   // --- CredentialsContainer ---------------------------------------------------------
@@ -1823,10 +1860,19 @@ export function installCredentials(
         );
       }
       if (kinds[0] === 'password') {
-        // nothing is stored for any origin; a request that may show the user
-        // a chooser needs their activation first, as Chromium has it
+        // nothing is stored for any origin; a request for both kinds, which
+        // may show the user a chooser, needs their activation first, as
+        // Chromium has it
+        const bound = originBound(doc);
+        if (bound) return P.reject(bound);
         if (converted.mediation === 'silent') return P.resolve(null);
-        if (!D.hasTransientActivation()) return P.reject(notAllowed());
+        if (
+          converted.password &&
+          converted.federated &&
+          !D.hasTransientActivation()
+        ) {
+          return P.reject(notAllowed());
+        }
         return P.resolve(null);
       }
       if (kinds[0] === 'otp' && converted.otp.length) {
@@ -1838,12 +1884,18 @@ export function installCredentials(
             ),
           );
         }
-        // the message that would answer it never comes
-        return new P((_ok: Any, no: Any) => {
-          if (abortSignal) {
-            D.onAbort(abortSignal, () => no(D.reason(abortSignal)));
-          }
-        });
+        return ceremony(
+          'otp',
+          { doc: D.docId(doc) },
+          null,
+          abortSignal,
+          (result: Any) =>
+            make(OTPCredential, {
+              id: '',
+              type: 'otp',
+              code: `${result.code}`,
+            }),
+        );
       }
       return P.reject(
         new DOMException(
@@ -1879,6 +1931,20 @@ export function installCredentials(
         return P.reject(
           new DOMException(
             'PublicKeyCredential cannot be stored.',
+            'NotSupportedError',
+          ),
+        );
+      }
+      if (
+        credential instanceof PasswordCredential ||
+        credential instanceof FederatedCredential
+      ) {
+        const bound = originBound(doc);
+        if (bound) return P.reject(bound);
+      } else {
+        return P.reject(
+          new DOMException(
+            'This credential cannot be stored.',
             'NotSupportedError',
           ),
         );
@@ -1925,6 +1991,10 @@ export function installCredentials(
           abortSignal,
           'Only exactly one of password, federated or publicKey may be created.',
         );
+      }
+      if (kinds[0] === 'password' || kinds[0] === 'federated') {
+        const bound = originBound(doc);
+        if (bound) return P.reject(bound);
       }
       if (kinds[0] === 'password') {
         return P.resolve(make(PasswordCredential, converted.password));

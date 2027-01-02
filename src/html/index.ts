@@ -311,6 +311,8 @@ export type {
   HtmlShapeImage,
   HtmlShapes,
   HtmlIdleState,
+  HtmlWallet,
+  HtmlWalletRequest,
   HtmlLocalFont,
   HtmlContacts,
   HtmlContact,
