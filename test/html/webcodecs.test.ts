@@ -1202,13 +1202,15 @@ test("WebCodecs' interfaces have the shapes their IDL gives them, and a CSS imag
 
 test('an ImageDecoder takes the buffers it is transferred, and a context holds its tone mapping', async () => {
   const gif = gifBytes({
-    width: 1,
-    height: 1,
+    width: 2,
+    height: 2,
     palette: [
       [255, 0, 0],
       [0, 0, 0],
+      [0, 0, 0],
+      [0, 0, 0],
     ],
-    frames: [{ pixels: [0] }],
+    frames: [{ pixels: [0, 0, 0, 0], delay: 3 }],
   });
   const doc = await page(
     `var bytes = Uint8Array.from(${JSON.stringify([...gif])});` +
@@ -1228,7 +1230,7 @@ test('an ImageDecoder takes the buffers it is transferred, and a context holds i
     'DataCloneError',
     'TypeError',
     4,
-    1,
+    2,
     'standard',
     'extended',
     'TypeError',
