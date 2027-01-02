@@ -1199,3 +1199,40 @@ test("WebCodecs' interfaces have the shapes their IDL gives them, and a CSS imag
     'SecurityError',
   ]);
 });
+
+test('an ImageDecoder takes the buffers it is transferred, and a context holds its tone mapping', async () => {
+  const gif = gifBytes({
+    width: 1,
+    height: 1,
+    palette: [
+      [255, 0, 0],
+      [0, 0, 0],
+    ],
+    frames: [{ pixels: [0] }],
+  });
+  const doc = await page(
+    `var bytes = Uint8Array.from(${JSON.stringify([...gif])});` +
+      'var spare = new ArrayBuffer(4), r = [];' +
+      'function threw(f) { try { f(); return "none" } catch (e) { return e.name } }' +
+      'r.push(threw(function () { new ImageDecoder({ data: bytes, type: "image/gif", transfer: [spare, spare] }) }),' +
+      '  threw(function () { new ImageDecoder({ data: new Uint8Array(0), type: "image/gif", transfer: [spare] }) }), spare.byteLength);' +
+      'var d = new ImageDecoder({ data: bytes, type: "image/gif", transfer: [bytes.buffer, spare] });' +
+      'r.push((await d.decode()).image.codedWidth);' +
+      'var gl = document.createElement("canvas").getContext("webgl");' +
+      'r.push(gl.drawingBufferToneMapping().mode, gl.drawingBufferToneMapping({ mode: "extended" }).mode,' +
+      '  threw(function () { gl.drawingBufferToneMapping({ mode: "no" }) }), gl.drawingBufferToneMapping().mode,' +
+      '  gl.drawingBufferToneMapping({}).mode);' +
+      'out(r);',
+  );
+  assert.deepEqual(await said(doc), [
+    'DataCloneError',
+    'TypeError',
+    4,
+    1,
+    'standard',
+    'extended',
+    'TypeError',
+    'extended',
+    'standard',
+  ]);
+});

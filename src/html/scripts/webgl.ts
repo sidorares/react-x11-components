@@ -2361,6 +2361,42 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
     }
   }
 
+  // how what it draws past white is shown, which a page may set: held, and
+  // nothing here shows past white
+  for (const C of [WebGLRenderingContext, WebGL2RenderingContext]) {
+    const { drawingBufferToneMapping } = {
+      drawingBufferToneMapping(this: Any, toneMapping: Any = undefined): Any {
+        const s = own(this);
+        if (toneMapping !== undefined && toneMapping !== null) {
+          const what = `Failed to execute 'drawingBufferToneMapping' on '${C.name}'`;
+          if (
+            typeof toneMapping !== 'object' &&
+            typeof toneMapping !== 'function'
+          ) {
+            throw new TypeError(
+              `${what}: The provided value is not of type 'WebGLToneMapping'.`,
+            );
+          }
+          const said = toneMapping.mode;
+          const mode = said === undefined ? 'standard' : `${said}`;
+          if (mode !== 'standard' && mode !== 'extended') {
+            throw new TypeError(
+              `${what}: The provided value '${mode}' is not a valid enum value of type WebGLToneMappingMode.`,
+            );
+          }
+          s.toneMapping = mode;
+        }
+        return { mode: s.toneMapping };
+      },
+    };
+    Object.defineProperty(C.prototype, 'drawingBufferToneMapping', {
+      value: drawingBufferToneMapping,
+      writable: true,
+      configurable: true,
+      enumerable: true,
+    });
+  }
+
   const ATTRIBUTES = {
     alpha: true,
     antialias: true,
@@ -2459,6 +2495,7 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
         params: initialState(canvas.width, canvas.height),
         drawingBufferColorSpace: 'srgb',
         unpackColorSpace: 'srgb',
+        toneMapping: 'standard',
         live: opened?.id ?? 0,
         offscreen,
         extensions: opened?.extensions ?? [],
