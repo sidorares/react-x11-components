@@ -218,6 +218,8 @@ async function hosted(
     url?: string;
     /** The document's encoding, where it is not UTF-8. */
     charset?: string;
+    /** The type it came as, where it is not HTML. */
+    contentType?: string;
     /** Font files answered by their names, a moment later. */
     fonts?: Record<string, Uint8Array>;
     /** How long the page's own code may run in a task, where a test runs
@@ -277,6 +279,7 @@ async function hosted(
     reload: () => {},
     go: () => {},
     log: (level, text) => void out.logs.push(`${level}: ${text}`),
+    ...(options.charset ? { charset: options.charset } : {}),
     title: () => {},
     fetch: async (request, signal) => {
       out.fetched.push(request);
@@ -314,6 +317,7 @@ async function hosted(
     out.runner = () => scripts.runner?.() ?? null;
     return h(Html, {
       source,
+      contentType: options.contentType,
       partial: false,
       ref: handle.ref,
       baseUrl: url,
@@ -41520,4 +41524,28 @@ test('a sandboxed frame’s post to its parent is heard by the window of the doc
   );
   await waitFor(() => assert.match(logs.join(' '), /pop/));
   assert.deepEqual(logs, ['log: called null true 2', 'log: pop 0']);
+});
+
+test('a javascript: URL’s string over an XHTML document in another encoding is an HTML one in UTF-8', async () => {
+  // WPT's javascript-url-load-as-html.xhtml
+  const doc = await hosted(
+    `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><script><![CDATA[
+      addEventListener("load", () => {
+        const was = document.contentType + "," + document.characterSet;
+        const made = '<DIV id=root></DIV><script>const d = document; root.dataset.log = [' +
+          JSON.stringify(was) + ', d.contentType, d.characterSet, d.compatMode, d.doctype, root.tagName].join(" ")<' + '/script>';
+        location.href = "javascript:" + encodeURIComponent(JSON.stringify(made));
+      });
+    ]]></script></head><body><p>p</p></body></html>`,
+    { contentType: 'application/xhtml+xml', charset: 'windows-1250' },
+  );
+  const log = await rootLog(doc, (t) => t.includes('DIV'));
+  assert.deepEqual(log.split(' '), [
+    'application/xhtml+xml,windows-1250',
+    'text/html',
+    'UTF-8',
+    'BackCompat',
+    '',
+    'DIV',
+  ]);
 });

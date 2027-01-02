@@ -70197,6 +70197,11 @@ export function installDom(
               handlers: { ...windowTarget._handlers },
             }
           : null;
+        // an HTML document in UTF-8, in place of one of any type (HTML
+        // 7.4.2.3.2, "evaluate a javascript: URL"), where `open` takes no XML
+        // one
+        call('htmlInPlace');
+        document._type = undefined;
         ownOpen.call(document);
         if (kept) {
           for (const [type, list] of kept.listeners) {

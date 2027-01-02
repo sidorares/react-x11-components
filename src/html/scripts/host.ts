@@ -20844,6 +20844,17 @@ export class DomHost {
         );
       },
     ],
+    // the realm's own document made an HTML one in UTF-8, whatever it was:
+    // what a `javascript:` URL's string makes in its place
+    [
+      'htmlInPlace',
+      function (op, a, b, c, d) {
+        XML_DOCUMENTS.delete(this.document);
+        this._s.mediaTypes.delete(this.document);
+        this._s.encodings.set(this.document, 'UTF-8');
+        return null;
+      },
+    ],
     [
       'quirks',
       function (op, a, b, c, d) {
