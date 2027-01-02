@@ -3333,11 +3333,16 @@ function fill(
       group.top >= columnTop + height - EPS &&
       starts.length < MOST_COLUMNS
     ) {
+      // and balanced columns are taller for it: by what lets the row in
+      // (WPT's css-break/flexbox/multi-line-row-flex-fragmentation-037 and
+      // -038)
+      missed(i);
       const at = shunned(i);
       if (at !== i && at > head) {
         next(at, groups[at].top, false);
         continue;
       }
+      broke = true;
     }
     if (
       group.parallel &&
