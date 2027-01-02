@@ -124,12 +124,25 @@ test('a policy over subdomains covers where their names come to nothing, and not
   assert.deepEqual(await l.note('https://www.shop.test/x', 404), []);
   assert.deepEqual(
     await l.note('https://no.shop.test/x', 0, [], { code: 'ENOTFOUND' }),
-    ['https://no.shop.test/x dns.name_not_resolved'],
+    // and no more of the URL than whose name it was
+    ['https://no.shop.test/ dns.name_not_resolved'],
   );
   assert.deepEqual(
     await l.note('https://other.test/x', 0, [], { code: 'ENOTFOUND' }),
     [],
   );
+});
+
+test("a policy's group may be one its response's Reporting-Endpoints names", async () => {
+  const l = log();
+  await l.note(`${SITE}/a`, 200, [
+    ['NEL', '{"report_to":"g","max_age":60,"success_fraction":1}'],
+    [
+      'Reporting-Endpoints',
+      'other="https://no.test/", g="https://collect.test/g"',
+    ],
+  ]);
+  assert.equal(l.sent.at(-1)?.url, 'https://collect.test/g');
 });
 
 test('reports of one moment go together, one delivery an origin', async () => {

@@ -186,6 +186,26 @@ export class NetworkErrorLog {
         success: fraction(asked.success_fraction, 0),
         failure: fraction(asked.failure_fraction, 1),
       };
+      // the group may be one of the response's `Reporting-Endpoints`, which
+      // has no age of its own and takes no subdomain in
+      let at = '';
+      for (const [, name, url] of (field('reporting-endpoints') ?? '').matchAll(
+        /([\w*.-]+)\s*=\s*"([^"]*)"/g,
+      )) {
+        if (name !== asked.report_to) continue;
+        try {
+          at = new URL(url, origin).href;
+        } catch {
+          // an endpoint that is no URL is none
+        }
+      }
+      if (at.startsWith('https:')) {
+        kept.groups.set(asked.report_to, {
+          until: kept.policy.until,
+          subdomains: false,
+          urls: [at],
+        });
+      }
     }
     if (!kept.policy && !kept.groups.size) this._origins.delete(origin);
   }
@@ -233,10 +253,11 @@ export class NetworkErrorLog {
     const endpoints = kept.groups.get(policy.group);
     if (!endpoints || endpoints.until <= Date.now()) return;
     if (!own && !endpoints.subdomains) return;
-    // with no fragment and no credentials (4.2)
-    const reported = url.href
-      .replace(/#.*$/, '')
-      .replace(/^(https:\/\/)[^/?#]*@/, '$1');
+    // with no fragment and no credentials (4.2), and of a subdomain, whose
+    // pages the domain may have no part in, no more than its origin
+    const reported = own
+      ? url.href.replace(/#.*$/, '').replace(/^(https:\/\/)[^/?#]*@/, '$1')
+      : `${url.origin}/`;
     this._queue(url.origin, endpoints.urls[0], {
       type: 'network-error',
       url: reported,
