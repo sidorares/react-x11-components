@@ -532,16 +532,18 @@ const REASONS: Record<number, string> = {
 /** The methods that change nothing a cache keeps (RFC 9110, 9.2.1). */
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'TRACE']);
 
-/** A body that says it is no longer than this, and may be kept, is read as
- *  it comes whether or not the page reads it (`readAhead`): it fits what a
- *  browser holds of a response ahead of its reader. */
+/** A body that does not say it is longer than this, and may be kept, is read
+ *  as it comes whether or not the page reads it (`readAhead`), this far ahead
+ *  of its reader: it fits what a browser holds of a response. */
 const READ_AHEAD = 512 * 1024;
 /** How long a request waits for one of the same URL whose body is on its
  *  way to be kept, as long as Chrome waits on its cache. */
 const ARRIVING_MS = 20_000;
 
 /** The chunks of `body`, read as they come and handed over as they are asked
- *  for, and a promise that `body` is over, whole or not. */
+ *  for, and a promise that `body` is over, whole or not, or that it ran
+ *  further ahead of its reader than `READ_AHEAD`: from there it comes only
+ *  as it is read, and nobody waits for it. */
 function readAhead(body: AsyncIterable<Uint8Array>): {
   chunks: AsyncIterable<Uint8Array>;
   over: Promise<void>;
@@ -551,24 +553,39 @@ function readAhead(body: AsyncIterable<Uint8Array>): {
   let ended = false;
   let failed: { error: unknown } | null = null;
   const waiting: { go: (() => void) | null } = { go: null };
-  const over = (async () => {
+  let ahead = 0;
+  const room: { go: (() => void) | null } = { go: null };
+  let settle!: () => void;
+  const over = new Promise<void>((done) => (settle = done));
+  void (async () => {
     try {
       for (;;) {
         const { done, value } = await source.next();
         if (done) break;
         read.push(value);
+        ahead += value.length;
         waiting.go?.();
+        if (ahead > READ_AHEAD) {
+          settle();
+          await new Promise<void>((go) => (room.go = go));
+          room.go = null;
+        }
       }
     } catch (error) {
       failed = { error };
     }
     ended = true;
+    settle();
     waiting.go?.();
   })();
   const chunks = async function* (): AsyncGenerator<Uint8Array> {
     try {
       for (;;) {
-        for (let next = read.shift(); next; next = read.shift()) yield next;
+        for (let next = read.shift(); next; next = read.shift()) {
+          ahead -= next.length;
+          if (ahead <= READ_AHEAD) room.go?.();
+          yield next;
+        }
         if (failed) throw (failed as { error: unknown }).error;
         if (ended) return;
         await new Promise<void>((go) => (waiting.go = go));
@@ -577,6 +594,7 @@ function readAhead(body: AsyncIterable<Uint8Array>): {
     } finally {
       // a reader that lets go of it lets the rest go too
       if (!ended) void source.return?.()?.catch?.(() => {});
+      room.go?.();
     }
   };
   return { chunks: chunks(), over };
@@ -3952,10 +3970,10 @@ export class HtmlNetwork {
       }
       const going = keptAsItGoes(body, this._resourceLimit, store);
       const length = Number(headerOf(entries, 'content-length') ?? NaN);
-      if (!(length <= READ_AHEAD)) {
+      if (length > READ_AHEAD) {
         return { ...answer, bytes: new Uint8Array(0), chunks: going };
       }
-      // a small one is kept though the page reads none of it: a page that
+      // a small one, or one that does not say, is kept though the page reads none of it: a page that
       // asks twice and looks at the headers alone is answered from the
       // cache the second time (WPT's accept-ch/cache-revalidation)
       const { chunks, over } = readAhead(going);
