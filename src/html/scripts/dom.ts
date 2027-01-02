@@ -64914,6 +64914,16 @@ export function installDom(
   /** The schemes a page may hand to a handler of its own (HTML 8.9.1.3). */
   const SAFELISTED_SCHEMES = new Set([
     'bitcoin',
+    // and those Chromium takes besides (whatwg/html#5482)
+    'cabal',
+    'dat',
+    'did',
+    'dweb',
+    'ethereum',
+    'hyper',
+    'ipfs',
+    'ipns',
+    'ssb',
     'ftp',
     'ftps',
     'geo',
@@ -64940,12 +64950,16 @@ export function installDom(
   ]);
   /**
    * HTML's "normalize protocol handler parameters" (8.9.1.3), which both
-   * `registerProtocolHandler` and `unregisterProtocolHandler` run and then
-   * do nothing with: a user agent may ignore a registration, and a host
-   * here has no way to hand a scheme to a page. The scheme is checked before
+   * `registerProtocolHandler` and `unregisterProtocolHandler` run, and then
+   * the host is told, with a `title` for one registered. The scheme is checked before
    * the URL, as the steps have it, and the URL against the document's base.
    */
-  const protocolHandler = (nav: object, scheme: unknown, url: unknown) => {
+  const protocolHandler = (
+    nav: object,
+    scheme: unknown,
+    url: unknown,
+    title: string | null,
+  ) => {
     const name = String(scheme).replace(/[A-Z]/g, (c) => c.toLowerCase());
     if (!SAFELISTED_SCHEMES.has(name) && !/^web\+[a-z]+$/.test(name)) {
       throw new DOMException(
@@ -64984,6 +64998,7 @@ export function installDom(
         'SecurityError',
       );
     }
+    call('protocolHandler', name, parsed.href, title);
   };
   const navigator = {
     userAgent,
@@ -65032,13 +65047,13 @@ export function installDom(
     // a page asks for them with `in`, and takes one that is there for one
     // it can use
     javaEnabled: () => false,
-    registerProtocolHandler(scheme: string, url: string, _title: string) {
+    registerProtocolHandler(scheme: string, url: string, title: string) {
       if (arguments.length < 3) {
         throw new TypeError(
           `Failed to execute 'registerProtocolHandler' on 'Navigator': 3 arguments required, but only ${arguments.length} present.`,
         );
       }
-      protocolHandler(this, scheme, url);
+      protocolHandler(this, scheme, url, str(title));
     },
     unregisterProtocolHandler(scheme: string, url: string) {
       if (arguments.length < 2) {
@@ -65046,7 +65061,7 @@ export function installDom(
           `Failed to execute 'unregisterProtocolHandler' on 'Navigator': 2 arguments required, but only ${arguments.length} present.`,
         );
       }
-      protocolHandler(this, scheme, url);
+      protocolHandler(this, scheme, url, null);
     },
     userActivation: new UserActivation(ACTIVATION_KEY),
     permissions: madePermissions(),
@@ -67810,6 +67825,7 @@ export function installDom(
     // `navigate` of it (HTML 7.4.2.2, "navigate")
     if (s.ctx.owner()._unloadCounter > 0 || !s.ctx.active()) return 'canceled';
     if (rateLimited(s)) return 'canceled';
+    url = handledUrl(url);
     // a `javascript:` URL is no navigation `navigate` hears of: its script
     // runs in the document a task later, which nothing of this stays for
     if (JAVASCRIPT_URL.test(url)) {
@@ -68067,6 +68083,13 @@ export function installDom(
     }
   };
 
+  /** A URL of a scheme a site is the handler of, as that site's URL for it
+   *  (HTML 8.9.1.3, "handle a non-fetch scheme"), or the URL. */
+  const handledUrl = (url: string): string =>
+    /^(?:https?|file|data|blob|about|javascript):|^[^:]*$/i.test(url)
+      ? url
+      : str(call('protocolUrl', url) ?? url);
+
   const followLink = (anchor: Any, userInitiated: boolean): boolean => {
     if (!linkHasHref(anchor)) return true;
     // a link in a document no longer fully active, one its frame has
@@ -68088,10 +68111,13 @@ export function installDom(
     }
     if (anchor instanceof HTMLAreaElement && !anchor.isConnected) return false;
     // an `<a>` in a drawing has its `href` as an animated string
-    const address = (): string =>
+    // and one of a scheme a site handles is that site's URL for it
+    // which the host, that would follow the link as it is written, is sent to
+    const written = (): string =>
       anchor instanceof SVGAElement
         ? encodingParse((anchor as Any).href.baseVal, str(document.baseURI))
         : anchor.href;
+    const address = (): string => handledUrl(written());
     // a download fires `navigate` with `downloadRequest` first (HTML,
     // "download the hyperlink"); only then, where the page did not keep
     // it, the host saves the file and the ongoing navigation is aborted
@@ -68178,7 +68204,7 @@ export function installDom(
           to,
           target,
           anchor.getAttribute('rel') ?? '',
-          userInitiated,
+          userInitiated && address() === written(),
           linkReferrerPolicy({ sourceElement: anchor }),
         );
       }
@@ -68201,13 +68227,14 @@ export function installDom(
     if (goesNowhere(anchor)) return false;
     const s = sessionOfElement(anchor);
     const href = address();
+    const asWritten = href === written();
     const went = navigateTo(s, href, pushOrReplace(s, href, false), {
       userInitiated,
       sourceElement: anchor,
-      hostFollows: s === pageSession.session,
+      hostFollows: s === pageSession.session && asWritten,
       initiator: anchor.ownerDocument,
     });
-    return went === 'other';
+    return went === 'other' && asWritten;
   };
 
   /** Whether a link to a fragment of its own document gives way to a form

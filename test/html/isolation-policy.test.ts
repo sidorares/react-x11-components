@@ -211,3 +211,41 @@ test('a <template for src> patches its markers with what it fetches, sanitized u
     ['a', 'b', 'c', 'e'].map((n) => APP + n),
   );
 });
+
+test('a scheme a page registers is told to the host, and a link of it goes to the URL the host says handles it', async () => {
+  const told: string[] = [];
+  const went: string[] = [];
+  const s = await page(
+    `<a id="a" href="web+tea:a b/\u00e9'">tea</a><script>
+      navigator.registerProtocolHandler('web+tea', '/brew?q=%s#f', 'Tea');
+      navigator.unregisterProtocolHandler('web+tea', '/old/%s');
+      for (const url of ['https://other.test/%s', '/none']) {
+        try { navigator.registerProtocolHandler('web+tea', url, ''); } catch (e) { console.log('threw ' + e.name); }
+      }
+      a.click();
+      console.log('clicked');
+    </script>`,
+    {},
+    [],
+    {
+      protocolHandlers: {
+        register: ({ scheme, url, origin, title }) =>
+          void told.push([scheme, url, origin, title].join(' ')),
+        unregister: ({ url }) => void told.push(`not ${url}`),
+        handler: (scheme) =>
+          scheme === 'web+tea' ? `${APP}brew?q=%s#f` : null,
+      },
+      navigate: (url) => void went.push(url),
+    },
+  );
+  await s.until('clicked');
+  assert.deepEqual(told, [
+    `web+tea ${APP}brew?q=%s#f https://app.test Tea`,
+    `not ${APP}old/%s`,
+  ]);
+  const end = Date.now() + 5000;
+  while (!went.length && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.deepEqual(went, [`${APP}brew?q=web%2Btea%3Aa%20b%2F%25C3%25A9%27#f`]);
+});

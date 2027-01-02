@@ -721,6 +721,7 @@ import type { HtmlMediaDevices, StreamShown } from '../media-devices.js';
 import type { HtmlWebRTC } from '../rtc.js';
 import type { HtmlWebTransport } from '../transport.js';
 import type { HtmlWebSocket } from '../socket.js';
+import type { HtmlProtocolHandlers } from '../protocol-handlers.js';
 import {
   chosenFiles,
   copyControlState,
@@ -2367,6 +2368,10 @@ export interface HostSeams {
   /** What a page's `WebSocket`s are carried over (`HtmlScripts`'
    *  `webSocket`). Absent, every socket fails, as with no network. */
   webSocket?: HtmlWebSocket;
+  /** Who a page registers a scheme with, and who says where one goes
+   *  (`HtmlScripts`' `protocolHandlers`). Absent, a registration does
+   *  nothing. */
+  protocolHandlers?: HtmlProtocolHandlers;
   /** The clipboard a page's `copy`, `paste` and `navigator.clipboard` reach
    *  (`HtmlScripts`' `clipboard`). Absent, they reach none. */
   clipboard?: HtmlClipboard;
@@ -3231,6 +3236,10 @@ interface PatchParse {
   sanitizer: string | null;
   runScripts: boolean;
 }
+
+/** The schemes a browser goes to itself, which no site handles. */
+const OWN_SCHEMES =
+  /^(?:https?|file|data|blob|about|javascript|wss?|view-source):/i;
 
 function release(response: FetchResponse): void {
   void response.chunks?.[Symbol.asyncIterator]().return?.();
@@ -21004,6 +21013,44 @@ export class DomHost {
           },
         );
         return true;
+      },
+    ],
+    // a page's protocol handler, registered or taken back (HTML 8.9.1.3),
+    // checked again here, and the URL a site handles another's scheme at
+    [
+      'protocolHandler',
+      function (op, a, b, c, d) {
+        const scheme = text(a);
+        const url = text(b);
+        const origin = this._origin();
+        if (
+          originOf(url) !== origin ||
+          !this._secureContext() ||
+          !/^[a-z][a-z0-9+.-]*$/.test(scheme) ||
+          OWN_SCHEMES.test(`${scheme}:`)
+        ) {
+          return null;
+        }
+        const handlers = this._seams.protocolHandlers;
+        const handler = { scheme, url, origin };
+        if (typeof c === 'string') handlers?.register({ ...handler, title: c });
+        else handlers?.unregister?.(handler);
+        return null;
+      },
+    ],
+    [
+      'protocolUrl',
+      function (op, a) {
+        const url = text(a);
+        if (OWN_SCHEMES.test(url)) return null;
+        const scheme = url.slice(0, url.indexOf(':')).toLowerCase();
+        const at = this._seams.protocolHandlers?.handler(scheme);
+        if (!at) return null;
+        try {
+          return new URL(at.replace('%s', () => encodeURIComponent(url))).href;
+        } catch {
+          return null;
+        }
       },
     ],
     [

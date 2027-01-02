@@ -598,6 +598,9 @@ export function useScripts(
     get webSocket() {
       return latest.current.webSocket;
     },
+    get protocolHandlers() {
+      return latest.current.protocolHandlers;
+    },
     get clipboard() {
       return latest.current.clipboard;
     },

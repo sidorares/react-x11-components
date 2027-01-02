@@ -386,6 +386,10 @@ export type {
   HtmlShownNotification,
 } from './notifications.js';
 export type {
+  HtmlProtocolHandler,
+  HtmlProtocolHandlers,
+} from './protocol-handlers.js';
+export type {
   HtmlWebSocket,
   WebSocketConnectRequest,
   WebSocketConnectionLike,

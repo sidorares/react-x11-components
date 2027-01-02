@@ -13003,7 +13003,7 @@ A page reads it as the instruction's: the instruction's `sheet` is the
 (CSSOM 6.4.2), so it is percent-encoded as UTF-8 as the `<link>` is made
 (`utf8Escaped`), which the document's encoding leaves as it is.
 An HTML document's is one too, where a script put it before the root, as
-Chromium and Firefox apply it: HTML's parser reads `<?…?>` as a comment, so
+Chromium and Firefox apply it: HTML's parser reads that `<?` as a comment, so
 only a script makes one there, and it holds no script, as a script's `<link>`
 holds none (`PARSER_SHEETS` is an XML document's alone). **Anything new that
 reads the prolog's instructions reads an HTML document's as well**, and

@@ -439,6 +439,20 @@ function ownSession(base: HtmlStorage): HtmlStorage {
 }
 
 let current: Current | null = null;
+/** The sites that handle a scheme, each kept where the test accepts one. */
+const protocolHandlers = {
+  mode: '',
+  urls: new Map<string, string>(),
+  register({ scheme, url }: { scheme: string; url: string }): void {
+    if (this.mode === 'autoAccept') this.urls.set(scheme, url);
+  },
+  unregister({ scheme, url }: { scheme: string; url: string }): void {
+    if (this.urls.get(scheme) === url) this.urls.delete(scheme);
+  },
+  handler(scheme: string): string | null {
+    return this.urls.get(scheme) ?? null;
+  },
+};
 let handle: HtmlHandle | null = null;
 let harness: RenderX11Result | null = null;
 /** Brings the test's window a page opened that shows `url` to the front of
@@ -1195,6 +1209,8 @@ function Tab(props: {
       // WPT's pywebsocket handlers, on the ports the server chose, over the
       // runtime's own WebSocket, as the example browser's
       webSocket: network.webSockets(doc.baseUrl),
+      // what `set_rph_registration_mode` says of a registration
+      protocolHandlers,
       // a synchronous request, on a thread of its own that resolves WPT's
       // hosts as this one does
       syncNetwork: network.syncNetwork(),
@@ -1942,6 +1958,10 @@ async function driver(
   }
   if (what === 'bounce-tracking') {
     return JSON.stringify(current?.bounces.run(true) ?? []);
+  }
+  if (what === 'rph-mode') {
+    protocolHandlers.mode = String(JSON.parse(body ?? '""'));
+    return '{}';
   }
   if (what === 'storage-access') {
     const { origin, embedding, blocked } = JSON.parse(body ?? '{}') as {
@@ -2738,6 +2758,8 @@ async function render(
     geolocationWatches: new Set(),
     fake: fakeDevices(),
   };
+  protocolHandlers.mode = '';
+  protocolHandlers.urls.clear();
   current = page;
   let doc;
   try {
@@ -2989,6 +3011,8 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
     geolocationWatches: new Set(),
     fake: fakeDevices(),
   };
+  protocolHandlers.mode = '';
+  protocolHandlers.urls.clear();
   current = page;
   let doc;
   try {
