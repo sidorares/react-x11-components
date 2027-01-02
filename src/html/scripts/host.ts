@@ -20683,9 +20683,7 @@ export class DomHost {
         const running = d ? incumbentEntries() : null;
         const by = running && ENTRY_HOSTS.get(running);
         this.navigatedBy =
-          by && by !== this && !by._disposed && !this._ownCodeRuns(by)
-            ? by
-            : this;
+          by && by !== this && !by._disposed ? this._codeRunsOf(by) : this;
         if (!(this.navigatedBy ?? this).mayConnect(text(a))) {
           this.navigatedBy = this;
           return null;
@@ -31466,10 +31464,12 @@ export class DomHost {
       stream: true,
       ...(integrity !== undefined && { integrity }),
       ...(referrerpolicy !== undefined && { referrerPolicy: referrerpolicy }),
-    }).then(
-      (response) => this._patchRead(el, response, { sanitizer, runScripts }),
-      () => undefined,
-    );
+    })
+      .then((response) => checkedIntegrity({ integrity }, response))
+      .then(
+        (response) => this._patchRead(el, response, { sanitizer, runScripts }),
+        () => undefined,
+      );
   }
 
   private async _patchRead(
@@ -34908,20 +34908,28 @@ export class DomHost {
    *  `location`. */
   navigatedBy: DomHost = this;
 
-  /** Whether the code running is this document's own, though it was `by`'s
-   *  realm that was entered: a function of its scripts that the other called.
+  /** Whose code is running, where it was `by`'s realm that was entered: this
+   *  document's own, or a frame's of this origin-domain, where it is a
+   *  function of its scripts that the other called; else `by`'s.
    *  The call stack says, by the script's address, and a file both load is
    *  taken for the other's. */
-  private _ownCodeRuns(by: DomHost): boolean {
+  private _codeRunsOf(by: DomHost): DomHost {
     const file = runningScriptAt()?.sourceFile?.split('#')[0];
-    if (!file) return false;
+    if (!file) return by;
     const holds = (host: DomHost): boolean =>
       host.url.split('#')[0] === file ||
       DomUtils.getElementsByTagName('script', host.document).some((el) => {
         const src = scriptUrlOf(el);
         return !!src && host._resolve(src) === file;
       });
-    return holds(this) && !holds(by);
+    if (holds(by)) return by;
+    if (holds(this)) return this;
+    for (const frame of this._s.frameList) {
+      const doc = this._s.frames.get(frame);
+      const host = doc && this._s.runs.get(doc);
+      if (host && this.sameOriginDomainWith(host) && holds(host)) return host;
+    }
+    return by;
   }
 
   /** Whose policies a frame sent to `url` takes them of, where the document

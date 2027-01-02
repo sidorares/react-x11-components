@@ -2,6 +2,7 @@
 // Document-Isolation-Policy, and a credentialless iframe's storage. And what
 // a `<template for src>` fetches into the markers it names.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { afterEach, test as nodeTest } from 'node:test';
 import { act, cleanup, renderX11, screen, userEvent } from 'react-x11/test';
 
@@ -538,4 +539,45 @@ test('each animation frame callback has its microtasks run before the next, all 
     {},
   );
   assert.equal(await s.until('ran'), '1,m1,2,m2,3,m3 1');
+});
+
+test('a <template for src> whose body is not what its integrity says patches nothing', async () => {
+  const type: [string, string][] = [['content-type', 'text/fragment']];
+  const right = createHash('sha256').update('right').digest('base64');
+  const s = await page(
+    `<p id="a"><?start name="a">first<?end></p><p id="b"><?start name="b">second<?end></p>
+     <template for="a" src="/a" integrity="sha256-${right}"></template>
+     <template for="b" src="/b" integrity="sha256-${right}"></template>
+     <script>
+       const timer = setInterval(() => {
+         if (a.textContent !== 'right') return;
+         clearInterval(timer);
+         setTimeout(() => console.log('read ' + a.textContent + ' ' + b.textContent), 20);
+       }, 5);
+     </script>`,
+    {
+      [`${APP}a`]: { body: 'right', headers: type },
+      [`${APP}b`]: { body: 'wrong', headers: type },
+    },
+  );
+  assert.equal(await s.until('read'), 'right second');
+});
+
+test('a frame another frame’s function sends somewhere is referred from that frame', async () => {
+  const s = await page(
+    `<iframe name="to" src="${APP}to"></iframe><iframe name="by" src="${APP}by"></iframe><script>
+      onload = () => frames.by.send(frames.to);
+      onmessage = (e) => console.log('from ' + e.data);
+    </script>`,
+    {
+      [`${APP}to`]: { body: '<script>1</script>' },
+      [`${APP}by`]: {
+        body: '<script>function send(w) { w.location = "/next"; }</script>',
+      },
+      [`${APP}next`]: {
+        body: '<script>parent.postMessage(document.referrer, "*")</script>',
+      },
+    },
+  );
+  assert.equal(await s.until('from'), `${APP}by`);
 });
