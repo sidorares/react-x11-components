@@ -11,7 +11,7 @@ import { Html, preloadHtmlScripts } from '../../src/html/index.js';
 import type { ResourceClock } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import { navigationFields } from '../../src/html/resource-timing.js';
-import { scriptedPage } from './harness.js';
+import { PAGE, scriptedPage } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -305,4 +305,54 @@ test('a navigation’s redirects are told where each was of the document’s ori
   const { end: _, ...arriving } = to([end]);
   const fields = navigationFields(arriving, own)!;
   assert.deepEqual([fields.responseStart, fields.responseEnd], [3, 0]);
+});
+
+test('a frame’s redirect of another origin is told where its response let the document see it', async () => {
+  const logs: string[] = [];
+  const page = await scriptedPage(
+    `<iframe id="f"></iframe><script>
+      var f = document.getElementById('f'), out = [];
+      var go = function (src) { return new Promise(function (r) { f.onload = function () {
+        out.push(f.contentWindow.performance.getEntriesByType('navigation')[0].redirectCount); r(); }; f.src = src; }); };
+      onload = async function () { await go('https://b.test/seen'); await go('https://b.test/hidden');
+        console.log('out ' + out); };
+    </script>`,
+    5000,
+    {},
+    1,
+    '<!doctype html>',
+    {},
+    {
+      scripts: {
+        log: (_level: string, text: string) => void logs.push(text),
+        fetch: async (request: {
+          url: string;
+          nextHop?: (to: string, from: object) => string | null;
+        }) => {
+          const to = new URL('end.html', PAGE).href;
+          const headers = request.url.endsWith('seen')
+            ? [['timing-allow-origin', '*']]
+            : [];
+          request.nextHop?.(to, { url: request.url, headers });
+          return {
+            url: to,
+            status: 200,
+            statusText: 'OK',
+            redirected: true,
+            headers: [['content-type', 'text/html']],
+            body: '<p>a page',
+          };
+        },
+      },
+    },
+  );
+  const end = Date.now() + 5000;
+  while (!logs.some((l) => l.startsWith('out ')) && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  page.result.unmount();
+  assert.equal(
+    logs.find((l) => l.startsWith('out ')),
+    'out 1,0',
+  );
 });
