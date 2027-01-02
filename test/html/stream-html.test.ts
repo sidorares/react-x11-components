@@ -22,6 +22,17 @@ async function run(html: string, body: string): Promise<unknown> {
       try { console.log('out|' + JSON.stringify(await (async () => { ${body} })())); }
       catch (e) { console.log('out|' + JSON.stringify(String(e))); }
     })();</script>`,
+    5000,
+    {},
+    1,
+    '<!doctype html>',
+    {},
+    {
+      onResource: ({ url, kind }: { url: string; kind: string }) =>
+        kind === 'script' && url.startsWith('https://s.test/')
+          ? { kind, text: decodeURIComponent(url.slice(15)) }
+          : null,
+    },
   );
   await page.until('out|');
   page.result.unmount();
@@ -188,4 +199,118 @@ test('a script an insertion may run is no parser’s, and markup put in a shadow
      return out;`.replaceAll('</script>', '<\\/script>'),
   );
   assert.deepEqual(out, [3, true, 'x']);
+});
+
+test('a stream waits at a script with a source and runs a deferred one once it has closed', async () => {
+  assert.deepEqual(
+    await run(
+      '<div id="box"></div>',
+      `globalThis.log = [];
+     const src = (code, more = '') => '<script ' + more + ' src="https://s.test/' + encodeURIComponent(code) + '"><' + '/script>';
+     const w = box.streamHTMLUnsafe({ runScripts: true }).getWriter();
+     await w.write(src('log.push("deferred")', 'defer') + src('log.push("source", document.getElementById("box").children.length)') + '<p></p>');
+     await w.write(script('log.push("inline", box.children.length)'));
+     log.push('written', box.children.length);
+     await w.close();
+     log.push('closed');
+     await new Promise((go) => setTimeout(go, 100));
+     const gone = box.streamHTMLUnsafe({ runScripts: true }).getWriter();
+     await gone.write(src('log.push("never")') + '<b></b>');
+     await gone.abort();
+     await new Promise((go) => setTimeout(go, 50));
+     log.push(box.children.length);
+     return log;`,
+    ),
+    ['written', 2, 'source', 2, 'inline', 4, 'closed', 'deferred', 1],
+  );
+});
+
+test('what a policy is asked of is its own Sanitizer, and what a default one answers reaches outerHTML and insertAdjacentHTML', async () => {
+  const out = await run(
+    '<div id="box"></div>',
+    `const meta = document.createElement('meta');
+     meta.httpEquiv = 'Content-Security-Policy';
+     meta.content = "require-trusted-types-for 'script'";
+     document.head.append(meta);
+     await new Promise((go) => setTimeout(go, 20));
+     const out = [];
+     let given;
+     const policy = trustedTypes.createPolicy('own', { createParserOptions: (o) => (given = o.sanitizer, o) });
+     for (const named of [{ removeElements: ['b'] }, new Sanitizer({}), 'default']) {
+       policy.createParserOptions({ sanitizer: named });
+       out.push(given instanceof Sanitizer && given !== named);
+     }
+     window.ran = [];
+     trustedTypes.createPolicy('default', {
+       createHTML: (html) => html,
+       createParserOptions: (o) => (out.push(o.runScripts), { runScripts: true, sanitizer: { removeElements: ['b'] } }),
+     });
+     const markup = (n) => '<i><b></b><script>ran.push(' + n + ')<' + '/script></i>';
+     box.innerHTML = markup(1);
+     box.firstChild.outerHTML = markup(2);
+     box.insertAdjacentHTML('beforeend', markup(3));
+     return [...out, ran, box.querySelectorAll('i').length, box.querySelectorAll('b').length];`,
+  );
+  assert.deepEqual(out, [
+    ...[true, true, true],
+    ...[false, false, false, [1, 2, 3], 2, 0],
+  ]);
+});
+
+test('markup beside a child of a shadow root is read in its host, and a copy of a script left unended stays inert', async () => {
+  assert.deepEqual(
+    await run(
+      '<div id="box"></div>',
+      `const ref = document.createElement('b');
+     box.attachShadow({ mode: 'open' }).append(ref);
+     ref.beforeHTML('<td>x</td>');
+     ref.afterHTML('<td>y</td>');
+     window.ran = 0;
+     const doc = document.implementation.createHTMLDocument('');
+     doc.open();
+     doc.write('<script>ran += 1');
+     doc.close();
+     const left = doc.querySelector('script');
+     document.body.append(document.importNode(left, true), left.cloneNode(true));
+     return [box.shadowRoot.innerHTML, ran];`,
+    ),
+    ['x<b></b>y', 0],
+  );
+});
+
+test('a stream into a textarea or a style is text, its character references read across two writes', async () => {
+  const out = await run(
+    '<textarea id="box"></textarea><style id="sheet"></style>',
+    `const w = box.streamHTML().getWriter();
+     await w.write('a<b>&a');
+     await w.write('mp;</b>\\0');
+     const text = box.firstChild;
+     const before = text.data;
+     await w.close();
+     const s = sheet.streamAppendHTML().getWriter();
+     await s.write('i > b { --x: "&amp;" }');
+     await s.close();
+     return [before, box.childNodes.length, box.firstChild === text, sheet.textContent];`,
+  );
+  assert.deepEqual(out, ['a<b>&</b>\ufffd', 1, true, 'i > b { --x: "&amp;" }']);
+});
+
+test('a stream into a drawing is SVG’s to its sanitizer, and an abort while a write fails is the abort’s', async () => {
+  const out = await run(
+    '<svg id="box"></svg><p id="p"></p>',
+    `const w = box.streamHTML().getWriter();
+     await w.write('<rect width="1"/>');
+     await w.close();
+     const u = p.streamHTMLUnsafe().getWriter();
+     await u.write('a');
+     const write = u.write(Symbol('no')).catch((e) => e.name);
+     const abort = u.abort('mine');
+     return [box.firstChild.namespaceURI, await write, (await abort) ?? 'done', await u.closed.catch((e) => e)];`,
+  );
+  assert.deepEqual(out, [
+    'http://www.w3.org/2000/svg',
+    'TypeError',
+    'done',
+    'mine',
+  ]);
 });

@@ -332,16 +332,20 @@ export function installDom(
    *  are required, what the default policy makes of none is what it takes,
    *  a sanitizer among them. */
   const setInner = (self: Any, v: Any, sink: string): void => {
-    const html = v === null ? '' : v;
-    if (!ttOf?.required) {
-      call('setHtml', self._id, str(html));
-      return;
-    }
-    const [text, options] = vettedHtml(html, undefined, sink, false);
-    const json = sanitizerJson(options, false, 'innerHTML');
-    if (typeof json === 'string') {
-      call('setHtml', self._id, text, false, json);
-    } else call('setHtml', self._id, text);
+    const [text, flags, json] = innerHtml(v === null ? '' : v, sink);
+    call('setHtml', self._id, text, flags ? 3 : false, json);
+  };
+  /** Markup a sink with no options takes, with what the default policy makes
+   *  of none where Trusted Types are required: whether its scripts run, and
+   *  its sanitizer's configuration. */
+  const innerHtml = (html: Any, sink: string): [string, string, Any] => {
+    if (!ttOf?.required) return [str(html), '', undefined];
+    const [text, options] = vettedHtml(html, undefined, sink);
+    return [
+      text,
+      runScriptsOf(options) ? ':1' : '',
+      sanitizerJson(options, false, 'innerHTML') ?? undefined,
+    ];
   };
   /** What the policies said of each element's `on…` attributes, by its
    *  name and text: asked once, as the handler is compiled once. */
@@ -16215,9 +16219,8 @@ export function installDom(
     // HTML 8.5's: an element with no parent is left as it is, and one whose
     // parent is a document cannot be replaced
     set outerHTML(v: Any) {
-      const markup = trustedString(
+      const [markup, flags, json] = innerHtml(
         v === null ? '' : v,
-        'TrustedHTML',
         'Element outerHTML',
       );
       const parent = this.parentNode;
@@ -16228,14 +16231,13 @@ export function installDom(
           'NoModificationAllowedError',
         );
       }
-      call('adjacent', this._id, 'outer', markup);
+      call('adjacent', this._id, `outer${flags}`, markup, json);
     }
     // HTML 8.5: the position first, and nothing beside an element with no
     // parent or a document's
     insertAdjacentHTML(where: Any, html: Any): void {
-      const markup = trustedString(
+      const [markup, flags, json] = innerHtml(
         html,
-        'TrustedHTML',
         'Element insertAdjacentHTML',
       );
       const position = str(where).replace(/[A-Z]/g, (c) => c.toLowerCase());
@@ -16253,7 +16255,7 @@ export function installDom(
           'SyntaxError',
         );
       }
-      call('adjacent', this._id, position, markup, true);
+      call('adjacent', this._id, position + flags, markup, json);
     }
     insertAdjacentText(where: Any, text: Any): void {
       this._insertAdjacent(where, this.ownerDocument.createTextNode(text));
@@ -53301,7 +53303,7 @@ export function installDom(
       return this.#redirects;
     }
     toJSON(): Any {
-      return { type: this.type, redirectCount: this.redirectCount };
+      return { type: this.#type, redirectCount: this.#redirects };
     }
   }
   for (const [name, value] of [
@@ -76496,15 +76498,30 @@ export function installDom(
    *  run. */
   const insertionFlags = (safe: boolean, runScripts: boolean): string =>
     (safe ? '1' : '0') + (runScripts ? '1' : '0');
+  /** What reads on in each stream there is, by its number, once the script
+   *  it waits for has run. */
+  const heldStreams = new Map<number, () => void>();
   /** The stream a `stream…HTML` method hands back, over the host's parser
    *  `n` (HTML 8.5.4, "stream HTML"): a chunk is a string, written as it
    *  comes; close ends the parse; an error the host throws errors it. */
   const htmlStream = (n: number): Any => {
     let failed: Any = null;
     let stream: Any = null;
+    heldStreams.set(n, () => {
+      try {
+        call('streamHtmlResume', n);
+      } catch (error) {
+        // but one a script it ran aborted has ended already
+        if (heldStreams.has(n)) {
+          fail(error).catch(() => {});
+          streamInternals.errorWritable(stream, error);
+        }
+      }
+      upgradeParsed(document);
+    });
     const fail = (error: Any): Any => {
       failed = error;
-      if (stream) streamInternals.errorWritable(stream, error);
+      heldStreams.delete(n);
       call('streamHtmlAbort', n);
       return Promise.reject(error);
     };
@@ -76530,14 +76547,33 @@ export function installDom(
       () => {
         if (failed) return Promise.reject(failed);
         try {
-          call('streamHtmlClose', n);
+          if (call('streamHtmlClose', n) === false) {
+            // once the script it waits for has run, and the rest is read
+            return new Promise((resolve, reject) => {
+              const was = heldStreams.get(n)!;
+              heldStreams.set(n, () => {
+                try {
+                  was();
+                  if (failed) return reject(failed);
+                  if (call('streamHtmlClose', n) === false) return;
+                } catch (error) {
+                  return reject(error);
+                }
+                upgradeParsed(document);
+                heldStreams.delete(n);
+                resolve(undefined);
+              });
+            });
+          }
         } catch (error) {
           return fail(error);
         }
+        heldStreams.delete(n);
         upgradeParsed(document);
         return Promise.resolve(undefined);
       },
       () => {
+        heldStreams.delete(n);
         call('streamHtmlAbort', n);
         return Promise.resolve(undefined);
       },
@@ -82303,6 +82339,11 @@ export function installDom(
       el && !(el.getRootNode() instanceof ShadowRoot) ? el : null;
     namesUnheard = muted === true;
     return true;
+  });
+  // a stream's script that it waited for has run (`htmlStream`)
+  entry('__htmlStream', () => {
+    heldStreams.get(Number(input()))?.();
+    return null;
   });
   entry('__ranScript', () => {
     document._current = outerScripts.length ? outerScripts.pop() : null;

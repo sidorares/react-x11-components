@@ -2310,9 +2310,12 @@ export class ScriptRunner {
     try {
       while (!this._disposed && this._inOrder[0]?.ready) {
         const { queued, code } = this._inOrder.shift()!;
+        const { element } = queued.request;
         try {
-          await this._run(queued, code);
+          // a stream's that was aborted runs nothing
+          if (!this.host.streamCut.has(element)) await this._run(queued, code);
         } finally {
+          this.host.orderedScriptRan(element);
           this._delayed();
         }
       }
