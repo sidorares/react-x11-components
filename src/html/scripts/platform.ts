@@ -59,7 +59,10 @@ export type UrlClass = new (url: string, base?: string | UrlLike) => UrlLike;
 
 /** `Buffer`, for base64 both ways. */
 export interface BufferClass {
-  from(text: string, encoding: 'base64' | 'latin1' | 'utf8'): Uint8Array;
+  from(
+    text: string,
+    encoding: 'base64' | 'latin1' | 'utf8' | 'utf16le',
+  ): Uint8Array;
   from(
     buffer: ArrayBufferLike,
     offset?: number,
@@ -100,6 +103,10 @@ export function isBun(): boolean {
 export type VmContext = object;
 
 export interface VmScript {
+  /** V8's code cache of the script, and whether one handed in was turned
+   *  down; Bun has neither. */
+  createCachedData?(): Uint8Array;
+  cachedDataRejected?: boolean;
   runInContext(
     context: VmContext,
     options?: { timeout?: number; displayErrors?: boolean },
@@ -116,7 +123,11 @@ export interface VmCreateContextOptions {
 export interface VmModule {
   Script: new (
     code: string,
-    options?: { filename?: string; importModuleDynamically?: unknown },
+    options?: {
+      filename?: string;
+      importModuleDynamically?: unknown;
+      cachedData?: Uint8Array;
+    },
   ) => VmScript;
   createContext(sandbox: unknown, options?: VmCreateContextOptions): VmContext;
   constants?: { DONT_CONTEXTIFY?: unknown };

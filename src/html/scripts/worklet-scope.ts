@@ -446,6 +446,9 @@ export function workletScope(
         case 'P':
           out = Object(make(v.v));
           break;
+        case 'AP':
+          out = v.v;
+          break;
         case 'A':
           out = new Array(v.l);
           made[v.i] = out;

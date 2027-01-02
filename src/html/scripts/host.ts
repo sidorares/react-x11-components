@@ -3772,139 +3772,7 @@ function declarationsIn(
   if (!block) return [];
   const out = parseDeclarations(block).flatMap((d) => {
     if (takes && !takes(d.prop)) return [];
-    d = legacyNamed(d);
-    // a property no browser has is no declaration of the block's, whatever
-    // its value (CSS Syntax 3, 5.4.6; WPT's variable-cssText)
-    if (!d.custom && !styleNameSet().has(d.prop.toLowerCase())) return [];
-    // a custom property's value is serialized exactly as it was written
-    // (CSS Variables 1, 2.4): its `url()` tokens, numbers and strings too
-    const value = d.custom ? d.value : wideKeyword(tidyValue(d.value));
-    // `font` and `font-variant` are their longhands, as `cssText` and the
-    // attribute write them back (`collapseFonts`)
-    if (d.prop === 'font' || d.prop === 'font-variant') {
-      const specified = specifiedValue(d.prop, value);
-      if (specified === null) return [];
-      const longhands =
-        specified === undefined
-          ? CSS_WIDE_VALUE.test(value)
-            ? fontLonghands(d.prop, value)
-            : null
-          : fontLonghands(d.prop, specified);
-      if (longhands) {
-        return longhands.map(([prop, v]) => ({ ...d, prop, value: v }));
-      }
-    }
-    // a legacy page break is its longhand, but where a substitution is to
-    // say which
-    if (PAGE_BREAKS[d.prop]) {
-      const longhand = CSS_WIDE_VALUE.test(value)
-        ? [PAGE_BREAKS[d.prop].of, value]
-        : pageBreakLonghand(d.prop, value);
-      if (longhand) return [{ ...d, prop: longhand[0], value: longhand[1] }];
-    }
-    // a border shorthand is its longhands, as `cssText` and the attribute
-    // write them back (`collapseBorders`)
-    const border = borderDeclared(d.prop, value, borderImageSource);
-    if (border) {
-      return border.map(([prop, v]) => ({ ...d, prop, value: v }));
-    }
-    // and so is `background`, where the layers' grammar reads it
-    // (`collapseBackgrounds`)
-    if (d.prop === 'background') {
-      const specified = specifiedValue('background', value);
-      if (specified === null) return [];
-      const background =
-        specified === undefined && !CSS_WIDE_VALUE.test(value)
-          ? null
-          : backgroundLonghands(specified ?? value);
-      if (background) {
-        return background.map(([prop, v]) => ({ ...d, prop, value: v }));
-      }
-    }
-    // and a position its two axes, where it says one
-    if (d.prop === 'background-position') {
-      const position = positionLonghands(value);
-      if (position) {
-        return position.map(([prop, v]) => ({ ...d, prop, value: v }));
-      }
-    }
-    // and `mask`, where the layers' grammar reads it (`collapseMasks`)
-    if (d.prop === 'mask') {
-      const specified = specifiedValue('mask', value);
-      if (specified === null) return [];
-      const mask =
-        specified === undefined && !CSS_WIDE_VALUE.test(value)
-          ? null
-          : maskLonghands(specified ?? value);
-      if (mask) return mask.map(([prop, v]) => ({ ...d, prop, value: v }));
-    }
-    // and a line clamp's (`collapseClamps`)
-    if (d.prop === 'line-clamp' || d.prop === '-webkit-line-clamp') {
-      const specified = specifiedValue(d.prop, value);
-      if (specified === null) return [];
-      if (specified === undefined && !CSS_WIDE_VALUE.test(value)) return [d];
-      const clamp = clampLonghands(d.prop, specified ?? value);
-      if (clamp) return clamp.map(([prop, v]) => ({ ...d, prop, value: v }));
-    }
-    // and each shorthand of `LISTED_SHORTHANDS`, read the same way
-    if (LISTED_SHORTHANDS[d.prop] !== undefined) {
-      const longhands = listedLonghands(d.prop, value);
-      if (longhands === null) return [];
-      if (longhands) {
-        return longhands.map(([prop, v]) => ({ ...d, prop, value: v }));
-      }
-    }
-    // a colour and a family's name are kept in their canonical form, a hex
-    // as the `rgb()` it is, a name in quotes that needs none without them,
-    // as `el.style` keeps one it is set to (`specifiedValue`), so a rule
-    // and a `style` attribute read back as Chrome and WebKit have them
-    if (!d.custom && /(?:^|-)color$|^font-family$/.test(d.prop)) {
-      const specified = specifiedValue(d.prop, value);
-      if (specified === null) return [];
-      if (typeof specified === 'string' && specified !== value) {
-        return [{ ...d, value: specified }];
-      }
-    }
-    // and so is a box's size, margin, padding or inset: `width: 0` is
-    // `0px`, as `el.style` keeps it (WPT's css-conditional/js/001)
-    if (!d.custom && BOX_LENGTH.test(d.prop)) {
-      const specified = specifiedValue(d.prop, value);
-      if (specified === null) return [];
-      if (typeof specified === 'string' && specified !== value) {
-        return [{ ...d, value: specified }];
-      }
-    }
-    const decl = value === d.value ? d : { ...d, value };
-    // a value its property does not take is no declaration of the block's
-    // (CSS Syntax 3, 5.4.6; CSSOM 6.7.1, "parse a CSS declaration block")
-    if (
-      !ALIGN_SPECIFIED.has(decl.prop) &&
-      declarationTaken(decl.prop, value) === false
-    ) {
-      return [];
-    }
-    // what a block says of box alignment, the gaps and flex layout is
-    // held to their grammars and its shorthands read as their longhands,
-    // as `el.style` sets them (`align-specified.ts`)
-    if (
-      !ALIGN_SPECIFIED.has(decl.prop) &&
-      !(decl.prop in STORED_SHORTHANDS) &&
-      !SIZE_PAIRS.has(decl.prop)
-    ) {
-      return [decl];
-    }
-    const specified = specifiedValue(decl.prop, value);
-    if (specified === null) return [];
-    if (specified === undefined && !CSS_WIDE_VALUE.test(value)) return [decl];
-    const kept = specified ?? value;
-    const longhands = expandShorthand(decl.prop, kept);
-    return longhands
-      ? longhands.map(([prop, v]) => ({
-          prop,
-          value: v,
-          important: decl.important,
-        }))
-      : [{ ...decl, value: kept }];
+    return readDeclaration(d);
   });
   // and of those, only a longhand's last declaration stands, as a block
   // that parses one again keeps it (CSSOM 6.7, "set a CSS declaration")
@@ -3934,6 +3802,165 @@ function declarationsIn(
       ? out
       : out.filter((d, i) => stands.get(d.prop) === i);
   return supersededBackgrounds(once);
+}
+
+/** What `readOne` made of each declaration, by what it was written as. */
+const READ_DECLARATIONS = new Map<string, ReturnType<typeof readOne>>();
+const READ_DECLARATIONS_KEPT = 4096;
+
+/**
+ * One declaration of a block, as `declarationsIn` reads it. The grammars
+ * are a pure function of the declaration, and a page that writes one
+ * property of `element.style` a frame has every other declaration of the
+ * block read again with it: a fifth of MotionMark's Multiply.
+ */
+function readDeclaration(d: Parameters<typeof readOne>[0]) {
+  const key = `${d.prop}\0${d.important ? '!' : ''}${d.escaped ? 'e' : ''}\0${d.value}`;
+  let read = READ_DECLARATIONS.get(key);
+  if (!read) {
+    if (READ_DECLARATIONS.size >= READ_DECLARATIONS_KEPT) {
+      READ_DECLARATIONS.clear();
+    }
+    READ_DECLARATIONS.set(key, (read = readOne(d)));
+  }
+  // copies, since a caller may keep or change what it is handed
+  return read.map((x) => ({ ...x }));
+}
+
+function readOne(d: ReturnType<typeof parseDeclarations>[number]) {
+  d = legacyNamed(d);
+  // a property no browser has is no declaration of the block's, whatever
+  // its value (CSS Syntax 3, 5.4.6; WPT's variable-cssText)
+  if (!d.custom && !styleNameSet().has(d.prop.toLowerCase())) return [];
+  // a custom property's value is serialized exactly as it was written
+  // (CSS Variables 1, 2.4): its `url()` tokens, numbers and strings too
+  const value = d.custom ? d.value : wideKeyword(tidyValue(d.value));
+  // `font` and `font-variant` are their longhands, as `cssText` and the
+  // attribute write them back (`collapseFonts`)
+  if (d.prop === 'font' || d.prop === 'font-variant') {
+    const specified = specifiedValue(d.prop, value);
+    if (specified === null) return [];
+    const longhands =
+      specified === undefined
+        ? CSS_WIDE_VALUE.test(value)
+          ? fontLonghands(d.prop, value)
+          : null
+        : fontLonghands(d.prop, specified);
+    if (longhands) {
+      return longhands.map(([prop, v]) => ({ ...d, prop, value: v }));
+    }
+  }
+  // a legacy page break is its longhand, but where a substitution is to
+  // say which
+  if (PAGE_BREAKS[d.prop]) {
+    const longhand = CSS_WIDE_VALUE.test(value)
+      ? [PAGE_BREAKS[d.prop].of, value]
+      : pageBreakLonghand(d.prop, value);
+    if (longhand) return [{ ...d, prop: longhand[0], value: longhand[1] }];
+  }
+  // a border shorthand is its longhands, as `cssText` and the attribute
+  // write them back (`collapseBorders`)
+  const border = borderDeclared(d.prop, value, borderImageSource);
+  if (border) {
+    return border.map(([prop, v]) => ({ ...d, prop, value: v }));
+  }
+  // and so is `background`, where the layers' grammar reads it
+  // (`collapseBackgrounds`)
+  if (d.prop === 'background') {
+    const specified = specifiedValue('background', value);
+    if (specified === null) return [];
+    const background =
+      specified === undefined && !CSS_WIDE_VALUE.test(value)
+        ? null
+        : backgroundLonghands(specified ?? value);
+    if (background) {
+      return background.map(([prop, v]) => ({ ...d, prop, value: v }));
+    }
+  }
+  // and a position its two axes, where it says one
+  if (d.prop === 'background-position') {
+    const position = positionLonghands(value);
+    if (position) {
+      return position.map(([prop, v]) => ({ ...d, prop, value: v }));
+    }
+  }
+  // and `mask`, where the layers' grammar reads it (`collapseMasks`)
+  if (d.prop === 'mask') {
+    const specified = specifiedValue('mask', value);
+    if (specified === null) return [];
+    const mask =
+      specified === undefined && !CSS_WIDE_VALUE.test(value)
+        ? null
+        : maskLonghands(specified ?? value);
+    if (mask) return mask.map(([prop, v]) => ({ ...d, prop, value: v }));
+  }
+  // and a line clamp's (`collapseClamps`)
+  if (d.prop === 'line-clamp' || d.prop === '-webkit-line-clamp') {
+    const specified = specifiedValue(d.prop, value);
+    if (specified === null) return [];
+    if (specified === undefined && !CSS_WIDE_VALUE.test(value)) return [d];
+    const clamp = clampLonghands(d.prop, specified ?? value);
+    if (clamp) return clamp.map(([prop, v]) => ({ ...d, prop, value: v }));
+  }
+  // and each shorthand of `LISTED_SHORTHANDS`, read the same way
+  if (LISTED_SHORTHANDS[d.prop] !== undefined) {
+    const longhands = listedLonghands(d.prop, value);
+    if (longhands === null) return [];
+    if (longhands) {
+      return longhands.map(([prop, v]) => ({ ...d, prop, value: v }));
+    }
+  }
+  // a colour and a family's name are kept in their canonical form, a hex
+  // as the `rgb()` it is, a name in quotes that needs none without them,
+  // as `el.style` keeps one it is set to (`specifiedValue`), so a rule
+  // and a `style` attribute read back as Chrome and WebKit have them
+  if (!d.custom && /(?:^|-)color$|^font-family$/.test(d.prop)) {
+    const specified = specifiedValue(d.prop, value);
+    if (specified === null) return [];
+    if (typeof specified === 'string' && specified !== value) {
+      return [{ ...d, value: specified }];
+    }
+  }
+  // and so is a box's size, margin, padding or inset: `width: 0` is
+  // `0px`, as `el.style` keeps it (WPT's css-conditional/js/001)
+  if (!d.custom && BOX_LENGTH.test(d.prop)) {
+    const specified = specifiedValue(d.prop, value);
+    if (specified === null) return [];
+    if (typeof specified === 'string' && specified !== value) {
+      return [{ ...d, value: specified }];
+    }
+  }
+  const decl = value === d.value ? d : { ...d, value };
+  // a value its property does not take is no declaration of the block's
+  // (CSS Syntax 3, 5.4.6; CSSOM 6.7.1, "parse a CSS declaration block")
+  if (
+    !ALIGN_SPECIFIED.has(decl.prop) &&
+    declarationTaken(decl.prop, value) === false
+  ) {
+    return [];
+  }
+  // what a block says of box alignment, the gaps and flex layout is
+  // held to their grammars and its shorthands read as their longhands,
+  // as `el.style` sets them (`align-specified.ts`)
+  if (
+    !ALIGN_SPECIFIED.has(decl.prop) &&
+    !(decl.prop in STORED_SHORTHANDS) &&
+    !SIZE_PAIRS.has(decl.prop)
+  ) {
+    return [decl];
+  }
+  const specified = specifiedValue(decl.prop, value);
+  if (specified === null) return [];
+  if (specified === undefined && !CSS_WIDE_VALUE.test(value)) return [decl];
+  const kept = specified ?? value;
+  const longhands = expandShorthand(decl.prop, kept);
+  return longhands
+    ? longhands.map(([prop, v]) => ({
+        prop,
+        value: v,
+        important: decl.important,
+      }))
+    : [{ ...decl, value: kept }];
 }
 
 /** A block's declarations with what a later one of `background` takes the
@@ -4073,6 +4100,26 @@ function listedLonghands(
     : (expandShorthand(name, specified) ?? undefined);
 }
 
+/** The shorthands of `table` that `prop` is a longhand of, the one with the
+ *  most longhands first, worked out once a property: a page that sets a
+ *  style a frame asks it of every declaration in every block. */
+function shorthandsOf(
+  table: Record<string, readonly string[]>,
+  prop: string,
+): readonly string[] {
+  let known = shorthandsByLonghand.get(table);
+  if (!known) shorthandsByLonghand.set(table, (known = new Map()));
+  let found = known.get(prop);
+  if (!found) {
+    found = Object.keys(table)
+      .filter((s) => table[s].includes(prop))
+      .sort((a, b) => table[b].length - table[a].length);
+    known.set(prop, found);
+  }
+  return found;
+}
+const shorthandsByLonghand = new WeakMap<object, Map<string, string[]>>();
+
 /** The longhands of the shorthands a block writes back. */
 const SHORTHAND_LONGHAND = new Set(Object.values(READ_SHORTHANDS).flat());
 
@@ -4113,9 +4160,7 @@ function withAlignShorthands(
     // `align-content: last baseline`. Of the shorthands a longhand is in,
     // the one with the most longhands is tried first, and the next where
     // its value makes none: `grid`, then `grid-template` (CSSOM 6.7.2)
-    const shorthands = Object.keys(table)
-      .filter((s) => table[s].includes(d.prop))
-      .sort((a, b) => table[b].length - table[a].length);
+    const shorthands = shorthandsOf(table, d.prop);
     const composed = shorthands.find((shorthand) => {
       const names = table[shorthand];
       const parts = names.map((n) => decls.find((e) => e.prop === n));
@@ -15639,7 +15684,9 @@ export class DomHost {
       'canvasPut',
       function (op, a, b, c, d) {
         const canvas = this._element(a);
-        const [width, height, x, y, w, h] = text(b).split(',').map(Number);
+        const [width, height, x, y, w, h, wide] = text(b)
+          .split(',')
+          .map(Number);
         if (![width, height, x, y, w, h].every(Number.isInteger)) return null;
         if (placeholderSize(canvas)) {
           this._placeholderSized(canvas, width, height);
@@ -15654,7 +15701,7 @@ export class DomHost {
           };
           this._s.canvases.set(canvas, pixels);
         }
-        const rows = Buffer.from(text(c), 'base64');
+        const rows = Buffer.from(text(c), wide === 1 ? 'utf16le' : 'base64');
         let alphaMoved = pixels.alphaVersion === undefined;
         for (let row = 0; row < h && y + row < height; row += 1) {
           const line = rows.subarray(row * w * 4, (row + 1) * w * 4);
