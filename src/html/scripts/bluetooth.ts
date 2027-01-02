@@ -11,6 +11,8 @@
 import type {
   HtmlBluetooth,
   HtmlBluetoothAdvertisement,
+  HtmlBluetoothAttribute,
+  HtmlBluetoothCharacteristic,
   HtmlBluetoothConnection,
   HtmlBluetoothDevice,
 } from '../bluetooth.js';
@@ -34,7 +36,23 @@ export type BluetoothMessage =
   | { event: 'availability'; value: boolean }
   /** `doc` the document whose connection it was. */
   | { event: 'disconnected'; doc: string; d: string; c: number }
-  | { event: 'mtu'; doc: string; d: string; c: number; mtu: number };
+  | { event: 'mtu'; doc: string; d: string; c: number; mtu: number }
+  /** A notification of the characteristic `a`'s, its bytes base64. */
+  | {
+      event: 'value';
+      doc: string;
+      d: string;
+      c: number;
+      a: string;
+      value: string;
+    };
+
+/** A service, a characteristic or a descriptor as the realm is told of it. */
+export interface BluetoothAttributeDescribed {
+  a: string;
+  uuid: string;
+  properties?: readonly string[];
+}
 
 /** A filter of a page's, canonical: its UUIDs whole, its bytes base64. */
 export interface BluetoothFilter {
@@ -155,7 +173,24 @@ interface Link {
    *  is not taken for the next one's. */
   c: number;
   connection: HtmlBluetoothConnection | null;
+  /** What the page was told of, by the seam's id. */
+  known: Map<string, Known>;
+  /** The characteristics whose notifications the page asked for. */
+  notified: Set<string>;
 }
+
+interface Known {
+  kind: 'Service' | 'Characteristic' | 'Descriptor';
+  uuid: string;
+  properties: readonly string[];
+  parent: Known | null;
+  gone: boolean;
+}
+
+const notFound = (message: string): DeviceError =>
+  new DeviceError('NotFoundError', message);
+const unsupported = (): DeviceError =>
+  new DeviceError('NotSupportedError', 'GATT operation not supported.');
 
 export class PageBluetooth {
   /** By document and device. */
@@ -252,7 +287,7 @@ export class PageBluetooth {
         return null;
       }
     }
-    throw new DeviceError('NotSupportedError', 'Not supported.');
+    return this._gatt(what, args);
   }
 
   private async _request(
@@ -334,7 +369,12 @@ export class PageBluetooth {
     const doc = String(args.doc ?? '');
     const c = Number(args.c);
     this._disconnect(key);
-    const link: Link = { c, connection: null };
+    const link: Link = {
+      c,
+      connection: null,
+      known: new Map(),
+      notified: new Set(),
+    };
     this._links.set(key, link);
     const current = (): boolean => this._links.get(key) === link;
     try {
@@ -348,6 +388,15 @@ export class PageBluetooth {
           if (current()) {
             this._send({ event: 'mtu', doc, d: grant.d, c, mtu });
           }
+        },
+        valueChanged: (a, bytes) => {
+          if (!current() || !link.notified.has(a)) return;
+          const value = this._base64(bytes);
+          this._send({ event: 'value', doc, d: grant.d, c, a, value });
+        },
+        removed: (id) => {
+          const known = link.known.get(id);
+          if (known) known.gone = true;
         },
       });
       if (!current()) {
@@ -364,6 +413,158 @@ export class PageBluetooth {
       if (current()) this._links.delete(key);
       throw error;
     }
+  }
+
+  /** A call on what a connected device has (Web Bluetooth 5 and 6). */
+  private async _gatt(
+    what: string,
+    args: Record<string, unknown>,
+  ): Promise<unknown> {
+    const link = this._links.get(this._key(args));
+    const connection = link?.connection;
+    if (!link || !connection || link.c !== args.c) {
+      throw new DeviceError('NetworkError', 'GATT Server is disconnected.');
+    }
+    const uuid = args.uuid === undefined ? null : String(args.uuid);
+    if (what === 'services') {
+      const allowed = this._grants().find((g) => g.d === args.d)?.services;
+      if (!allowed?.size || (uuid && !allowed.has(uuid))) {
+        throw new DeviceError(
+          'SecurityError',
+          `Origin is not allowed to access ${allowed?.size ? 'the' : 'any'} service. Tip: Add the service UUID to 'optionalServices' in requestDevice() options. https://goo.gl/HxfxSQ`,
+        );
+      }
+      const found = this._found(
+        link,
+        'Service',
+        null,
+        (await connection.services()).filter((s) => allowed.has(s.uuid)),
+        uuid,
+      );
+      if (found.length) return found;
+      throw notFound(
+        uuid
+          ? `No Services matching UUID ${uuid} found in Device.`
+          : 'No Services found in device.',
+      );
+    }
+    const a = String(args.a);
+    const known = link.known.get(a);
+    if (!known) throw notFound('There is no such attribute.');
+    for (const kind of ['Service', 'Characteristic'] as const) {
+      for (let at: Known | null = known; at; at = at.parent) {
+        if (at.gone && at.kind === kind) {
+          throw new DeviceError(
+            'InvalidStateError',
+            `GATT ${kind} no longer exists.`,
+          );
+        }
+      }
+    }
+    if (what === 'characteristics' || what === 'descriptors') {
+      const kind = what === 'descriptors' ? 'Descriptor' : 'Characteristic';
+      if (
+        known.kind !== (what === 'descriptors' ? 'Characteristic' : 'Service')
+      ) {
+        throw unsupported();
+      }
+      if (uuid && blocklisted(uuid)) {
+        throw new DeviceError(
+          'SecurityError',
+          `get${kind}(s) called with blocklisted UUID. https://goo.gl/4NeimX`,
+        );
+      }
+      const found = this._found(
+        link,
+        kind,
+        known,
+        (await connection[what](a)).filter((each) => !blocklisted(each.uuid)),
+        uuid,
+      );
+      if (found.length) return found;
+      throw notFound(
+        uuid
+          ? `No ${kind}s matching UUID ${uuid} found in ${known.kind} with UUID ${known.uuid}.`
+          : kind === 'Characteristic'
+            ? 'No Characteristics found in service.'
+            : `No Descriptors found in Characteristic with UUID ${known.uuid}.`,
+      );
+    }
+    if (known.kind === 'Service') throw unsupported();
+    const may = (...any: string[]): boolean =>
+      known.kind === 'Descriptor' ||
+      any.some((p) => known.properties.includes(p));
+    const excluded = (way: 'reads' | 'writes', method: string): void => {
+      const how = BLUETOOTH_BLOCKLIST.get(known.uuid);
+      if (how !== way && how !== 'all') return;
+      throw new DeviceError(
+        'SecurityError',
+        `${method}() called on blocklisted object marked exclude-${way}. https://goo.gl/4NeimX`,
+      );
+    };
+    switch (what) {
+      case 'read':
+        excluded('reads', 'readValue');
+        if (!may('read')) throw unsupported();
+        return this._base64(await connection.read(a));
+      case 'write': {
+        excluded('writes', 'writeValue');
+        // `writeValue()` says nothing of a response, and has one where it can
+        const response =
+          args.response === undefined
+            ? may('write', 'reliableWrite')
+            : args.response === true;
+        if (
+          !may(
+            ...(response
+              ? ['write', 'reliableWrite']
+              : ['writeWithoutResponse']),
+          )
+        ) {
+          throw unsupported();
+        }
+        await connection.write(a, this._bytes(String(args.value)), response);
+        return null;
+      }
+      case 'notify': {
+        const on = args.on === true;
+        if (known.kind !== 'Characteristic' || !may('notify', 'indicate')) {
+          throw unsupported();
+        }
+        if (on) excluded('reads', 'startNotifications');
+        if (link.notified.has(a) === on) return null;
+        await connection.notify(a, on);
+        if (on) link.notified.add(a);
+        else link.notified.delete(a);
+        return null;
+      }
+    }
+    throw unsupported();
+  }
+
+  /** What a page is told of what a device has, noted as it is. */
+  private _found(
+    link: Link,
+    kind: Known['kind'],
+    parent: Known | null,
+    list: readonly (HtmlBluetoothAttribute | HtmlBluetoothCharacteristic)[],
+    uuid: string | null,
+  ): BluetoothAttributeDescribed[] {
+    return list
+      .filter((each) => !uuid || each.uuid === uuid)
+      .map((each) => {
+        const properties = 'properties' in each ? each.properties : [];
+        if (!link.known.has(each.id)) {
+          link.known.set(each.id, {
+            kind,
+            uuid: each.uuid,
+            properties,
+            parent,
+            gone: false,
+          });
+        }
+        return { a: each.id, uuid: each.uuid, properties };
+      });
   }
 
   private _disconnect(key: string): void {

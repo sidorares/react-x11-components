@@ -3,6 +3,7 @@
 // `HtmlServiceWorkers` as a browser's tab holds them, and each worker a real
 // thread. A test takes the server away to see what a worker kept.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
@@ -1018,11 +1019,14 @@ test("a fetch event's request says its Accept, its element's integrity, and the 
   // WPT's fetch-event, fetch-request-xhr, fetch-request-resources and
   // fetch-request-css-base-url: a worker read no Accept, no integrity, and
   // the document as what referred every image
+  const sheet = 'i { background: url(pic.png) }';
+  // the sheet's own, or it would style nothing and name no image
+  const held = `sha384-${createHash('sha384').update(sheet).digest('base64')}`;
   const site = await serve(
     {
       '/register': REGISTER,
       '/page': `<!doctype html>
-        <link rel="stylesheet" href="/css/s.css" integrity=" sha384-abc ">
+        <link rel="stylesheet" href="/css/s.css" integrity=" ${held} ">
         <p id="out"></p><i></i>
         <script>
           var s = document.createElement('script');
@@ -1052,7 +1056,7 @@ test("a fetch event's request says its Accept, its element's integrity, and the 
           if (url.pathname === '/made') {
             e.respondWith(new Response(Object.keys(said).sort().map(function (k) { return said[k]; }).join('; ')));
           } else if (url.pathname === '/css/s.css') {
-            e.respondWith(new Response('i { background: url(pic.png) }', { headers: { 'content-type': 'text/css' } }));
+            e.respondWith(new Response('${sheet}', { headers: { 'content-type': 'text/css' } }));
           } else e.respondWith(new Response(''));
         };`,
     },
@@ -1066,7 +1070,7 @@ test("a fetch event's request says its Accept, its element's integrity, and the 
     await page.text('out'),
     '/a.js */* [sha256-foo sha256-abc] /page; ' +
       '/css/pic.png image/webp [] /css/s.css; ' +
-      '/css/s.css text/css [ sha384-abc ] /page; ' +
+      `/css/s.css text/css [ ${held} ] /page; ` +
       '/made */* [] /page; /mine text/mine [] /page',
     page.logs.join('\n'),
   );

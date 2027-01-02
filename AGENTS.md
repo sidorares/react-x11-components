@@ -4018,6 +4018,13 @@ is already there**, never one that fetches, navigates or writes outside the
 document. `onScript` still runs nothing, for an application with an engine
 of its own.
 
+**A key an `integrity` names is checked where the answer is used, as well as in
+the network** (`sri-signatures.ts`, `signedKeys`). `HtmlNetwork` refuses a
+response whose signature is not its own, whoever asked, but a host may answer
+through a seam of its own, which verified nothing. So **anything new that holds
+a body to `integrity` asks `signedKeys` itself**, and never reads the keys off
+the headers.
+
 **A document's integrity policies are asked before a script or a sheet is
 asked for** (`integrity-policy.ts`, `DomHost.integrityBlocked`; SRI 2):
 `Integrity-Policy` and `Integrity-Policy-Report-Only`, read once a document
@@ -9996,6 +10003,11 @@ closes a way out a DOM binding opens by accident:
   peer connection is `PagePeers`' (`Peer.refused`): it is handed no server
   and no candidate, a description's among them, so **anything new that hands
   a stack an address goes through that check**, or the refusal is only said.
+- **What a frame's script declares in this realm is its window's, by the name
+  the code gives it** (`runAtWindow`, `DECLARED`): a `var` or a function of a
+  name the page has as well is written over the page's, so the page's is put
+  back. Only what the code declares is, since a function of the page's it calls
+  may set the page's own globals.
 - **A string a sink compiles or loads as script goes through `comply`**
   (`trusted-types.ts`), the one check Trusted Types have: a timer's string
   handler, `Function` and its async and generator kin (`guardConstructor`
@@ -10908,6 +10920,11 @@ a `DataCloneError`.
   anything new a connection tells carries `c`. And the assigned names are the
   host's text (`bluetooth-names.ts`), asked for at a page's first touch: never
   written into `installBluetoothApis`, which every realm parses.
+  What a connected device has goes by the link as well (`Link.known`): a call on
+  a service, a characteristic or a descriptor is `_gatt`'s, which asks the grant,
+  the blocklist and the properties before the seam, and the page's half fails
+  those under way as the connection ends (`gatt`), so **anything new asked of a
+  device goes through both**.
   What the two share is `device-idl.ts` in the page (Web IDL's conversions, an
   interface's objects and members) and `device-grants.ts` on the host: a third
   API of devices takes both.
@@ -11724,6 +11741,8 @@ connection meets that first.
   Storage Access API 3.2): `hasStorageAccess()` and `requestStorageAccess()`
   ask it, and the realm only settles their promises. A top-level or
   same-site document has access; another site's frame has it by the
+  jar's leave, where it holds no other site's cookies back
+  (`CookieJar.allowsThirdParty`), and by the
   `storage-access` permission, asked of a host's seam only behind a press or
   a key the host saw (`_transientlyActive`), never on the realm's say. A
   sandbox without `allow-storage-access-by-user-activation` asks for
@@ -11751,6 +11770,16 @@ connection meets that first.
   site's document sends on keeps none. The flag is read as it is first asked (`_hasStorageAccess`),
   since the host of the next document is made after the navigation that
   brought it.
+- **A `StorageAccessHandle`'s stores are the page's own, asked under another
+  key** (`requestStorageAccess(types)`, `StorageAccessHandle` in `dom.ts`,
+  `DomHost._keyFor`). There is no second copy of a store: each object a handle
+  hands out says so in what it asks the host — an area's kind ends in `!`, a
+  database's name and a file's path start with a mark (`FIRST_DB`, `["/"`), a
+  cache's ask has `first`, a lock's flags `f` — and the host answers from the
+  origin's first-party key. So **a new op of a store takes its key from
+  `_keyFor`**, which refuses one with no grant behind it, and never from
+  `_origin()`; and a blob URL a handle made is of that key, not of the
+  document's (`_firstBlobs`).
 - **IndexedDB's API is the realm's, and its records are the host's**
   (`idb-engine.ts`, over `HtmlIndexedDB`: memory for the document, or the
   profile's `indexeddb.sqlite`). The realm keeps the schema, the
@@ -11814,6 +11843,13 @@ connection meets that first.
   or a delete calls its `next`**, or every request after it on that name
   waits for good, and **anything new that closes a connection or finishes
   a transaction calls `idbClosing`**, or the request waiting for it does.
+- **What the user picked is named by a number, and never a place**
+  (`picked-files.ts`): a page's ask is the host's number for a pick and names
+  under it, each checked there before `HtmlFilePickers` hears it, and an
+  entry's name is its last. So **anything new asked of a pick goes through
+  `PickedFiles.ask`**, which hands on no error of a host's, since one says a
+  path; and anything that changes one asks `_writes` first. A lock's token is
+  a count anybody can guess, so `opfs.ts` takes one only from who took it.
 - **The origin private file system is the process's, and a worker asks for
   it** (`storage-manager.ts` in the realm, `opfs.ts` on the host, the `opfs`
   op). The tree and its locks are by storage key at `opfs.ts`'s module scope,

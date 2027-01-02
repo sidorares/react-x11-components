@@ -174,11 +174,12 @@ const named = async (page: string) =>
 test("Get All Cookies answers the document's cookies as WebDriver serializes them, and Get Named Cookie the one named, or none", async () => {
   const [answer] = await named('cookies.html');
   // the secure cookie was never kept for an insecure address, and the one
-  // with the longer path goes first, as a request sends it
+  // with the longer path goes first, as a request sends it. One that names
+  // no policy is held to `Lax`, as ChromeDriver says
   assert.deepEqual(JSON.parse(answer ?? '{}'), {
     all: [
-      ['a', '/', 'web-platform.test', false, false, 'None', false],
-      ['b', '/', 'web-platform.test', false, false, 'None', false],
+      ['a', '/', 'web-platform.test', false, false, 'Lax', false],
+      ['b', '/', 'web-platform.test', false, false, 'Lax', false],
       ['d', '/', 'web-platform.test', false, false, 'Strict', true],
     ],
     d: 'Strict',

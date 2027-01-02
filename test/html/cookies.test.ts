@@ -228,6 +228,70 @@ test('HttpOnly: no script reads one, sets one or overwrites one', () => {
   assert.equal(j.documentCookie('https://example.com/', null), 'theme=light');
 });
 
+test('a cookie that names no SameSite is Lax where the jar is told so', () => {
+  const j = jar({ laxByDefault: true });
+  const url = 'https://example.com/';
+  j.store(url, ['unsaid=1', 'none=2; SameSite=None; Secure'], HTTP);
+  j.store(url, ['other=3'], CROSS);
+  const sent = (context: Partial<CookieContext>) =>
+    j.header(url, { ...CROSS, ...context });
+  assert.equal(j.header(url, SUB), 'unsaid=1; none=2');
+  assert.equal(sent({}), 'none=2');
+  assert.equal(sent({ topLevel: true }), 'unsaid=1; none=2');
+  assert.equal(sent({ topLevel: true, method: 'POST' }), 'none=2');
+  // and a copy of the jar on another thread is told the same
+  assert.deepEqual(jar({ laxByDefault: true, thirdParty: false }).policy, {
+    thirdParty: false,
+    laxByDefault: true,
+  });
+});
+
+test('a Partitioned cookie goes only under the top-level site it was set under, and a document of another site between is another partition', () => {
+  // CHIPS; WPT's cookies/partitioned-cookies
+  const url = 'https://widget.test/';
+  const SHOP = 'https://shop.test/';
+  const set = '__Host-p=1; Secure; Path=/; SameSite=None; Partitioned';
+  const under = (top: string, more: Partial<CookieContext> = {}) => ({
+    http: true,
+    sameSite: top === url,
+    top,
+    ...more,
+  });
+  const j = jar({ thirdParty: false });
+  j.store(url, [set, 'plain=1; Secure; SameSite=None'], under(SHOP));
+  // kept where another site's other cookies are blocked
+  assert.equal(j.header(url, under(SHOP)), '__Host-p=1');
+  assert.equal(j.header(url, under('https://news.test/')), '');
+  assert.equal(j.documentCookie(url, SHOP), '__Host-p=1');
+  assert.equal(j.list(url, SHOP)[0].partitioned, true);
+  assert.equal(j.header(url, HTTP), '', 'nor its own pages');
+  // its own page's is another, and not its frame's inside another site's
+  j.store(url, [set.replace('=1', '=2')], { ...HTTP, top: url });
+  assert.equal(j.header(url, { ...HTTP }), '__Host-p=2');
+  assert.equal(j.header(url, under(url)), '__Host-p=2');
+  assert.equal(j.header(url, under(url, { crossAncestor: true })), '');
+  assert.equal(j.header(url, under(SHOP)), '__Host-p=1');
+  // and one that is not Secure is no cookie
+  j.store(url, ['x=1; Partitioned'], under(url));
+  assert.equal(j.header(url, under(url)), '__Host-p=2');
+  // deleted from its own partition alone
+  assert.ok(
+    j.setFromInit(
+      url,
+      {
+        name: '__Host-p',
+        value: '',
+        expires: 0,
+        sameSite: 'none',
+        partitioned: true,
+      },
+      SHOP,
+    ),
+  );
+  assert.equal(j.header(url, under(SHOP)), '');
+  assert.equal(j.header(url, under(url)), '__Host-p=2');
+});
+
 test('SameSite: held back from another site, as each enforcement says', () => {
   const j = jar();
   j.store(

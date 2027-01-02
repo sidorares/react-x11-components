@@ -31,10 +31,58 @@ export interface HtmlBluetoothConnectionEvents {
   disconnected(): void;
   /** The two ends settled on another ATT_MTU, 23 until they do. */
   mtuChanged(mtu: number): void;
+  /** A characteristic whose notifications were asked for has a value. */
+  valueChanged(characteristic: string, value: Uint8Array): void;
+  /** A service or a characteristic is there no more, by its id. */
+  removed(id: string): void;
 }
 
-/** A connection to a device's GATT server, the caller's alone. */
+/** What a characteristic may be asked (`BluetoothCharacteristicProperties`). */
+export type HtmlBluetoothProperty =
+  | 'broadcast'
+  | 'read'
+  | 'writeWithoutResponse'
+  | 'write'
+  | 'notify'
+  | 'indicate'
+  | 'authenticatedSignedWrites'
+  | 'reliableWrite'
+  | 'writableAuxiliaries';
+
+/** A service, a characteristic or a descriptor of a connected device. */
+export interface HtmlBluetoothAttribute {
+  /** What says it from every other of the connection, one that had its place
+   *  before included. */
+  id: string;
+  uuid: string;
+}
+
+export interface HtmlBluetoothCharacteristic extends HtmlBluetoothAttribute {
+  properties: readonly HtmlBluetoothProperty[];
+}
+
+/**
+ * A connection to a device's GATT server, the caller's alone. Whether a call
+ * may be made at all (the blocklist, what a characteristic's properties say)
+ * has been checked by the time it is. One that fails rejects with an `Error`,
+ * whose `name` is what the page is told where it is a `DOMException`'s
+ * (`NetworkError` where it is not).
+ */
 export interface HtmlBluetoothConnection {
+  /** Its primary services. */
+  services(): Promise<readonly HtmlBluetoothAttribute[]>;
+  characteristics(
+    service: string,
+  ): Promise<readonly HtmlBluetoothCharacteristic[]>;
+  descriptors(
+    characteristic: string,
+  ): Promise<readonly HtmlBluetoothAttribute[]>;
+  /** The value of a characteristic or a descriptor. */
+  read(id: string): Promise<Uint8Array>;
+  /** Write one, and wait for the device to say so where `response`. */
+  write(id: string, value: Uint8Array, response: boolean): Promise<void>;
+  /** Ask for a characteristic's notifications, or ask for them no more. */
+  notify(characteristic: string, on: boolean): Promise<void>;
   /** Let go of it. Nothing is told after this. */
   disconnect(): void;
 }
