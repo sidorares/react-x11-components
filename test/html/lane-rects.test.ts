@@ -60,7 +60,8 @@ const SAYS: Record<string, string> = {
     "no break falls in a fieldset's legend, and a box whose bottom border goes on alone ends with its content",
   nested:
     "a column subgrid's items have the height its parent's rows give it, and an orthogonal one's are aligned and stretched on its own axes",
-  turned: 'an orthogonal item with a ratio is as tall as its width makes it',
+  turned:
+    'an orthogonal item gives its rows the height its ratio or its own height says',
   lanes: "grid lanes' tolerance, containment, shares and repeats",
 };
 

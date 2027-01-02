@@ -1579,5 +1579,193 @@ export const LANE_RECTS: Record<string, [string, string][]> = {
       '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content 1fr;width:80px"><div class=t style="writing-mode:horizontal-tb;aspect-ratio:1;align-self:start;line-height:0;"><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i></div></div>',
       '0,0,80,80 | 0,0,80,80',
     ],
+    [
+      '<div class=t style="display:grid;width:100px;"><div class=t style="writing-mode:vertical-rl;line-height:0;height:min-content"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="height:10px;width:10px"></div></div>',
+      '0,0,100,30 | 0,0,100,20 | 0,20,10,10',
+    ],
+    [
+      '<div class=t style="display:grid;width:100px;"><div class=t style="writing-mode:vertical-rl;line-height:0;align-self:start;height:calc-size(min-content, size + 7px)"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="height:10px;width:10px"></div></div>',
+      '0,0,100,37 | 0,0,100,27 | 0,27,10,10',
+    ],
+    [
+      '<div class=t style="display:grid;width:100px;"><div class=t style="writing-mode:vertical-lr;line-height:0;height:fit-content(45px)"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="height:10px;width:10px"></div></div>',
+      '0,0,100,70 | 0,0,100,60 | 0,60,10,10',
+    ],
+    [
+      '<div class=t style="display:grid;width:100px;height:200px;align-content:end"><div class=t style="writing-mode:vertical-rl;line-height:0;align-self:start;height:min-content"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="height:10px;width:10px"></div></div>',
+      '0,0,100,200 | 0,170,100,20 | 0,190,10,10',
+    ],
+    [
+      '<div class=t style="display:grid;width:100px;height:200px;align-content:end"><div class=t style="writing-mode:vertical-rl;line-height:0;height:auto;min-height:max-content"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="height:10px;width:10px"></div></div>',
+      '0,0,100,200 | 0,130,100,60 | 0,190,10,10',
+    ],
+    [
+      '<div class=t style="display:grid;width:100px;height:200px;align-content:end"><div class=t style="writing-mode:vertical-lr;line-height:0;align-self:start;height:fit-content(45px)"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="height:10px;width:10px"></div></div>',
+      '0,0,100,200 | 0,130,100,60 | 0,190,10,10',
+    ],
+    [
+      '<div class=t style="display:grid;width:100px;height:200px;align-content:start"><div class=t style="writing-mode:vertical-rl;line-height:0;height:max-content"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="height:10px;width:10px"></div></div>',
+      '0,0,100,200 | 0,0,100,60 | 0,60,10,10',
+    ],
+    [
+      '<div class=t style="display:grid;width:100px;height:200px;align-content:start"><div class=t style="writing-mode:vertical-rl;line-height:0;align-self:start;height:auto;min-height:max-content"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="height:10px;width:10px"></div></div>',
+      '0,0,100,200 | 0,0,100,60 | 0,60,10,10',
+    ],
+    [
+      '<div class=t style="display:grid;width:100px;height:200px;align-content:start"><div class=t style="writing-mode:vertical-lr;line-height:0;height:stretch"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="height:10px;width:10px"></div></div>',
+      '0,0,100,200 | 0,0,100,60 | 0,60,10,10',
+    ],
+    [
+      '<div class=t style="display:grid;width:100px;grid-template-rows:min-content"><div class=t style="writing-mode:vertical-rl;line-height:0;align-self:start;height:max-content"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="height:10px;width:10px"></div></div>',
+      '0,0,100,70 | 0,0,100,60 | 0,60,10,10',
+    ],
+    [
+      '<div class=t style="display:grid;width:100px;grid-template-rows:min-content"><div class=t style="writing-mode:vertical-rl;line-height:0;height:auto;max-height:min-content"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="height:10px;width:10px"></div></div>',
+      '0,0,100,30 | 0,0,100,20 | 0,20,10,10',
+    ],
+    [
+      '<div class=t style="display:grid;width:100px;grid-template-rows:min-content"><div class=t style="writing-mode:vertical-lr;line-height:0;align-self:start;height:stretch"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="height:10px;width:10px"></div></div>',
+      '0,0,100,30 | 0,0,100,20 | 0,20,10,10',
+    ],
+    [
+      '<div class=t style="display:grid;width:100px;grid-template-rows:max-content"><div class=t style="writing-mode:vertical-rl;line-height:0;height:fit-content"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="height:10px;width:10px"></div></div>',
+      '0,0,100,70 | 0,0,100,60 | 0,60,10,10',
+    ],
+    [
+      '<div class=t style="display:grid;width:100px;grid-template-rows:max-content"><div class=t style="writing-mode:vertical-rl;line-height:0;align-self:start;height:auto;max-height:min-content"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="height:10px;width:10px"></div></div>',
+      '0,0,100,30 | 0,0,100,20 | 0,20,10,10',
+    ],
+    [
+      '<div class=t style="display:grid;width:100px;grid-template-rows:max-content"><div class=t style="writing-mode:vertical-lr;line-height:0;height:calc-size(min-content, size + 7px)"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="height:10px;width:10px"></div></div>',
+      '0,0,100,37 | 0,0,100,27 | 0,27,10,10',
+    ],
+    [
+      '<div class=t style="display:grid;width:100px;grid-template-rows:fit-content(50px)"><div class=t style="writing-mode:vertical-rl;line-height:0;align-self:start;height:fit-content"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="height:10px;width:10px"></div></div>',
+      '0,0,100,60 | 0,0,100,50 | 0,50,10,10',
+    ],
+    [
+      '<div class=t style="display:grid;width:100px;grid-template-rows:fit-content(50px)"><div class=t style="writing-mode:vertical-lr;line-height:0;height:min-content"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="height:10px;width:10px"></div></div>',
+      '0,0,100,30 | 0,0,100,20 | 0,20,10,10',
+    ],
+    [
+      '<div class=t style="display:grid;width:100px;grid-template-rows:fit-content(50px)"><div class=t style="writing-mode:vertical-lr;line-height:0;align-self:start;height:calc-size(min-content, size + 7px)"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="height:10px;width:10px"></div></div>',
+      '0,0,100,37 | 0,0,100,27 | 0,27,10,10',
+    ],
+    [
+      '<div class=t style="display:grid;width:100px;grid-template-rows:minmax(0,max-content)"><div class=t style="writing-mode:vertical-rl;line-height:0;height:fit-content(45px)"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="height:10px;width:10px"></div></div>',
+      '0,0,100,70 | 0,0,100,60 | 0,60,10,10',
+    ],
+    [
+      '<div class=t style="display:grid;width:100px;grid-template-rows:minmax(0,max-content)"><div class=t style="writing-mode:vertical-lr;line-height:0;align-self:start;height:min-content"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="height:10px;width:10px"></div></div>',
+      '0,0,100,30 | 0,0,100,20 | 0,20,10,10',
+    ],
+    [
+      '<div class=t style="display:grid;width:100px;grid-template-rows:minmax(0,max-content)"><div class=t style="writing-mode:vertical-lr;line-height:0;height:auto;min-height:max-content"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="height:10px;width:10px"></div></div>',
+      '0,0,100,70 | 0,0,100,60 | 0,60,10,10',
+    ],
+    [
+      '<div class=t style="display:grid;width:100px;grid-template-rows:60px"><div class=t style="writing-mode:vertical-rl;line-height:0;align-self:start;height:fit-content(45px)"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="height:10px;width:10px"></div></div>',
+      '0,0,100,70 | 0,0,100,60 | 0,60,10,10',
+    ],
+    [
+      '<div class=t style="display:grid;width:100px;grid-template-rows:60px"><div class=t style="writing-mode:vertical-lr;line-height:0;align-self:start;height:max-content"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="height:10px;width:10px"></div></div>',
+      '0,0,100,70 | 0,0,100,60 | 0,60,10,10',
+    ],
+    [
+      '<div class=t style="display:grid;width:100px;grid-template-rows:60px"><div class=t style="writing-mode:vertical-lr;line-height:0;align-self:start;height:auto;max-height:min-content"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="height:10px;width:10px"></div></div>',
+      '0,0,100,70 | 0,0,100,20 | 0,60,10,10',
+    ],
+    [
+      '<div class=t style="display:grid;width:100px;height:200px"><div class=t style="writing-mode:vertical-rl;line-height:0;align-self:start;height:calc-size(min-content, size + 7px)"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="height:10px;width:10px"></div></div>',
+      '0,0,100,200 | 0,0,100,27 | 0,109,10,10',
+    ],
+    [
+      '<div class=t style="display:grid;width:100px;height:200px"><div class=t style="writing-mode:vertical-lr;line-height:0;height:stretch"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="height:10px;width:10px"></div></div>',
+      '0,0,100,200 | 0,0,100,125 | 0,125,10,10',
+    ],
+    [
+      '<div class=t style="display:inline-grid;height:100px;grid-template-columns:200px"><div class=t style="grid-row:1;writing-mode:vertical-rl;line-height:0;width:fit-content"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="grid-row:2;height:40px;width:20px"></div></div>',
+      '0,0,200,100 | 0,0,10,60 | 0,60,20,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;height:100px;grid-template-columns:200px"><div class=t style="grid-row:1;writing-mode:vertical-lr;line-height:0;"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="grid-row:2;height:40px;width:20px"></div></div>',
+      '0,0,200,100 | 0,0,200,60 | 0,60,20,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;height:100px;grid-template-columns:auto"><div class=t style="grid-row:1;writing-mode:vertical-lr;line-height:0;justify-self:end"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="grid-row:2;height:40px;width:20px"></div></div>',
+      '0,0,20,100 | 10,0,10,60 | 0,60,20,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;height:100px;grid-template-columns:max-content"><div class=t style="grid-row:1;writing-mode:vertical-lr;line-height:0;width:min-content"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="grid-row:2;height:40px;width:20px"></div></div>',
+      '0,0,30,100 | 0,0,30,60 | 0,60,20,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;height:100px;align-content:start;grid-template-columns:200px"><div class=t style="grid-row:1;writing-mode:vertical-lr;line-height:0;width:max-content"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="grid-row:2;height:40px;width:20px"></div></div>',
+      '0,0,200,100 | 0,0,10,60 | 0,60,20,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;height:100px;align-content:start;grid-template-columns:auto"><div class=t style="grid-row:1;writing-mode:vertical-rl;line-height:0;"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="grid-row:2;height:40px;width:20px"></div></div>',
+      '0,0,30,100 | 0,0,30,60 | 0,60,20,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;height:100px;align-content:start;grid-template-columns:max-content"><div class=t style="grid-row:1;writing-mode:vertical-rl;line-height:0;justify-self:end"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="grid-row:2;height:40px;width:20px"></div></div>',
+      '0,0,30,100 | 0,0,30,60 | 0,60,20,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-rows:60px 30px;grid-template-columns:200px"><div class=t style="grid-row:1;writing-mode:vertical-rl;line-height:0;justify-self:start"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="grid-row:2;height:40px;width:20px"></div></div>',
+      '0,0,200,90 | 0,0,10,60 | 0,60,20,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-rows:60px 30px;grid-template-columns:auto"><div class=t style="grid-row:1;writing-mode:vertical-rl;line-height:0;width:min-content"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="grid-row:2;height:40px;width:20px"></div></div>',
+      '0,0,20,90 | 0,0,10,60 | 0,60,20,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-rows:60px 30px;grid-template-columns:max-content"><div class=t style="grid-row:1;writing-mode:vertical-rl;line-height:0;width:fit-content"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="grid-row:2;height:40px;width:20px"></div></div>',
+      '0,0,20,90 | 0,0,10,60 | 0,60,20,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-rows:60px 30px;grid-template-columns:max-content"><div class=t style="grid-row:1;writing-mode:vertical-lr;line-height:0;width:fit-content;align-self:start"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="grid-row:2;height:40px;width:20px"></div></div>',
+      '0,0,20,90 | 0,0,10,60 | 0,60,20,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-rows:min-content 20px;grid-template-columns:200px"><div class=t style="grid-row:1;writing-mode:vertical-lr;line-height:0;justify-self:end"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="grid-row:2;height:40px;width:20px"></div></div>',
+      '0,0,200,40 | 170,0,30,20 | 0,20,20,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-rows:min-content 20px;grid-template-columns:auto"><div class=t style="grid-row:1;writing-mode:vertical-lr;line-height:0;width:min-content"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="grid-row:2;height:40px;width:20px"></div></div>',
+      '0,0,30,40 | 0,0,30,20 | 0,20,20,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-rows:min-content 20px;grid-template-columns:max-content"><div class=t style="grid-row:1;writing-mode:vertical-rl;line-height:0;"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="grid-row:2;height:40px;width:20px"></div></div>',
+      '0,0,30,40 | 0,0,30,20 | 0,20,20,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-rows:1fr 1fr;height:100px;grid-template-columns:200px"><div class=t style="grid-row:1;writing-mode:vertical-rl;line-height:0;justify-self:end"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="grid-row:2;height:40px;width:20px"></div></div>',
+      '0,0,200,100 | 180,0,20,50 | 0,50,20,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-rows:1fr 1fr;height:100px;grid-template-columns:auto"><div class=t style="grid-row:1;writing-mode:vertical-rl;line-height:0;width:fit-content(35px)"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="grid-row:2;height:40px;width:20px"></div></div>',
+      '0,0,20,100 | 0,0,20,50 | 0,50,20,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-rows:1fr 1fr;height:100px;grid-template-columns:max-content"><div class=t style="grid-row:1;writing-mode:vertical-rl;line-height:0;width:fit-content"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="grid-row:2;height:40px;width:20px"></div></div>',
+      '0,0,20,100 | 0,0,20,50 | 0,50,20,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-rows:1fr 1fr;height:100px;grid-template-columns:max-content"><div class=t style="grid-row:1;writing-mode:vertical-lr;line-height:0;justify-self:end"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="grid-row:2;height:40px;width:20px"></div></div>',
+      '0,0,20,100 | 0,0,20,50 | 0,50,20,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;;grid-template-columns:200px"><div class=t style="grid-row:1;writing-mode:vertical-lr;line-height:0;justify-self:start"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="grid-row:2;height:40px;width:20px"></div></div>',
+      '0,0,200,100 | 0,0,10,60 | 0,60,20,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;;grid-template-columns:auto"><div class=t style="grid-row:1;writing-mode:vertical-lr;line-height:0;width:min-content"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="grid-row:2;height:40px;width:20px"></div></div>',
+      '0,0,20,100 | 0,0,10,60 | 0,60,20,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;;grid-template-columns:max-content"><div class=t style="grid-row:1;writing-mode:vertical-lr;line-height:0;width:max-content"><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i><i style="display:inline-block;width:10px;height:20px;vertical-align:top"></i></div><div class=t style="grid-row:2;height:40px;width:20px"></div></div>',
+      '0,0,20,100 | 0,0,10,60 | 0,60,20,40',
+    ],
   ],
 };

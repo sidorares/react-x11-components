@@ -3113,10 +3113,14 @@ function stretchesDownOnly(child: Box): boolean {
 }
 
 /** Whether what an item's ratio makes of its rows is its width, which a
- *  layout from before they were sized did not know. */
+ *  layout from before they were sized did not know — or what an orthogonal
+ *  flow's lines stack to at that height, where its width is its content's
+ *  (the reference of WPT's css-grid/grid-lanes/grid-placement/
+ *  row-explicit-placement-007.tentative). */
 function widthTakesRows(item: Item): boolean {
   const child = item.box;
   if (child.style.width !== AUTO) return false;
+  if (orthogonalAuto(child) && stretchesDownOnly(child)) return true;
   const tall = heightInArea(
     child,
     child.percentHeightBase,
@@ -3632,11 +3636,25 @@ export function orthogonalRange(box: Box): {
     return null;
   }
   const extra = box.verticalExtra;
-  return {
-    least: frame.intrinsicMinContent + extra,
-    most:
-      Math.max(frame.intrinsicMinContent, frame.intrinsicMaxContent) + extra,
-  };
+  const narrowest = frame.intrinsicMinContent;
+  const widest = Math.max(narrowest, frame.intrinsicMaxContent);
+  // a height, a least or a greatest one of its content's is one of the two
+  // whichever is asked (WPT's css-grid/grid-lanes/alignment/
+  // column-fill-reverse-justify-self-001.tentative, whose reference is a
+  // grid), and any other keeps between them
+  const style = box.style;
+  if (style.heightSize) return null;
+  let least = style.heightKeyword === 'max-content' ? widest : narrowest;
+  let most = style.heightKeyword === 'min-content' ? narrowest : widest;
+  if (style.maxHeightKeyword === 'min-content') {
+    least = narrowest;
+    most = narrowest;
+  }
+  if (style.minHeightKeyword === 'max-content') {
+    least = widest;
+    most = widest;
+  }
+  return { least: least + extra, most: most + extra };
 }
 
 /** A grid's least content width, which with no limit on its width its `auto`
