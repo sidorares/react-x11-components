@@ -105,6 +105,47 @@ export function connectionAllowlistText(list: ConnectionAllowlist): string {
   );
 }
 
+/** The allowlist an `<iframe>`'s `connectionallowlist` requires of its
+ *  document, as the request says it, or null where it has none: one that is no
+ *  list, a line break in it among the reasons, requires nothing. */
+export function requiredAllowlist(
+  attribute: string | undefined,
+): string | null {
+  const text = (attribute ?? '').trim();
+  return parseConnectionAllowlists(text, '').length === 1 ? text : null;
+}
+
+/** Whether a response has the allowlist its frame requires: one of its own
+ *  that lets through no more, or else `'allowed'` where it says the document
+ *  around the frame, of the origin `embedder`, may hold it to one. */
+export function meetsAllowlist(
+  required: string,
+  headers: readonly (readonly [string, string])[],
+  origin: string,
+  embedder: string,
+): boolean | 'allowed' {
+  const said = (name: string) =>
+    headers.filter(([key]) => key.toLowerCase() === name).map(([, v]) => v);
+  const [want] = parseConnectionAllowlists(required, origin);
+  const has = said('connection-allowlist').flatMap((value) =>
+    parseConnectionAllowlists(value, origin),
+  );
+  if (
+    has.some(
+      (list) =>
+        list.patterns.every((pattern) => want.patterns.includes(pattern)) &&
+        (want.redirects || !list.redirects) &&
+        (want.webrtc || !list.webrtc),
+    )
+  ) {
+    return true;
+  }
+  const from = said('allow-connection-allowlist-from').join(',').trim();
+  return from === '*' || (from === embedder && embedder !== 'null')
+    ? 'allowed'
+    : false;
+}
+
 const PATTERNS = new WeakMap<ConnectionAllowlist, Pattern[]>();
 
 function patternOf(text: string): Pattern | null {

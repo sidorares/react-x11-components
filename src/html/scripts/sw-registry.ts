@@ -2588,6 +2588,11 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       });
       return timing ? { timing, now: performance.now() } : {};
     };
+    // held to the worker's `Connection-Allowlist`, whose request it is
+    if (outsideAllowlist(version, request.url)) {
+      said({ ...timed(true), failed: true });
+      return;
+    }
     let response: FetchResponse;
     try {
       response = await this._network(
@@ -3123,12 +3128,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         }
         // held to the worker's `Connection-Allowlist` and to the client's
         if (
-          policiesOfHeaders(version.csp, originOf(version.url)).some(
-            (p) =>
-              p.allowlist &&
-              p.disposition === 'enforce' &&
-              !connectionAllowed(p.allowlist, to),
-          ) ||
+          outsideAllowlist(version, to) ||
           client.seams.mayConnect?.(to) === false
         ) {
           answer({
@@ -3331,6 +3331,15 @@ type ClientAsk =
   | { op: 'getRegistration'; n: number; url: string }
   | { op: 'getRegistrations'; n: number }
   | { op: 'post'; n?: number; to: string; text: string };
+
+/** Whether a worker's `Connection-Allowlist` leaves a URL out. */
+const outsideAllowlist = (version: Version, url: string): boolean =>
+  policiesOfHeaders(version.csp, originOf(version.url)).some(
+    (p) =>
+      p.allowlist &&
+      p.disposition === 'enforce' &&
+      !connectionAllowed(p.allowlist, url),
+  );
 
 interface ClientsAsk {
   op: 'clients';
