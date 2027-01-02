@@ -118,3 +118,16 @@ test('insertHTML in a text area has a line for each block and nothing not displa
   );
   assert.equal(out, 'one\ntwo\nthree\nfour');
 });
+
+test('selectAll with nothing selected takes what the focused editing host holds', async () => {
+  // editing/other/selectall-in-editinghost
+  const out = await inPage(
+    `document.body.innerHTML = 'before<div contenteditable>held</div>after';
+     var host = document.querySelector('div');
+     host.focus();
+     getSelection().removeAllRanges();
+     document.execCommand('selectAll');
+     return getSelection().toString();`,
+  );
+  assert.equal(out, 'held');
+});
