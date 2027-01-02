@@ -1422,6 +1422,11 @@ test('a kept document with a BroadcastChannel is let go as another posts to it, 
   doc.run('history.back();');
   await until(doc, 'a loaded', 2);
   assert.ok(!doc.logs.includes('a heard 1'), doc.logs.join('\n'));
+  // and its entry says so
+  doc.run(
+    'say(performance.getEntriesByType("navigation")[0].notRestoredReasons.reasons.map(function (r) { return r.reason; }).join());',
+  );
+  await until(doc, 'a broadcastchannel-message');
 });
 
 test(
@@ -1541,4 +1546,134 @@ test('a kept document that too much is asked of while it waits is let go, and a 
   assert.ok(!doc.logs.includes('a unload'));
   doc.run('history.back();');
   await until(doc, 'a loaded', 2);
+});
+
+const WHY =
+  'say("why " + JSON.stringify(performance.getEntriesByType("navigation")[0].notRestoredReasons));';
+
+test('the navigation entry of a document a step back loaded again says what kept it from being shown as it was, its frames’ too', async () => {
+  const sockets = new FakeSockets((c) => setTimeout(() => c.open(), 0));
+  const frame =
+    '<iframe id="f" name="" srcdoc="<script>parent.say(\'frame\')</script>"></iframe>';
+  const doc = await tab(
+    {
+      'a.html':
+        page(
+          'a',
+          WHY +
+            'if (!sessionStorage.again) {' +
+            '  sessionStorage.again = 1;' +
+            '  var ws = new WebSocket("wss://ws.test/");' +
+            '  ws.onopen = function () { say("connected"); };' +
+            '}',
+        ) + frame,
+      'b.html': page('b', WHY),
+    },
+    `${SITE}a.html#at`,
+    3,
+    undefined,
+    sockets,
+  );
+  await until(doc, 'a connected');
+  await until(doc, 'a pageshow false 1');
+  doc.run('location.href = "b.html";');
+  await until(doc, 'b pageshow false 1');
+  doc.run('history.back();');
+  await until(doc, 'a pageshow false 1', 2);
+  const why = doc.logs
+    .filter((l) => / why /.test(l))
+    .map((l) => [l[0], JSON.parse(l.slice(6))]);
+  assert.deepEqual(why, [
+    ['a', null],
+    ['b', null],
+    [
+      'a',
+      {
+        src: null,
+        id: null,
+        name: null,
+        url: `${SITE}a.html#at`,
+        reasons: [{ reason: 'websocket' }],
+        children: [
+          {
+            src: null,
+            id: 'f',
+            name: '',
+            url: 'about:srcdoc',
+            reasons: [],
+            children: [],
+          },
+        ],
+      },
+    ],
+  ]);
+  // a reload is no step back to it
+  doc.run('location.reload();');
+  await until(doc, 'a pageshow false 1', 3);
+  assert.equal(doc.logs.filter((l) => l === 'a why null').length, 2);
+});
+
+test('a document whose parse a script stopped, or that came in an error, is not kept, and the one loaded again says so', async () => {
+  const doc = await tab(
+    {
+      'a.html': page('a', WHY) + '<script>window.stop();</script>',
+      'b.html': page('b', WHY),
+      'c.html': page('c'),
+    },
+    `${SITE}a.html`,
+    3,
+    undefined,
+    undefined,
+    undefined,
+    (url) =>
+      url.endsWith('b.html')
+        ? {
+            navigationTiming: {
+              start: 1,
+              hops: [{ url, sent: 1, answered: 2, status: 404, headers: [] }],
+              end: 3,
+            },
+          }
+        : {},
+  );
+  await until(doc, 'a loaded');
+  await settle();
+  doc.run('location.href = "b.html";');
+  await until(doc, 'b pageshow false 1');
+  assert.deepEqual(doc.session.kept, []);
+  doc.run('location.href = "c.html";');
+  await until(doc, 'c pageshow false 1');
+  assert.deepEqual(doc.session.kept, []);
+  doc.run('history.back();');
+  await until(doc, 'b pageshow false 1', 2);
+  doc.run('history.back();');
+  await until(doc, 'a loaded', 2);
+  const reasons = doc.logs
+    .filter((l) => / why \{/.test(l))
+    .map((l) => JSON.parse(l.slice(6)).reasons);
+  assert.deepEqual(reasons, [
+    [{ reason: 'response-status-not-ok' }],
+    [{ reason: 'parser-aborted' }],
+  ]);
+});
+
+test('a document shown again has an entry of it, with an id of its own navigation', async () => {
+  const doc = await tab(
+    { 'a.html': page('a'), 'b.html': page('b') },
+    `${SITE}a.html`,
+    3,
+  );
+  await until(doc, 'a pageshow false 1');
+  doc.run(
+    'window.was = performance.mark("x").navigationId; say("none " + performance.getEntriesByType("back-forward-cache-restoration").length); location.href = "b.html";',
+  );
+  await until(doc, 'b pageshow false 1');
+  doc.run('history.back();');
+  await until(doc, 'a pageshow true 1');
+  await settle();
+  doc.run(
+    'var e = performance.getEntriesByType("back-forward-cache-restoration"); say("entry " + [e.length, e[0] instanceof BackForwardCacheRestoration, e[0].name === "", e[0].navigationId !== was, e[0].startTime <= e[0].pageshowEventStart, e[0].pageshowEventStart <= e[0].pageshowEventEnd, "pageshowEventEnd" in e[0].toJSON()]);',
+  );
+  await until(doc, 'a entry 1,true,true,true,true,true,true');
+  assert.ok(doc.logs.includes('a none 0'));
 });

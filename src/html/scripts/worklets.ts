@@ -295,7 +295,11 @@ export function installWorklets(deps: WorkletDeps) {
     pending.delete(ask);
     takeNames(waiting.scope, names);
     if (status === 'ok') waiting.resolve(undefined);
-    else if (status === 'syntax') {
+    else if (status === 'type') {
+      waiting.reject(
+        new TypeError("A worklet's module imports what is no URL."),
+      );
+    } else if (status === 'syntax') {
       waiting.reject(new SyntaxError("A worklet's module did not compile."));
     } else {
       waiting.reject(

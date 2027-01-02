@@ -84,6 +84,7 @@ import type { installCsp } from './csp-page.js';
 import type { installPaintImages } from './paint-images.js';
 import type { installWorklets } from './worklets.js';
 import type { installTrustedTypes } from './trusted-types.js';
+import type { installSoftNavigation } from './soft-navigation.js';
 import type { installSanitizer } from './sanitizer.js';
 import type { installClipboard } from './clipboard.js';
 import type { installNotifications } from './notifications.js';
@@ -147,6 +148,7 @@ export function installDom(
   workletsApi: typeof installWorklets,
   paintImagesApi: typeof installPaintImages,
   trustedTypesApi: typeof installTrustedTypes,
+  softNavigationApi: typeof installSoftNavigation,
   sanitizerApi: typeof installSanitizer,
   resourceTimingApi: typeof installResourceTiming,
   webgpuApi: typeof installWebGPU,
@@ -335,6 +337,32 @@ export function installDom(
   function trustedString(v: Any, type: string, sink: string): string {
     return ttOf?.required ? ttOf.comply(v, type, sink) : str(v);
   }
+  /** `innerHTML`, which has no options to parse with: where Trusted Types
+   *  are required, what the default policy makes of none is what it takes,
+   *  a sanitizer among them. */
+  const setInner = (self: Any, v: Any, sink: string): void => {
+    const [text, flags, json] = innerHtml(self, v === null ? '' : v, sink);
+    call('setHtml', self._id, text, flags ? 3 : false, json);
+  };
+  /** Markup a sink with no options takes, with what the default policy makes
+   *  of none where Trusted Types are required: whether its scripts run, and
+   *  its sanitizer's configuration. */
+  const innerHtml = (
+    self: Any,
+    html: Any,
+    sink: string,
+  ): [string, string, Any] => {
+    // an XML document's has no options to parse with
+    if (!ttOf?.required || self.ownerDocument.contentType !== 'text/html') {
+      return [trustedString(html, 'TrustedHTML', sink), '', undefined];
+    }
+    const [text, options] = vettedHtml(html, undefined, sink);
+    return [
+      text,
+      runScriptsOf(options) ? ':1' : '',
+      sanitizerJson(options, false, 'innerHTML') ?? undefined,
+    ];
+  };
   /** What the policies said of each element's `on…` attributes, by its
    *  name and text: asked once, as the handler is compiled once. */
   const cspHeld = new WeakMap<object, Map<string, boolean>>();
@@ -3597,6 +3625,17 @@ export function installDom(
     // a user's event of a kind Event Timing times is timed as it runs
     if (event._trusted && TIMED_EVENTS.has(event._type)) {
       return timedDispatch(target, event);
+    }
+    if (softNav && event._trusted) {
+      if (event._type === 'wheel') softNav.scrolled();
+      // what a source an interaction set came to is the interaction's
+      else if (
+        (event._type === 'load' || event._type === 'error') &&
+        target instanceof Element
+      ) {
+        const by = Number(call('softSource', target._id));
+        if (by) return softNav.within(by, () => dispatchNow(target, event));
+      }
     }
     return dispatchNow(target, event);
   };
@@ -9504,25 +9543,49 @@ export function installDom(
   /** Layout Instability 1's entries since a page first observed them, 150
    *  kept: before that nothing looks for one. */
   const layoutShifts: Any[] = [];
-  const noteLargestPaint = (paintTime: number): void => {
-    let taken: unknown;
-    try {
-      taken = call('lcp');
-    } catch {
-      return;
-    }
-    if (typeof taken !== 'string') return;
-    const [largest, elements, containers] = JSON.parse(taken) as [
-      [number, number, string, number] | null,
-      Any[] | null,
-      Any[] | null,
-    ];
-    if (elements) noteElements(elements, paintTime);
-    if (containers) noteContainers(containers, paintTime);
-    if (!largest) return;
-    const [id, size, url, loadTime] = largest;
+  /** What a user's interactions bring about, from when the page observes
+   *  `soft-navigation` or `interaction-contentful-paint`, and null before:
+   *  each of what asks it is a look at this. */
+  let softNav: ReturnType<typeof installSoftNavigation> | null = null;
+  const softEntries: Any[] = [];
+  const interactionPaints: Any[] = [];
+  const watchSoft = (): void => {
+    if (softNav || workerGlobal) return;
+    call('watchSoft');
+    const told = (buffer: Any[], entry: Any): Any => {
+      keepEntry(buffer, buffer === softEntries ? 50 : 150, entry);
+      queueEntry(entry);
+      return entry;
+    };
+    softNav = softNavigationApi(
+      {
+        bridge,
+        now,
+        paint: (context: Any, largest, at) =>
+          told(
+            interactionPaints,
+            resourceTiming.internals.interactionPaint(context, largest, at),
+          ),
+        navigation: (context: Any, at) =>
+          told(
+            softEntries,
+            resourceTiming.internals.softNavigation(context, at),
+          ),
+        navigated: () => {
+          navigationId += 1;
+        },
+      },
+      currentOf(pageSession.session).url,
+    );
+  };
+  /** An entry of a paint as the host told it: an element, its size, its
+   *  image's URL and when that was in. */
+  const largestEntry = (
+    [id, size, url, loadTime]: [number, number, string, number],
+    paintTime: number,
+  ): Any => {
     const el = wrap(id);
-    const entry = resourceTiming.internals.largestPaint({
+    return resourceTiming.internals.largestPaint({
       paintTime,
       // found by the walk this update asked for, a moment after its time
       loadTime: Math.min(loadTime, paintTime),
@@ -9535,6 +9598,34 @@ export function installDom(
           ? el
           : null,
     });
+  };
+  const noteLargestPaint = (paintTime: number): void => {
+    let taken: unknown;
+    try {
+      taken = call('lcp');
+    } catch {
+      return;
+    }
+    if (typeof taken !== 'string') return;
+    const [largest, elements, containers, soft] = JSON.parse(taken) as [
+      [number, number, string, number] | null,
+      Any[] | null,
+      Any[] | null,
+      [number, number, number, string, number][] | null,
+    ];
+    if (elements) noteElements(elements, paintTime);
+    if (containers) noteContainers(containers, paintTime);
+    if (soft) {
+      softNav?.painted(
+        soft.map(([by, ...record]) => [
+          by,
+          () => largestEntry(record, paintTime),
+        ]),
+        paintTime,
+      );
+    }
+    if (!largest) return;
+    const entry = largestEntry(largest, paintTime);
     lcpEntries.push(entry);
     queueEntry(entry);
   };
@@ -9566,6 +9657,8 @@ export function installDom(
     // in the frame: a frame its steps ask for is the next one
     // (`nextFrame`), and not one more beside this
     frameTimer = -1;
+    // the document's, whoever asked for it
+    if (softNav) bridge('enterInteraction', 0);
     renderingOwed = false;
     // render-blocking resources hold every rendering opportunity —
     // including animation frame callbacks — until they settle
@@ -9879,7 +9972,7 @@ export function installDom(
       );
     }
     const id = ++frameSeq;
-    frameCallbacks.set(id, fn);
+    frameCallbacks.set(id, softNav ? softNav.bound(fn) : fn);
     wantFrame();
     return id;
   };
@@ -14303,15 +14396,7 @@ export function installDom(
       return String(call('html', this._id, false));
     }
     set innerHTML(v: Any) {
-      call(
-        'setHtml',
-        this._id,
-        trustedString(
-          v === null ? '' : v,
-          'TrustedHTML',
-          'ShadowRoot innerHTML',
-        ),
-      );
+      setInner(this, v, 'ShadowRoot innerHTML');
       upgradeParsed(this);
     }
     getHTML(options?: Any): string {
@@ -16115,11 +16200,7 @@ export function installDom(
       return String(call('html', this._id, false));
     }
     set innerHTML(v: Any) {
-      call(
-        'setHtml',
-        this._id,
-        trustedString(v === null ? '' : v, 'TrustedHTML', 'Element innerHTML'),
-      );
+      setInner(this, v, 'Element innerHTML');
       upgradeParsed(this);
     }
     getHTML(options?: Any): string {
@@ -16154,9 +16235,9 @@ export function installDom(
     // HTML 8.5's: an element with no parent is left as it is, and one whose
     // parent is a document cannot be replaced
     set outerHTML(v: Any) {
-      const markup = trustedString(
+      const [markup, flags, json] = innerHtml(
+        this,
         v === null ? '' : v,
-        'TrustedHTML',
         'Element outerHTML',
       );
       const parent = this.parentNode;
@@ -16167,14 +16248,14 @@ export function installDom(
           'NoModificationAllowedError',
         );
       }
-      call('adjacent', this._id, 'outer', markup);
+      call('adjacent', this._id, `outer${flags}`, markup, json);
     }
     // HTML 8.5: the position first, and nothing beside an element with no
     // parent or a document's
     insertAdjacentHTML(where: Any, html: Any): void {
-      const markup = trustedString(
+      const [markup, flags, json] = innerHtml(
+        this,
         html,
-        'TrustedHTML',
         'Element insertAdjacentHTML',
       );
       const position = str(where).replace(/[A-Z]/g, (c) => c.toLowerCase());
@@ -16192,7 +16273,7 @@ export function installDom(
           'SyntaxError',
         );
       }
-      call('adjacent', this._id, position, markup, true);
+      call('adjacent', this._id, position + flags, markup, json);
     }
     insertAdjacentText(where: Any, text: Any): void {
       this._insertAdjacent(where, this.ownerDocument.createTextNode(text));
@@ -47766,6 +47847,8 @@ export function installDom(
        *  an idle period ends before (`idlePeriod`). */
       ms: number;
       due: number;
+      /** The user's interaction it was set for (`softNav`), or 0. */
+      by: number;
     }
   >();
   /**
@@ -47809,6 +47892,7 @@ export function installDom(
       owner,
       ms: timeout,
       due: now() + timeout,
+      by: softNav ? softNav.current() : 0,
     });
     // the host's bits: 1 urgent, 4 urgent only ahead of the page's
     // timers, 2 one of the page's
@@ -48286,6 +48370,18 @@ export function installDom(
     }
     return init;
   };
+  /** A `URLPatternComponent`: the name of one of a pattern's parts. */
+  const patternPart = (
+    v: Any,
+    what: string,
+  ): (typeof URL_PATTERN_PARTS)[number] => {
+    const name = patternString(v, what);
+    const part = URL_PATTERN_PARTS.find((p) => p === name);
+    if (part) return part;
+    throw new TypeError(
+      `Failed to ${what} on 'URLPattern': The provided value '${name}' is not a valid enum value of type URLPatternComponent.`,
+    );
+  };
   /** What the host answered, or the page's own `TypeError` of its message. */
   const patternAnswer = (op: string, json: string, what: string): Any => {
     const answer = JSON.parse(str(call('urlPattern', op, json)));
@@ -48396,11 +48492,50 @@ export function installDom(
       }
       return result;
     }
+    /** A component written from its groups, which Chromium has and the
+     *  specification not yet. */
+    generate(component: Any, groups: Any = undefined): string {
+      const what = "execute 'generate'";
+      const part = patternPart(component, what);
+      const given: Record<string, string> = Object.create(null);
+      if (groups !== undefined && groups !== null) {
+        for (const key of Object.keys(groups)) {
+          given[key] = patternString(groups[key], what);
+        }
+      }
+      const made = patternAnswer(
+        'generate',
+        JSON.stringify([part, this[part], this.protocol, given]),
+        what,
+      );
+      if (made === null) {
+        throw new TypeError(
+          `Failed to ${what} on 'URLPattern': The component cannot be written from the groups given.`,
+        );
+      }
+      return made;
+    }
+    /** Which of two patterns holds a URL's component to more. */
+    static compareComponent(component: Any, left: Any, right: Any): number {
+      const what = "execute 'compareComponent'";
+      const part = patternPart(component, what);
+      if (!(left instanceof URLPattern) || !(right instanceof URLPattern)) {
+        throw new TypeError(
+          `Failed to ${what} on 'URLPattern': The value is not of type 'URLPattern'.`,
+        );
+      }
+      return patternAnswer(
+        'compare',
+        JSON.stringify([part, left[part], right[part]]),
+        what,
+      );
+    }
   }
   idlAttributes(URLPattern);
-  for (const name of ['test', 'exec']) {
+  for (const name of ['test', 'exec', 'generate']) {
     Object.defineProperty(URLPattern.prototype, name, { enumerable: true });
   }
+  Object.defineProperty(URLPattern, 'compareComponent', { enumerable: true });
 
   /** A value as Web IDL's `USVString` converts it (3.2.12), which a symbol
    *  is not: a `TypeError`, as `ToString` throws. */
@@ -53263,7 +53398,7 @@ export function installDom(
     clone: (value: Any) => structuredCopy(value, new Map()),
     navigationId: () => (workerGlobal ? 0 : navigationId),
     inWindow: () => !workerGlobal,
-    timing: (name: string) => Number(legacyTiming()[name] ?? 0),
+    timing: (name: string) => Number(timesOf(timingObject)[name] ?? 0),
     entries: () => entries,
     error: (message: string, name: string) => new DOMException(message, name),
   });
@@ -53339,25 +53474,23 @@ export function installDom(
     static readonly TYPE_RELOAD = 1;
     static readonly TYPE_BACK_FORWARD = 2;
     static readonly TYPE_RESERVED = 255;
-    _type: number;
-    _redirects: number;
+    #type: number;
+    #redirects: number;
     constructor(token?: Any, type = 0, redirects = 0) {
       if (token !== LEGACY_NAVIGATION) {
         throw new TypeError('Illegal constructor');
       }
-      this._type = type;
-      this._redirects = redirects;
-      Object.defineProperty(this, '_type', { enumerable: false });
-      Object.defineProperty(this, '_redirects', { enumerable: false });
+      this.#type = type;
+      this.#redirects = redirects;
     }
     get type(): number {
-      return this._type;
+      return this.#type;
     }
     get redirectCount(): number {
-      return this._redirects;
+      return this.#redirects;
     }
     toJSON(): Any {
-      return { type: this.type, redirectCount: this.redirectCount };
+      return { type: this.#type, redirectCount: this.#redirects };
     }
   }
   for (const [name, value] of [
@@ -53373,6 +53506,7 @@ export function installDom(
       Object.defineProperty(target, name, { value, enumerable: true });
     }
   }
+  Object.defineProperty(PerformanceNavigation, 'length', { value: 0 });
   for (const name of ['type', 'redirectCount', 'toJSON']) {
     Object.defineProperty(PerformanceNavigation.prototype, name, {
       enumerable: true,
@@ -53390,27 +53524,12 @@ export function installDom(
       { navigate: 0, reload: 1, back_forward: 2 }[navigationTypeOf(arrived)],
       redirects,
     );
-  /** Navigation Timing 2: a document's `navigation` entry, which says how
-   *  it came to be shown (`type`) and when its parse and its load got
-   *  where. What no network here says — the hops, the bytes — is 0. */
-  class PerformanceNavigationTiming {
-    constructor(token?: Any) {
-      if (token !== TOKEN) throw new TypeError('Illegal constructor');
-    }
-    toJSON(): Any {
-      return { ...this };
-    }
-  }
-  Object.defineProperty(
-    PerformanceNavigationTiming.prototype,
-    Symbol.toStringTag,
-    { value: 'PerformanceNavigationTiming', configurable: true },
-  );
   /** Each document's navigation entry, one for its life, its times filled
    *  in as its parse and its load get there (`noteReadiness`). */
   const navigationTimings = new WeakMap<object, Any>();
-  /** Each navigation entry's document, the other way. */
-  const documentOfNavigation = new WeakMap<object, Any>();
+  /** Each navigation entry's attributes, which it reads as they stand, and
+   *  its document. */
+  const navigationRecords = new WeakMap<object, Any>();
   const navigationTimingOf = (
     doc: Any,
     url: string,
@@ -53418,10 +53537,8 @@ export function installDom(
   ): Any => {
     let entry = navigationTimings.get(doc);
     if (!entry) {
-      entry = Object.assign(new PerformanceNavigationTiming(TOKEN), {
-        ...resourceTiming.internals.numbered(),
+      const record = {
         name: url,
-        entryType: 'navigation',
         startTime: 0,
         duration: 0,
         initiatorType: 'navigation',
@@ -53429,6 +53546,14 @@ export function installDom(
         nextHopProtocol: '',
         renderBlockingStatus: 'non-blocking',
         contentType: 'text/html',
+        contentEncoding: '',
+        initiatorUrl: '',
+        workerRouterEvaluationStart: 0,
+        workerCacheLookupStart: 0,
+        workerMatchedRouterSource: '',
+        workerFinalRouterSource: '',
+        firstInterimResponseStart: 0,
+        finalResponseHeadersStart: 0,
         workerStart: 0,
         redirectStart: 0,
         redirectEnd: 0,
@@ -53461,10 +53586,15 @@ export function installDom(
         redirectCount: 0,
         activationStart: 0,
         criticalCHRestart: 0,
-      });
+      };
+      const why = String(call('notRestored', doc._id) ?? '');
+      entry = resourceTiming.internals.navigation(
+        record,
+        why ? JSON.parse(why) : null,
+      );
       navigationTimings.set(doc, entry);
-      documentOfNavigation.set(entry, doc);
-      fetchTimed(entry, doc);
+      navigationRecords.set(entry, { doc, record });
+      fetchTimed(entry);
     }
     return entry;
   };
@@ -53472,9 +53602,10 @@ export function installDom(
    *  stamped it (`navigationTiming`), into its navigation entry: asked as
    *  the entry is made and again as its parse and its load get where they
    *  go, since a body may still be arriving as the realm starts. */
-  const fetchTimed = (entry: Any, doc: Any): void => {
+  const fetchTimed = (entry: Any): void => {
+    const { doc, record } = navigationRecords.get(entry);
     const said = String(call('navigationTiming', doc._id) ?? '');
-    if (said) Object.assign(entry, JSON.parse(said));
+    if (said) Object.assign(record, JSON.parse(said));
   };
   /** A document's parse or load got where `state` says, at `at`. */
   const noteReadiness = (
@@ -53482,25 +53613,26 @@ export function installDom(
     state: 'interactive' | 'complete',
     at: number,
   ): void => {
-    const doc = documentOfNavigation.get(entry);
-    if (doc) fetchTimed(entry, doc);
+    fetchTimed(entry);
+    const { record } = navigationRecords.get(entry);
     if (state === 'interactive') {
-      entry.domInteractive = at;
-      entry.domContentLoadedEventStart = at;
-      entry.domContentLoadedEventEnd = at;
+      record.domInteractive = at;
+      record.domContentLoadedEventStart = at;
+      record.domContentLoadedEventEnd = at;
     } else {
       // and its `load` handlers have yet to run: their end is told after
       // them (`loadEnded`)
-      entry.domComplete = at;
-      entry.loadEventStart = at;
+      record.domComplete = at;
+      record.loadEventStart = at;
     }
   };
   /** A document's `load` was told at `at`, its handlers all run: its
    *  navigation entry is complete, and queued to the observers that hear
    *  it (Navigation Timing 2, 5.3, after "the end"'s load event). */
   const loadEnded = (entry: Any, at: number): void => {
-    entry.loadEventEnd = at;
-    entry.duration = at;
+    const { record } = navigationRecords.get(entry);
+    record.loadEventEnd = at;
+    record.duration = at;
     queueEntry(entry);
   };
   /** The resource timing entries of what each frame's document with no
@@ -53515,12 +53647,16 @@ export function installDom(
     if (made) return made;
     const nav = (): Any => {
       const session = frameSessions.get(doc)?.session;
-      return navigationTimingOf(
+      const entry = navigationTimingOf(
         doc,
         String(call('frameLocation', frame._id)),
         session?.arrived?.type ?? null,
       );
+      // its load is the host's to time, which tells this realm nothing of it
+      if (!entry.loadEventEnd) fetchTimed(entry);
+      return entry;
     };
+    const timing = makeTiming(nav);
     // the state it was made in, which it is in from its start
     const shown = resourceTiming.internals.visibility(doc.visibilityState, 0);
     const own = (): Any[] => [nav(), shown, ...(frameResources.get(doc) ?? [])];
@@ -53543,19 +53679,23 @@ export function installDom(
         get: () =>
           legacyNavigation(
             frameSessions.get(doc)?.session?.arrived?.type ?? null,
+            nav().redirectCount,
           ),
         configurable: true,
       },
+      timing: { value: timing, configurable: true },
     });
     framePerformances.set(doc, made);
     return made;
   };
   class PerformanceObserver {
     static readonly supportedEntryTypes = [
+      'back-forward-cache-restoration',
       'container',
       'element',
       'event',
       'first-input',
+      'interaction-contentful-paint',
       'largest-contentful-paint',
       'layout-shift',
       'long-animation-frame',
@@ -53565,6 +53705,7 @@ export function installDom(
       'navigation',
       'paint',
       'resource',
+      'soft-navigation',
       'visibility-state',
     ];
     _fn: Any;
@@ -53635,6 +53776,12 @@ export function installDom(
         }
         if (types.includes('layout-shift')) call('watchShifts');
         if (types.includes('long-animation-frame')) watchFrames();
+        if (
+          types.includes('soft-navigation') ||
+          types.includes('interaction-contentful-paint')
+        ) {
+          watchSoft();
+        }
         this._mode = mode;
         this._owesDropped = true;
         this._types = new Set(types);
@@ -53650,6 +53797,12 @@ export function installDom(
       if (type === 'element' || type === 'container') call('timeElements');
       if (type === 'layout-shift') call('watchShifts');
       if (type === 'long-animation-frame') watchFrames();
+      if (
+        type === 'soft-navigation' ||
+        type === 'interaction-contentful-paint'
+      ) {
+        watchSoft();
+      }
       if (type === 'event' && options.durationThreshold !== undefined) {
         this._threshold = Math.max(16, Number(options.durationThreshold) || 0);
       }
@@ -53671,6 +53824,8 @@ export function installDom(
           ...containerEntries,
           ...longTasks,
           ...longFrames,
+          ...softEntries,
+          ...interactionPaints,
           ...layoutShifts,
           ...resourceTiming.internals.buffer(),
         ];
@@ -53687,13 +53842,17 @@ export function installDom(
       }
     }
     disconnect(): void {
+      if (!this || !(this as Any)._types) {
+        throw new TypeError('Illegal invocation');
+      }
       observers.delete(this);
       this._queue = [];
       // and forgets the types it heard, though not which way it was told
       this._types = new Set();
     }
     takeRecords(): Any[] {
-      const taken = this._queue;
+      const taken = this?._queue;
+      if (!taken) throw new TypeError('Illegal invocation');
       this._queue = [];
       return taken;
     }
@@ -53842,28 +54001,39 @@ export function installDom(
   const timedDispatch = (target: Any, event: Any): boolean => {
     const type = event._type as string;
     eventCounts.set(type, (eventCounts.get(type) ?? 0) + 1);
-    const processingStart = now();
+    const timed: EventTimed = {
+      name: type,
+      target,
+      startTime: event._timeStamp,
+      processingStart: now(),
+      processingEnd: 0,
+      cancelable: !!event._cancelable,
+      duration: 0,
+      paintTime: 0,
+      interactionId: 0,
+      held: false,
+      pointerId: Number(event.pointerId ?? 1),
+    };
+    // which interaction's it is, said ahead of its listeners where what they
+    // do is to be known by it
+    const soft = softNav;
+    if (soft) {
+      interactionOf(timed, event);
+      if (timed.interactionId) soft.began(timed.interactionId, timed.startTime);
+    }
     let result: boolean;
     try {
-      result = dispatchNow(target, event);
+      result =
+        soft && timed.interactionId
+          ? soft.within(timed.interactionId, () => dispatchNow(target, event))
+          : dispatchNow(target, event);
     } finally {
-      const timed: EventTimed = {
-        name: type,
-        // the event's target as its dispatch left it: none where all it
-        // reached was in a shadow tree, which DOM clears (2.9,
-        // "clearTargets"), as a pointer moving within a closed one does
-        target: event._target === null ? null : target,
-        startTime: event._timeStamp,
-        processingStart,
-        processingEnd: now(),
-        cancelable: !!event._cancelable,
-        duration: 0,
-        paintTime: 0,
-        interactionId: 0,
-        held: false,
-        pointerId: Number(event.pointerId ?? 1),
-      };
-      interactionOf(timed, event);
+      // the event's target as its dispatch left it: none where all it
+      // reached was in a shadow tree, which DOM clears (2.9,
+      // "clearTargets"), as a pointer moving within a closed one does
+      if (event._target === null) timed.target = null;
+      timed.processingEnd = now();
+      if (!soft) interactionOf(timed, event);
       eventsTimed.push(timed);
       wantFrame();
     }
@@ -57029,6 +57199,9 @@ export function installDom(
     'PerformancePaintTiming',
     // and the page's visibility (HTML 6.2)
     'VisibilityStateEntry',
+    'BackForwardCacheRestoration',
+    'InteractionContentfulPaint',
+    'PerformanceSoftNavigation',
     // Event Timing 1's (`[Exposed=Window]`)
     'PerformanceEventTiming',
     'EventCounts',
@@ -62469,6 +62642,7 @@ export function installDom(
         const priority = (): string =>
           fixed ?? (isTaskSignal(signal) ? signal._priority : 'user-visible');
         const owner = this._owner;
+        if (softNav) callback = softNav.bound(callback);
         const state: SchedulingState = {
           scheduler: this,
           priority,
@@ -67584,6 +67758,9 @@ export function installDom(
   };
 
   const entryChanged = (s: Session, type: string | null, from: Any): void => {
+    if (softNav && type && s === pageSession.session) {
+      softNav.committed(type, currentOf(s).url);
+    }
     const committing = s.committing;
     s.committing = null;
     committing?.();
@@ -70593,7 +70770,7 @@ export function installDom(
   /** A document and its frames shown again from the back-forward cache
    *  (HTML 7.4.6.3, "reactivate a document"): `pageshow` with `persisted`
    *  true and the visibility visible, the document before its frames. */
-  const showTree = (doc: Any, target: Any): void => {
+  const showTree = (doc: Any, target: Any, from?: number): void => {
     if (doc === document) navigationId += 1;
     for (const [d, at] of documentTree(doc, target)) {
       if (d._unloaded) continue;
@@ -70608,6 +70785,7 @@ export function installDom(
       }
       if (!d._pageShowing) {
         d._pageShowing = true;
+        const pageshowEventStart = now();
         dispatchOverridden(
           at,
           d,
@@ -70619,6 +70797,15 @@ export function installDom(
             }),
           ),
         );
+        if (d === document && from !== undefined) {
+          noteEntry(
+            resourceTiming.internals.restoration({
+              startTime: from,
+              pageshowEventStart,
+              pageshowEventEnd: now(),
+            }),
+          );
+        }
       }
     }
   };
@@ -76723,6 +76910,11 @@ export function installDom(
       vetting.options,
     ];
   };
+  /** The options an `Unsafe` stream parses with, vetted: what comes after
+   *  them is asked of no policy, so a page that requires Trusted Types has
+   *  to have one vet them, whatever they ask. */
+  const streamOptions = (options: Any, sink: string): Any =>
+    ttOf ? ttOf.parserOptions(options, sink, true, true).options : options;
   const runScriptsOf = (options: Any): boolean =>
     options !== undefined &&
     options !== null &&
@@ -76745,19 +76937,39 @@ export function installDom(
           [Element, 'Node'],
           [CharacterData, 'Node'],
         ];
+  /** The steps of an insertion ahead of its sanitizer's: a place that takes
+   *  no markup throws, whatever its options say. */
+  const placed = (self: Any, where: string, streams: boolean): void => {
+    call('insertionPlace', self._id, where, streams ? '1' : '');
+  };
   /** The `{flags}` an op is handed: the safe form's, then whether scripts
    *  run. */
   const insertionFlags = (safe: boolean, runScripts: boolean): string =>
     (safe ? '1' : '0') + (runScripts ? '1' : '0');
+  /** What reads on in each stream there is, by its number, once the script
+   *  it waits for has run. */
+  const heldStreams = new Map<number, () => void>();
   /** The stream a `stream…HTML` method hands back, over the host's parser
    *  `n` (HTML 8.5.4, "stream HTML"): a chunk is a string, written as it
    *  comes; close ends the parse; an error the host throws errors it. */
   const htmlStream = (n: number): Any => {
     let failed: Any = null;
     let stream: Any = null;
+    heldStreams.set(n, () => {
+      try {
+        call('streamHtmlResume', n);
+      } catch (error) {
+        // but one a script it ran aborted has ended already
+        if (heldStreams.has(n)) {
+          fail(error).catch(() => {});
+          streamInternals.errorWritable(stream, error);
+        }
+      }
+      upgradeParsed(document);
+    });
     const fail = (error: Any): Any => {
       failed = error;
-      if (stream) streamInternals.errorWritable(stream, error);
+      heldStreams.delete(n);
       call('streamHtmlAbort', n);
       return Promise.reject(error);
     };
@@ -76767,7 +76979,8 @@ export function installDom(
         if (failed) return Promise.reject(failed);
         let html: string;
         try {
-          html = str(chunk);
+          // as Web IDL converts to a `DOMString`, which a symbol is none of
+          html = `${chunk}`;
         } catch (error) {
           return fail(error);
         }
@@ -76782,14 +76995,33 @@ export function installDom(
       () => {
         if (failed) return Promise.reject(failed);
         try {
-          call('streamHtmlClose', n);
+          if (call('streamHtmlClose', n) === false) {
+            // once the script it waits for has run, and the rest is read
+            return new Promise((resolve, reject) => {
+              const was = heldStreams.get(n)!;
+              heldStreams.set(n, () => {
+                try {
+                  was();
+                  if (failed) return reject(failed);
+                  if (call('streamHtmlClose', n) === false) return;
+                } catch (error) {
+                  return reject(error);
+                }
+                upgradeParsed(document);
+                heldStreams.delete(n);
+                resolve(undefined);
+              });
+            });
+          }
         } catch (error) {
           return fail(error);
         }
+        heldStreams.delete(n);
         upgradeParsed(document);
         return Promise.resolve(undefined);
       },
       () => {
+        heldStreams.delete(n);
         call('streamHtmlAbort', n);
         return Promise.resolve(undefined);
       },
@@ -76831,6 +77063,7 @@ export function installDom(
           [method](this: Any, html: Any, options: Any = undefined): void {
             needs(this, method, arguments.length);
             const text = str(html);
+            placed(this, where, false);
             const json = sanitizerJson(options, true, method);
             const around = this.parentNode ?? this;
             call('insertHtml', this._id, text, `${where}:10`, json);
@@ -76851,6 +77084,7 @@ export function installDom(
               `${owner} ${unsafe}`,
             );
             const run = runScriptsOf(vetted);
+            placed(this, where, false);
             const json = sanitizerJson(vetted, false, unsafe);
             const around = this.parentNode ?? this;
             call(
@@ -76875,8 +77109,12 @@ export function installDom(
               if (!(this instanceof Owner)) {
                 throw new TypeError('Illegal invocation');
               }
-              const run = !safe && runScriptsOf(options);
-              const json = sanitizerJson(options, safe, name);
+              const vetted = safe
+                ? options
+                : streamOptions(options, `${owner} ${name}`);
+              const run = !safe && runScriptsOf(vetted);
+              placed(this, where, true);
+              const json = sanitizerJson(vetted, safe, name);
               const n = call(
                 'streamHtml',
                 this._id,
@@ -76893,7 +77131,10 @@ export function installDom(
   }
   // `streamHTML` and `streamHTMLUnsafe`: the children replaced, by what the
   // stream brings
-  for (const [Owner] of [[Element], [ShadowRoot]] as Any[]) {
+  for (const [Owner, owner] of [
+    [Element, 'Element'],
+    [ShadowRoot, 'ShadowRoot'],
+  ] as Any[]) {
     for (const safe of [true, false]) {
       const name = safe ? 'streamHTML' : 'streamHTMLUnsafe';
       defineInsertion(
@@ -76904,8 +77145,12 @@ export function installDom(
             if (!(this instanceof Owner)) {
               throw new TypeError('Illegal invocation');
             }
-            const run = !safe && runScriptsOf(options);
-            const json = sanitizerJson(options, safe, name);
+            const vetted = safe
+              ? options
+              : streamOptions(options, `${owner} ${name}`);
+            const run = !safe && runScriptsOf(vetted);
+            placed(this, 'set', true);
+            const json = sanitizerJson(vetted, safe, name);
             const n = call(
               'streamHtml',
               this._id,
@@ -78346,10 +78591,7 @@ export function installDom(
   /** Navigation Timing 1's `PerformanceTiming`, from the page's
    *  navigation entry: each time since the epoch, and 0 for what has not
    *  happened. */
-  const legacyTiming = (): Record<string, number> => {
-    const nav = workerGlobal
-      ? null
-      : navigationTimingOf(document, String(call('location')), pageArrival());
+  const legacyTiming = (nav: Any): Record<string, number> => {
     const at = (field: string): number => {
       const v = Number(nav?.[field] ?? 0);
       return v > 0 ? timeOrigin + v : 0;
@@ -78385,13 +78627,20 @@ export function installDom(
    *  `performance.timing` is: an attribute a time, read from the page's
    *  navigation entry as it is asked, and a `toJSON` of all of them. */
   const LEGACY_TIMING = Symbol('legacy timing');
-  const TIMING_KEYS = Object.keys(legacyTiming());
+  const TIMING_KEYS = Object.keys(legacyTiming(null));
+  /** What each answers from: its document's navigation entry. */
+  const timingEntries = new WeakMap<object, () => Any>();
+  const timesOf = (self: Any): Record<string, number> => {
+    const nav = timingEntries.get(self);
+    if (!nav) throw new TypeError('Illegal invocation');
+    return legacyTiming(nav());
+  };
   class PerformanceTiming {
     constructor(token?: Any) {
       if (token !== LEGACY_TIMING) throw new TypeError('Illegal constructor');
     }
     toJSON(): Any {
-      const times = legacyTiming();
+      const times = timesOf(this);
       const out: Record<string, number> = {};
       for (const key of TIMING_KEYS) out[key] = times[key];
       return out;
@@ -78399,10 +78648,7 @@ export function installDom(
   }
   for (const key of TIMING_KEYS) {
     const get = function (this: Any): number {
-      if (!(this instanceof PerformanceTiming)) {
-        throw new TypeError('Illegal invocation');
-      }
-      return legacyTiming()[key];
+      return timesOf(this)[key];
     };
     Object.defineProperty(get, 'name', { value: `get ${key}` });
     Object.defineProperty(PerformanceTiming.prototype, key, {
@@ -78418,9 +78664,19 @@ export function installDom(
     value: 'PerformanceTiming',
     configurable: true,
   });
+  Object.defineProperty(PerformanceTiming, 'length', { value: 0 });
   define('PerformanceTiming', PerformanceTiming);
-  // `[SameObject]`: one for the page's life
-  const timingObject = new PerformanceTiming(LEGACY_TIMING);
+  /** Each window's own, for its document's life (`[SameObject]`). */
+  function makeTiming(nav: () => Any): Any {
+    const made = new PerformanceTiming(LEGACY_TIMING);
+    timingEntries.set(made, nav);
+    return made;
+  }
+  const timingObject = makeTiming(() =>
+    workerGlobal
+      ? null
+      : navigationTimingOf(document, String(call('location')), pageArrival()),
+  );
   /** `performance`, the one `Performance` there is, and its members. */
   const performanceMembers = {
     now,
@@ -78455,15 +78711,15 @@ export function installDom(
             ).redirectCount,
       );
     },
-    // the default `toJSON` (Web IDL 3.7.7.1): its attributes of a JSON
-    // type, the legacy timing and navigation by their own `toJSON`
+    // the default `toJSON` (Web IDL 3.7.7.1): its attributes, the legacy
+    // timing and navigation as they are, whose own `toJSON` writes them
     toJSON(this: Any) {
       return workerGlobal
         ? { timeOrigin: this.timeOrigin }
         : {
             timeOrigin: this.timeOrigin,
-            timing: timingObject.toJSON(),
-            navigation: this.navigation.toJSON(),
+            timing: timingObject,
+            navigation: this.navigation,
           };
     },
   };
@@ -78544,7 +78800,8 @@ export function installDom(
       },
     );
   }
-  define('performance', resourceTiming.internals.makePerformance());
+  const performanceObject = resourceTiming.internals.makePerformance();
+  getter('performance', () => performanceObject);
   const screenObject = {
     get width() {
       return viewport().width;
@@ -78604,7 +78861,6 @@ export function installDom(
   // `History` is an interface of its own (`makeSession`), since a frame's
   // `history` is one as well.
   define('History', History);
-  define('PerformanceNavigationTiming', PerformanceNavigationTiming);
   for (const [name, object] of [
     ['Location', location],
     ['Navigator', navigator],
@@ -79281,7 +79537,7 @@ export function installDom(
     if (running?.event?._dispatching) running.event.preventDefault();
     abortOngoing(s);
     // and what its frames are loading, each keeping what it has
-    call('stopFrames', document._id);
+    call('stopFrames', document._id, document._parserAborted ? '1' : '');
     // and the document's fetches: an `XMLHttpRequest` under way hears
     // `abort` in a task of its own, which an `open()` before it takes back
     // (XHR 3.6.6, "handle errors", over Fetch's aborted network error)
@@ -81653,6 +81909,7 @@ export function installDom(
         name === 'onbegin' ||
         name === 'onend' ||
         name === 'onrepeat',
+      sanitizer: (named) => sanitizerOf.copyOf(named),
     });
     for (const name of Object.getOwnPropertyNames(tt.interfaces)) {
       define(name, (tt.interfaces as Any)[name]);
@@ -82611,7 +82868,12 @@ export function installDom(
     namesUnheard = muted === true;
     return true;
   });
-  entry('__ran', () => {
+  // a stream's script that it waited for has run (`htmlStream`)
+  entry('__htmlStream', () => {
+    heldStreams.get(Number(input()))?.();
+    return null;
+  });
+  entry('__ranScript', () => {
     document._current = outerScripts.length ? outerScripts.pop() : null;
     runningFrom = outerFrom.pop() ?? null;
     namesUnheard = outerMuted.pop() ?? false;
@@ -83744,7 +84006,8 @@ export function installDom(
     if (timer.repeat && timer.page) timer.level += 1;
     const from = noteFrom();
     try {
-      runTimer(timer);
+      if (timer.by && softNav) softNav.within(timer.by, () => runTimer(timer));
+      else runTimer(timer);
     } finally {
       timerLevel = outer;
       if (noting && timer.page) {
@@ -85240,6 +85503,7 @@ export function installDom(
   // engine thawed (`ScriptRunner.reactivate`): the session as it is now,
   // `pageshow`, and `pagereveal` at its next frame
   entry('__reactivate', () => {
+    const startTime = now();
     const [seed] = input() ?? [];
     let disposed = (): void => {};
     if (seed && typeof seed === 'object') {
@@ -85249,7 +85513,7 @@ export function installDom(
       reseedSession(s, seed);
       disposed = reseedSteps(s, steps, left);
     }
-    showTree(document, windowTarget);
+    showTree(document, windowTarget, startTime);
     disposed();
     revealOwed = true;
     wantFrame();

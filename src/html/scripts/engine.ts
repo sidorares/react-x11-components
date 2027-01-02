@@ -107,6 +107,7 @@ import { installCsp } from './csp-page.js';
 import { installPaintImages } from './paint-images.js';
 import { installWorklets } from './worklets.js';
 import { installTrustedTypes } from './trusted-types.js';
+import { installSoftNavigation } from './soft-navigation.js';
 import { installSanitizer } from './sanitizer.js';
 import { installClipboard } from './clipboard.js';
 import { installNotifications } from './notifications.js';
@@ -560,6 +561,7 @@ const INSTALL = `(function () {
   const worklets = (${installWorklets.toString()});
   const paintImages = (${installPaintImages.toString()});
   const trustedTypes = (${installTrustedTypes.toString()});
+  const softNavigation = (${installSoftNavigation.toString()});
   const sanitizer = (${installSanitizer.toString()});
   const resourceTiming = (${installResourceTiming.toString()});
   const webgpu = (${installWebGPU.toString()});
@@ -592,7 +594,7 @@ const INSTALL = `(function () {
   delete globalThis.__bridge;
   delete globalThis.__named;
   delete globalThis.__worker;
-  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, trackStreams, textTracks, csp, smil, storageManager, pathData, worklets, paintImages, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, navigatorApis, peripheralApis, machineApis, shapedText, deviceIdl, usbApis, bluetoothApis, sensors, pressure, mediaRecorder, credentials, payment, speech, background, privateTokens, observable, boxQuads, webnn, webnnOps, named, worker, stackNatives);
+  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, trackStreams, textTracks, csp, smil, storageManager, pathData, worklets, paintImages, trustedTypes, softNavigation, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, navigatorApis, peripheralApis, machineApis, shapedText, deviceIdl, usbApis, bluetoothApis, sensors, pressure, mediaRecorder, credentials, payment, speech, background, privateTokens, observable, boxQuads, webnn, webnnOps, named, worker, stackNatives);
 })()`;
 
 /** V8's code cache of `INSTALL`, once a realm has been made in this thread
@@ -1026,6 +1028,29 @@ export class ScriptEngine {
   /** Whether the page has run a task with a scheduling state
    *  (`schedulingStore`), which a task of the host's is begun without. */
   private _scheduling = false;
+  /** The interaction the host's next task of the page's runs for, 0 for
+   *  none: a script's it put in, run as its source comes. */
+  nextInteraction = 0;
+
+  /** What the store holds for this realm, the scheduling state's number and
+   *  the interaction's: 0 for none, or for another realm's. */
+  private _stored(): [state: number, interaction: number] {
+    const held = schedulingStore?.getStore();
+    if (typeof held !== 'string') return [0, 0];
+    const [serial, state, by] = held.split(':');
+    return serial === this._serial ? [Number(state), Number(by)] : [0, 0];
+  }
+  private _store(state: number, by: number): void {
+    if (state || by) this._scheduling = true;
+    schedulingStore?.enterWith(
+      state || by ? `${this._serial}:${state}:${by}` : undefined,
+    );
+  }
+  /** The user's interaction the page's code runs for now, 0 for none. */
+  interaction(): number {
+    return this._stored()[1];
+  }
+
   /** Which engine a scheduling state is of, in the string the store holds:
    *  a number, which nothing of the host's can be reached from. */
   private static _serials = 0;
@@ -2538,7 +2563,7 @@ export class ScriptEngine {
         if (muted) quiet(false);
       }
     }
-    this.call('__ran', null);
+    this.call('__ranScript', null);
     return ran;
   }
 
@@ -2895,16 +2920,17 @@ export class ScriptEngine {
       // realm knows the state it runs with by, or 0, and its own to set
       if (op === 'scheduling') {
         if (!schedulingStore) return null;
-        const state = schedulingStore.getStore();
-        const at = typeof state === 'string' ? state.indexOf(':') : -1;
-        return at > 0 && state!.slice(0, at) === this._serial
-          ? Number(state!.slice(at + 1)) || 0
-          : 0;
+        return this._stored()[0];
       }
       if (op === 'enterScheduling') {
-        const id = Number(a) || 0;
-        if (id) this._scheduling = true;
-        schedulingStore?.enterWith(id ? `${this._serial}:${id}` : undefined);
+        this._store(Number(a) || 0, this.interaction());
+        return null;
+      }
+      // and the user's interaction its code runs for, beside it
+      // (`soft-navigation.ts`)
+      if (op === 'interaction') return this.interaction();
+      if (op === 'enterInteraction') {
+        this._store(this._stored()[0], Number(a) || 0);
         return null;
       }
       if (op === 'memory') return this._sharedMemory(a, b, c);
@@ -3019,6 +3045,8 @@ export class ScriptEngine {
       if (this._scheduling && schedulingStore?.getStore() !== undefined) {
         schedulingStore.enterWith(undefined);
       }
+      if (this.nextInteraction) this._store(0, this.nextInteraction);
+      this.nextInteraction = 0;
       this._options.entered?.();
       this._taskFrom = this._since = taskClock.now();
       this._pageUsed = 0;

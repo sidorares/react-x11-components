@@ -5203,6 +5203,7 @@ class Handler extends TreeHandler {
     if (adopts !== undefined) declareAdopts(root, adopts);
     root.declarative = true;
     SHADOW_ROOTS.set(host, root);
+    DECLARED_BY.set(root, attribs);
     treesChanged();
     stack.push(root);
     this.lastNode = null;
@@ -6837,6 +6838,10 @@ class DocumentParser extends Parser {
   private _head: Element | null = null;
   private _body: Element | null = null;
   private _quirks = false;
+  /** A fragment's mode, its context's document's. */
+  set quirks(quirks: boolean) {
+    this._quirks = quirks;
+  }
   /** Whether the source is a fragment, which no `<html>` holds. */
   private _fragment = true;
   /** Whether the fragment is read as an element's content (`readIn`), which
@@ -9421,8 +9426,12 @@ export function parseFragment(
   context: Element | null = null,
   scripting = false,
   patching: boolean | ((is: string) => boolean) = true,
+  /** Whether its context's document is in quirks mode, which it is read in
+   *  (HTML 13.4, step 2). */
+  quirks = false,
 ): ChildNode[] {
   const { parser, handler } = createParser(declarative);
+  parser.quirks = quirks;
   handler.patching = patching !== false;
   if (typeof patching === 'function') handler.isDefined = patching;
   // where the context's document runs scripts, a `<noscript>` holds its
@@ -9648,17 +9657,120 @@ export function applyPatchesIn(
   }
 }
 
+/** The attributes of the `<template>` that declared each shadow root. */
+const DECLARED_BY = new WeakMap<ShadowRoot, Record<string, string>>();
+
+/** The template a shadow root of an element's was declared by, for a
+ *  sanitizer to judge as the element it was written as: its attributes, and
+ *  what takes the shadow root back and answers what it held. Null where no
+ *  parser declared it one. */
+export function declaredShadow(
+  host: Element,
+): { attribs: Record<string, string>; take(): ChildNode[] } | null {
+  const root = shadowRootOf(host);
+  const attribs = root && DECLARED_BY.get(root);
+  if (!attribs) return null;
+  return {
+    attribs,
+    take() {
+      SHADOW_ROOTS.delete(host);
+      treesChanged();
+      return root.children.splice(0);
+    },
+  };
+}
+
+/** The elements whose content HTML's parser reads as text, whatever it
+ *  holds (HTML 13.4, the fragment case): `<noscript>` among them where
+ *  scripts run, as they do in a document this host serves. */
+const RAW_CONTENT = new Set([
+  'script',
+  'style',
+  'xmp',
+  'iframe',
+  'noembed',
+  'noframes',
+  'noscript',
+  'plaintext',
+]);
+
+/** Markup read in an element whose content is text and nothing else, in the
+ *  tokenizer state it gives, with no start tag of it for an end tag to match
+ *  and a NULL in it U+FFFD (HTML 13.4); null for any other element. */
+export function textIn(name: string, markup: string): string | null {
+  if (RAW_CONTENT.has(name)) return markup.replace(/\0/g, '\ufffd');
+  if (name !== 'textarea' && name !== 'title') return null;
+  const text = markup.replace(/<(?=\/)/g, '&lt;').replace(/\0/g, '\ufffd');
+  const held = parseFragment(`<${name}>${text}</${name}>`).find(
+    (k) => k instanceof Element && k.name === name,
+  );
+  return held ? childTextOf(held as Element) : '';
+}
+
+/** `streamingFragment` in such an element: a text as it comes, less the
+ *  start of a character reference a write was cut in. */
+function streamingText(name: string): ReturnType<typeof streamingFragment> {
+  let rest = '';
+  const give = (
+    markup: string,
+    put: (piece: StreamedPiece) => boolean | void,
+  ): void => {
+    const data = textIn(name, markup);
+    if (data) put({ made: [new Text(data)], grown: [] });
+  };
+  const end = (put: (piece: StreamedPiece) => boolean | void): boolean => {
+    give(rest, put);
+    rest = '';
+    return true;
+  };
+  return {
+    write(html, put) {
+      const text = rest + html;
+      const cut = text.search(/&#?[0-9a-z]*$/i);
+      const at = cut < 0 || RAW_CONTENT.has(name) ? text.length : cut;
+      rest = text.slice(at);
+      give(text.slice(0, at), put);
+    },
+    resume() {},
+    end,
+    abort: end,
+  };
+}
+
+/** What a stream's parser made of a piece of its markup. */
+export interface StreamedPiece {
+  /** Each node made since the last, in the order the parser put it there: one
+   *  with no parent goes where the stream inserts, and any other is in one
+   *  that did. */
+  made: ChildNode[];
+  /** The texts already handed over that grew, and what each held. */
+  grown: { text: Text; old: string; at: number }[];
+}
+
 /** A fragment parser fed a piece at a time, for the HTML streaming methods
- *  (HTML 8.5.4, "stream HTML"): `write` hands back what the markup so far
- *  has settled, and `end` the rest. What is settled is every top-level
- *  node but a last one still open or a text still growing: open elements
- *  are a path from the root, so no other can be, and a node handed back is
- *  never touched by the parser again. */
+ *  (HTML 8.5.4, "stream HTML"). `write` reads on and hands `put` what each
+ *  piece made, a piece ending where a script does, so that what comes after
+ *  one sees what it did, and reads no further where `put` says to wait for
+ *  the script; `end` reads the rest, and is false where it waits, and `abort` hands over what
+ *  was still held back. An element goes in as its start tag is read and is
+ *  filled where it is, but where `whole` says that it is not to be seen
+ *  before its end: what a sanitizer has yet to judge. Nor is a script, or a
+ *  `<template for>`, each of which does what it does once it is all there. */
 export function streamingFragment(
   context: Element | null,
   declarative = true,
   patching: boolean | ((is: string) => boolean) = true,
-): { write(html: string): ChildNode[]; end(): ChildNode[] } {
+  whole = false,
+): {
+  write(html: string, put: (piece: StreamedPiece) => boolean): void;
+  end(put: (piece: StreamedPiece) => boolean): boolean;
+  /** The script it was held at has run: it reads on. */
+  resume(put: (piece: StreamedPiece) => boolean): void;
+  abort(put: (piece: StreamedPiece) => void): void;
+} {
+  if (context && !isForeign(context) && textIn(context.name, '') !== null) {
+    return streamingText(context.name);
+  }
   const { parser, handler } = createParser(declarative);
   handler.patching = patching !== false;
   if (typeof patching === 'function') handler.isDefined = patching;
@@ -9674,31 +9786,83 @@ export function streamingFragment(
   } else {
     parser.readIn(undefined, 'template', null);
   }
-  const take = (all: boolean): ChildNode[] => {
-    const kids = handler.root.children;
-    const last = kids.at(-1);
-    const grows =
+  const { root } = handler;
+  const foreign = !!context && namespaceIn(context) !== undefined;
+  let made: ChildNode[] = [];
+  handler.inserted = made;
+  /** The input read no further yet: what may be a script's end cut short,
+   *  and all there is while the parse is held at a script. */
+  let rest = '';
+  let held = false;
+  const take = (all: boolean): StreamedPiece | null => {
+    const held =
       !all &&
-      !!last &&
-      (last.type === 'text' ||
-        (last instanceof Element && handler.openNodes.includes(last)));
-    const out = kids.splice(0, kids.length - (grows ? 1 : 0));
+      handler.openNodes.some(
+        (node) =>
+          node instanceof Element &&
+          (whole || tagOf(node) === 'script' || isPatchTemplate(node)),
+      );
+    if (held && !whole) return null;
+    const kids = root.children;
+    const out = kids.splice(0, kids.length - (held ? 1 : 0));
     for (const kid of out) {
+      // which a walk up from it says no more, before a sanitizer asks
+      if (foreign && kid instanceof Element) kid.namespace ??= namespaceOf(kid);
       kid.parent = null;
       kid.prev = null;
       kid.next = null;
     }
     if (kids[0]) kids[0].prev = null;
-    return out;
+    const grown = whole ? [] : handler.grew;
+    handler.grew = [];
+    handler.textRun = null;
+    const piece = { made: whole ? out : made, grown };
+    made = [];
+    handler.inserted = made;
+    return piece.made.length || grown.length ? piece : null;
+  };
+  const feed = (
+    text: string,
+    more: boolean,
+    put: (piece: StreamedPiece) => boolean,
+  ): void => {
+    let at = 0;
+    while (at < text.length) {
+      const end = pieceEnd(text, at, text.length, more);
+      if (end <= at) break;
+      parser.write(text.slice(at, end));
+      at = end;
+      const piece = take(false);
+      if (!piece) continue;
+      // what the piece's scripts do may end the stream, or hold it
+      rest = text.slice(at);
+      if (put(piece)) {
+        held = true;
+        return;
+      }
+    }
+    rest = text.slice(at);
   };
   return {
-    write(html) {
-      parser.write(html);
-      return take(false);
+    write(html, put) {
+      if (held) rest += html;
+      else feed(rest + html, true, put);
     },
-    end() {
+    resume(put) {
+      held = false;
+      feed(rest, true, put);
+    },
+    end(put) {
+      if (!held) feed(rest, false, put);
+      if (held) return false;
       parser.end();
-      return take(true);
+      const piece = take(true);
+      if (piece) put(piece);
+      return true;
+    },
+    abort(put) {
+      const piece = take(true);
+      if (piece) put(piece);
     },
   };
 }

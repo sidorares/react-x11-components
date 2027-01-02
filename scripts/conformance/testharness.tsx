@@ -334,6 +334,10 @@ interface Current {
   logged?: string[];
   calls?: object[];
   loaded: boolean;
+  /** The addresses its frames went to, which its links find visited, as in
+   *  a browser whose history is by the top-level site. So is its own, from
+   *  the moment the browser shows it: WPT's `:visited` tests link to `""`. */
+  visited?: Set<string>;
   /** Its cookies, which `delete_all_cookies` empties. */
   cookies: CookieJar;
   /** What `run_bounce_tracking_mitigations` runs. */
@@ -1386,7 +1390,14 @@ function Tab(props: {
             bytes: undefined,
           }));
         }
-        return fetcher(request, signal);
+        const answered = fetcher(request, signal);
+        if (/^i?frame$/.test(request.destination ?? '')) {
+          return answered.then((got) => {
+            (page.visited ??= new Set()).add(request.url).add(got.url);
+            return got;
+          });
+        }
+        return answered;
       },
       log: (level, text) => {
         if (process.env.WPT_DEBUG) {
@@ -1472,7 +1483,7 @@ function Tab(props: {
       ...(main && display && { foldingScreen: display }),
       ...(main && orientation && { screenOrientation: orientation }),
       baseUrl: at,
-      visitedLinks: ownPageVisited(at),
+      visitedLinks: (url) => url === at || !!page.visited?.has(url),
       // a browser's own defaults, as `wpt.tsx` has them: `medium` is 16px
       // and the default face a serif one. Left to the palette, a document
       // was 14px sans-serif, and a test that sets `font: 16px Ahem` beside
@@ -3119,13 +3130,3 @@ for (const test of tests) {
 }
 await show(null);
 process.exit(0);
-
-/**
- * The links a page in a browser finds visited: its own address, which the
- * browser has in its history from the moment it shows the page, and
- * nothing else, `#` after it another address. WPT's `:visited` tests link
- * to `""` for that reason.
- */
-function ownPageVisited(page: string): (url: string) => boolean {
-  return (url) => url === page;
-}

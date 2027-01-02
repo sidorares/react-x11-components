@@ -149,6 +149,7 @@ import {
 } from './agent-cluster.js';
 import type {
   HtmlSessionHistory,
+  NotRestored,
   SessionArrival,
   SessionRecord,
 } from './session.js';
@@ -892,7 +893,8 @@ export class ScriptRunner {
         releaseAnimationClock();
         this.host.taskEnded();
         if (took >= LONG_TASK_MS) this._longTask(from, took);
-        this.host.longFrames?.task(from, took);
+        if (this.host.longFrames) this.host.longFrames.task(from, took);
+        else if (took >= LONG_TASK_MS) this._unwatchedFrame(from, took);
       },
       notesRuns: () => this.host.longFrames !== null,
       ran: (module, url, start, execution) =>
@@ -911,7 +913,7 @@ export class ScriptRunner {
     this.host.entries = this.engine;
     this.host.watchFrames = () => this.noteFrames(true);
     registerEntries(this.engine, this.host, incumbentEngine);
-    this.host.letGo = () => this._letGo();
+    this.host.letGo = (reason) => this._letGo(reason);
     // a kept document's timers wait what they had left once it is shown
     this.engine.onThaw = () => this.host.resumeTimers();
     this.host.scriptConnected = (request) => this.add(request);
@@ -963,6 +965,7 @@ export class ScriptRunner {
           }
         },
         reactivate: (view) => this.reactivate(view),
+        notRestored: () => this._notRestored(),
         destroy: () => this.dispose(),
       });
     }
@@ -1074,20 +1077,25 @@ export class ScriptRunner {
     // and one of a blob URL this realm made read from the realm as it is
     // asked for, since no network has the URL, and only where the blob's
     // type is a script's, as a module's response has to be
-    this.host.workletFetch = (url, destination, credentials) => {
+    this.host.workletFetch = (url, destination, credentials, from) => {
       if (url.startsWith('blob:')) {
         const text = this._blobSource(url);
         const type = this.engine.call('__blobType', [url]);
         return Promise.resolve(
           text !== null && blobModuleAllowed(String(type ?? ''), 'javascript')
-            ? text
+            ? { text, url, policy: '' }
             : null,
         );
       }
-      return this._scriptFrom(url, null, true, 'javascript', null, {
-        destination,
-        credentials,
-      }).then((script) => script?.text ?? null);
+      return this._scriptFrom(
+        url,
+        null,
+        true,
+        'javascript',
+        null,
+        { destination, credentials },
+        from ?? null,
+      );
     };
     slot?.adopt(this);
     // a window goes by the name it was opened under, and a frame's by its
@@ -1802,6 +1810,29 @@ export class ScriptRunner {
     }
   }
 
+  /** A long task of a document that notes no frames yet, for the page that
+   *  reads its timeline or observes them `buffered` later: a frame of its
+   *  own, saying when it was and how long and nothing of what ran in it,
+   *  which nobody noted. */
+  private _unwatchedFrame(from: number, took: number): void {
+    queueMicrotask(() => {
+      if (this._disposed || this.engine.frozen) return;
+      this.engine.call('__longFrame', {
+        start: this.host.local(from),
+        duration: took,
+        renderStart: 0,
+        styleStart: 0,
+        style: 0,
+        layout: 0,
+        blocking: took - LONG_TASK_MS,
+        uiEvent: 0,
+        scripts: [],
+        whose: 'self',
+        frame: 0,
+      });
+    });
+  }
+
   /** A long frame of this document's: told to its page, and, where it drew,
    *  to each page of its origin around it, by whose the scripts were to it.
    *  A microtask later, since this is the end of one of its tasks. */
@@ -2289,9 +2320,12 @@ export class ScriptRunner {
     try {
       while (!this._disposed && this._inOrder[0]?.ready) {
         const { queued, code } = this._inOrder.shift()!;
+        const { element } = queued.request;
         try {
-          await this._run(queued, code);
+          // a stream's that was aborted runs nothing
+          if (!this.host.streamCut.has(element)) await this._run(queued, code);
         } finally {
+          this.host.orderedScriptRan(element);
           this._delayed();
         }
       }
@@ -2890,6 +2924,9 @@ export class ScriptRunner {
     hiding = false,
   ): boolean {
     if (this._disposed || this._ready !== 'complete') return false;
+    // a parse a script stopped leaves no document to go back to, and an
+    // error page is asked for again (HTML 7.4.1, "not restored reasons")
+    if (this.host.parserAborted || this._refusedStatus()) return false;
     if (hiding ? this.host.heldBeside : this.host.connected) return false;
     // a window another reaches stays where it can be reached, as Chrome
     // keeps such a page out of its cache
@@ -2899,6 +2936,77 @@ export class ScriptRunner {
     }
     return true;
   }
+
+  /** Whether the response the document came in was no `ok` one. */
+  private _refusedStatus(): boolean {
+    const status = this.host.navigationTiming?.hops.at(-1)?.status;
+    return status !== undefined && (status < 200 || status > 299);
+  }
+
+  /**
+   * What would keep the document as it stands out of the back-forward cache,
+   * and its frames' documents (HTML 7.4.1, "not restored reasons"), which
+   * the one a step back makes again reads in its navigation entry. A frame's
+   * of another origin says nothing but how its element is written, and that
+   * it is what kept the page out is `masked` at the top.
+   */
+  private _notRestored(): NotRestored {
+    const top = this.host;
+    let masked = false;
+    const named = (frame: Element) => ({
+      src: frame.attribs.src ?? null,
+      id: frame.attribs.id ?? null,
+      name: frame.attribs.name ?? null,
+    });
+    const reasonsOf = (runner: ScriptRunner): string[] => {
+      const { host } = runner;
+      const why: string[] = [];
+      if (host.parserAborted) why.push('parser-aborted');
+      if (runner._refusedStatus()) why.push('response-status-not-ok');
+      if (host.socketsOpen) why.push('websocket');
+      why.push(...host.heldReasons);
+      return why;
+    };
+    const childrenOf = (runner: ScriptRunner, doc: Document): NotRestored[] =>
+      runner.host.framesIn(doc).map((shown) => {
+        const seat = runner._seats.get(shown.document)?.runner;
+        const own = seat
+          ? seat.host.origin === top.origin && top.origin !== 'null'
+          : runner.host.origin === top.origin && shown.own;
+        const children = seat
+          ? childrenOf(seat, seat.host.document)
+          : childrenOf(runner, shown.document);
+        const reasons = seat ? reasonsOf(seat) : [];
+        if (own) {
+          // a `srcdoc` document's realm is at its container's address
+          const local = !seat || shown.url.startsWith('about:');
+          const url = local ? shown.url : seat.host.url;
+          return { url, ...named(shown.frame), reasons, children };
+        }
+        if (reasons.length) masked = true;
+        const hidden = { url: null, reasons: null, children: null };
+        return { ...hidden, ...named(shown.frame) };
+      });
+    const children = childrenOf(this, top.document);
+    const reasons = reasonsOf(this);
+    const said = (of: NotRestored): boolean =>
+      !!of.reasons?.length || !!of.children?.some(said);
+    // and what has no name of its own in HTML: a window another reaches, a
+    // document not loaded yet, one the cache let go of since
+    if (masked || (!reasons.length && !children.some(said))) {
+      reasons.push('masked');
+    }
+    return (this._notRestoredSaid = {
+      url: top.url,
+      src: null,
+      id: null,
+      name: null,
+      reasons,
+      children,
+    });
+  }
+  /** What the session was last told of why, which it keeps. */
+  private _notRestoredSaid: NotRestored | null = null;
 
   /** Whether this document or a frame's in a realm of its own has a
    *  WebSocket open. */
@@ -2965,8 +3073,10 @@ export class ScriptRunner {
   /** Something a frozen document cannot go on with came to it: it goes, as
    *  one the cache drops, with the page it is in, which a frame's document
    *  is kept as a part of. It is told nothing (`dispose`). */
-  private _letGo(): void {
+  private _letGo(reason?: string): void {
     const top = this.topmost;
+    // what its entry says once it is loaded again, if that has a name
+    if (reason && top._notRestoredSaid) top._notRestoredSaid.reasons = [reason];
     queueMicrotask(() => top.dispose());
   }
 
@@ -3209,6 +3319,8 @@ export class ScriptRunner {
     // one from a file writes nothing that would replace the document
     // (HTML's ignore-destructive-writes counter)
     if (request.src) this.host.ignoreWrites++;
+    this.engine.nextInteraction =
+      this.host.soft?.sourceOf(request.element) ?? 0;
     try {
       // an inline one the parser met at its place in the document, as a
       // browser numbers its lines and columns
@@ -3294,6 +3406,7 @@ export class ScriptRunner {
       ...(this.host.sandbox & SB_ORIGIN && { opaqueOrigin: true }),
       // a worklet's module is no `script` to the server (`Sec-Fetch-Dest`)
       ...(worklet && { destination: worklet.destination }),
+      ...(worklet?.credentials === 'omit' && { omitCredentials: true }),
       // under what its importer's response said, its element's referrer
       // policy, or its document's
       referrerPolicy:

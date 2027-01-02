@@ -277,7 +277,49 @@ scripted(
       })();
     </script>`,
     );
-    assert.equal(await page.until('out'), '2|2|in||text');
+    // the template in the markers' place, and the text at once (HTML
+    // 13.2.6.1, "flush pending text")
+    assert.equal(await page.until('out'), '2|3|in||text');
     page.unmount();
   },
 );
+
+scripted(
+  'a sanitizer judges the template a shadow root was declared by, and a policy is handed a copy of it',
+  async () => {
+    const page = await policed(
+      '',
+      `<div id="d"></div><script>
+      var out = [], d = document.getElementById('d');
+      var html = '<p><template shadowrootmode="open"><b>s</b></template>l</p>';
+      var show = function () {
+        var p = d.firstElementChild;
+        out.push((p && p.shadowRoot ? p.shadowRoot.innerHTML : '-') + ' ' + d.innerHTML);
+      };
+      d.setHTMLUnsafe(html, { sanitizer: {} }); show();
+      d.setHTMLUnsafe(html, { sanitizer: { removeElements: ['template'] } }); show();
+      d.setHTMLUnsafe(html, { sanitizer: { replaceWithChildrenElements: ['template'] } }); show();
+      d.setHTMLUnsafe(html, { sanitizer: { removeAttributes: ['shadowrootmode'] } }); show();
+      console.log('out ' + out.join('|'));
+    </script>`,
+    );
+    assert.deepEqual((await page.until('out')).split('|'), [
+      '<b>s</b> <p>l</p>',
+      '- <p>l</p>',
+      '- <p>l</p>',
+      '- <p><template><b>s</b></template>l</p>',
+    ]);
+    page.unmount();
+  },
+);
+
+test('sanitizeNodes: no animation of an href is kept, whatever its prefix', () => {
+  const nodes = parseFragment(
+    '<svg><set attributeName="y:href"></set><set attributeName="a:href:b"></set></svg>',
+  );
+  const kept = sanitizeNodes(nodes, { comments: false, javascriptURLs: false });
+  assert.equal(
+    getOuterHTML(kept),
+    '<svg><set/><set attributeName="a:href:b"/></svg>',
+  );
+});

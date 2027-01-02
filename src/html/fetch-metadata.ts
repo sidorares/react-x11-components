@@ -50,6 +50,8 @@ export interface FetchMetadata {
    *  `no-cors` request carries no cookies once it has left that document's
    *  origin (Fetch, "Cross-Origin-Embedder-Policy allows credentials"). */
   credentialless?: boolean;
+  /** Its request says to send none, wherever it goes. */
+  omitCredentials?: boolean;
   /** What client hints a request to a URL carries, asked at each hop, since
    *  a policy says which origins are told (`ResourceRequest.clientHints`). */
   hints?: (url: string) => Record<string, string>;

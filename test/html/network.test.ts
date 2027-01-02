@@ -642,6 +642,19 @@ test('with a jar, a login’s cookies are kept from its redirect and sent on eve
     'GET /a.png session=alice; theme=dark',
     'GET /api session=alice; theme=dark',
   ]);
+  // and a worklet's module asked for with `omit` none, though its own
+  // document's server answers it
+  seen.length = 0;
+  await network.load(
+    `${origin}/w.js`,
+    'script',
+    `${origin}/home`,
+    undefined,
+    { origin, mode: 'anonymous' },
+    undefined,
+    { omitCredentials: true },
+  );
+  assert.deepEqual(seen, ['GET /w.js -']);
   assert.equal(network.cookies, jar);
 });
 
@@ -1777,6 +1790,13 @@ test('an image a server answers with an error status is its body where that is a
     element: new Element('img', {}),
   });
   assert.equal(picture?.kind, 'image');
+  // an `<object>` shows its fallback there (HTML 4.8.7; Acid3's test 16)
+  const held = await resources({
+    url: `${site}/picture/object`,
+    kind: 'image',
+    element: new Element('object', {}),
+  });
+  assert.equal(held, null);
   const page = await resources({
     url: `${site}/page404`,
     kind: 'image',

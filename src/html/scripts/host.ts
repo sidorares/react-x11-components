@@ -19,6 +19,8 @@
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
 import type { LongFrames } from './long-frames.js';
+import { SoftPaints } from './soft-paints.js';
+import { comparePatterns, generateComponent } from './url-pattern-parts.js';
 import { GAP_RULE_SHORTHANDS } from '../css/gap-rule-specified.js';
 import { CORNER_SIDE_NAMES, cornerSideNames } from '../css/corner-sides.js';
 import { clampLonghands, collapseClamps } from '../css/line-clamp.js';
@@ -155,6 +157,8 @@ import {
   declareAdopts,
   setAdoptedBy,
   streamingFragment,
+  declaredShadow,
+  type StreamedPiece,
   noteDefaultStyle,
   notePreferredSet,
   frameInserted,
@@ -300,6 +304,8 @@ import {
   choosesSource,
   imageUrlOf,
   unendedScript,
+  blocksParser,
+  textIn,
 } from '../dom.js';
 import { markerPlace } from '../marker-stand-ins.js';
 import { scrollMarkerState } from '../scroll-marker-state.js';
@@ -703,6 +709,7 @@ import {
 import type { CspPolicy, CspRequest } from '../csp.js';
 import type { PaintAnswer, PaintAsk } from '../painted.js';
 import { PageWorklets } from './worklet-host.js';
+import type { WorkletImporter, WorkletSeams } from './worklet-host.js';
 import type { CookieListItem, HtmlDocumentCookies } from '../cookies.js';
 import { publicSuffixList, publicSuffixNow } from '../cookies.js';
 import { MemoryStorageArea, defaultStorage } from '../storage.js';
@@ -5066,20 +5073,6 @@ function originOf(url: string): string {
   }
 }
 
-/** The elements whose content HTML's parser reads as text, whatever it
- *  holds (HTML 13.4, the fragment case): `<noscript>` among them where
- *  scripts run, as they do in a document this host serves. */
-const RAW_TEXT = new Set([
-  'script',
-  'style',
-  'xmp',
-  'iframe',
-  'noembed',
-  'noframes',
-  'noscript',
-  'plaintext',
-]);
-
 /**
  * A sheet's text as CSSOM's list of rules, each its text (CSS Syntax 3,
  * "consume a list of rules", as far as where each ends): at the `}` that
@@ -5496,6 +5489,8 @@ export interface Entries {
   /** How long the task under way may still wait on an op, in ms
    *  (`ScriptEngine.waitLeft`). */
   readonly waitLeft?: number;
+  /** The user's interaction the page's code runs for (`ScriptEngine`). */
+  interaction?(): number;
   /** How long the page's tasks have taken, in ms (`ScriptEngine.busy`). */
   readonly busy?: number;
   /** Whether an entry has timed out since last asked (`ScriptEngine`): the
@@ -5790,6 +5785,27 @@ function rereferred(
   };
 }
 
+/** What of a navigation entry is a time on this thread's clock. */
+const NAVIGATION_TIMES = [
+  ...ENTRY_TIMES,
+  'unloadEventStart',
+  'unloadEventEnd',
+  'domInteractive',
+  'domContentLoadedEventStart',
+  'domContentLoadedEventEnd',
+  'domComplete',
+  'loadEventStart',
+  'loadEventEnd',
+  'duration',
+];
+
+/** `DomShared.frameTimes`'s. */
+interface FrameTimes {
+  parsed: number;
+  load?: { start: number; end: number };
+  unloaded?: { start: number; end: number };
+}
+
 export class DomShared {
   /** The page's shared workers, by the origin that made each, its script
    *  and its name (HTML 10.2.6.4, "the SharedWorker constructor"): one
@@ -5825,6 +5841,10 @@ export class DomShared {
    *  (HTML 7.4.2.2, "navigate": the initiator origin snapshot and the about
    *  base URL), whatever the document around it is. */
   readonly blankInitiators = new WeakMap<Document, BlankInitiator>();
+  /** When each frame's document came to be and its load got where, on this
+   *  thread's clock, and when the one before it in the frame unloaded where
+   *  the way here let it know (Navigation Timing 2, 4). */
+  readonly frameTimes = new WeakMap<Document, FrameTimes>();
   /** The base URL of the document around each `srcdoc` one as that was made
    *  (HTML 7.1.1, the about base URL), whatever it comes to later. A base
    *  alone, which a `<base>` may name any site in: whose origin such a
@@ -6480,7 +6500,7 @@ export class DomHost {
   private _keptFocus: Element | null = null;
   /** The document in the back-forward cache let go of, with the page it is
    *  in (`ScriptRunner._letGo`): what it holds another asked about. */
-  letGo: (() => void) | null = null;
+  letGo: ((reason?: string) => void) | null = null;
   /** Where a script with a source, or a module, that a page's script put
    *  in is handed as it goes in (`ScriptRunner.add`), so the scripts that
    *  run in order run in the order they went in (`_prepareScript`). */
@@ -7422,7 +7442,8 @@ export class DomHost {
         url: string,
         destination: string,
         credentials: string,
-      ) => Promise<string | null>)
+        from?: WorkletImporter,
+      ) => ReturnType<WorkletSeams['fetch']>)
     | null = null;
   /** The page's worklets, made as it first adds a module to one. */
   private _workletsMade: PageWorklets | null = null;
@@ -7432,8 +7453,8 @@ export class DomHost {
     return (this._workletsMade ??= new PageWorklets({
       // the document's clock, which starts at its own time origin
       now: () => performance.now() - this.clockFrom,
-      fetch: (url, destination, credentials) =>
-        this.workletFetch?.(url, destination, credentials) ??
+      fetch: (url, destination, credentials, from) =>
+        this.workletFetch?.(url, destination, credentials, from) ??
         Promise.resolve(null),
       // what the document's enforced policies let be compiled, which a
       // worklet's global is held to natively (CSP 3, 4.4)
@@ -9627,6 +9648,17 @@ export class DomHost {
     // key after it
     this._lcpWalked = { key: this._handle.contentKey?.() ?? '', found };
     const at = performance.now();
+    // what is rendered no more, as a carousel's slide that went, is timed
+    // again once it is
+    for (const el of this._elementsShown) {
+      const shown = this._handle.checkVisibility?.(el, {
+        opacity: false,
+        visibility: false,
+      });
+      if (shown !== false) continue;
+      this._elementsShown.delete(el);
+      this._elementsTold.delete(el);
+    }
     for (const c of found) {
       if (c.timed) this._timesElements = true;
       if (this._lcpSeen.get(c.el)?.has(c.url)) continue;
@@ -9637,14 +9669,69 @@ export class DomHost {
     return found;
   }
 
+  /** Whose the page's changes are, where it observes soft navigations or
+   *  what its interactions paint, and null where it does not. */
+  soft: SoftPaints | null = null;
+
+  /** A change of the page's, marked as the interaction's it was made for
+   *  (Soft Navigations, 6.1.1): a node put in, and one whose class, style,
+   *  source or text is another. */
+  private _softMarked(change: HtmlChange): void {
+    const by = this.entries?.interaction?.();
+    if (!by) return;
+    if (change.type === 'childList') {
+      for (const node of change.addedNodes ?? []) {
+        this.soft!.mark(node as AnyNode, by);
+      }
+    } else if (
+      change.type === 'characterData' ||
+      (change.type === 'attributes' &&
+        (change.attributeName === 'class' ||
+          change.attributeName === 'style' ||
+          change.attributeName === 'value' ||
+          NAMES_SOURCE.has(change.attributeName ?? '')))
+    ) {
+      this.soft!.mark(change.target as AnyNode, by);
+    }
+  }
+
+  /** The element whose lines a text is on: the nearest up that is no inline
+   *  box. */
+  private _blockOfText(text: Text): Element | null {
+    let at: AnyNode | null = text.parent;
+    while (at instanceof Element) {
+      const display = this._handle.computedStyle(at)?.display;
+      if (display !== 'inline' && display !== 'contents') return at;
+      const up: AnyNode | null = at.parent;
+      at = up instanceof ShadowRoot ? up.host : up;
+    }
+    return null;
+  }
+
+  /** What each interaction painted this frame, as `_lcpTake` says the
+   *  document's, the interaction's number first. */
+  private _softTake(): [number, number, number, string, number][] | null {
+    if (!this.soft) return null;
+    const taken = this.soft.take(this._lcpWalk());
+    if (!taken.length) return null;
+    return taken.map(([by, c]) => [
+      by,
+      this.idOf(c.el),
+      c.size,
+      c.url,
+      c.url ? this.local(this._foundAt(c)) : 0,
+    ]);
+  }
+
   /** Whether a candidate not yet considered paints larger than the largest
    *  reported, which a frame reports (`lcp`). */
   private _lcpWaiting(): boolean {
-    if (!this._lcpOn && !this._timesElements) return false;
+    if (!this._lcpOn && !this._timesElements && !this.soft) return false;
     // a candidate is something painted, and a layout owed is a paint to
     // come, which asks again (`painted`): walked now, the boxes are laid
     // out from a timer while the page is still changing them
     if (this._handle.layoutPending?.()) return false;
+    if (this.soft?.owed(this._lcpWalk())) return true;
     for (const c of this._lcpWalk()) {
       if (c.timed && this._elementOwed(c)) return true;
       if (c.timed && this._containerOwed(c)) return true;
@@ -9688,6 +9775,9 @@ export class DomHost {
   private _timesElements = false;
   /** What each such element was told of: an image by its URL, '' its text. */
   private _elementsTold = new WeakMap<Element, Set<string>>();
+
+  /** Those of them that had a box when last looked at. */
+  private _elementsShown = new Set<Element>();
 
   /** Whether a timed candidate has an entry to come: once an image and
    *  once its text, and none in a shadow tree. */
@@ -9751,13 +9841,23 @@ export class DomHost {
   /** When the user last pressed or typed: a shift within half a second of
    *  one is theirs (2.2, `hadRecentInput`). */
   private _inputAt = 0;
+  private _shiftLater: ReturnType<typeof setTimeout> | null = null;
 
   /** The document painted: how it shifted since the paint before is told
-   *  to a page that observes it. One a layout is owed for has a paint to
-   *  come, which asks again. */
-  shiftPainted(): void {
+   *  to a page that observes it. One a layout is owed for is looked at once
+   *  that is made, by the paint it brings or by a later look where it moved
+   *  nothing anyone sees and brings none; for a second at most. */
+  shiftPainted(looks = 30): void {
     if (this._shiftsAt === null || this._disposed || !this.entries) return;
-    if (this._handle.layoutPending?.()) return;
+    if (this._handle.layoutPending?.()) {
+      if (looks > 0) {
+        this._shiftLater ??= setTimeout(() => {
+          this._shiftLater = null;
+          this.shiftPainted(looks - 1);
+        }, 32);
+      }
+      return;
+    }
     const key = this._handle.contentKey?.() ?? '';
     if (key === this._shiftsAt) return;
     this._shiftsAt = key;
@@ -9792,6 +9892,7 @@ export class DomHost {
     let out: unknown[] | null = null;
     for (const c of this._lcpWalk()) {
       if (!c.timed || !this._elementOwed(c)) continue;
+      this._elementsShown.add(c.el);
       let told = this._elementsTold.get(c.el);
       if (!told) this._elementsTold.set(c.el, (told = new Set()));
       told.add(c.url);
@@ -11213,6 +11314,30 @@ export class DomHost {
     return !!this._socketsMade?.open;
   }
 
+  /** Whether a script stopped the document's parse (`window.stop()`). */
+  parserAborted = false;
+
+  /** Why each connection of `heldBeside` keeps the document out of the
+   *  back-forward cache, as HTML names them. */
+  get heldReasons(): string[] {
+    const why: string[] = [];
+    if (this._peersMade?.open) why.push('rtc');
+    if (this.workers?.connected) why.push('websocket');
+    return why;
+  }
+
+  /** The frames in one of this realm's documents and what each shows, in
+   *  the document's order, with whether a document with no realm of its own
+   *  is of this one's origin. */
+  framesIn(doc: Document): (FrameShown & { own: boolean })[] {
+    const shown = this.frames().filter((f) => documentHolding(f.frame) === doc);
+    return this._inDocOrder(shown).map((f) => ({
+      ...f,
+      url: this._frameAt.get(f.frame) ?? 'about:blank',
+      own: this._reaches(f.frame),
+    }));
+  }
+
   /** Whether a connection but its own WebSockets is open. */
   get heldBeside(): boolean {
     return (
@@ -11821,7 +11946,9 @@ export class DomHost {
     const to = deep ? DomUtils.findAll(isScript, [copy]) : [copy as Element];
     for (let i = 0; i < from.length && i < to.length; i++) {
       this._forceAsync.set(to[i], true);
-      if (this.inert.has(from[i])) this.inert.add(to[i]);
+      if (this.inert.has(from[i]) || unendedScript(from[i])) {
+        this.inert.add(to[i]);
+      }
     }
   }
 
@@ -14892,7 +15019,8 @@ export class DomHost {
         // and with `runScripts`, its scripts unmarked, to run as they go
         // in: but one the parse left with no end tag, which stays started
         // (HTML 13.2.6.4.8)
-        if (c === 2) this._unstart(kids);
+        // (`innerHTML`'s, 3, with no declarative shadow roots)
+        if (c === 2 || c === 3) this._unstart(kids);
         // and what a template is handed is its content's, one that has one
         // keeping it (HTML 8.4, the `innerHTML` setter)
         this._replaceAll(
@@ -14909,20 +15037,24 @@ export class DomHost {
       'adjacent',
       function (op, a, b, c, d) {
         const node = this._node(a) as ChildNode;
-        const where = text(b);
+        // where, then whether its scripts run, and `d` a sanitizer's JSON
+        const [where, run] = text(b).split(':');
         const inside = where === 'afterbegin' || where === 'beforeend';
-        // an HTML document's `<html>` is no context of `insertAdjacentHTML`'s,
-        // `d`: a `<body>` is (HTML 8.5, step 3), as no element is.
+        // an HTML document's `<html>` is no context of `insertAdjacentHTML`'s: a `<body>` is (HTML 8.5, step 3), as no element is.
         // `outerHTML`'s keeps it
         const around = inside ? node : node.parent;
         const context =
-          d === true &&
+          where !== 'outer' &&
           around instanceof Element &&
           tagOf(around) === 'html' &&
           !this._xml.has(this._ownerOf(around))
             ? null
             : around;
-        const kids = this._parseIn(context, text(c));
+        const kids = this._insertable(
+          this._parseIn(context, text(c)),
+          typeof d === 'string' ? d : null,
+          run === '1',
+        );
         this._judgeSet(node, kids);
         // `outerHTML`'s: the element replaced by the fragment, as one change
         // (HTML 8.5.1, "replace a child with a fragment"), which an observer
@@ -14975,6 +15107,7 @@ export class DomHost {
             place.context,
             false,
             sanitizer === null && this._patchDefined,
+            isQuirksDocument(this._ownerOf(place.parent)),
           ),
           sanitizer,
           flags[1] === '1',
@@ -14991,18 +15124,21 @@ export class DomHost {
     // the HTML streaming methods (HTML 8.5.4): a parser for the place,
     // made ready as the stream is, its number handed to the page
     [
+      'insertionPlace',
+      function (op, a, b, c, d) {
+        const place = this._insertionPlace(this._node(a), text(b), !!c);
+        if (c && place) DomHost._refuseScript(place.context);
+        return null;
+      },
+    ],
+    [
       'streamHtml',
       function (op, a, b, c, d) {
         const where = text(b);
         const flags = text(c);
         const node = this._node(a);
         const place = this._insertionPlace(node, where, true)!;
-        if (DomHost._scriptContext(place.context)) {
-          throw new DomError(
-            'NotSupportedError',
-            'A script element takes no stream of HTML.',
-          );
-        }
+        DomHost._refuseScript(place.context);
         if (where === 'set') this._replaceAll(place.parent, []);
         if (where === 'replace') this._take(node as ChildNode);
         const n = this._htmlStreamNext++;
@@ -15011,11 +15147,14 @@ export class DomHost {
             place.context,
             true,
             typeof d !== 'string' && this._patchDefined,
+            typeof d === 'string',
           ),
           parent: place.parent,
           before: place.before,
           sanitizer: typeof d === 'string' ? d : null,
           runScripts: flags[1] === '1',
+          held: null,
+          deferred: [],
         });
         return n;
       },
@@ -15026,7 +15165,9 @@ export class DomHost {
         const stream = this._htmlStreams.get(Number(a));
         if (!stream)
           throw new DomError('InvalidStateError', 'The stream ended.');
-        this._streamPut(Number(a), stream.parser.write(text(b)));
+        stream.parser.write(text(b), (piece) =>
+          this._streamPut(Number(a), piece),
+        );
         return null;
       },
     ],
@@ -15036,18 +15177,48 @@ export class DomHost {
         const stream = this._htmlStreams.get(Number(a));
         if (!stream)
           throw new DomError('InvalidStateError', 'The stream ended.');
+        let ended = true;
         try {
-          this._streamPut(Number(a), stream.parser.end());
+          ended = stream.parser.end((piece) =>
+            this._streamPut(Number(a), piece),
+          );
         } finally {
-          this._htmlStreams.delete(Number(a));
+          if (ended) this._htmlStreams.delete(Number(a));
         }
+        if (ended) this._streamDeferred(stream.deferred);
+        return ended;
+      },
+    ],
+    // the script it waited for has run
+    [
+      'streamHtmlResume',
+      function (op, a, b, c, d) {
+        this._htmlStreams
+          .get(Number(a))
+          ?.parser.resume((piece) => this._streamPut(Number(a), piece));
         return null;
       },
     ],
     [
       'streamHtmlAbort',
       function (op, a, b, c, d) {
-        this._htmlStreams.delete(Number(a));
+        // what is open is popped, with what it holds so far (HTML 8.5.4,
+        // "abort a fragment parser"), its scripts run by nothing
+        const stream = this._htmlStreams.get(Number(a));
+        if (!stream) return null;
+        stream.runScripts = false;
+        if (stream.held) {
+          this.streamCut.add(stream.held);
+          this.renderUnblock(stream.held);
+        }
+        for (const el of stream.deferred) this.renderUnblock(el);
+        try {
+          stream.parser.abort((piece) => this._streamPut(Number(a), piece));
+        } catch {
+          // the place it went has gone
+        } finally {
+          this._htmlStreams.delete(Number(a));
+        }
         return null;
       },
     ],
@@ -17057,7 +17228,10 @@ export class DomHost {
           this._frameLoads.set(frame, (this._frameLoads.get(frame) ?? 0) + 1);
           this._frameDone(frame);
         }
-        if (doc === this.document) this._seams.stopWindow?.();
+        if (doc === this.document) {
+          if (b) this.parserAborted = true;
+          this._seams.stopWindow?.();
+        }
         return null;
       },
     ],
@@ -17798,18 +17972,43 @@ export class DomHost {
           : node instanceof Document
             ? (this._frameClocks.get(node) ?? null)
             : null;
-        const fields =
-          clock &&
-          navigationFields(
-            clock,
-            own ? this._origin() : this._originOfDocument(node as Document),
-          );
-        if (!fields) return '';
-        for (const key of ENTRY_TIMES) {
-          const times = fields as unknown as Record<string, number>;
-          if (times[key]) times[key] = this.local(times[key]);
+        const times: Record<string, unknown> = {
+          ...(clock &&
+            navigationFields(
+              clock,
+              own ? this._origin() : this._originOfDocument(node as Document),
+            )),
+        };
+        const at = this._s.frameTimes.get(node as Document);
+        const unloaded = (own && this.arrival?.unloaded) || at?.unloaded;
+        if (unloaded) {
+          times.unloadEventStart = unloaded.start;
+          times.unloadEventEnd = unloaded.end;
         }
-        return JSON.stringify(fields);
+        // a document with a realm of its own times its own parse and load
+        if (at && !own) {
+          times.domInteractive = at.parsed;
+          times.domContentLoadedEventStart = at.parsed;
+          times.domContentLoadedEventEnd = at.parsed;
+          if (at.load) times.domComplete = at.load.start;
+          if (at.load) times.loadEventStart = at.load.start;
+          if (at.load) times.loadEventEnd = at.load.end;
+          if (at.load) times.duration = at.load.end;
+        }
+        for (const key of NAVIGATION_TIMES) {
+          if (times[key]) times[key] = this.local(times[key] as number);
+        }
+        return JSON.stringify(times);
+      },
+    ],
+    [
+      'notRestored',
+      function (op, a, b, c, d) {
+        // what kept the document a step back loaded again from being shown
+        // as it was left (`./session.ts`)
+        const kept =
+          this._node(a) === this.document && this.arrival?.notRestored;
+        return kept ? JSON.stringify(kept) : '';
       },
     ],
     [
@@ -18973,9 +19172,26 @@ export class DomHost {
         const taken = this._lcpTake();
         const elements = this._elementsTake();
         const containers = this._containersTake();
-        return taken || elements || containers
-          ? JSON.stringify([taken, elements, containers])
+        const soft = this._softTake();
+        return taken || elements || containers || soft
+          ? JSON.stringify([taken, elements, containers, soft])
           : null;
+      },
+    ],
+    // a page observes soft navigations, or what an interaction paints: its
+    // changes are marked with the interaction's from now
+    [
+      'watchSoft',
+      function (op, a, b, c, d) {
+        this.soft ??= new SoftPaints((text) => this._blockOfText(text));
+        return null;
+      },
+    ],
+    // the interaction an element's source was set for
+    [
+      'softSource',
+      function (op, a, b, c, d) {
+        return this.soft?.sourceOf(this._element(a)) ?? 0;
       },
     ],
     // a page observes Element Timing or Container Timing: its elements are
@@ -22114,7 +22330,7 @@ export class DomHost {
           id: Number(a),
           tell: this._channelTold,
           frozen: () => !!this.entries?.frozen,
-          evict: () => this.letGo?.(),
+          evict: () => this.letGo?.('broadcastchannel-message'),
         };
         this._channels.set(Number(a), { key, end });
         // a worker's channels are its page process's (`HostSeams.broadcast`),
@@ -25818,6 +26034,7 @@ export class DomHost {
     // again, three seconds, at every page of messages a scroll loaded.
     if (!this._isDocument(at)) return;
     const doc = at as Document;
+    if (this.soft && doc === this.document) this._softMarked(change);
     if (doc === this.document) {
       this._changes.push(change);
       return;
@@ -27105,7 +27322,10 @@ export class DomHost {
       if (owed) this._fragmentOwed.add(owed);
       // its window first, where this realm runs its document
       if (doc && !this._s.realms.has(doc)) {
+        const start = performance.now();
         this.entries.call('__frameWindowLoad', [this.idOf(frame)]);
+        const times = this._s.frameTimes.get(doc);
+        if (times) times.load = { start, end: performance.now() };
       }
       this._fireFrameLoad(frame);
       this._frameDone(frame);
@@ -27456,7 +27676,11 @@ export class DomHost {
     // sent it (Navigation Timing 2, 4): kept by the document it brings
     const told = !this._frameSent.has(frame);
     const clock: ResourceClock | null = /^https?:/i.test(src)
-      ? { start: performance.now(), hops: [] }
+      ? {
+          start: performance.now(),
+          hops: [],
+          ...(referrerPolicy === 'no-referrer' && { unreferred: true }),
+        }
       : null;
     const initiatorUrl = clock && this.initiatorUrl();
     // the redirects it goes by, which its container's embedder policies are
@@ -28445,7 +28669,23 @@ export class DomHost {
       this._s.activated.add(doc);
     }
     // the one it shows unloads first, while it is still the frame's
+    const left = this._frames.get(frame);
+    const near =
+      !!left &&
+      !this._initialBlank.has(left) &&
+      origin !== 'null' &&
+      this._originOfDocument(left) === origin;
+    const clock = this._frameClocks.get(doc);
+    const went = performance.now();
     this._unloadFrameDocument(frame, { next: address });
+    const gone = performance.now();
+    this._s.frameTimes.set(doc, {
+      parsed: gone,
+      ...(near &&
+        (clock?.hops ?? []).every((hop) => originOf(hop.url) === origin) && {
+          unloaded: { start: went, end: gone },
+        }),
+    });
     this._tellFrameSteps();
     if (this._disposed) return;
     // HTML has a frame's `load` wait for its document to be completely
@@ -31325,19 +31565,8 @@ export class DomHost {
     }
     const name =
       context instanceof Element && !isForeign(context) ? context.name : '';
-    // the tokenizer starts in the element's own state, with no start tag of
-    // it for an end tag to match, and a NULL in it is U+FFFD (HTML 13.4)
-    if (RAW_TEXT.has(name)) {
-      return markup ? [new Text(markup.replace(/\0/g, '\ufffd'))] : [];
-    }
-    if (name === 'textarea' || name === 'title') {
-      const text = markup.replace(/<(?=\/)/g, '&lt;');
-      const held = parseFragment(`<${name}>${text}</${name}>`).find(
-        (k) => k instanceof Element && k.name === name,
-      );
-      const data = held ? DomUtils.textContent(held) : '';
-      return data ? [new Text(data)] : [];
-    }
+    const data = textIn(name, markup);
+    if (data !== null) return data ? [new Text(data)] : [];
     return this._parse(
       markup,
       declarative,
@@ -31348,6 +31577,7 @@ export class DomHost {
       !context ||
         (this._ownerOf(context) === this.document && !inTemplate(context)),
       patching,
+      !!context && isQuirksDocument(this._ownerOf(context)),
     );
   }
 
@@ -31397,7 +31627,13 @@ export class DomHost {
       return {
         parent: target,
         before: where === 'prepend' ? (target.children[0] ?? null) : null,
-        context: node instanceof Element ? node : null,
+        // a shadow root's is its host (HTML 8.5.2)
+        context:
+          node instanceof Element
+            ? node
+            : node instanceof ShadowRoot
+              ? node.host
+              : null,
       };
     }
     const parent = node.parent;
@@ -31431,7 +31667,13 @@ export class DomHost {
       parent,
       before:
         where === 'before' ? (node as ChildNode) : (node as ChildNode).next,
-      context: parent instanceof Element ? parent : null,
+      // beside a child of a shadow root it is the root's host
+      context:
+        parent instanceof Element
+          ? parent
+          : parent instanceof ShadowRoot
+            ? parent.host
+            : null,
     };
   }
 
@@ -31443,6 +31685,16 @@ export class DomHost {
       tagOf(context) === 'script' &&
       namespaceOf(context) !== MATHML_NS
     );
+  }
+
+  /** A stream takes no script for its context. */
+  private static _refuseScript(context: Element | null): void {
+    if (DomHost._scriptContext(context)) {
+      throw new DomError(
+        'NotSupportedError',
+        'A script element takes no stream of HTML.',
+      );
+    }
   }
 
   /** What a parse made, made ready to insert (HTML 8.5.2, "parse HTML for
@@ -31493,6 +31745,10 @@ export class DomHost {
           this.inert.add(kid);
         }
       }
+    } else {
+      // no parser of the document's made them, so `async` is forced on in
+      // each (HTML 4.12.1)
+      this._unstart(kids);
     }
     return kids;
   }
@@ -31506,24 +31762,139 @@ export class DomHost {
       before: ChildNode | null;
       sanitizer: string | null;
       runScripts: boolean;
+      /** The script it waits for, and those that wait for its end. */
+      held: Element | null;
+      deferred: Element[];
     }
   >();
   private _htmlStreamNext = 1;
+  /** The scripts an aborted stream waited for, which never run. */
+  readonly streamCut = new WeakSet<Element>();
 
-  /** What a stream's parser settled, put where the stream inserts: before
-   *  the child it was made to go before, which has to be there still. */
-  private _streamPut(n: number, kids: ChildNode[]): void {
+  /** A script a stream put in that it reads no further than until it has
+   *  run, as the parser reads none past one of its own, or that runs once
+   *  the stream has closed (HTML 4.12.1.1, a `defer` script's and a
+   *  module's). True where the stream waits. */
+  private _streamScript(n: number, el: ChildNode): void {
+    const stream = this._htmlStreams.get(n)!;
+    if (
+      !stream.runScripts ||
+      !this.scriptConnected ||
+      !(el instanceof Element) ||
+      !isStyleOrScript(el) ||
+      tagOf(el) !== 'script' ||
+      unendedScript(el) ||
+      !this._inDocument(stream.parent)
+    ) {
+      return;
+    }
+    const module = scriptTypeOf(el) === 'module';
+    if (scriptUrlOf(el) === null && !module) return;
+    if (blocksParser(el, true)) {
+      this._forceAsync.set(el, false);
+      stream.held = el;
+    } else if (
+      el.attribs.async === undefined &&
+      (module || el.attribs.nomodule === undefined)
+    ) {
+      // run by nothing until then, the document's look at its scripts too
+      this.inert.add(el);
+      stream.deferred.push(el);
+    }
+  }
+
+  /** A script run in its order has: the stream that waited for it reads
+   *  on, in the page's realm, which hears what comes of it. */
+  orderedScriptRan(el: Element): void {
+    for (const [n, stream] of this._htmlStreams) {
+      if (stream.held !== el) continue;
+      stream.held = null;
+      this.entries?.call('__htmlStream', n);
+      return;
+    }
+  }
+
+  /** What a closed stream deferred, started in a task of its own. */
+  private _streamDeferred(scripts: readonly Element[]): void {
+    if (!scripts.length) return;
+    setTimeout(() => {
+      if (this._disposed) return;
+      for (const el of scripts) {
+        this.inert.delete(el);
+        this._forceAsync.set(el, false);
+        this._prepareScript(el);
+      }
+    }, 0);
+  }
+
+  /**
+   * What a stream's parser made of a piece of its markup, each node told as a
+   * parser's is: at the top, put where the stream inserts, before the child
+   * it was made to go before, which has to be there still, a text on the end
+   * of one just before that (HTML 13.2.6.1, "insert a character"); and below,
+   * where the parser put it already.
+   */
+  private _streamPut(n: number, { made, grown }: StreamedPiece): boolean {
     const stream = this._htmlStreams.get(n);
     if (!stream) throw new DomError('InvalidStateError', 'The stream ended.');
-    if (stream.before && stream.before.parent !== stream.parent) {
-      this._htmlStreams.delete(n);
-      throw hierarchy('The child the stream inserts before has moved.');
+    const { parent, before } = stream;
+    const tell = (upTo: number): void => {
+      while (grown.length && grown[0].at <= upTo) {
+        const { text: node, old } = grown.shift()!;
+        if (node.parent) this._changed(node, 'characterData', null, old);
+      }
+    };
+    grown = grown.slice();
+    const told = new Set<AnyNode>();
+    for (let i = 0; i < made.length; i += 1) {
+      tell(i);
+      const node = made[i];
+      if (node.parent) {
+        if (!told.has(node.parent)) {
+          this._insertable([node], null, stream.runScripts);
+          this._beforeScript(node);
+          this._streamScript(n, node);
+          this._childList(node.parent, [node], [], node.prev, node.next);
+          this._connected([node], node.parent);
+          this._patchWith([node], parent);
+        }
+        told.add(node);
+        continue;
+      }
+      if (before && before.parent !== parent) {
+        this._htmlStreams.delete(n);
+        throw hierarchy('The child the stream inserts before has moved.');
+      }
+      const last = before ? before.prev : parent.children.at(-1);
+      if (node instanceof Text && last instanceof Text) {
+        const old = last.data;
+        last.data += node.data;
+        this._changed(last, 'characterData', null, old);
+        continue;
+      }
+      for (const kid of this._insertable(
+        [node],
+        stream.sanitizer,
+        stream.runScripts,
+      )) {
+        this._beforeScript(kid);
+        this._streamScript(n, kid);
+        this._put(parent, [kid], before);
+        this._patchWith([kid], parent);
+        if (!this._inDocument(parent)) this._imagesMade([kid]);
+      }
+      told.add(node);
     }
-    if (!kids.length) return;
-    const made = this._insertable(kids, stream.sanitizer, stream.runScripts);
-    this._put(stream.parent, made, stream.before);
-    this._patchWith(made, stream.parent);
-    if (!this._inDocument(stream.parent)) this._imagesMade(made);
+    tell(Infinity);
+    return stream.held !== null;
+  }
+
+  /** What the custom elements put in before a script owe, run ahead of it:
+   *  the parser's reactions run as it puts each in (HTML 13.2.6.1). */
+  private _beforeScript(node: ChildNode): void {
+    if (this._custom && node instanceof Element && tagOf(node) === 'script') {
+      this.entries?.call('__parserInserted', [false, '']);
+    }
   }
 
   /** Whether a template's `is` names a customized built-in, which patches
@@ -31554,6 +31925,7 @@ export class DomHost {
     // a template's contents are its children here, which the walk takes
     return sanitizeNodes(nodes, config, {
       shadowRootOf: (el) => shadowRootOf(el),
+      declared: (el) => declaredShadow(el),
     });
   }
 
@@ -31614,6 +31986,7 @@ export class DomHost {
     context: Element | null = null,
     scripting = false,
     patching = true,
+    quirks = false,
   ): ChildNode[] {
     const kids = parseFragment(
       html,
@@ -31621,6 +31994,7 @@ export class DomHost {
       context,
       scripting,
       patching && this._patchDefined,
+      quirks,
     );
     for (const el of DomUtils.findAll((e) => e.name === 'script', kids)) {
       this.inert.add(el);
@@ -31832,6 +32206,29 @@ export class DomHost {
         return JSON.stringify({
           r: { parts, regExp: pattern.hasRegExpGroups },
         });
+      }
+      if (op === 'generate') {
+        const [part, text, protocol, groups] = JSON.parse(json) as [
+          string,
+          string,
+          string,
+          Record<string, string>,
+        ];
+        const scheme = new Pattern({ protocol });
+        const special = ['https', 'http', 'ws', 'wss', 'ftp', 'file'].some(
+          (name) => scheme.test({ protocol: name }),
+        );
+        return JSON.stringify({
+          r: generateComponent(part, text, groups, special),
+        });
+      }
+      if (op === 'compare') {
+        const [part, left, right] = JSON.parse(json) as [
+          string,
+          string,
+          string,
+        ];
+        return JSON.stringify({ r: comparePatterns(part, left, right) });
       }
       const [made, input, base] = JSON.parse(json) as [
         string,
@@ -37224,8 +37621,8 @@ export class DomHost {
     const cuts = !!(sandbox & SB_DOWNLOADS);
     const stop = new AbortController();
     // a hop the network follows is answered as it goes on to the next, with
-    // nothing known of the redirect's own response, which no timing allow
-    // check then passes but where it is the document's own origin
+    // the headers it names of the redirect's own response: where it names
+    // none, no timing allow check passes but of the document's own origin
     let hop: ResourceHop | null = clock
       ? { url: request.url, sent: performance.now() }
       : null;
@@ -37253,7 +37650,7 @@ export class DomHost {
               if (!clock || !hop) return go;
               const now = performance.now();
               hop.answered = now;
-              hop.headers = [];
+              hop.headers = from?.headers ?? [];
               if (go !== null) {
                 hop = { url: go, sent: now };
                 clock.hops.push(hop);
