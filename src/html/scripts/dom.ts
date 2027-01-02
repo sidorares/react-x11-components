@@ -47,6 +47,7 @@ import type { installNavigatorApis } from './navigator-apis.js';
 import type { installMachineApis } from './machine-apis.js';
 import type { installShapedText } from './shaped-text.js';
 import type { installPeripheralApis } from './peripheral-apis.js';
+import type { installBluetoothApis } from './bluetooth-apis.js';
 import type { installUsbApis } from './usb-apis.js';
 import type { installSensors } from './sensors.js';
 import type { installPressure } from './pressure.js';
@@ -157,6 +158,7 @@ export function installDom(
   machineApisApi: typeof installMachineApis,
   shapedTextApi: typeof installShapedText,
   usbApisApi: typeof installUsbApis,
+  bluetoothApisApi: typeof installBluetoothApis,
   sensorsApi: typeof installSensors,
   pressureApi: typeof installPressure,
   mediaRecorderApi: typeof installMediaRecorder,
@@ -79988,45 +79990,43 @@ export function installDom(
   const usbIsView = ArrayBuffer.isView;
   const usbStringify = JSON.stringify;
   let usbMade: ReturnType<typeof installUsbApis> | null = null;
+  const usbDeps = () => ({
+    call: call as Any,
+    EventTarget,
+    Event,
+    DOMException,
+    Promise: UsbPromise,
+    Map,
+    Uint8Array: UsbBytes,
+    DataView: UsbView,
+    isView: usbIsView,
+    stringify: usbStringify,
+    idlAttributes,
+    handlerProperty,
+    fire: (target: Any, event: Any) => {
+      dispatch(target, asTrusted(event));
+    },
+    docOf: (nav: Any) => {
+      const of = NAVIGATOR_DOCS.get(nav);
+      return of ? (of() ?? null) : undefined;
+    },
+    active: (doc: Any) =>
+      !!doc &&
+      !doc._unloaded &&
+      (doc === document ? call('fullyActive') !== false : activeToTheTop(doc)),
+    allowed: (feature: string, doc: Any, quiet = false) =>
+      call(
+        quiet ? 'featureAllowed' : 'featureUsed',
+        feature,
+        !doc || doc === document ? undefined : idOf(doc),
+      ) === true,
+    docId: (doc: Any) => (doc ? idOf(doc) : undefined),
+    hasTransientActivation: () => hasTransientActivation(),
+    bytesOfBase64,
+    base64OfBytes,
+  });
   const usbApis = (): Any =>
-    (usbMade ??= usbApisApi({
-      call: call as Any,
-      EventTarget,
-      Event,
-      DOMException,
-      Promise: UsbPromise,
-      Map,
-      Uint8Array: UsbBytes,
-      DataView: UsbView,
-      isView: usbIsView,
-      stringify: usbStringify,
-      idlAttributes,
-      handlerProperty,
-      fire: (target: Any, event: Any) => {
-        dispatch(target, asTrusted(event));
-      },
-      docOf: (nav: Any) => {
-        const of = NAVIGATOR_DOCS.get(nav);
-        return of ? (of() ?? null) : undefined;
-      },
-      active: (doc: Any) =>
-        !!doc &&
-        !doc._unloaded &&
-        (doc === document
-          ? call('fullyActive') !== false
-          : activeToTheTop(doc)),
-      allowed: (feature: string, doc: Any, quiet = false) =>
-        call(
-          quiet ? 'featureAllowed' : 'featureUsed',
-          feature,
-          !doc || doc === document ? undefined : idOf(doc),
-        ) === true,
-      docId: (doc: Any) => (doc ? idOf(doc) : undefined),
-      hasTransientActivation: () => hasTransientActivation(),
-      bytesOfBase64,
-      base64OfBytes,
-      worker: workerGlobal,
-    }));
+    (usbMade ??= usbApisApi({ ...usbDeps(), worker: workerGlobal }));
   // nothing the page has touched, nothing to tell it of
   navigatorEntries.push([
     '__usb',
@@ -80081,6 +80081,60 @@ export function installDom(
     lateInterfaces(USB_INTERFACES, () => usbApis().classes);
   };
   placeUsbApis();
+
+  // --- Web Bluetooth -----------------------------------------------------------
+  //
+  // `bluetooth-apis.ts`: `navigator.bluetooth` over the host's devices (the
+  // `bluetooth` op and `__bluetooth` entry), in a window alone.
+  const bluetoothParse = JSON.parse;
+  let bluetoothMade: ReturnType<typeof installBluetoothApis> | null = null;
+  const bluetoothApis = (): Any =>
+    (bluetoothMade ??= bluetoothApisApi({
+      ...usbDeps(),
+      Set,
+      parse: bluetoothParse,
+      fireAt: (targets: Any[], event: Any) => {
+        fireAt(targets, event);
+      },
+    }));
+  navigatorEntries.push([
+    '__bluetooth',
+    () => {
+      const message = input();
+      bluetoothMade?.told(message);
+    },
+  ]);
+  const BLUETOOTH_INTERFACES = [
+    'Bluetooth',
+    'BluetoothDevice',
+    'BluetoothRemoteGATTServer',
+  ];
+  /** `navigator.bluetooth` and its interfaces, a secure context's alone, and
+   *  `BluetoothUUID`, any window's. */
+  const placeBluetoothApis = (): void => {
+    const own = Object.getPrototypeOf(navigator);
+    const proto = own === Object.prototype ? navigator : own;
+    delete proto.bluetooth;
+    for (const name of BLUETOOTH_INTERFACES) delete G[name];
+    delete G.BluetoothUUID;
+    if (workerGlobal) return;
+    lateInterfaces(['BluetoothUUID'], () => bluetoothApis().classes);
+    if (call('secureContext') !== true) return;
+    const get = function (this: Any): Any {
+      if (NAVIGATOR_DOCS.get(this) === undefined) {
+        throw new TypeError('Illegal invocation');
+      }
+      return bluetoothApis().bluetooth(this);
+    };
+    Object.defineProperty(get, 'name', { value: 'get bluetooth' });
+    Object.defineProperty(proto, 'bluetooth', {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
+    lateInterfaces(BLUETOOTH_INTERFACES, () => bluetoothApis().classes);
+  };
+  placeBluetoothApis();
 
   // --- a device's motion and environment sensors ---------------------------------
   //
@@ -83759,6 +83813,7 @@ export function installDom(
       placePeripheralApis(service);
       placeMachineApis(!shared && !service);
       placeUsbApis(service);
+      placeBluetoothApis();
       // a dedicated worker's alone of the workers' (Generic Sensor,
       // `[Exposed=(DedicatedWorker, Window)]`)
       if (service || shared) {
