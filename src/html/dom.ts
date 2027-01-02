@@ -9648,17 +9648,34 @@ export function applyPatchesIn(
   }
 }
 
+/** What a stream's parser made of a piece of its markup. */
+export interface StreamedPiece {
+  /** Each node made since the last, in the order the parser put it there: one
+   *  with no parent goes where the stream inserts, and any other is in one
+   *  that did. */
+  made: ChildNode[];
+  /** The texts already handed over that grew, and what each held. */
+  grown: { text: Text; old: string; at: number }[];
+}
+
 /** A fragment parser fed a piece at a time, for the HTML streaming methods
- *  (HTML 8.5.4, "stream HTML"): `write` hands back what the markup so far
- *  has settled, and `end` the rest. What is settled is every top-level
- *  node but a last one still open or a text still growing: open elements
- *  are a path from the root, so no other can be, and a node handed back is
- *  never touched by the parser again. */
+ *  (HTML 8.5.4, "stream HTML"). `write` reads on and hands `put` what each
+ *  piece made, a piece ending where a script does, so that what comes after
+ *  one sees what it did; `end` reads the rest, and `abort` hands over what
+ *  was still held back. An element goes in as its start tag is read and is
+ *  filled where it is, but where `whole` says that it is not to be seen
+ *  before its end: what a sanitizer has yet to judge. Nor is a script, or a
+ *  `<template for>`, each of which does what it does once it is all there. */
 export function streamingFragment(
   context: Element | null,
   declarative = true,
   patching: boolean | ((is: string) => boolean) = true,
-): { write(html: string): ChildNode[]; end(): ChildNode[] } {
+  whole = false,
+): {
+  write(html: string, put: (piece: StreamedPiece) => void): void;
+  end(put: (piece: StreamedPiece) => void): void;
+  abort(put: (piece: StreamedPiece) => void): void;
+} {
   const { parser, handler } = createParser(declarative);
   handler.patching = patching !== false;
   if (typeof patching === 'function') handler.isDefined = patching;
@@ -9674,31 +9691,65 @@ export function streamingFragment(
   } else {
     parser.readIn(undefined, 'template', null);
   }
-  const take = (all: boolean): ChildNode[] => {
-    const kids = handler.root.children;
-    const last = kids.at(-1);
-    const grows =
+  const { root } = handler;
+  let made: ChildNode[] = [];
+  handler.inserted = made;
+  /** The input read no further yet: what may be a script's end cut short. */
+  let rest = '';
+  const take = (all: boolean): StreamedPiece | null => {
+    const held =
       !all &&
-      !!last &&
-      (last.type === 'text' ||
-        (last instanceof Element && handler.openNodes.includes(last)));
-    const out = kids.splice(0, kids.length - (grows ? 1 : 0));
+      handler.openNodes.some(
+        (node) =>
+          node instanceof Element &&
+          (whole || tagOf(node) === 'script' || isPatchTemplate(node)),
+      );
+    if (held && !whole) return null;
+    const kids = root.children;
+    const out = kids.splice(0, kids.length - (held ? 1 : 0));
     for (const kid of out) {
       kid.parent = null;
       kid.prev = null;
       kid.next = null;
     }
     if (kids[0]) kids[0].prev = null;
-    return out;
+    const grown = whole ? [] : handler.grew;
+    handler.grew = [];
+    handler.textRun = null;
+    const piece = { made: whole ? out : made, grown };
+    made = [];
+    handler.inserted = made;
+    return piece.made.length || grown.length ? piece : null;
+  };
+  const feed = (
+    text: string,
+    more: boolean,
+    put: (piece: StreamedPiece) => void,
+  ): void => {
+    let at = 0;
+    while (at < text.length) {
+      const end = pieceEnd(text, at, text.length, more);
+      if (end <= at) break;
+      parser.write(text.slice(at, end));
+      at = end;
+      const piece = take(false);
+      if (piece) put(piece);
+    }
+    rest = text.slice(at);
   };
   return {
-    write(html) {
-      parser.write(html);
-      return take(false);
+    write(html, put) {
+      feed(rest + html, true, put);
     },
-    end() {
+    end(put) {
+      feed(rest, false, put);
       parser.end();
-      return take(true);
+      const piece = take(true);
+      if (piece) put(piece);
+    },
+    abort(put) {
+      const piece = take(true);
+      if (piece) put(piece);
     },
   };
 }

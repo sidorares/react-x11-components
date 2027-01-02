@@ -156,6 +156,7 @@ import {
   declareAdopts,
   setAdoptedBy,
   streamingFragment,
+  type StreamedPiece,
   noteDefaultStyle,
   notePreferredSet,
   frameInserted,
@@ -14825,18 +14826,21 @@ export class DomHost {
     // the HTML streaming methods (HTML 8.5.4): a parser for the place,
     // made ready as the stream is, its number handed to the page
     [
+      'insertionPlace',
+      function (op, a, b, c, d) {
+        const place = this._insertionPlace(this._node(a), text(b), !!c);
+        if (c && place) DomHost._refuseScript(place.context);
+        return null;
+      },
+    ],
+    [
       'streamHtml',
       function (op, a, b, c, d) {
         const where = text(b);
         const flags = text(c);
         const node = this._node(a);
         const place = this._insertionPlace(node, where, true)!;
-        if (DomHost._scriptContext(place.context)) {
-          throw new DomError(
-            'NotSupportedError',
-            'A script element takes no stream of HTML.',
-          );
-        }
+        DomHost._refuseScript(place.context);
         if (where === 'set') this._replaceAll(place.parent, []);
         if (where === 'replace') this._take(node as ChildNode);
         const n = this._htmlStreamNext++;
@@ -14845,6 +14849,7 @@ export class DomHost {
             place.context,
             true,
             typeof d !== 'string' && this._patchDefined,
+            typeof d === 'string',
           ),
           parent: place.parent,
           before: place.before,
@@ -14860,7 +14865,9 @@ export class DomHost {
         const stream = this._htmlStreams.get(Number(a));
         if (!stream)
           throw new DomError('InvalidStateError', 'The stream ended.');
-        this._streamPut(Number(a), stream.parser.write(text(b)));
+        stream.parser.write(text(b), (piece) =>
+          this._streamPut(Number(a), piece),
+        );
         return null;
       },
     ],
@@ -14871,7 +14878,7 @@ export class DomHost {
         if (!stream)
           throw new DomError('InvalidStateError', 'The stream ended.');
         try {
-          this._streamPut(Number(a), stream.parser.end());
+          stream.parser.end((piece) => this._streamPut(Number(a), piece));
         } finally {
           this._htmlStreams.delete(Number(a));
         }
@@ -14881,7 +14888,18 @@ export class DomHost {
     [
       'streamHtmlAbort',
       function (op, a, b, c, d) {
-        this._htmlStreams.delete(Number(a));
+        // what is open is popped, with what it holds so far (HTML 8.5.4,
+        // "abort a fragment parser"), its scripts run by nothing
+        const stream = this._htmlStreams.get(Number(a));
+        if (!stream) return null;
+        stream.runScripts = false;
+        try {
+          stream.parser.abort((piece) => this._streamPut(Number(a), piece));
+        } catch {
+          // the place it went has gone
+        } finally {
+          this._htmlStreams.delete(Number(a));
+        }
         return null;
       },
     ],
@@ -31195,6 +31213,16 @@ export class DomHost {
     );
   }
 
+  /** A stream takes no script for its context. */
+  private static _refuseScript(context: Element | null): void {
+    if (DomHost._scriptContext(context)) {
+      throw new DomError(
+        'NotSupportedError',
+        'A script element takes no stream of HTML.',
+      );
+    }
+  }
+
   /** What a parse made, made ready to insert (HTML 8.5.2, "parse HTML for
    *  insertion"): sanitized where a configuration is named, and its scripts
    *  inert unless the page asked them to run. */
@@ -31260,20 +31288,71 @@ export class DomHost {
   >();
   private _htmlStreamNext = 1;
 
-  /** What a stream's parser settled, put where the stream inserts: before
-   *  the child it was made to go before, which has to be there still. */
-  private _streamPut(n: number, kids: ChildNode[]): void {
+  /**
+   * What a stream's parser made of a piece of its markup, each node told as a
+   * parser's is: at the top, put where the stream inserts, before the child
+   * it was made to go before, which has to be there still, a text on the end
+   * of one just before that (HTML 13.2.6.1, "insert a character"); and below,
+   * where the parser put it already.
+   */
+  private _streamPut(n: number, { made, grown }: StreamedPiece): void {
     const stream = this._htmlStreams.get(n);
     if (!stream) throw new DomError('InvalidStateError', 'The stream ended.');
-    if (stream.before && stream.before.parent !== stream.parent) {
-      this._htmlStreams.delete(n);
-      throw hierarchy('The child the stream inserts before has moved.');
+    const { parent, before } = stream;
+    const tell = (upTo: number): void => {
+      while (grown.length && grown[0].at <= upTo) {
+        const { text: node, old } = grown.shift()!;
+        if (node.parent) this._changed(node, 'characterData', null, old);
+      }
+    };
+    grown = grown.slice();
+    const told = new Set<AnyNode>();
+    for (let i = 0; i < made.length; i += 1) {
+      tell(i);
+      const node = made[i];
+      if (node.parent) {
+        if (!told.has(node.parent)) {
+          this._insertable([node], null, stream.runScripts);
+          this._beforeScript(node);
+          this._childList(node.parent, [node], [], node.prev, node.next);
+          this._connected([node], node.parent);
+          this._patchWith([node], parent);
+        }
+        told.add(node);
+        continue;
+      }
+      if (before && before.parent !== parent) {
+        this._htmlStreams.delete(n);
+        throw hierarchy('The child the stream inserts before has moved.');
+      }
+      const last = before ? before.prev : parent.children.at(-1);
+      if (node instanceof Text && last instanceof Text) {
+        const old = last.data;
+        last.data += node.data;
+        this._changed(last, 'characterData', null, old);
+        continue;
+      }
+      for (const kid of this._insertable(
+        [node],
+        stream.sanitizer,
+        stream.runScripts,
+      )) {
+        this._beforeScript(kid);
+        this._put(parent, [kid], before);
+        this._patchWith([kid], parent);
+        if (!this._inDocument(parent)) this._imagesMade([kid]);
+      }
+      told.add(node);
     }
-    if (!kids.length) return;
-    const made = this._insertable(kids, stream.sanitizer, stream.runScripts);
-    this._put(stream.parent, made, stream.before);
-    this._patchWith(made, stream.parent);
-    if (!this._inDocument(stream.parent)) this._imagesMade(made);
+    tell(Infinity);
+  }
+
+  /** What the custom elements put in before a script owe, run ahead of it:
+   *  the parser's reactions run as it puts each in (HTML 13.2.6.1). */
+  private _beforeScript(node: ChildNode): void {
+    if (this._custom && node instanceof Element && tagOf(node) === 'script') {
+      this.entries?.call('__parserInserted', [false, '']);
+    }
   }
 
   /** Whether a template's `is` names a customized built-in, which patches

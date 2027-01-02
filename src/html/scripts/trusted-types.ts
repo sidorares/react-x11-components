@@ -483,6 +483,8 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
     sink: string,
     /** Whether the insertion runs scripts where its options say so. */
     runs = true,
+    /** Whether its markup comes as a stream, which nothing vets after. */
+    streams = false,
   ): { options: Any; vetted: boolean } => {
     if (options !== null && typeof options === 'object') {
       const held = PARSER_OPTIONS.get(options);
@@ -511,13 +513,14 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
       return false;
     };
     const asks =
-      options !== undefined &&
-      options !== null &&
-      typeof options === 'object' &&
-      (asksToSanitize(options.sanitizer) || (runs && !!options.runScripts));
+      streams ||
+      (options !== undefined &&
+        options !== null &&
+        typeof options === 'object' &&
+        (asksToSanitize(options.sanitizer) || (runs && !!options.runScripts)));
     if (asks && deps.host('csp', 'ttSink', sink, '') !== true) {
       throw new TypeError(
-        `${sink}: This document requires 'TrustedHTMLParserOptions' for options that sanitize or run scripts.`,
+        `${sink}: This document requires 'TrustedHTMLParserOptions'${streams ? '' : ' for options that sanitize or run scripts'}.`,
       );
     }
     return { options, vetted: false };

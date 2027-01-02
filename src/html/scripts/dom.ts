@@ -76338,6 +76338,11 @@ export function installDom(
       vetting.options,
     ];
   };
+  /** The options an `Unsafe` stream parses with, vetted: what comes after
+   *  them is asked of no policy, so a page that requires Trusted Types has
+   *  to have one vet them, whatever they ask. */
+  const streamOptions = (options: Any, sink: string): Any =>
+    ttOf ? ttOf.parserOptions(options, sink, true, true).options : options;
   const runScriptsOf = (options: Any): boolean =>
     options !== undefined &&
     options !== null &&
@@ -76360,6 +76365,11 @@ export function installDom(
           [Element, 'Node'],
           [CharacterData, 'Node'],
         ];
+  /** The steps of an insertion ahead of its sanitizer's: a place that takes
+   *  no markup throws, whatever its options say. */
+  const placed = (self: Any, where: string, streams: boolean): void => {
+    call('insertionPlace', self._id, where, streams ? '1' : '');
+  };
   /** The `{flags}` an op is handed: the safe form's, then whether scripts
    *  run. */
   const insertionFlags = (safe: boolean, runScripts: boolean): string =>
@@ -76382,7 +76392,8 @@ export function installDom(
         if (failed) return Promise.reject(failed);
         let html: string;
         try {
-          html = str(chunk);
+          // as Web IDL converts to a `DOMString`, which a symbol is none of
+          html = `${chunk}`;
         } catch (error) {
           return fail(error);
         }
@@ -76446,6 +76457,7 @@ export function installDom(
           [method](this: Any, html: Any, options: Any = undefined): void {
             needs(this, method, arguments.length);
             const text = str(html);
+            placed(this, where, false);
             const json = sanitizerJson(options, true, method);
             const around = this.parentNode ?? this;
             call('insertHtml', this._id, text, `${where}:10`, json);
@@ -76466,6 +76478,7 @@ export function installDom(
               `${owner} ${unsafe}`,
             );
             const run = runScriptsOf(vetted);
+            placed(this, where, false);
             const json = sanitizerJson(vetted, false, unsafe);
             const around = this.parentNode ?? this;
             call(
@@ -76490,8 +76503,12 @@ export function installDom(
               if (!(this instanceof Owner)) {
                 throw new TypeError('Illegal invocation');
               }
-              const run = !safe && runScriptsOf(options);
-              const json = sanitizerJson(options, safe, name);
+              const vetted = safe
+                ? options
+                : streamOptions(options, `${owner} ${name}`);
+              const run = !safe && runScriptsOf(vetted);
+              placed(this, where, true);
+              const json = sanitizerJson(vetted, safe, name);
               const n = call(
                 'streamHtml',
                 this._id,
@@ -76508,7 +76525,10 @@ export function installDom(
   }
   // `streamHTML` and `streamHTMLUnsafe`: the children replaced, by what the
   // stream brings
-  for (const [Owner] of [[Element], [ShadowRoot]] as Any[]) {
+  for (const [Owner, owner] of [
+    [Element, 'Element'],
+    [ShadowRoot, 'ShadowRoot'],
+  ] as Any[]) {
     for (const safe of [true, false]) {
       const name = safe ? 'streamHTML' : 'streamHTMLUnsafe';
       defineInsertion(
@@ -76519,8 +76539,12 @@ export function installDom(
             if (!(this instanceof Owner)) {
               throw new TypeError('Illegal invocation');
             }
-            const run = !safe && runScriptsOf(options);
-            const json = sanitizerJson(options, safe, name);
+            const vetted = safe
+              ? options
+              : streamOptions(options, `${owner} ${name}`);
+            const run = !safe && runScriptsOf(vetted);
+            placed(this, 'set', true);
+            const json = sanitizerJson(vetted, safe, name);
             const n = call(
               'streamHtml',
               this._id,

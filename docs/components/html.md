@@ -4057,13 +4057,17 @@ never run a script.
 The `Unsafe` forms are Trusted Types sinks, sanitize only where one is named,
 and run what they put in where `runScripts` is true.
 A stream's parser is the host's (`streamingFragment`), and each chunk puts in
-what it settled: every top-level node but a last one still open, or a text still
-growing, which comes in once it is closed, with the next node or at `close()`.
-That is coarser than a browser, which puts nodes in as they are parsed.
+what it read: an open element goes in with its start tag and is filled where
+it is, and a text goes on the end of the one before it, as a browser's parser
+has them.
+What a sanitizer is to judge waits for the end of its outermost element, and so
+does a script, which runs as it closes, before what comes after it is read.
+A script with a source does not hold the stream yet.
 A stream before a child errors with `HierarchyRequestError` once that child
 has moved, and `streamHTML` empties its node as it is called.
-`runScripts` takes no `TrustedHTMLParserOptions` yet, and a stream's
-`Unsafe` form asks no policy for its parser options.
+Where Trusted Types are required, an `Unsafe` stream takes only a
+`TrustedHTMLParserOptions`, or what the default policy's `createParserOptions`
+makes of its options.
 
 **A `<template for>` patches the markers it names** (WICG's declarative
 partial updates, out-of-order streaming).

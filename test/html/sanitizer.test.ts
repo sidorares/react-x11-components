@@ -277,7 +277,9 @@ scripted(
       })();
     </script>`,
     );
-    assert.equal(await page.until('out'), '2|2|in||text');
+    // the template in the markers' place, and the text at once (HTML
+    // 13.2.6.1, "flush pending text")
+    assert.equal(await page.until('out'), '2|3|in||text');
     page.unmount();
   },
 );

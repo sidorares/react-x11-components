@@ -1,0 +1,139 @@
+// The HTML streaming methods (HTML 8.5.4): what each `write()` puts in, and
+// when. WPT's `domparsing/stream-html-*` holds the rest.
+import assert from 'node:assert/strict';
+import { afterEach, test as nodeTest } from 'node:test';
+import { cleanup } from 'react-x11/test';
+
+import { preloadHtmlScripts } from '../../src/html/index.js';
+import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { scriptedPage } from './harness.js';
+
+afterEach(cleanup);
+await preloadHtmlScripts();
+
+const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
+
+/** What an `async` body answers in a page that holds `html`, as JSON. */
+async function run(html: string, body: string): Promise<unknown> {
+  const page = await scriptedPage(
+    `${html}<script>(async () => {
+      const box = document.getElementById('box');
+      const script = (code) => '<script>' + code + '<' + '/script>';
+      try { console.log('out|' + JSON.stringify(await (async () => { ${body} })())); }
+      catch (e) { console.log('out|' + JSON.stringify(String(e))); }
+    })();</script>`,
+  );
+  await page.until('out|');
+  page.result.unmount();
+  const line = page.logs.find((l) => l.includes('out|'))!;
+  return JSON.parse(line.slice(line.indexOf('out|') + 4));
+}
+
+test('a write puts in what it read, an open element and a text among it, and the next goes on in them', async () => {
+  const out = await run(
+    '<div id="box">was</div>',
+    `const records = [];
+     const seen = new MutationObserver((list) => records.push(...list));
+     const w = box.streamHTMLUnsafe().getWriter();
+     seen.observe(box, { childList: true, characterData: true, subtree: true });
+     const out = [];
+     const step = async (html) => {
+       await w.write(html);
+       records.push(...seen.takeRecords());
+       out.push([box.innerHTML, records.splice(0).map((r) => r.type).join()]);
+     };
+     await step('one');
+     const text = box.firstChild;
+     await step(' two<p>in');
+     await step(' it<b>x</b></p>&am');
+     await w.close();
+     out.push(box.innerHTML, text === box.firstChild);
+     return out;`,
+  );
+  assert.deepEqual(out, [
+    ['one', 'childList'],
+    ['one two<p>in</p>', 'characterData,childList'],
+    ['one two<p>in it<b>x</b></p>', 'characterData,childList'],
+    'one two<p>in it<b>x</b></p>&amp;am',
+    true,
+  ]);
+});
+
+test('a text streamed in before a child goes on the end of the one there, and an abort leaves what came', async () => {
+  const out = await run(
+    '<div id="box">a<i></i></div>',
+    `const before = box.querySelector('i').streamBeforeHTML().getWriter();
+     await before.write('b');
+     await before.write('c');
+     const nodes = box.childNodes.length;
+     await before.write('<u>d');
+     await before.abort();
+     return [nodes, box.innerHTML];`,
+  );
+  assert.deepEqual(out, [2, 'abc<u>d</u><i></i>']);
+});
+
+test('a script a stream closes runs there, before what comes after it is put in, and its custom elements have reacted', async () => {
+  const out = await run(
+    '<div id="box"></div>',
+    `window.log = [];
+     customElements.define('x-a', class extends HTMLElement {
+       connectedCallback() { log.push('connected'); }
+     });
+     const w = box.streamHTMLUnsafe({ runScripts: true }).getWriter();
+     await w.write('<x-a></x-a>' + script('log.push(document.getElementById("box").children.length)') + '<p></p>');
+     await w.write('<script>log.push("cut');
+     const cut = log.length;
+     await w.write('")<' + '/script>');
+     await w.close();
+     return [log, cut];`,
+  );
+  assert.deepEqual(out, [['connected', 2, 'cut'], 2]);
+});
+
+test('a stream is refused for its place ahead of its options, and a symbol is no markup', async () => {
+  const out = await run(
+    '<div id="box"></div>',
+    `const bad = { sanitizer: { elements: ['a'], removeElements: ['b'] } };
+     const name = (fn) => { try { fn(); return 'made'; } catch (e) { return e.name; } };
+     const loose = document.createElement('div');
+     return [
+       name(() => loose.streamBeforeHTML(bad)),
+       name(() => document.createElement('script').streamHTML(bad)),
+       name(() => box.streamHTML(bad)),
+       await box.streamHTML().getWriter().write(Symbol('s')).catch((e) => e.name),
+     ];`,
+  );
+  assert.deepEqual(out, [
+    'HierarchyRequestError',
+    'NotSupportedError',
+    'TypeError',
+    'TypeError',
+  ]);
+});
+
+test('where Trusted Types are required, an Unsafe stream takes only options a policy made', async () => {
+  const out = await run(
+    '<div id="box">was</div>',
+    `const meta = document.createElement('meta');
+     meta.httpEquiv = 'Content-Security-Policy';
+     meta.content = "require-trusted-types-for 'script'";
+     document.head.append(meta);
+     await new Promise((go) => setTimeout(go, 0));
+     const name = () => { try { box.streamHTMLUnsafe(); return 'made'; } catch (e) { return e.name; } };
+     const out = [name(), box.textContent];
+     let asked = 0;
+     trustedTypes.createPolicy('default', {
+       createParserOptions: (options, type, sink) => { asked = [type, sink]; return { runScripts: false }; },
+     });
+     out.push(name(), asked, box.textContent);
+     return out;`,
+  );
+  assert.deepEqual(out, [
+    'TypeError',
+    'was',
+    'made',
+    ['TrustedHTMLParserOptions', 'Element streamHTMLUnsafe'],
+    '',
+  ]);
+});
