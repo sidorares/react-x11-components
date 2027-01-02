@@ -1134,3 +1134,26 @@ test('a paste whose listener put something else on the clipboard puts nothing in
   await shown.chord('v');
   assert.equal(await shown.until('now2'), 'copied');
 });
+
+test('words pasted with no element about them part the text they go in from nothing', async () => {
+  // editing/other/copy-paste-before-non-editable
+  const shown = await page(
+    `<div id=a contenteditable>one two <i contenteditable=false>x</i></div>
+    <script>
+      const a = document.getElementById('a');
+      addEventListener('keyup', () =>
+        console.log('now', a.childNodes.length, a.innerHTML));
+      a.focus();
+      getSelection().collapse(a.firstChild, 4);
+    </script>`,
+    {
+      clipboard: memoryClipboard({ 'text/plain': 'and', 'text/html': 'and' }),
+      url: 'http://example.test/',
+    },
+  );
+  await shown.chord('v');
+  assert.equal(
+    await shown.until('now'),
+    '2 one andtwo <i contenteditable="false">x</i>',
+  );
+});

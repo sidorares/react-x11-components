@@ -73882,7 +73882,8 @@ export function installDom(
    *  selection is in holds, as Chromium has it, where the editing
    *  specification would select the body. */
   const selectAllCommand = (): void => {
-    const node = editSelection.anchorNode;
+    // or the one that has the focus, where nothing is selected
+    const node = editSelection.anchorNode ?? focusedIn(editDocument);
     const host = node ? editingHostOf(node) : null;
     editSelection.selectAllChildren(
       host ??
@@ -74820,7 +74821,10 @@ export function installDom(
     }
     const host = editingHostOf(at);
     if (host) {
-      const rich = html && !plainHost() ? pastedHtml(html) : '';
+      let rich = html && !plainHost() ? pastedHtml(html) : '';
+      // words with no element about them go into the text they are put in,
+      // as what is typed does, and part it from nothing
+      if (text && !/[\n\r]/.test(text) && !rich.includes('<')) rich = '';
       if (!text && !rich) return;
       edit(host, inputType, null, {
         text,
