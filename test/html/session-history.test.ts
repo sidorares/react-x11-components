@@ -897,6 +897,8 @@ test("the focus reset of a navigation a user started is the user's however long 
   assert.equal((await logged(doc, 'held ', 2))[1], 'true');
   // its activation is over by the time the handler is
   t.mock.method(Date, 'now', () => now + 60_000);
+  // and the focus is in another document of the page, as a frame's is not
+  (host as unknown as { _s: { focused: unknown } })._s.focused = {};
   doc.run('go()');
   assert.equal((await logged(doc, 'focus ', 2))[1], 'auto');
 });
