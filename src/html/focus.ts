@@ -384,6 +384,20 @@ function ownInteractivity(el: Element): string | undefined {
   return document ? INTERACTIVITY_READERS.get(document)?.(el) : undefined;
 }
 
+/** Whether an element an `interactivity: auto` is set on is inert all the
+ *  same, for an `inert` attribute around it: that is HTML's (6.3), and the
+ *  property takes back only the property's, though it computes to `auto`, as
+ *  in Blink (WPT's inert-node-is-uneditable). */
+function attributeInert(el: Element): boolean {
+  for (let at: Element | null = el; at; at = flatParentOf(at)) {
+    if (attr(at, 'inert') !== undefined && namespaceOf(at) === HTML_NAMESPACE) {
+      return true;
+    }
+    if (isModal(at) || isFullscreen(at)) return false;
+  }
+  return false;
+}
+
 /** An element's computed `interactivity`, `auto` or `inert`, which a modal
  *  dialog and the fullscreen element start at `auto` (CSS UI 4, 6.3). */
 export function interactivityOf(el: Element): string {
@@ -421,8 +435,9 @@ export function inertTest(): (el: Element) => boolean {
     if (own === 'inert') inert = true;
     // in an inert element but not inert itself, which what blocks the
     // document still makes it from outside
-    else if (own) inert = blocker !== null && !holds(blocker, el);
-    else if (el === blocker) inert = false;
+    else if (own) {
+      inert = (blocker !== null && !holds(blocker, el)) || attributeInert(el);
+    } else if (el === blocker) inert = false;
     else {
       const up = flatParentOf(el);
       inert = up ? of(up) : blocker !== null;

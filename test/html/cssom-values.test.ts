@@ -311,7 +311,7 @@ test('an @page rule is a CSSPageRule, its style with an attribute for each descr
     true,
     'named:first',
     'named:first',
-    '@page named:first { size: portrait; float: left; }',
+    '@page named:first { size: portrait; }',
   ]);
 });
 
@@ -359,10 +359,10 @@ test('an @page rule takes a list of page selectors, the page context and its des
     'SyntaxError,SyntaxError,SyntaxError,SyntaxError',
     'size: jis-b4 landscape; page-orientation: rotate-left;',
     'display: block;',
-    7,
+    6,
     'auto',
     'a4',
-    'margin: auto; size: a4; color: green; float: left;',
+    'margin: auto; size: a4; color: green;',
     '',
   ]);
 });
@@ -2533,6 +2533,29 @@ test('the CSSOM’s interfaces ask what they are called on, and a block says as 
     true,
     true,
   ]);
+});
+
+test('a column height inherited at another zoom reads as its parent’s, and a trigger’s whole range stays unsaid', async () => {
+  // WPT's css-viewport/zoom/explicit-inherit/all-length-properties
+  const out = (await inPage(
+    '<div style="column-height: 10px; timeline-trigger: --t view() 10px"><div id="a" style="zoom: 3; column-height: inherit; timeline-trigger: inherit"></div></div>',
+    `var a = document.getElementById('a'), of = function (el) { var s = getComputedStyle(el); return [s.columnHeight, s.getPropertyValue('timeline-trigger')]; };
+     return [of(a), of(a.parentNode)];`,
+  )) as [string[], string[]];
+  assert.equal(out[0][0], '10px');
+  assert.deepEqual(out[0], out[1]);
+});
+
+test('an @page rule takes nothing that lays a box out among others', async () => {
+  // WPT's css-cascade/declaration-context, where css-page/cssom/margin-001
+  // keeps the rest of what does not apply
+  const out = await inPage(
+    '<style>@page { display: grid; float: left; column-count: 7 }</style>',
+    `var s = document.styleSheets[1].cssRules[0].style;
+     s.setProperty('display', 'grid'); s.setProperty('position', 'fixed');
+     return [s.cssText];`,
+  );
+  assert.deepEqual(out, ['column-count: 7;']);
 });
 
 test('font-variant beside a system font is what the page set of it, and nothing where it set none', async () => {

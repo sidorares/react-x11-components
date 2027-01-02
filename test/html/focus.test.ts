@@ -2357,13 +2357,16 @@ metric(
     const page = await scriptedPage(
       `<div id="i" style="interactivity: inert; width: 50px; height: 20px"></div>
        <input id="out"><div style="interactivity: inert"><input id="in"><div style="interactivity: auto"><input id="auto"></div></div>
-       <div inert id="a"><b id="b">b</b><b id="c" style="interactivity: auto">c</b><dialog id="d">d</dialog></div>
+       <div inert id="a"><b id="b">b</b><b id="c" style="interactivity: auto">c</b><input id="e" style="interactivity: auto"><dialog id="d">d</dialog></div>
        <script>
        var out = [], of = function (id) { return getComputedStyle(document.getElementById(id)).interactivity; };
        var active = function () { return document.activeElement.id; };
        document.getElementById('out').focus();
        document.getElementById('in').focus(); out.push(active());
        document.getElementById('auto').focus(); out.push(active());
+       // the attribute's inertness is no style's to take back (WPT's
+       // inert-node-is-uneditable)
+       document.getElementById('e').focus(); out.push(active());
        var i = document.getElementById('i'), r = i.getBoundingClientRect();
        var at = function () { return document.elementFromPoint(r.left + 9, r.top + 9) === i; };
        out.push(at()); i.style.interactivity = 'auto'; out.push(at());
@@ -2374,7 +2377,7 @@ metric(
     );
     assert.strictEqual(
       await page.until('out'),
-      'out auto false true inert inert auto inert auto',
+      'out auto auto false true inert inert auto inert auto',
     );
     page.result.unmount();
   },
@@ -2498,12 +2501,14 @@ test("an SVG document's root is focusable, and no svg in it or in HTML is", asyn
   async () => {
     // WPT's dialog-close-via-attribute
     const page = await scriptedPage(
-      `<button id="b">b</button><dialog id="d"><button id="in">in</button></dialog><dialog id="n">n</dialog><script>
+      `<button id="b">b</button><dialog id="d"><button id="in">in</button></dialog><dialog id="n">n</dialog><dialog id="o" open>o</dialog><script>
        var out = [], el = function (id) { return document.getElementById(id); };
-       ['d', 'n'].forEach(function (id) { ['close', 'cancel'].forEach(function (t) { el(id).addEventListener(t, function () { out.push(id + ':' + t); }); }); });
+       ['d', 'n', 'o'].forEach(function (id) { ['close', 'cancel'].forEach(function (t) { el(id).addEventListener(t, function () { out.push(id + ':' + t); }); }); });
        el('b').focus(); el('d').showModal(); el('n').show();
        el('d').removeAttribute('open'); out.push(el('d').matches(':modal'));
        el('n').open = false;
+       // one only its attribute had open hears nothing (WPT's dialog-open)
+       el('o').open = false; el('o').open = true; el('o').open = false;
        setTimeout(function () {
          out.push(document.activeElement.id || document.activeElement.localName);
          el('d').showModal(); el('d').close();

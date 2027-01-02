@@ -1246,3 +1246,16 @@ metric(
     assert.strictEqual(linesOf(view(node), 'a')[0].texts[0].drawX, 40);
   },
 );
+
+test('a float beside an earlier one fits its own block, though that one is outside it', async () => {
+  // CSS 2.1 9.5.1, rule 7 (WPT's floats-rule7-outside-left-001 and -right)
+  const wide = (side: string, id: string) =>
+    '<div style="display:flow-root;width:500px">' +
+    `<div style="float:${side};width:50px;height:30px"></div>` +
+    `<div id="${id}" style="margin-${side}:100px"><div id="${id}w" style="float:${side};width:425px;height:10px"></div></div></div>`;
+  const { node } = await render(wide('left', 'l') + wide('right', 'r'), 600);
+  const el = view(node);
+  for (const id of ['l', 'r']) {
+    assert.strictEqual(boxOf(el, `${id}w`).y - boxOf(el, id).y, 30, id);
+  }
+});

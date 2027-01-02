@@ -1028,3 +1028,35 @@ test('a CSS animation given an element of another document has its own document�
     '2|rgb(4, 5, 6)|2|rgb(1, 2, 3)|2|rgb(7, 8, 9)',
   );
 });
+
+test('a scroll-driven animation out of the page’s view is where the last frame’s scroll has it', async () => {
+  // WPT's scroll-animations/css/scroll-timeline-range-animation: an element
+  // no frame showed a change of waits for its next, and one a scroll drives
+  // has no frame but the scroll's
+  const page = await scriptedPage(
+    '<style>@keyframes z { from { z-index: 0; color: red } to { z-index: 100; color: blue } }' +
+      '#s { overflow-y: scroll; width: 200px; height: 200px; scroll-timeline: --t }' +
+      '#t { margin: 800px 0; width: 100px; height: 100px; z-index: -1; animation: z auto linear both;' +
+      ' animation-timeline: --t; animation-range: 10% 100% }</style><div id="s"><div id="t"></div></div><script>' +
+      `addEventListener('animationend', () => {}); // whose frames are never skipped
+     var s = document.getElementById('s'), t = document.getElementById('t'), r = [];
+     var frame = async () => { await new Promise(requestAnimationFrame); };
+     (async () => {
+       for (const [y, fill] of [[150, 'both'], [825, 'both'], [1500, 'both'], [140, 'initial']]) {
+         t.style.animationFillMode = fill;
+         await frame(); await Promise.all(t.getAnimations().map((a) => a.ready)); s.scrollTop = y; await frame();
+         r.push(getComputedStyle(t).zIndex);
+       }
+       console.log('out ' + r);
+     })();</script>`,
+    5000,
+    {},
+    1,
+    '<!doctype html>',
+    {},
+    {},
+    true,
+  );
+  assert.equal(await page.until('out'), '0,50,100,-1');
+  page.result.unmount();
+});
