@@ -689,10 +689,14 @@ import type { CspViolation, CspWhere } from './csp-host.js';
 import {
   directiveFor,
   evalMatches,
+  parseCsp,
+  parsePolicyList,
+  policiesOfHeaders,
   policyHeader,
   reportedUrl,
   upgradedUrl,
 } from '../csp.js';
+import { allowsCspFrom, cspSubsumes, requiredCsp } from '../csp-subsumption.js';
 import type { CspPolicy, CspRequest } from '../csp.js';
 import type { PaintAnswer, PaintAsk } from '../painted.js';
 import { PageWorklets } from './worklet-host.js';
@@ -5623,6 +5627,21 @@ export interface PolicyContainer {
   readonly embedder: EmbedderPolicy;
 }
 
+/** What a local document inherits, with the policy its frame requires. */
+export function withRequired(
+  from: Pick<PageCsp<unknown>, 'policies' | 'upgradeInherited'>,
+  required: string | undefined,
+): Pick<PageCsp<unknown>, 'policies' | 'upgradeInherited'> {
+  if (!required) return from;
+  return {
+    policies: [
+      ...from.policies,
+      ...parsePolicyList(required, 'enforce', 'header'),
+    ],
+    upgradeInherited: from.upgradeInherited,
+  };
+}
+
 /** Whose policies the document of a `blob:` response takes: those of the
  *  document that made the blob (HTML 7.4.2.3, "determine navigation params
  *  policy container"). */
@@ -5836,6 +5855,11 @@ export class DomShared {
   walletAsked: { active(): boolean; stop(): void } | null = null;
   readonly startedRequired = new WeakMap<Element, DocumentPolicy>();
   readonly requiredPolicies = new WeakMap<Document, DocumentPolicy>();
+  /** The Content Security Policy each frame requires of what it is sent to, as
+   *  its navigation began, and what the document it brought was required to
+   *  have, which its own frames' have as well (CSP: Embedded Enforcement). */
+  readonly startedCsp = new WeakMap<Element, string>();
+  readonly requiredCsps = new WeakMap<Document, string>();
   /** The `fetchLater()` requests not yet sent, by number, whichever realm of
    *  the tree asked: the documents of an origin share a quota
    *  (`DomHost._deferredQuota`). */
@@ -26779,6 +26803,9 @@ export class DomHost {
     const required = this._requiredPolicy(frame);
     if (required.size) this._s.startedRequired.set(frame, required);
     else this._s.startedRequired.delete(frame);
+    const embedding = this._requiredCsp(frame);
+    if (embedding) this._s.startedCsp.set(frame, embedding);
+    else this._s.startedCsp.delete(frame);
     this._startedPolicies.delete(frame);
     // and so are its sandboxing flags (HTML 7.4.2.2, "navigate": the
     // container's flags as the navigation begins), which a `sandbox` set
@@ -27172,6 +27199,7 @@ export class DomHost {
     const requires: [string, string][] = required.size
       ? [['Sec-Required-Document-Policy', policyText(required)]]
       : [];
+    if (embedding) requires.push(['Sec-Required-CSP', embedding]);
     const landed = /^blob:/i.test(src)
       ? blob
         ? Promise.resolve(blob)
@@ -27872,6 +27900,7 @@ export class DomHost {
     | 'x-frame-options'
     | 'embedder policy'
     | 'document policy'
+    | 'required policy'
     | null {
     if (this._embedderRefuses(frame, response, url, 'corp', hops)) {
       return 'embedder policy';
@@ -27921,6 +27950,9 @@ export class DomHost {
       )
     ) {
       return 'document policy';
+    }
+    if (!refused && !this._takesRequiredCsp(frame, response, url, sandbox)) {
+      return 'required policy';
     }
     return refused;
   }
@@ -30391,7 +30423,12 @@ export class DomHost {
         this._tellViolation(v, target ?? (doc as unknown as Element)),
       send: (to, body, type) => this._sendReport(to, body, type),
       headers: this.responseHeadersOf(doc),
-      inherited: local ? (this._s.policyContainers.get(doc) ?? this.csp) : null,
+      inherited: local
+        ? withRequired(
+            this._s.policyContainers.get(doc) ?? this.csp,
+            this._s.requiredCsps.get(doc),
+          )
+        : null,
       nonceOf: (el) => this.nonceOf(el),
       cssomWrote: (el) => this._styleByCssom.get(el),
     });
@@ -33986,6 +34023,53 @@ export class DomHost {
     return held ? bothRequired(both, held) : both;
   }
 
+  /** The policy a frame requires: its `csp`, where the document it is in was
+   *  required to have none or one that lets through all of it, and else that
+   *  one's (CSP: Embedded Enforcement, 3.2). */
+  private _requiredCsp(frame: Element): string | null {
+    const own = frame.name === 'iframe' ? requiredCsp(frame.attribs.csp) : null;
+    const owner = this._ownerOf(frame);
+    const held = this._s.requiredCsps.get(owner) ?? null;
+    if (!own || !held) return own ?? held;
+    return cspSubsumes(held, [parseCsp(own)], this._docOrigin(owner))
+      ? own
+      : held;
+  }
+
+  /** Whether a response has the policy its frame requires: it lets the
+   *  embedder impose it, and then has it beside its own, or its own are as
+   *  strict (CSP: Embedded Enforcement, 3.4). One of no server takes it. */
+  private _takesRequiredCsp(
+    frame: Element,
+    response: FetchResponse,
+    url: string,
+    sandbox: number,
+  ): boolean {
+    const required = this._s.startedCsp.get(frame);
+    if (!required || !/^https?:/i.test(url)) return true;
+    const header = (name: string) =>
+      response.headers.find(([key]) => key.toLowerCase() === name)?.[1] ?? null;
+    if (
+      allowsCspFrom(
+        header('allow-csp-from'),
+        this._docOrigin(this._ownerOf(frame)),
+      )
+    ) {
+      response.headers = [
+        ...response.headers,
+        ['content-security-policy', required],
+      ];
+      return true;
+    }
+    return cspSubsumes(
+      required,
+      policiesOfHeaders(response.headers)
+        .filter((policy) => policy.disposition === 'enforce')
+        .map((policy) => policy.directives),
+      sandbox & SB_ORIGIN ? 'null' : originOf(url) || 'null',
+    );
+  }
+
   /** Whether a document's own policy lets it make a synchronous request,
    *  a violation reported either way. */
   private _syncAllowed(doc: Document): boolean {
@@ -34464,6 +34548,9 @@ export class DomHost {
     const required = this._s.startedRequired.get(frame);
     this._s.startedRequired.delete(frame);
     if (required) this._s.requiredPolicies.set(doc, required);
+    const embedding = this._s.startedCsp.get(frame);
+    this._s.startedCsp.delete(frame);
+    if (embedding) this._s.requiredCsps.set(doc, embedding);
     // and what the one before it asked of its user is over
     if (this._asked.size) setTimeout(() => this._askedGone(), 0);
     const policies = this._startedPolicies.get(frame);

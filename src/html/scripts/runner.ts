@@ -78,6 +78,7 @@ import {
   moduleTypeAllows,
 } from './script-origin.js';
 import type { LoadedScript, ModuleType, ValueModule } from './script-origin.js';
+import { parsePolicyList } from '../csp.js';
 import type { CspRequest } from '../csp.js';
 import { reportEndpointsOf } from './csp-host.js';
 import type { PageCsp } from './csp-host.js';
@@ -768,6 +769,14 @@ export class ScriptRunner {
     } else if (local && popup?.creatorCsp && slot?.auxiliary) {
       this.host.csp.inherit(popup.creatorCsp);
     } else this.host.csp.addHeaders(headers);
+    // and the one its frame requires of it, which no response brought
+    const required = this.host.shared.requiredCsps.get(document);
+    if (local && _link && required) {
+      this.host.csp.inherit({
+        policies: parsePolicyList(required, 'enforce', 'header'),
+        upgradeInherited: false,
+      });
+    }
     // and its embedder policy, the same way (HTML 7.1.4)
     if (container) {
       this.host.embedderPolicy = container.embedder;

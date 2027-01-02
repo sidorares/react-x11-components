@@ -42675,8 +42675,10 @@ export function installDom(
         // a credentialless iframe (HTML's anonymous iframes), whose document
         // loads under any embedder policy (`_embedderRefuses`)
         credentialless: FLAG,
-        // what its document is required to have (Document Policy)
+        // what its document is required to have (Document Policy, and CSP:
+        // Embedded Enforcement)
         policy: TEXT,
+        csp: TEXT,
         width: TEXT,
         height: TEXT,
         referrerPolicy: REFERRER,
