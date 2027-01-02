@@ -197,6 +197,8 @@ interface Parallel {
   /** Whether each lane is items one under another, a line of a column
    *  flex box or a lane of grid lanes down the page (`laneSets`). */
   lines?: true;
+  /** Whether those are a flex box's. */
+  flex?: boolean;
   /** Which lane is the flow itself, its units in the document's order, where
    *  the boxes are not side by side but one over another (`flowSets`): what
    *  comes after goes on from where that lane ends. */
@@ -1612,6 +1614,7 @@ function laneSets(
       lanes,
       stretched: lanes.map(() => false),
       lines: true,
+      flex: !!made[0][0].parent && flexColumns(made[0][0].parent),
       forces: lanes.some((lane) =>
         lane.some((unit, k) => k > 0 && unit.forced !== undefined),
       ),
@@ -1698,7 +1701,10 @@ function laneSets(
       // a break forced inside one breaks the row, though all of it fits
       // (WPT's css-break/grid/grid-item-fragmentation-040)
       const breaks = lanes.some((lane) =>
-        lane.some((unit, k) => k > 0 && unit.forced !== undefined),
+        lane.some(
+          (unit, k) =>
+            unit.forced !== undefined && (k > 0 || unit.top > top + EPS),
+        ),
       );
       (into.sets ??= []).push({
         top,
@@ -2590,7 +2596,15 @@ function fill(
         // a forced break before it, where something is before it
         if (
           (unit.forced !== undefined || force.has(unit)) &&
-          (has || (column === k && before))
+          (has ||
+            (column === k &&
+              (before ||
+                // — the row it is in starts below the first of the set's, or
+                // its line is a flex box's second or later
+                (n === 0 &&
+                  (set.lines
+                    ? index > 0 && set.flex
+                    : unit.top > set.top + EPS)))))
         ) {
           const at = unit.forced ?? unit.top;
           on(set.lines ? at : Math.min(at, unit.top));
