@@ -1095,11 +1095,7 @@ function layoutGridDown(
   // hands them its items at their content's heights
   const unsized = !givenRows && inUnsizedLanes(box);
   const takers = givenCols || unsized ? [] : subgridTakers(items, cut);
-  if (
-    !givenCols &&
-    !unsized &&
-    (items.some(takingHeight) || takers.length)
-  ) {
+  if (!givenCols && !unsized && (items.some(takingHeight) || takers.length)) {
     sizedRows = { heights, tops };
     const again: { item: Item; base: number; serial: number }[] = [];
     const heightOf = new Map<Item, number>();
@@ -1583,6 +1579,9 @@ export function subgridTakers(
     const inner = SUBGRIDS.get(item.box)?.cols?.items;
     if (!inner) return;
     for (const it of inner) {
+      // one in column lanes that no line puts in them is measured for each
+      // it could be in, and not at the height it came to in the one it is
+      if (it.auto) continue;
       if (SUBGRIDS.get(it.box)?.cols) {
         into(it);
         continue;

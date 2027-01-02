@@ -834,7 +834,7 @@ export function layoutGridLanes(
   // are; `subgridTakers`)
   if (!rows && !fromAbove && subgridded.some(Boolean)) {
     const takers = subgridTakers(
-      items.filter((_, i) => subgridded[i]),
+      items.filter((_, i) => subgridded[i] && given[i] !== null),
       Infinity,
     );
     const again: { child: Box; base: number; serial: number }[] = [];
