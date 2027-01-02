@@ -3,7 +3,7 @@
 // a `<template for src>` fetches into the markers it names.
 import assert from 'node:assert/strict';
 import { afterEach, test as nodeTest } from 'node:test';
-import { act, cleanup, renderX11 } from 'react-x11/test';
+import { act, cleanup, renderX11, screen, userEvent } from 'react-x11/test';
 
 import { CookieJar, Html, preloadHtmlScripts } from '../../src/html/index.js';
 import type { HtmlScripts } from '../../src/html/index.js';
@@ -13,6 +13,7 @@ import type {
   FetchRequest,
   FetchResponse,
 } from '../../src/html/scripts/host.js';
+import { parseWindowFeatures } from '../../src/html/popups.js';
 import { FONTS, h } from './harness.js';
 
 afterEach(cleanup);
@@ -78,6 +79,11 @@ async function page(
   );
   return {
     asked,
+    press: () =>
+      userEvent.click(screen.all((n) => n.kind === 'htmlview')[0], {
+        dx: 0,
+        dy: 80,
+      }),
     async until(prefix: string): Promise<string> {
       const end = Date.now() + 5000;
       for (;;) {
@@ -248,4 +254,72 @@ test('a scheme a page registers is told to the host, and a link of it goes to th
     await act(() => new Promise((r) => setTimeout(r, 10)));
   }
   assert.deepEqual(went, [`${APP}brew?q=web%2Btea%3Aa%20b%2F%25C3%25A9%27#f`]);
+});
+
+test('a message delegates fullscreen from a window the user pressed in, and no other way', async () => {
+  const s = await page(
+    `<iframe id="f" src="https://other.test/" allow="fullscreen"></iframe><script>
+      const send = (options) => {
+        try { f.contentWindow.postMessage('go', options); return 'sent'; } catch (e) { return e.name; }
+      };
+      const answer = () => new Promise((done) => { onmessage = (e) => done(e.data); });
+      const to = 'https://other.test';
+      f.onload = () => {
+        console.log('unpressed ' + [send({ targetOrigin: to, delegate: 'popup' }), send({ targetOrigin: to, delegate: 'fullscreen' })]);
+        onmessage = null;
+      };
+      onclick = async () => {
+        const out = [send({ targetOrigin: '*', delegate: 'fullscreen' }), navigator.userActivation.isActive];
+        send({ targetOrigin: to });
+        out.push(await answer());
+        out.push(send({ targetOrigin: to, delegate: 'fullscreen' }), navigator.userActivation.isActive);
+        out.push(await answer());
+        console.log('pressed ' + out);
+      };
+    </script>`,
+    {
+      'https://other.test/': {
+        body: `<script>
+          onmessage = () => document.body.requestFullscreen().then(() => document.exitFullscreen()).then(() => 'full', () => 'refused').then((said) => top.postMessage(said, '*'));
+        </script>`,
+      },
+    },
+  );
+  assert.equal(await s.until('unpressed'), 'NotSupportedError,NotAllowedError');
+  await s.press();
+  assert.equal(
+    await s.until('pressed'),
+    'NotAllowedError,true,refused,sent,false,full',
+  );
+});
+
+test('a dictionary of a page’s own words takes any iterable of strings, and spellcheck defaults by what an element is', async () => {
+  const s = await page(
+    `<div spellcheck="false"><textarea id="t"></textarea><input id="p" type="password"><i contenteditable id="h"><b id="b"></b></i><u id="u"></u></div><script>
+      const d = document.spellCheckCustomDictionary, out = [];
+      out.push(d === document.spellCheckCustomDictionary, d instanceof SpellCheckCustomDictionary, d.addWords(new Set(['a', 1])));
+      for (const words of [null, 'word', {}]) { try { d.removeWords(words); } catch (e) { out.push(e.name); } }
+      out.push(t.spellcheck, p.spellcheck, h.spellcheck, b.spellcheck, u.spellcheck);
+      console.log('words ' + out);
+    </script>`,
+    {},
+  );
+  assert.equal(
+    await s.until('words'),
+    'true,true,,TypeError,TypeError,TypeError,true,false,true,true,false',
+  );
+});
+
+test('a window asked for as a split view is a tab, unless it is a popup as well', () => {
+  const popup = (features: string) => parseWindowFeatures(features).popup;
+  assert.deepEqual(
+    [
+      'split,width=400',
+      'split,popup',
+      'split=0',
+      'splitsize=30',
+      'popup=0,split',
+    ].map(popup),
+    [false, true, true, true, false],
+  );
 });

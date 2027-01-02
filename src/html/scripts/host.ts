@@ -21519,6 +21519,14 @@ export class DomHost {
         return null;
       },
     ],
+    // a message that delegates fullscreen to the window it goes to
+    [
+      'delegate',
+      function (op, a, b) {
+        this.windows?.delegate(Number(a), typeof b === 'string' ? b : '*');
+        return null;
+      },
+    ],
     [
       'postsAs',
       function (op, a, b, c, d) {

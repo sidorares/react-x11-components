@@ -17432,10 +17432,22 @@ export function installDom(
     get spellcheck(): boolean {
       for (let at: Any = this; at; at = at.parentElement) {
         const value = attrValue(at, 'spellcheck');
-        if (value === null) continue;
-        const v = asciiLower(value);
-        if (v === '' || v === 'true') return true;
-        if (v === 'false') return false;
+        if (value !== null) {
+          const v = asciiLower(value);
+          if (v === '' || v === 'true') return true;
+          if (v === 'false') return false;
+        }
+        // with no state of its own, by its default behavior: a field and an
+        // editing host are checked, a password never, and any other element
+        // is as its parent is
+        if (at instanceof HTMLTextAreaElement) return true;
+        if (at instanceof HTMLInputElement) {
+          const type = str(at.type);
+          if (type === 'password') return false;
+          if (/^(?:text|search|url|tel|email)$/.test(type)) return true;
+        }
+        const editable = attrValue(at, 'contenteditable');
+        if (editable !== null && asciiLower(editable) !== 'false') return true;
       }
       return true;
     }
@@ -24710,6 +24722,7 @@ export function installDom(
       });
       const moving = listed.filter((item) => item instanceof MessagePort);
       if (!allowed) return;
+      if (delegating) call('delegate', name);
       const named = moving.map(() => `${WIRE_REALM}.${++wireSeq}`);
       // a track goes over as what it is, and a port back to its source
       const tracks = listed.filter(isTrack);
@@ -24809,6 +24822,7 @@ export function installDom(
       const byOptions = isIdlObject(options);
       // an origin that is none is thrown here, as for any window
       originAllowed(options, '');
+      const delegates = delegating;
       const list = windowTransfer(options, transfer);
       const later: Array<() => void> = [];
       const data = serializeClone(message, undefined, {
@@ -24822,6 +24836,7 @@ export function installDom(
         : options === undefined
           ? '/'
           : options;
+      if (delegates) call('delegate', name, str(target));
       call('realmPost', name, data, str(target));
       for (const go of later) go();
     };
@@ -46341,9 +46356,11 @@ export function installDom(
         let error =
           !fullscreenReady(el) ||
           fullscreenRequested ||
-          !hasTransientActivation();
+          (!hasTransientActivation() &&
+            now() - fullscreenDelegated >= TRANSIENT_ACTIVATION_MS);
         if (!error) {
           consumeActivation();
+          fullscreenDelegated = -Infinity;
           hidePopoversUntil(topmostPopoverAncestor(el, null), false, true);
           fullscreenRequested = true;
         }
@@ -69901,6 +69918,9 @@ export function installDom(
   const TRANSIENT_ACTIVATION_MS = 5000;
   const hasTransientActivation = (): boolean =>
     now() - lastActivation < TRANSIENT_ACTIVATION_MS;
+  /** When another window last handed this one leave to go fullscreen
+   *  (`takeDelegation`), which lasts as an activation does. */
+  let fullscreenDelegated = -Infinity;
   const consumeActivation = (): void => {
     lastActivation = -Infinity;
     activationSpent = activations;
@@ -77350,11 +77370,74 @@ export function installDom(
       if (secure && !workerGlobal) Object.defineProperty(on, name, d);
     }
   };
+  /** `document.spellCheckCustomDictionary` (whatwg/html#12590), a secure
+   *  window's: words a page has its text checked with. Nothing here checks
+   *  spelling, so they are read as Web IDL reads them and let go of, which
+   *  the proposal leaves a user agent with no checker to do. */
+  const placeDictionary = (secure: boolean): void => {
+    const name = 'spellCheckCustomDictionary';
+    if (!secure || workerGlobal) {
+      delete G.SpellCheckCustomDictionary;
+      delete (Document.prototype as Any)[name];
+      return;
+    }
+    if (G.SpellCheckCustomDictionary) return;
+    const made = new WeakSet<object>();
+    const words = (self: Any, method: string, args: ArrayLike<Any>): void => {
+      if (!made.has(self)) throw new TypeError('Illegal invocation');
+      const value = args[0];
+      if (
+        args.length < 1 ||
+        value === null ||
+        (typeof value !== 'object' && typeof value !== 'function') ||
+        typeof value[Symbol.iterator] !== 'function'
+      ) {
+        throw new TypeError(
+          `Failed to execute '${method}' on 'SpellCheckCustomDictionary': The provided value cannot be converted to a sequence.`,
+        );
+      }
+      for (const word of value) str(word);
+    };
+    class SpellCheckCustomDictionary {
+      constructor() {
+        throw new TypeError('Illegal constructor');
+      }
+      addWords(_words: Any): void {
+        words(this, 'addWords', arguments);
+      }
+      removeWords(_words: Any): void {
+        words(this, 'removeWords', arguments);
+      }
+    }
+    idlOperations(SpellCheckCustomDictionary, { addWords: 1, removeWords: 1 });
+    define('SpellCheckCustomDictionary', SpellCheckCustomDictionary);
+    const dictionaries = new WeakMap<object, object>();
+    const of = {
+      get [name](): Any {
+        if (!((this as Any) instanceof Document)) {
+          throw new TypeError('Illegal invocation');
+        }
+        let dictionary = dictionaries.get(this);
+        if (!dictionary) {
+          dictionary = Object.create(SpellCheckCustomDictionary.prototype);
+          made.add(dictionary!);
+          dictionaries.set(this, dictionary!);
+        }
+        return dictionary;
+      },
+    };
+    Object.defineProperty(Document.prototype, name, {
+      get: Object.getOwnPropertyDescriptor(of, name)!.get,
+      configurable: true,
+      enumerable: true,
+    });
+  };
   /** What only a secure context has, which a worker asks again of its own
    *  address (`[SecureContext]`, Web IDL 3.3.17). */
   const secureGlobals = (secure: boolean): void => {
     storageGlobals(secure);
     placeProtocolHandlers(secure);
+    placeDictionary(secure);
     locksSecure = secure;
     placeLocks();
     UI_EVENTS.secure(secure);
@@ -78962,7 +79045,11 @@ export function installDom(
         : options === undefined
           ? '/'
           : str(options);
-    if (target === '*' || target === '/') return true;
+    delegating = false;
+    if (target === '*' || target === '/') {
+      takeDelegation(options, target);
+      return true;
+    }
     let origin: string;
     try {
       origin = new URL(target).origin;
@@ -78972,8 +79059,35 @@ export function installDom(
         'SyntaxError',
       );
     }
+    takeDelegation(options, target);
     return origin === to;
   }
+  /**
+   * What a message's `delegate` asks (WICG's Capability Delegation): that
+   * the window it is for may go fullscreen with no gesture of its own. It
+   * spends this window's, and is for a named origin alone. `delegating`
+   * says whether the message being posted does, until the next is.
+   */
+  let delegating = false;
+  const takeDelegation = (options: Any, target: string): void => {
+    const asked = isIdlObject(options) ? options.delegate : undefined;
+    if (asked === undefined || str(asked) === '') return;
+    const capability = str(asked);
+    if (capability !== 'fullscreen') {
+      throw new DOMException(
+        `Failed to execute 'postMessage' on 'Window': Support for delegation of '${capability}' is not implemented.`,
+        'NotSupportedError',
+      );
+    }
+    if (target === '*' || !hasTransientActivation()) {
+      throw new DOMException(
+        `Failed to execute 'postMessage' on 'Window': Delegation ${target === '*' ? "to target origin '*' is not allowed" : 'requires transient user activation'}.`,
+        'NotAllowedError',
+      );
+    }
+    consumeActivation();
+    delegating = true;
+  };
 
   // a message to a window, this one's or a frame's: a task of its own,
   // after this one, where the origin it is meant for is this one's (HTML
@@ -79001,6 +79115,7 @@ export function installDom(
     // the target origin checked first, which may throw, and matched only
     // once the message is copied and its transfer given up (HTML 9.4.3)
     const allowed = originAllowed(options);
+    if (allowed && delegating) fullscreenDelegated = now();
     const list = windowTransfer(options, transfer);
     const { data, ports } = cloneMoving(message, list);
     giveUp(list);
@@ -85968,6 +86083,10 @@ export function installDom(
   // A message from a realm of another origin, which the host hands over and
   // says the origin and the source of (`postAcross`): a string made again
   // here, the ports in it each at the end of a wire back to that realm
+  entry('__delegated', () => {
+    fullscreenDelegated = now();
+    return true;
+  });
   entry('__messageAcross', () => {
     // `key` is the host's for a sender of an opaque origin (`opaqueKey`)
     const [text, origin, from, key] = input();
