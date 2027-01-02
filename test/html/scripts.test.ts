@@ -15405,7 +15405,8 @@ test('an animation that displays an element runs on it, and what runs out as the
   const doc = await hosted(
     '<style>@keyframes f { from, to { display: block } } #a.x { display: none; animation: f 60ms }' +
       '#b { transition: display 60ms allow-discrete, opacity 60ms } #b.x { display: none; opacity: 0 }' +
-      '#c { transition: opacity 60ms; } #c.x { opacity: 0 } #c.y { display: none }</style>' +
+      // still under way as it is hidden, however long two frames take
+      '#c { transition: opacity 60s; } #c.x { opacity: 0 } #c.y { display: none }</style>' +
       '<div id="a">a</div><div id="b">b</div><div id="c">c</div><p id="out"></p><script>' +
       'const heard = [], raf = () => new Promise((r) => requestAnimationFrame(r));' +
       'for (const t of ["animationend", "animationcancel", "transitionend", "transitioncancel"]) document.addEventListener(t, (e) => heard.push(e.target.id + ":" + (e.propertyName ?? e.animationName) + ":" + t.replace(/^[a-z]*(?=end|cancel)/, "")));' +
