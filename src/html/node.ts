@@ -5442,14 +5442,17 @@ export class HtmlViewNode extends Node {
       for (const { href, params } of linksOf(headers)) {
         const rel = relTokens(params.rel);
         const module = rel.includes('modulepreload');
-        if (!module && !rel.includes('preload')) continue;
+        // a prefetch is the realm's to make, as its element's is, and no
+        // 103's (HTML 7.4.6 names preloads alone)
+        const prefetch = !early && rel.includes('prefetch');
+        if (!module && !prefetch && !rel.includes('preload')) continue;
         const attribs: Record<string, string> = {};
         for (const name of LINK_HEADER_ATTRIBUTES) {
           if (Object.hasOwn(params, name)) attribs[name] = params[name];
         }
         attribs.href = base ? resolveUrl(href, base) : href;
         const link = new Element('link', attribs);
-        if (module || hostPreload(link)) {
+        if (module || prefetch || hostPreload(link)) {
           // held to the document's policies as the realm fetches it
           if (early) {
             EARLY_HINT_LINKS.add(link);
@@ -6319,6 +6322,26 @@ export class HtmlViewNode extends Node {
     }
   }
 
+  /** The `integrity` each `<link>`'s sheet is held to: what it said as its
+   *  `href` was first asked about, as a browser keeps it with the request. */
+  private readonly _sheetIntegrity = new WeakMap<
+    Element,
+    { href: string; integrity: string; cors: boolean }
+  >();
+  /** What a `<link>`'s sheet came to, held to its `integrity`. */
+  private _sheetState(el: Element, href: string) {
+    let said = this._sheetIntegrity.get(el);
+    if (said?.href !== href) {
+      said = {
+        href,
+        integrity: attr(el, 'integrity') ?? '',
+        cors: attr(el, 'crossorigin') !== undefined,
+      };
+      this._sheetIntegrity.set(el, said);
+    }
+    return this._resources.sheetState(href, said.integrity, said.cors);
+  }
+
   /** Where a `<link>`'s stylesheet came from, once it has come
    *  (`ResourceStore.stylesheetResponse`): what a page may read its rules
    *  by. Null where it is no sheet of the document's, or has not come. */
@@ -6340,7 +6363,7 @@ export class HtmlViewNode extends Node {
     for (const refs of [facts.sheets, ...facts.shadows.map((s) => s.sheets)]) {
       for (const ref of refs) {
         if (ref.element === el && ref.kind === 'link' && !ref.constructed) {
-          return this._resources.state(ref.href) === 'failed';
+          return this._sheetState(el, ref.href) === 'failed';
         }
       }
     }
@@ -6355,7 +6378,7 @@ export class HtmlViewNode extends Node {
     if (!href || linkApplies(el, relTokens(attr(el, 'rel'))) === 'no') {
       return false;
     }
-    const state = this._resources.state(href);
+    const state = this._sheetState(el, href);
     if (state === 'failed') return false;
     // one the parser made has what is in already as it is made, as Chrome
     // has it (WPT's HTMLLinkElement-load-event)
@@ -7417,7 +7440,8 @@ export class HtmlViewNode extends Node {
       // its referrer's: a `<link charset>`, then the document's (CSS 2.1
       // 4.4), and an import is in the encoding of the sheet importing it.
       const linked =
-        ref.kind === 'inline'
+        ref.kind === 'inline' ||
+        this._sheetState(ref.element, ref.href) !== 'ready'
           ? null
           : this._resources.stylesheet(ref.href, [
               attr(ref.element, 'charset') || undefined,
@@ -9205,7 +9229,9 @@ export class HtmlViewNode extends Node {
       const state =
         preload === 'script' || preload === 'font'
           ? this._preloadOutcome(el, href)
-          : this._resources.state(href);
+          : preload === 'image'
+            ? this._resources.state(href)
+            : this._sheetState(el, href);
       if (state !== 'ready' && state !== 'failed') continue;
       toldOf.set(el, href);
       const outcome = state === 'ready' ? 'load' : 'error';
@@ -9238,7 +9264,7 @@ export class HtmlViewNode extends Node {
     element: Element,
     href: string,
   ): 'load' | 'error' | null {
-    const state = this._resources.state(href);
+    const state = this._sheetState(element, href);
     if (state === 'failed') return 'error';
     if (state !== 'ready') return null;
     const read = this._sheetsInForce.get(element);
@@ -11586,7 +11612,7 @@ export class HtmlViewNode extends Node {
     for (const ref of this._source.facts().sheets) {
       if (ref.constructed || !blocks(ref.element)) continue;
       if (ref.kind === 'link' && ref.media === null && !inBody(ref.element)) {
-        if (this._resources.state(ref.href) === 'pending') return true;
+        if (this._sheetState(ref.element, ref.href) === 'pending') return true;
       }
       for (const read of this._sheetsInForce.get(ref.element)?.imports ?? []) {
         if (read.text !== null) continue;

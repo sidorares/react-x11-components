@@ -13,6 +13,7 @@
 // answer off the port (`receiveMessageOnPort`). The thread blocks; the page
 // does not.
 import { isClassicScriptType } from '../dom.js';
+import { facadeCache } from './engine.js';
 import type { ValueModule } from './script-origin.js';
 import { readDataUrl } from '../network.js';
 import {
@@ -208,6 +209,9 @@ export interface PageWorkersSeams {
 /** What the thread is started with. */
 export interface WorkerThreadData {
   init: WorkerInit;
+  /** The facade's code cache, so a worker's realm is not compiled from its
+   *  source again (`engine.ts`, `installFacade`). */
+  facade: Uint8Array | null;
   userAgent: string;
   language: string;
   globalPrivacyControl?: boolean;
@@ -943,6 +947,7 @@ export class PageWorkers implements PageWorkersLike {
         : (this._seams.databases?.() ?? null);
     const data: WorkerThreadData = {
       init,
+      facade: facadeCache(),
       userAgent: this._seams.userAgent,
       language: this._seams.language,
       globalPrivacyControl: this._seams.globalPrivacyControl === true,

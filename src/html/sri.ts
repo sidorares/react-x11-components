@@ -21,7 +21,7 @@ export interface SriHash {
  * The hashes integrity metadata names that SRI knows (SRI 3.3.3, "Parse
  * metadata"): of each token, the function before its first `-` and the
  * value after it, its options after a `?` read as nothing. A token of a
- * function it does not know is passed over.
+ * function it does not know, or whose value is no base64, is passed over.
  */
 export function sriHashes(metadata: string): SriHash[] {
   const known: SriHash[] = [];
@@ -32,7 +32,9 @@ export function sriHashes(metadata: string): SriHash[] {
       token.slice(0, dash).toLowerCase(),
     );
     if (algorithm < 0) continue;
-    known.push({ algorithm, value: token.slice(dash + 1).split('?')[0] });
+    const value = token.slice(dash + 1).split('?')[0];
+    if (/^[A-Za-z0-9+/_-]+={0,2}$/.test(value))
+      known.push({ algorithm, value });
   }
   return known;
 }

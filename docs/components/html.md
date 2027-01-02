@@ -3122,8 +3122,11 @@ route of it. A hard reload asks past the worker (`network.document`'s
 `serviceWorkers: 'bypass'`), and what it brings is uncontrolled.
 A secure response of the page's own site that says `Clear-Site-Data:
 "storage"`, or `"*"`, unregisters its origin's workers at once, those that
-control a page among them, and empties the `caches` kept with them. The
-pages' own `localStorage` and IndexedDB stay.
+control a page among them, and empties the `caches` kept with them.
+What the origin's pages keep, `localStorage`, `sessionStorage`, IndexedDB and
+`caches`, goes as well where the network is handed the storage
+(`HtmlNetwork({ storage })`), and stays where it is not. A response another
+site's page asked for clears only what the origin keeps under that page.
 A worker's
 requests go to the network the host gave it and no worker hears them.
 
@@ -5562,8 +5565,12 @@ A pattern is the runtime's `URLPattern`: where there is none (Node before
 23.8), one that is a plain origin still holds, and any other lets nothing
 through.
 Where the host's own network follows a top-level navigation's redirects, they
-are not held to it, and an `<iframe>`'s `connectionallowlist` attribute is not
-read.
+are not held to it.
+An `<iframe>`'s `connectionallowlist` is the most its document may connect to.
+It goes with the frame's request as `Sec-Required-Connection-Allowlist`, and the
+response is shown only where its own list lets through no more, or where its
+`Allow-Connection-Allowlist-From` names the document around it, which then holds
+it to the frame's.
 
 ### Sandboxes and framing
 
@@ -5699,6 +5706,16 @@ geolocation, the camera and microphone, wake locks, storage access) and a
 synchronous `XMLHttpRequest`.
 A document whose policy has no `unload` is told `pagehide` and no `unload` as it
 goes.
+
+**A frame of another site asks for its first-party storage with
+`document.requestStorageAccess({ localStorage: true, … })`** (Extending the
+Storage Access API to Non-Cookie Storage), behind the same `storage-access`
+permission.
+It is answered a handle with the stores it named and no others, `all` of them
+where it says so, each its origin's own where the frame's are its partition's:
+the two storage areas, IndexedDB, locks, caches, the file system, `estimate()`,
+blob URLs, `BroadcastChannel` and `SharedWorker`.
+Its cookies come with it only where it asked for `cookies`.
 
 A page reads its policy in `document.permissionsPolicy`, and what an `<iframe>`'s
 attributes would make of its document's in `iframe.permissionsPolicy`.
@@ -5894,8 +5911,12 @@ alone, `HttpOnly` never shown to a script nor set by one, `SameSite` held to
 in every context, the `__Secure-`, `__Host-`, `__Http-` and `__Host-Http-`
 prefixes — a `__Host-` cookie says `Path=/` itself, and an `__Http-` one is
 `HttpOnly` and `Secure`, so HTTP's alone — and Chrome's caps.
+A `Partitioned` cookie goes only under the top-level site it was set under, and
+apart for a frame with another site's document around it, and is kept where
+another site's other cookies are blocked.
 A cookie that names no `SameSite` is `None`'s, as Firefox and Safari have
-it; `thirdParty: false` sends none on another site's request. The Public
+it, or `Lax` with `laxByDefault: true`, as Chrome has it.
+`thirdParty: false` sends none on another site's request. The Public
 Suffix List comes from the optional peer `tldts` through
 `publicSuffixList()`; without it only a top-level domain is a suffix. Its
 cookies live in an `HtmlCookieStore` — memory by default — which the jar
@@ -5963,6 +5984,10 @@ page asks from, since the facade runs where a page can replace what it calls.
   flag there keeps nothing from a page, and the host hands over the pixels of
   a CORS-same-origin image alone (the `image` op's `pixels`). Tainting is what
   a page is told.
+- **A `<link rel=stylesheet>`'s `integrity`** holds its sheet as a script's
+  does: one that is not what it says, or of another origin with no
+  `crossorigin`, styles nothing and is its link's `error`.
+  It is held whether or not the document runs scripts.
 - **Not held to any of this:** a stylesheet's own `crossorigin` (a `<link>`'s
   sheet has no rules a script can read, of any origin); a `<video>`'s, whose
   `crossorigin` is taken at its word; the origin a sandboxed document asks for
@@ -6483,6 +6508,11 @@ registration, so a reload forgets them, and a click on one the window showed
 calls `focus` rather than waking its worker. A worker's notifications go through
 its page's seam.
 
+**`navigator.permissions.request()` asks for one, behind a press or a key**, and
+anywhere else answers where it stands; in a worker it never asks.
+`revoke()` gives one up where the host has `HtmlPermissions.revoke`, and changes
+nothing where it has not.
+
 **`navigator.permissions` answers what asking would come to**, in this order,
 which is `DomHost._permissionState`:
 
@@ -6673,6 +6703,11 @@ Nothing is made up, and what tells a page of the machine or its user is asked fo
   A `Blob`, an SVG `<image>` and a `VideoFrame` are refused, as in Chrome, another origin's picture is a `SecurityError`, and one of no size has nothing in it.
   A worker's ask its page's host.
 - **Contact Picker API**: `navigator.contacts` is there only with `devices.contacts`, as no desktop's browser has one. `select()` is the top-level document's, after a press, and a page is told only the properties it asked for.
+- **File System Access**: `showOpenFilePicker()`, `showSaveFilePicker()` and `showDirectoryPicker()` are there only with `devices.filePickers`, and open nothing without a press of the user's, nor in a frame of another origin than its page's.
+  A page reaches what `show()` answered and what is in it, by name, and is told no path: an entry is its last name, and what the host throws is told without its words.
+  A change waits for `mayWrite()` to say true, once for each entry picked, and what a page writes replaces the file as its stream closes.
+  `<Html>` opens no dialog and reads no disk of its own, so a host's `get()` has to answer null for a link that leads out of a directory.
+  A handle cannot be cloned, so one is not kept in IndexedDB nor sent to a worker yet, and `move()` and a handle's own `remove()` are `NotSupportedError`.
 - **Managed Configuration**: `navigator.managed.getManagedConfiguration()` answers `devices.managed(keys, origin)`, and `NotAllowedError` where nothing manages the origin.
 - **Badging API**: `navigator.setAppBadge()` and `clearAppBadge()`, in a window and any worker, tell `devices.badge` a count, `'flag'` or null, with the origin. They resolve whether or not anything shows one, and a frame of another origin than its page's is refused.
 - **Window Management**: `getScreenDetails()`, behind `window-management`, answers `devices.screens()`, or the one screen the page's `screen` measures. `screen.isExtended` says whether there are more than one without a permission. `requestFullscreen({ screen })` stays on the screen the window is on.
@@ -6888,14 +6923,17 @@ const bluetooth = {
 No Bluetooth library is behind it, and none is bundled: an adapter for one is the application's.
 Without one, `getAvailability()` is false and `requestDevice()` finds no adapter (`NotFoundError`).
 
-What a page has so far is choosing a device, the devices it was given before, and connecting to one.
-Services, characteristics and descriptors are not here yet.
-
 - **A page is given the device the user picks.** `requestDevice()` needs a user gesture, and `choose()` is handed a `matches(device)` that knows the page's filters, for a chooser to show devices by as it finds them. A device the filters leave out is never the page's, whatever the chooser answers.
 - **The choice is kept** for the origin of the top-level page, with the services the page named, for as long as the process runs. The page knows the device by an id of its origin's own, never the host's. `forget()` takes it back.
 - **What no page asks for**: the services on [Web Bluetooth's blocklist](https://github.com/WebBluetoothCG/registries/blob/master/gatt_blocklist.txt), security keys and firmware updates among them, and the data iBeacons send (`SecurityError`). One in `optionalServices` is left out.
 - **A connection** is a document's own: it ends as the page lets go of it, as the device goes (`gattserverdisconnected`, which bubbles to `navigator.bluetooth`) and as the document goes. A document with one open is not kept in the back-forward cache.
 - `gatt.maxWriteWithoutResponseSize` follows the size the two ends settled on, as the host tells it.
+- **What a connected device has** is its primary services of those the page named in a filter or in `optionalServices`, their characteristics and the descriptors of those. Any other service is a `SecurityError`, and with none named every one is. What the blocklist names is left out of a list, and is a `SecurityError` asked for by name; what it marks against reading or writing is found and refused that.
+- **Reading and writing** go to the connection's `read()` and `write()`, once the characteristic's properties allow it (`NotSupportedError`) and the value is 512 bytes at most (`InvalidModificationError`). `writeValue()` asks for a response wherever the characteristic gives one.
+- **A value tells `characteristicvaluechanged`**, read or notified, at the characteristic, and it bubbles to its service, the device and `navigator.bluetooth`. A notification the page has not asked for with `startNotifications()` is not told.
+- **What a page holds of a device goes with the connection**: after a reconnection the services are asked for again, and an old one is an `InvalidStateError`, as is one the host says was `removed()`. A call under way as the connection ends is a `NetworkError`.
+- An adapter's own failure is the `DOMException` its `Error`'s `name` says, or a `NetworkError`.
+- Services a service includes are not here, nor are `serviceadded` and its kin.
 - A filter's `serviceData` is not read, `watchAdvertisements()` is `NotSupportedError`, and there is no `requestLEScan()`.
 
 The permissions policy feature is `bluetooth`. `BluetoothUUID` is in any window.
