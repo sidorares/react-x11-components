@@ -1476,6 +1476,20 @@ function ruledByRow(box: Box): boolean {
   return style.grid ? !style.gridLanes || lanesAreRows(style) : flexRows(box);
 }
 
+/** Whether a box comes before one in the flow of a multicol container's
+ *  columns, or before one it is the first thing in. */
+function comesAfterABox(box: Box): boolean {
+  let at = box;
+  for (let depth = 0; at.parent && depth < 64; depth += 1) {
+    const { parent } = at;
+    const first = parent.children.find((c) => c.el !== null && flows(c));
+    if (parent.kind === 'block' && first !== at) return true;
+    if (GEOMETRY.has(parent) || parent.style.columns) return false;
+    at = parent;
+  }
+  return false;
+}
+
 /**
  * Hand the breaks forced or avoided before the items that start a row to the
  * row: to the first unit of each of them, so that they go together, whichever
@@ -1485,10 +1499,18 @@ function rowRules(
   row: { box: Box; units: Unit[] }[],
   startOf: (item: { box: Box }) => number,
   shunned: boolean,
+  /** Whether a row of the box came before this one. */
+  later: boolean,
 ): boolean {
+  // a break between two boxes, the first of them empty: a row before, or the
+  // box before the one whose first row this is
+  const parted = later || comesAfterABox(row[0].box.parent!);
   const starts = new Map<number, { box: Box; units: Unit[] }[]>();
+  // a flex box's line is one row, wherever its alignment sets each item, and
+  // the items of a grid's rows that lie over one another start each its own
+  const line = flexRows(row[0].box.parent!);
   for (const item of row) {
-    const at = Math.round(startOf(item) * 8);
+    const at = line ? 0 : Math.round(startOf(item) * 8);
     const list = starts.get(at);
     if (list) list.push(item);
     else starts.set(at, [item]);
@@ -1505,7 +1527,9 @@ function rowRules(
     }
     for (const { units } of items) {
       units[0].avoid = avoided || undefined;
-      if (Number.isFinite(forced)) units[0].forced = forced;
+      if (!Number.isFinite(forced)) continue;
+      units[0].forced = forced;
+      units[0].parted = parted || undefined;
     }
     avoided = false;
   }
@@ -1604,9 +1628,12 @@ function laneSets(
   let bottom = -Infinity;
   /** Whether a break after the row before is avoided. */
   let shunned = false;
+  /** Whether a row came before it. */
+  let later = false;
   const close = (): void => {
     if (row.length && row[0].box.parent && ruledByRow(row[0].box.parent)) {
-      shunned = rowRules(row, startOf, shunned);
+      shunned = rowRules(row, startOf, shunned, later);
+      later = true;
     }
     if (row.length > 1) {
       for (const item of row) LANE_BOXES.add(item.box);
@@ -2085,10 +2112,12 @@ function groupsOf(units: Unit[], sets?: Parallel[]): Group[] {
       // starts a column, and so does the row it is in, whose other lanes
       // go with it (WPT's css-break/grid/grid-lanes/row-breaks-015)
       let forced = first.forced;
+      let { parted } = first;
       for (const lane of set.lanes) {
         for (const unit of lane) {
           if (unit.forced === undefined || unit.top > set.top + EPS) continue;
           forced = Math.min(forced ?? Infinity, unit.forced);
+          parted ||= unit.parted;
         }
       }
       const unit: Unit = {
@@ -2100,6 +2129,7 @@ function groupsOf(units: Unit[], sets?: Parallel[]): Group[] {
         end: set.bottom,
         group: NO_GROUP,
         forced,
+        parted,
         avoid: first.avoid,
       };
       stand.set(unit, set);
