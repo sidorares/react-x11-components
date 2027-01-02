@@ -6382,6 +6382,11 @@ turns it into much the same arrow and I-beam as it hit-tests.
 A widget is a node of core's that names its own cursor, so each widget is
 handed its element's. A page's `cursor: not-allowed` on a field shows over
 it, and a class or an attribute that changes the cursor changes what shows.
+A number field shows its spin buttons at its line's end while the pointer is over it, as Chrome does.
+A press steps it by its `step`, within its `min` and `max`, and gives it the focus; where scripts run the page hears a `beforeinput` it can cancel, then `input` and `change`.
+They are not there on a disabled or a read-only field, at `appearance: textfield` or `none`, or where a rule for `::-webkit-inner-spin-button` takes its `appearance` or hides it.
+Holding one down steps it once.
+
 A file input's button shows its `::file-selector-button`'s (or
 `::-webkit-file-upload-button`'s) cursor, and the rest of the input shows
 the input's. Three widgets keep their own cursor until core takes one from
