@@ -4081,6 +4081,10 @@ does a script, which runs as it closes, before what comes after it is read.
 A script with a source does not hold the stream yet.
 A stream before a child errors with `HierarchyRequestError` once that child
 has moved, and `streamHTML` empties its node as it is called.
+Where its scripts run, a stream reads no further than a script with a source
+until that script has run, though the write that held it is settled.
+Its `defer` scripts and its modules run once it has closed, and an abort runs
+none of them.
 Where Trusted Types are required, an `Unsafe` stream takes only a
 `TrustedHTMLParserOptions`, or what the default policy's `createParserOptions`
 makes of its options.
