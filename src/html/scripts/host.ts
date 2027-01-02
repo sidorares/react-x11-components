@@ -598,6 +598,11 @@ import {
 } from './coop.js';
 import type { Hop } from './fetch-hops.js';
 import { integrityViolation } from './integrity-policy.js';
+import {
+  acceptSignature,
+  integrityKeys,
+  signedKeys,
+} from '../sri-signatures.js';
 import type { IntegrityPolicy } from './integrity-policy.js';
 import {
   integrityMatches,
@@ -1233,6 +1238,9 @@ export interface FetchResponse {
   /** What its `Unencoded-Digest` says its body is, where the header itself
    *  is none a page may read: the host's alone, told to no realm. */
   digests?: Map<string, string>;
+  /** The keys it is signed with (`signedKeys`), read before the headers that
+   *  say so were kept from the page. */
+  signed?: Promise<string[] | null>;
   /** Where the network answered it from, where that is a cache, a 304's
    *  answer to one it asked about among them: what a page's resource timing
    *  entry says. */
@@ -3236,6 +3244,23 @@ async function checkedIntegrity(
   value: FetchResponse,
 ): Promise<FetchResponse> {
   const metadata = (request.integrity ?? '').trim();
+  // signed with one of the keys it names, where it names any
+  const wanted = integrityKeys(metadata);
+  const signed =
+    value.signed ??
+    signedKeys({
+      headers: value.headers,
+      status: value.status,
+      method: request.method ?? 'GET',
+      url: value.url,
+    });
+  const keys = await signed;
+  if (!keys || (wanted.length && !wanted.some((key) => keys.includes(key)))) {
+    release(value);
+    throw new TypeError(
+      'Failed to fetch: the response is not signed as its integrity says.',
+    );
+  }
   const opaque = value.type === 'opaque' || value.type === 'opaqueredirect';
   // and what the response itself says its body is, where a page may know
   // and there is one: a HEAD's has none to hold
@@ -3247,7 +3272,10 @@ async function checkedIntegrity(
   // or not): nothing to hold it to
   const named =
     !!metadata && !integrityMatches(metadata, new Uint8Array(0), false);
-  if (!named && !digests) return value;
+  if (!named && !digests) {
+    const { signed: _signed, ...rest } = value;
+    return rest;
+  }
   if (opaque) {
     release(value);
     throw new TypeError('Failed to fetch: integrity on an opaque response.');
@@ -3275,7 +3303,12 @@ async function checkedIntegrity(
       'Failed to fetch: the body is not what its integrity says.',
     );
   }
-  const { chunks: _chunks, digests: _digests, ...rest } = value;
+  const {
+    chunks: _chunks,
+    digests: _digests,
+    signed: _signed,
+    ...rest
+  } = value;
   return { ...rest, body: '', bytes };
 }
 
@@ -35443,7 +35476,11 @@ export class DomHost {
           .map(([k, v]) => [String(k), String(v)] as [string, string])
           .filter(([k]) => !forbiddenRequestHeader(k))
       : [];
-    const agent = agentHeaders(raw.uaHeaders, method, headers);
+    // and asks for what its integrity names a key of (`sri-signatures.ts`)
+    const signature = acceptSignature(String(raw.integrity ?? ''));
+    if (signature) headers.push(['accept-signature', signature]);
+    const named = agentHeaders(raw.uaHeaders, method, headers);
+    const agent = signature ? [...(named ?? []), 'accept-signature'] : named;
     return {
       url: this._resolve(String(raw.url ?? '')),
       method,
@@ -37434,6 +37471,12 @@ export class DomHost {
     return {
       ...response,
       ...(digests && { digests }),
+      signed: signedKeys({
+        headers: response.headers,
+        status: response.status,
+        method: request.method,
+        url: response.url,
+      }),
       headers: readable(response.headers).filter(
         ([k]) =>
           all ||

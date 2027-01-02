@@ -44,6 +44,11 @@ import type {
 } from '../index.js';
 import { LongFrames, type LongFrame } from './long-frames.js';
 import { parseIntegrityPolicy } from './integrity-policy.js';
+import {
+  acceptSignature,
+  integrityKeys,
+  signedKeys,
+} from '../sri-signatures.js';
 import { makeHtmlHandle } from '../index.js';
 import {
   blocksParser,
@@ -3345,13 +3350,18 @@ export class ScriptRunner {
             : null;
         }
       : undefined;
+    const accepts = acceptSignature(metadata);
     const loaded = await this._options
       .load(
         sent,
         element,
         cors,
         type === 'javascript' ? undefined : type,
-        nextHop ? { ...asker, nextHop } : asker,
+        {
+          ...asker,
+          ...(nextHop && { nextHop }),
+          ...(accepts && { acceptSignature: accepts }),
+        },
         // named as it is prepared (HTML 4.12.1.1, step 21): a `charset` set
         // after that is no part of its fetch
         element
@@ -3380,6 +3390,20 @@ export class ScriptRunner {
     // asks (CSP 3, "potentially report hash")
     if (metadata && !integrityMatches(metadata, judged.text, !judged.muted)) {
       return null;
+    }
+    // or that no key its `integrity` names signed
+    const keys = integrityKeys(metadata);
+    if (keys.length) {
+      const signed =
+        judged.muted || !loaded || typeof loaded === 'string'
+          ? null
+          : await signedKeys({
+              headers: loaded.headers ?? [],
+              status: 200,
+              method: 'GET',
+              url: loaded.url ?? sent,
+            });
+      if (!keys.some((key) => signed?.includes(key))) return null;
     }
     // nor is one that is not what its own response says it is
     // (`Unencoded-Digest`), where the page may know what it holds
