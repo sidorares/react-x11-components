@@ -10682,6 +10682,10 @@ scroll at a document's load does not yet.
 - **A platform object's member called on another realm's object runs that
   realm's member** (`memberElsewhere`, in `idlOperations` and
   `idlAttributes`): its promise, and what it throws, are that realm's.
+- **Whose policies a window's `blob:` document takes goes with the blob its
+  navigation hands over** (`policiesOfSentBlob`), since a window's first
+  document plans nothing in a session: so **anything new that sends a window to
+  a blob passes `navigationSource(url)`**, and a host hands the source on whole.
 - **A traversal held by its precommit handler has moved nothing**
   (`ongoing.target`, `ongoing.committing`): the history's step is the one
   before until it commits, so **anything new that reads where the history is

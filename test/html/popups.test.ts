@@ -5618,3 +5618,51 @@ test('a window is laid out for its opener the moment it is opened, and a Picture
   await s.press();
   assert.equal(await s.until('again'), 'true');
 });
+
+test('a blob a frame takes its window to is under the policies of that frame, whichever origin it is of', async () => {
+  for (const from of [APP, PROVIDER]) {
+    const s = await scene(
+      pressed(`w = window.open('');
+        addEventListener('message', (e) => console.log('blob', e.data));
+        const f = w.document.createElement('iframe');
+        f.sandbox = 'allow-scripts allow-same-origin allow-top-navigation';
+        f.src = '${from}taker';
+        w.document.body.appendChild(f);`),
+      {
+        [`${from}taker`]: `<!doctype html><meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline'">
+          <script>
+            parent.location = URL.createObjectURL(new Blob(['<script>' +
+              'var ran = "allowed"; try { eval("1"); } catch (e) { ran = "refused"; }' +
+              'opener.postMessage(ran, "*");</scr' + 'ipt>'], { type: 'text/html' }));
+          </script>`,
+      },
+    );
+    await s.press();
+    assert.equal(await s.until('blob'), 'refused', from);
+    await cleanup();
+  }
+});
+
+test('a link aimed at a named window with a javascript: URL runs it there, where the policies of the document it is in let it', async () => {
+  for (const [policy, want] of [
+    ["script-src 'unsafe-inline'", 'ran about:blank'],
+    ["script-src 'nonce-n'", 'refused script-src-elem'],
+  ]) {
+    const s = await scene(
+      `<!doctype html><a target=other id=a href="javascript:opener.console.log('link ran ' + location.href)">a</a>
+       <script nonce=n>
+         addEventListener('securitypolicyviolation', (e) =>
+           console.log('link refused ' + e.violatedDirective));
+         addEventListener('mousedown', () => {
+           window.open('about:blank', 'other');
+           setTimeout(() => document.getElementById('a').click(), 0);
+         });
+       </script>`,
+      {},
+      { headers: [['content-security-policy', policy]] },
+    );
+    await s.press();
+    assert.equal(await s.until('link'), want);
+    await cleanup();
+  }
+});

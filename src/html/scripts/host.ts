@@ -5800,7 +5800,14 @@ export function withRequired(
 /** Whose policies the document of a `blob:` response takes: those of the
  *  document that made the blob (HTML 7.4.2.3, "determine navigation params
  *  policy container"). */
-const BLOB_POLICIES = new WeakMap<FetchResponse, PolicyContainer>();
+const BLOB_POLICIES = new WeakMap<object, PolicyContainer>();
+/** And of a `blob:` document a window is sent to, by what the navigation's
+ *  source hands over of it: where no session plans one, as for a window's
+ *  first document, nothing else says whose they are. */
+export const policiesOfSentBlob = (
+  source: HtmlNavigationSource | null | undefined,
+): PolicyContainer | null =>
+  (source?.blob && BLOB_POLICIES.get(source.blob)) ?? null;
 
 /** How long the document shown in a frame in place of one that went may
  *  take to be revealed and still run its view transition, as a tab's has
@@ -8054,7 +8061,10 @@ export class DomHost {
       url && /^blob:/i.test(url) ? this._blobResponse(url, null) : null;
     if (blob?.bytes) {
       const type = blob.headers.find(([n]) => n === 'content-type')?.[1];
-      source = { ...source, blob: { type: type ?? '', bytes: blob.bytes } };
+      const sent = { type: type ?? '', bytes: blob.bytes };
+      const policies = BLOB_POLICIES.get(blob);
+      if (policies) BLOB_POLICIES.set(sent, policies);
+      source = { ...source, blob: sent };
     }
     return source;
   }
@@ -21042,16 +21052,20 @@ export class DomHost {
           );
         }
         this.windows?.initiates(0);
-        if (b === true) parent.windows?.planReplace();
+        // the next document there takes from this one what a navigation's
+        // initiator hands it: a blob's policies, a blank's origin
+        if (parent.arrival) {
+          planSession(parent.arrival, {
+            type: b === true ? 'replace' : 'push',
+            initiator: this._navigationInitiator(to),
+          });
+        }
         parent._seams.navigate(
           to,
           b === true ? 'replace' : 'here',
           null,
           undefined,
-          {
-            origin: this._origin(),
-            user: gesture,
-          },
+          { ...this.navigationSource(to), user: gesture },
         );
         return null;
       },

@@ -72,6 +72,7 @@ import { ScriptEngine } from './engine.js';
 import {
   DomHost,
   frameNumberOf,
+  policiesOfSentBlob,
   registerEntries,
   trustworthy,
   wholeBytes,
@@ -767,6 +768,10 @@ export class ScriptRunner {
       local && _link
         ? (this.host.shared.policyContainers.get(document) ?? null)
         : null;
+    const sentBlob =
+      !_link && /^blob:/i.test(url)
+        ? policiesOfSentBlob(referring ?? popup?.source)
+        : null;
     if (container) {
       this.host.csp.inherit(container);
     } else if (initiated) {
@@ -775,6 +780,8 @@ export class ScriptRunner {
       this.host.csp.inherit(_link.parent.host.csp);
     } else if (/^blob:/i.test(url) && arrival?.initiator) {
       this.host.csp.inherit(arrival.initiator.csp as PageCsp<unknown>);
+    } else if (sentBlob) {
+      this.host.csp.inherit(sentBlob);
     } else if (local && popup?.creatorCsp && slot?.auxiliary) {
       this.host.csp.inherit(popup.creatorCsp);
     } else this.host.csp.addHeaders(headers);
@@ -793,6 +800,8 @@ export class ScriptRunner {
       this.host.embedderPolicy = initiated.embedderPolicy as EmbedderPolicy;
     } else if (local && _link) {
       this.host.embedderPolicy = _link.parent.host.embedderPolicy;
+    } else if (sentBlob) {
+      this.host.embedderPolicy = sentBlob.embedder;
     } else if (local && popup && slot?.auxiliary) {
       this.host.embedderPolicy = popup.creatorEmbedder;
     } else {

@@ -174,10 +174,6 @@ export interface WindowOps {
   navigate(id: number, url: string, replace: boolean): void;
   /** The host of the document that opened this window, else null. */
   openedBy(): object | null;
-  /** The next document of this one's window takes the place of its entry:
-   *  a `location.replace()` of it from a frame of another origin's in it,
-   *  whose realm plans nothing in this one's session (`navigateTop`). */
-  planReplace(): void;
   /** What the page set `window.name` to. */
   named(name: string): void;
   /** This window's opener is none from now on (`opener = null`). */
@@ -805,14 +801,20 @@ function maySend(from: ScriptRunner, to: WindowSlot, url: string): boolean {
  * browser.
  */
 function runOpenedAt(popup: Popup, url: string, from: ScriptRunner): void {
+  runJavascriptAt(url, from, () => (popup.closed ? null : popup.initial));
+}
+
+/** And one a link sends a window there is to, which no host loads either:
+ *  its script runs in the document that window shows. */
+function runJavascriptAt(
+  url: string,
+  from: ScriptRunner,
+  at: () => ScriptRunner | null,
+): void {
   from.host.cspScan();
   const source = `javascript:${javascriptSourceOf(url)}`;
   if (!from.host.csp.inline('navigation', source, '', null)) return;
-  setTimeout(() => {
-    const there = popup.initial;
-    if (!there || popup.closed) return;
-    there.engine.call('__javascriptOpened', [url]);
-  }, 0);
+  setTimeout(() => at()?.engine.call('__javascriptOpened', [url]), 0);
 }
 
 /** The script a `javascript:` URL holds: what follows its scheme,
@@ -1560,9 +1562,6 @@ export function windowOps(
         );
       }
     },
-    planReplace() {
-      runner.seams.session?.replace();
-    },
     named(name) {
       // a tab's name outlives its document, and a frame's too: the next
       // document either shows is named so (HTML 7.3.1, target name)
@@ -1782,7 +1781,14 @@ export function windowOps(
       if (!popups && !flags) return false;
       const there = find(target);
       if (there) {
-        if (maySend(runner, there, url) && runner.host.mayConnect(url)) {
+        if (/^javascript:/i.test(url)) {
+          if (maySend(runner, there, url)) {
+            const shown = there.runner;
+            runJavascriptAt(url, runner, () =>
+              there.closing || there.runner !== shown ? null : shown,
+            );
+          }
+        } else if (runner.host.mayConnect(url)) {
           there.initiator = policyFrom(runner);
           there.navigate(
             url,
