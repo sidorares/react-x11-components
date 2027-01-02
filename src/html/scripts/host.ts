@@ -303,6 +303,7 @@ import {
   choosesSource,
   imageUrlOf,
   unendedScript,
+  blocksParser,
 } from '../dom.js';
 import { markerPlace } from '../marker-stand-ins.js';
 import { scrollMarkerState } from '../scroll-marker-state.js';
@@ -11669,7 +11670,9 @@ export class DomHost {
     const to = deep ? DomUtils.findAll(isScript, [copy]) : [copy as Element];
     for (let i = 0; i < from.length && i < to.length; i++) {
       this._forceAsync.set(to[i], true);
-      if (this.inert.has(from[i])) this.inert.add(to[i]);
+      if (this.inert.has(from[i]) || unendedScript(from[i])) {
+        this.inert.add(to[i]);
+      }
     }
   }
 
@@ -14743,7 +14746,8 @@ export class DomHost {
         // and with `runScripts`, its scripts unmarked, to run as they go
         // in: but one the parse left with no end tag, which stays started
         // (HTML 13.2.6.4.8)
-        if (c === 2) this._unstart(kids);
+        // (`innerHTML`'s, 3, with no declarative shadow roots)
+        if (c === 2 || c === 3) this._unstart(kids);
         // and what a template is handed is its content's, one that has one
         // keeping it (HTML 8.4, the `innerHTML` setter)
         this._replaceAll(
@@ -14760,20 +14764,24 @@ export class DomHost {
       'adjacent',
       function (op, a, b, c, d) {
         const node = this._node(a) as ChildNode;
-        const where = text(b);
+        // where, then whether its scripts run, and `d` a sanitizer's JSON
+        const [where, run] = text(b).split(':');
         const inside = where === 'afterbegin' || where === 'beforeend';
-        // an HTML document's `<html>` is no context of `insertAdjacentHTML`'s,
-        // `d`: a `<body>` is (HTML 8.5, step 3), as no element is.
+        // an HTML document's `<html>` is no context of `insertAdjacentHTML`'s: a `<body>` is (HTML 8.5, step 3), as no element is.
         // `outerHTML`'s keeps it
         const around = inside ? node : node.parent;
         const context =
-          d === true &&
+          where !== 'outer' &&
           around instanceof Element &&
           tagOf(around) === 'html' &&
           !this._xml.has(this._ownerOf(around))
             ? null
             : around;
-        const kids = this._parseIn(context, text(c));
+        const kids = this._insertable(
+          this._parseIn(context, text(c)),
+          typeof d === 'string' ? d : null,
+          run === '1',
+        );
         this._judgeSet(node, kids);
         // `outerHTML`'s: the element replaced by the fragment, as one change
         // (HTML 8.5.1, "replace a child with a fragment"), which an observer
@@ -14872,6 +14880,8 @@ export class DomHost {
           before: place.before,
           sanitizer: typeof d === 'string' ? d : null,
           runScripts: flags[1] === '1',
+          held: null,
+          deferred: [],
         });
         return n;
       },
@@ -14894,11 +14904,25 @@ export class DomHost {
         const stream = this._htmlStreams.get(Number(a));
         if (!stream)
           throw new DomError('InvalidStateError', 'The stream ended.');
+        let ended = true;
         try {
-          stream.parser.end((piece) => this._streamPut(Number(a), piece));
+          ended = stream.parser.end((piece) =>
+            this._streamPut(Number(a), piece),
+          );
         } finally {
-          this._htmlStreams.delete(Number(a));
+          if (ended) this._htmlStreams.delete(Number(a));
         }
+        if (ended) this._streamDeferred(stream.deferred);
+        return ended;
+      },
+    ],
+    // the script it waited for has run
+    [
+      'streamHtmlResume',
+      function (op, a, b, c, d) {
+        this._htmlStreams
+          .get(Number(a))
+          ?.parser.resume((piece) => this._streamPut(Number(a), piece));
         return null;
       },
     ],
@@ -14910,6 +14934,11 @@ export class DomHost {
         const stream = this._htmlStreams.get(Number(a));
         if (!stream) return null;
         stream.runScripts = false;
+        if (stream.held) {
+          this.streamCut.add(stream.held);
+          this.renderUnblock(stream.held);
+        }
+        for (const el of stream.deferred) this.renderUnblock(el);
         try {
           stream.parser.abort((piece) => this._streamPut(Number(a), piece));
         } catch {
@@ -31223,7 +31252,13 @@ export class DomHost {
       parent,
       before:
         where === 'before' ? (node as ChildNode) : (node as ChildNode).next,
-      context: parent instanceof Element ? parent : null,
+      // beside a child of a shadow root it is the root's host
+      context:
+        parent instanceof Element
+          ? parent
+          : parent instanceof ShadowRoot
+            ? parent.host
+            : null,
     };
   }
 
@@ -31312,9 +31347,70 @@ export class DomHost {
       before: ChildNode | null;
       sanitizer: string | null;
       runScripts: boolean;
+      /** The script it waits for, and those that wait for its end. */
+      held: Element | null;
+      deferred: Element[];
     }
   >();
   private _htmlStreamNext = 1;
+  /** The scripts an aborted stream waited for, which never run. */
+  readonly streamCut = new WeakSet<Element>();
+
+  /** A script a stream put in that it reads no further than until it has
+   *  run, as the parser reads none past one of its own, or that runs once
+   *  the stream has closed (HTML 4.12.1.1, a `defer` script's and a
+   *  module's). True where the stream waits. */
+  private _streamScript(n: number, el: ChildNode): void {
+    const stream = this._htmlStreams.get(n)!;
+    if (
+      !stream.runScripts ||
+      !this.scriptConnected ||
+      !(el instanceof Element) ||
+      !isStyleOrScript(el) ||
+      tagOf(el) !== 'script' ||
+      unendedScript(el) ||
+      !this._inDocument(stream.parent)
+    ) {
+      return;
+    }
+    const module = scriptTypeOf(el) === 'module';
+    if (scriptUrlOf(el) === null && !module) return;
+    if (blocksParser(el, true)) {
+      this._forceAsync.set(el, false);
+      stream.held = el;
+    } else if (
+      el.attribs.async === undefined &&
+      (module || el.attribs.nomodule === undefined)
+    ) {
+      // run by nothing until then, the document's look at its scripts too
+      this.inert.add(el);
+      stream.deferred.push(el);
+    }
+  }
+
+  /** A script run in its order has: the stream that waited for it reads
+   *  on, in the page's realm, which hears what comes of it. */
+  orderedScriptRan(el: Element): void {
+    for (const [n, stream] of this._htmlStreams) {
+      if (stream.held !== el) continue;
+      stream.held = null;
+      this.entries?.call('__htmlStream', n);
+      return;
+    }
+  }
+
+  /** What a closed stream deferred, started in a task of its own. */
+  private _streamDeferred(scripts: readonly Element[]): void {
+    if (!scripts.length) return;
+    setTimeout(() => {
+      if (this._disposed) return;
+      for (const el of scripts) {
+        this.inert.delete(el);
+        this._forceAsync.set(el, false);
+        this._prepareScript(el);
+      }
+    }, 0);
+  }
 
   /**
    * What a stream's parser made of a piece of its markup, each node told as a
@@ -31323,7 +31419,7 @@ export class DomHost {
    * of one just before that (HTML 13.2.6.1, "insert a character"); and below,
    * where the parser put it already.
    */
-  private _streamPut(n: number, { made, grown }: StreamedPiece): void {
+  private _streamPut(n: number, { made, grown }: StreamedPiece): boolean {
     const stream = this._htmlStreams.get(n);
     if (!stream) throw new DomError('InvalidStateError', 'The stream ended.');
     const { parent, before } = stream;
@@ -31342,6 +31438,7 @@ export class DomHost {
         if (!told.has(node.parent)) {
           this._insertable([node], null, stream.runScripts);
           this._beforeScript(node);
+          this._streamScript(n, node);
           this._childList(node.parent, [node], [], node.prev, node.next);
           this._connected([node], node.parent);
           this._patchWith([node], parent);
@@ -31366,6 +31463,7 @@ export class DomHost {
         stream.runScripts,
       )) {
         this._beforeScript(kid);
+        this._streamScript(n, kid);
         this._put(parent, [kid], before);
         this._patchWith([kid], parent);
         if (!this._inDocument(parent)) this._imagesMade([kid]);
@@ -31373,6 +31471,7 @@ export class DomHost {
       told.add(node);
     }
     tell(Infinity);
+    return stream.held !== null;
   }
 
   /** What the custom elements put in before a script owe, run ahead of it:
@@ -37045,8 +37144,8 @@ export class DomHost {
     const cuts = !!(sandbox & SB_DOWNLOADS);
     const stop = new AbortController();
     // a hop the network follows is answered as it goes on to the next, with
-    // nothing known of the redirect's own response, which no timing allow
-    // check then passes but where it is the document's own origin
+    // the headers it names of the redirect's own response: where it names
+    // none, no timing allow check passes but of the document's own origin
     let hop: ResourceHop | null = clock
       ? { url: request.url, sent: performance.now() }
       : null;
@@ -37074,7 +37173,7 @@ export class DomHost {
               if (!clock || !hop) return go;
               const now = performance.now();
               hop.answered = now;
-              hop.headers = [];
+              hop.headers = from?.headers ?? [];
               if (go !== null) {
                 hop = { url: go, sent: now };
                 clock.hops.push(hop);

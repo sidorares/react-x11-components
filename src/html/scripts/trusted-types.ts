@@ -125,6 +125,16 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
       if (token !== TOKEN) throw new TypeError('Illegal constructor');
     }
   }
+  /** The options a policy is asked of: its own copy, with a `Sanitizer` of
+   *  what they name for one. */
+  const optionsGiven = (options: Any): Any => {
+    const given: Any = {};
+    if (options === undefined || options === null) return given;
+    const { runScripts, sanitizer } = options;
+    if (runScripts !== undefined) given.runScripts = !!runScripts;
+    if (sanitizer !== undefined) given.sanitizer = deps.sanitizer(sanitizer);
+    return given;
+  };
   /** What a policy's `createParserOptions` answered, as the options an
    *  insertion takes: a dictionary, so anything but an object is none. */
   const parserOptionsFrom = (answer: Any, policy: string): Any => {
@@ -211,11 +221,7 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
           `Failed to execute 'createParserOptions' on 'TrustedTypePolicy': Policy ${p.name}'s TrustedTypePolicyOptions did not specify a 'createParserOptions' member.`,
         );
       }
-      const answer = fn.call(
-        undefined,
-        options === undefined || options === null ? {} : options,
-        ...args,
-      );
+      const answer = fn.call(undefined, optionsGiven(options), ...args);
       const value = new TrustedHTMLParserOptions(TOKEN);
       PARSER_OPTIONS.set(value, parserOptionsFrom(answer, p.name));
       return value;
@@ -499,13 +505,8 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
     const p = own ? POLICIES.get(own) : null;
     const fn = p?.createParserOptions;
     if (fn) {
-      const given: Any = {};
-      if (options !== undefined && options !== null) {
-        const { sanitizer } = options;
-        if (runs) given.runScripts = !!options.runScripts;
-        if (sanitizer !== undefined)
-          given.sanitizer = deps.sanitizer(sanitizer);
-      }
+      const given: Any = optionsGiven(options);
+      given.runScripts = runs && !!given.runScripts;
       const answer = fn.call(
         undefined,
         given,
@@ -516,7 +517,7 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
         (answer === null || answer === undefined) &&
         deps.host('csp', 'ttSink', sink, '') === true
       ) {
-        return { options, vetted: true };
+        return { options, vetted: false };
       }
       return { options: parserOptionsFrom(answer, p.name), vetted: true };
     }

@@ -9693,7 +9693,8 @@ export interface StreamedPiece {
 /** A fragment parser fed a piece at a time, for the HTML streaming methods
  *  (HTML 8.5.4, "stream HTML"). `write` reads on and hands `put` what each
  *  piece made, a piece ending where a script does, so that what comes after
- *  one sees what it did; `end` reads the rest, and `abort` hands over what
+ *  one sees what it did, and reads no further where `put` says to wait for
+ *  the script; `end` reads the rest, and is false where it waits, and `abort` hands over what
  *  was still held back. An element goes in as its start tag is read and is
  *  filled where it is, but where `whole` says that it is not to be seen
  *  before its end: what a sanitizer has yet to judge. Nor is a script, or a
@@ -9704,8 +9705,10 @@ export function streamingFragment(
   patching: boolean | ((is: string) => boolean) = true,
   whole = false,
 ): {
-  write(html: string, put: (piece: StreamedPiece) => void): void;
-  end(put: (piece: StreamedPiece) => void): void;
+  write(html: string, put: (piece: StreamedPiece) => boolean): void;
+  end(put: (piece: StreamedPiece) => boolean): boolean;
+  /** The script it was held at has run: it reads on. */
+  resume(put: (piece: StreamedPiece) => boolean): void;
   abort(put: (piece: StreamedPiece) => void): void;
 } {
   const { parser, handler } = createParser(declarative);
@@ -9726,8 +9729,10 @@ export function streamingFragment(
   const { root } = handler;
   let made: ChildNode[] = [];
   handler.inserted = made;
-  /** The input read no further yet: what may be a script's end cut short. */
+  /** The input read no further yet: what may be a script's end cut short,
+   *  and all there is while the parse is held at a script. */
   let rest = '';
+  let held = false;
   const take = (all: boolean): StreamedPiece | null => {
     const held =
       !all &&
@@ -9756,7 +9761,7 @@ export function streamingFragment(
   const feed = (
     text: string,
     more: boolean,
-    put: (piece: StreamedPiece) => void,
+    put: (piece: StreamedPiece) => boolean,
   ): void => {
     let at = 0;
     while (at < text.length) {
@@ -9765,19 +9770,32 @@ export function streamingFragment(
       parser.write(text.slice(at, end));
       at = end;
       const piece = take(false);
-      if (piece) put(piece);
+      if (!piece) continue;
+      // what the piece's scripts do may end the stream, or hold it
+      rest = text.slice(at);
+      if (put(piece)) {
+        held = true;
+        return;
+      }
     }
     rest = text.slice(at);
   };
   return {
     write(html, put) {
-      feed(rest + html, true, put);
+      if (held) rest += html;
+      else feed(rest + html, true, put);
+    },
+    resume(put) {
+      held = false;
+      feed(rest, true, put);
     },
     end(put) {
-      feed(rest, false, put);
+      if (!held) feed(rest, false, put);
+      if (held) return false;
       parser.end();
       const piece = take(true);
       if (piece) put(piece);
+      return true;
     },
     abort(put) {
       const piece = take(true);
