@@ -1090,6 +1090,7 @@ const engine = new ScriptEngine(host.bridge, {
           mode: 'cors',
           credentials: init.credentials ?? 'same-origin',
           destination,
+          ...(!dynamic && { graph: true as const }),
           // an `import()` of a worker of an opaque origin is nobody's, where
           // its own graph is its owner's
           ...(dynamic && host.originless && { opaqueOrigin: true }),
@@ -1326,6 +1327,16 @@ port.on('message', (m: ToWorker) => {
     if (m.op === 'message') {
       arrived(m.memory);
       engine.call('__workerMessage', [m.child, m.data]);
+    } else if (m.op === 'policy') {
+      // a module its own worker's graph imports, held to this worker's
+      // policies, which tell what they refuse here
+      const url = host.csp.upgrade(m.request.url);
+      tell({
+        kind: 'nested',
+        op: 'policy',
+        ask: m.ask,
+        url: host.csp.request({ ...m.request, url }) ? url : null,
+      });
     } else {
       engine.call('__workerError', [
         m.child,
@@ -1333,6 +1344,7 @@ port.on('message', (m: ToWorker) => {
         m.filename,
         m.line,
         m.column,
+        !!m.failed,
       ]);
     }
   }

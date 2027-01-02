@@ -131,8 +131,10 @@ export interface CspSeams<T> {
   status(): number;
   /** A violation told to the page, at `target` where it is about one. */
   tell(violation: CspViolation, target: T | null): void;
-  /** A report sent: its body, as JSON, of its content type, to a URL. */
-  send(url: string, body: string, type: string): void;
+  /** A report sent: its body, as JSON, of its content type, to a URL;
+   *  `bare` with no referrer and no credentials, of a document that is never
+   *  shown. */
+  send(url: string, body: string, type: string, bare?: boolean): void;
   /** A report handed to the page's `ReportingObserver`s, one that is no
    *  violation of a Content Security Policy's. */
   observe?(type: string, url: string, body: string): void;
@@ -378,7 +380,10 @@ export class PageCsp<T = unknown> {
    * target be blocked?"): each policy, enforced or reported, that names none
    * of an ancestor's origin tells its report-uri, the document's address
    * the blocked URI, and no page hears of it, since the document is never
-   * shown. Whether an enforced one refused it.
+   * shown. Whether an enforced one refused it. The report goes to where the
+   * framed document says, so it tells nothing of the document that framed it:
+   * no referrer, no status and no credentials (WPT's
+   * report-frame-ancestors-no-referer).
    */
   refusedAncestors(ancestors: readonly string[], url: string): boolean {
     let refused = false;
@@ -389,7 +394,26 @@ export class PageCsp<T = unknown> {
         (a) => a === 'null' || !matchesSourceList(list, a, url),
       );
       if (!outside) continue;
-      this._violate(policy, 'frame-ancestors', reportedUrl(url), '', null, {});
+      this._report(
+        policy,
+        {
+          documentURI: reportedUrl(this._seams.url()),
+          referrer: '',
+          blockedURI: reportedUrl(url),
+          effectiveDirective: 'frame-ancestors',
+          violatedDirective: 'frame-ancestors',
+          originalPolicy: policy.text,
+          sourceFile: '',
+          sample: '',
+          disposition: policy.disposition,
+          statusCode: 0,
+          lineNumber: 0,
+          columnNumber: 0,
+          urlHash: '',
+          evalHash: '',
+        },
+        true,
+      );
       if (policy.disposition === 'enforce') refused = true;
     }
     return refused;
@@ -742,17 +766,31 @@ export class PageCsp<T = unknown> {
     url: string,
     target: T | null = null,
     where: CspWhere = {},
+    /** Where a redirect takes it, which is what is asked about: a violation
+     *  names the URL it was first sent to. */
+    to: string = url,
   ): boolean {
     if (!this.policies.length) return true;
     const self = this._seams.origin();
     let allowed = true;
     for (const policy of this.policies) {
       const list = policy.directives.get(directive);
-      if (!list || matchesSourceList(list, url, self)) continue;
+      if (!list || matchesSourceList(list, to, self)) continue;
       this._violate(policy, directive, reportedUrl(url), '', target, where);
       if (policy.disposition === 'enforce') allowed = false;
     }
     return allowed;
+  }
+
+  /** A request Mixed Content blocked, told where a policy names
+   *  `block-all-mixed-content`, as Chrome and Firefox tell it: the URL first
+   *  asked for, whichever hop was insecure. */
+  mixedContent(url: string, target: T | null = null): void {
+    for (const policy of this.policies) {
+      const directive = 'block-all-mixed-content';
+      if (!policy.directives.has(directive)) continue;
+      this._violate(policy, directive, reportedUrl(url), '', target, {});
+    }
   }
 
   /**
@@ -845,7 +883,7 @@ export class PageCsp<T = unknown> {
   /** A report sent where the policy says (CSP 3, 5.3, steps 3 and 4): to a
    *  `report-to` group's endpoint, as the Reporting API's, where the
    *  response names one, else to each `report-uri`, as CSP 2's. */
-  private _report(policy: CspPolicyEntry, v: CspViolation): void {
+  private _report(policy: CspPolicyEntry, v: CspViolation, bare = false): void {
     // one report for each distinct violation of a document's, as browsers
     // send them: the same refusal at the same place, five times in a loop,
     // is one (WPT's `report-multiple-violations-02`)
@@ -881,6 +919,7 @@ export class PageCsp<T = unknown> {
           },
         ]),
         'application/reports+json',
+        bare,
       );
       return;
     }
@@ -895,9 +934,13 @@ export class PageCsp<T = unknown> {
         'original-policy': v.originalPolicy,
         disposition: v.disposition,
         'blocked-uri': v.blockedURI,
-        'line-number': v.lineNumber,
-        'column-number': v.columnNumber,
-        'source-file': v.sourceFile,
+        // where it was caused, where that is known (CSP 3, 5.3, "obtain the
+        // deprecated serialization of violation")
+        ...(v.sourceFile && {
+          'line-number': v.lineNumber,
+          'column-number': v.columnNumber,
+          'source-file': v.sourceFile,
+        }),
         'status-code': v.statusCode,
         'script-sample': v.sample,
         ...(v.urlHash && { 'url-hash': v.urlHash }),
@@ -911,7 +954,7 @@ export class PageCsp<T = unknown> {
       } catch {
         continue;
       }
-      this._seams.send(url, body, 'application/csp-report');
+      this._seams.send(url, body, 'application/csp-report', bare);
     }
   }
 }

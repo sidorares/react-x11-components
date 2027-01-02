@@ -1417,11 +1417,15 @@ export class ScriptRunner {
     // the document that started it (HTML 8.1.5.1, "fetch a module worker
     // script graph": its outside settings), so its policies hold them to
     // `worker-src`, and tell what they refuse here
-    const { importer, written, ...rest } = request;
+    const { importer, written, graph, policed, ...rest } = request;
     request = rest;
     const destination = request.destination ?? '';
     const asked = request.url;
-    if (destination === 'worker' || destination === 'sharedworker') {
+    // a JSON or a text module of its graph as much as its scripts
+    const worker =
+      !policed &&
+      (graph || destination === 'worker' || destination === 'sharedworker');
+    if (worker) {
       this.host.cspScan();
       // sent securely where the document's policies upgrade its insecure
       // requests (Upgrade Insecure Requests, 4.1)
@@ -1470,7 +1474,7 @@ export class ScriptRunner {
         own,
         // each address a redirect names, held to what the first was
         (url) => {
-          if (!own) return url;
+          if (!own || policed) return url;
           const upgraded = this.host.csp.upgrade(url);
           return this.host.csp.request({ url: held.url, destination }, null, [
             upgraded,
@@ -1509,7 +1513,6 @@ export class ScriptRunner {
         };
       }
     }
-    const worker = destination === 'worker' || destination === 'sharedworker';
     const start = performance.now();
     const response = await this._options.fetch(
       worker && this.host.csp.policies.length

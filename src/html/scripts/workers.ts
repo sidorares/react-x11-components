@@ -33,6 +33,7 @@ import {
   type EmbedderReporting,
 } from './coop.js';
 import { reportEndpointsOf } from './csp-host.js';
+import type { CspRequest } from '../csp.js';
 import { builtinModule, threadEntry } from './platform.js';
 import type {
   AbortControllerClass,
@@ -318,6 +319,9 @@ export type FromWorker =
       memory?: Beside;
     }
   | { kind: 'nested'; op: 'end'; child: number }
+  /** Where a module of its own worker's graph may be asked for, or null
+   *  where the worker's policies refuse it. */
+  | { kind: 'nested'; op: 'policy'; ask: number; url: string | null }
   /** A `BroadcastChannel` of the worker's opened, posted to or closed
    *  (`HostSeams.broadcast`): every channel of the process is this one's.
    *  It opens with the worker's origin, `''` for an opaque one, and its
@@ -392,6 +396,14 @@ export type ToWorker =
       filename: string;
       line: number;
       column: number;
+      failed?: boolean;
+    }
+  /** Whether its policies let its own worker's graph have a module. */
+  | {
+      kind: 'nested';
+      op: 'policy';
+      ask: number;
+      request: Pick<CspRequest, 'url' | 'destination' | 'written'>;
     }
   | TransportTell
   | SocketTell
@@ -501,6 +513,10 @@ export type GLAsk =
   | ['dispose', number];
 
 interface Running {
+  /** What waits for the worker's policies to say of its own workers'
+   *  modules (`_nested`), by number. */
+  policies: Map<number, (url: string | null) => void>;
+  policyAsks: number;
   /** What it was started as. */
   init: WorkerInit;
   thread: WorkerLike;
@@ -978,6 +994,8 @@ export class PageWorkers implements PageWorkersLike {
       init,
       thread,
       up: started.up,
+      policies: new Map(),
+      policyAsks: 0,
       url: init.url,
       ...(init.opaque !== undefined && { opaque: init.opaque }),
       sync: port1,
@@ -1712,7 +1730,38 @@ export class PageWorkers implements PageWorkersLike {
                 });
               }
             },
-            error: (sub, message, filename, line, column) => {
+            // the modules its worker's graph imports are its to hold to its
+            // policies, and not the document's (HTML 8.1.5.1, the outside
+            // settings); its worker's own script was asked of them as the
+            // worker was made
+            fetch: async (request, signal, sub) => {
+              const graph =
+                request.graph ||
+                request.destination === 'worker' ||
+                request.destination === 'sharedworker';
+              if (!graph) return this._seams.fetch(request, signal, sub);
+              let url: string | null = request.url;
+              if (request.importer !== undefined) {
+                const { destination = '', written } = request;
+                url = await new Promise<string | null>((answered) => {
+                  const ask = ++running.policyAsks;
+                  running.policies.set(ask, answered);
+                  told({
+                    kind: 'nested',
+                    op: 'policy',
+                    ask,
+                    request: { url: request.url, destination, written },
+                  });
+                });
+              }
+              if (url === null) throw new TypeError('Failed to fetch');
+              return this._seams.fetch(
+                { ...request, url, policed: true },
+                signal,
+                sub,
+              );
+            },
+            error: (sub, message, filename, line, column, failed) => {
               const child = childOf(sub);
               if (child) {
                 told({
@@ -1723,6 +1772,7 @@ export class PageWorkers implements PageWorkersLike {
                   filename,
                   line,
                   column,
+                  ...(failed && { failed }),
                 });
               }
             },
@@ -1740,6 +1790,11 @@ export class PageWorkers implements PageWorkersLike {
       const sub = nested.workers.start(m.init);
       nested.ids.set(m.child, sub);
       nested.byChild.set(sub, m.child);
+      return;
+    }
+    if (m.op === 'policy') {
+      running.policies.get(m.ask)?.(m.url);
+      running.policies.delete(m.ask);
       return;
     }
     const sub = running.nested?.ids.get(m.child);

@@ -921,6 +921,13 @@ export interface FetchRequest {
   /** A worker's module's importer, by its URL, for its resource timing
    *  entry: the page's runner's to read, and no host's. */
   importer?: string;
+  /** Whether it is a module worker's own graph's, no `import()` of it: held
+   *  to the policies of what made the worker, whose violations it tells
+   *  (HTML 8.1.5.1, "fetch a module worker script graph": its outside
+   *  settings). The page's runner's to read, as the next is. */
+  graph?: true;
+  /** That what made the worker, a worker itself, held it to its policies. */
+  policed?: true;
   /**
    * Whether the body was a page's `ReadableStream`, read to its end before
    * it was handed over: a body whose source is null (Fetch 2.2.5), which
@@ -8833,7 +8840,18 @@ export class DomHost {
     if (!this._noncesSwept) {
       this._noncesSwept = true;
       this._hideNonces(this.document.children);
-    } else if (made?.length) this._hideNonces(made);
+    } else {
+      if (made?.length) this._hideNonces(made);
+      // and one a second `<html>` or `<body>` tag left on the first, which
+      // the parser set on an element it had made already
+      for (const root of this.document.children) {
+        if (!(root instanceof Element)) continue;
+        this._hideNonce(root);
+        for (const el of root.children) {
+          if (el instanceof Element) this._hideNonce(el);
+        }
+      }
+    }
     if (this._disposed) return null;
     // the first time, the media the parser made before the page's scripts
     // began, which select a source before the first of them runs
@@ -11845,9 +11863,14 @@ export class DomHost {
     for (const el of DomUtils.findAll((e) => !!e.attribs.nonce, [...nodes])) {
       // what is in a node that is listed too is met twice, and hidden once
       if (!el.attribs.nonce || !this._inDocument(el)) continue;
-      this._nonceSlot.set(el, el.attribs.nonce);
-      el.attribs.nonce = '';
+      this._hideNonce(el);
     }
+  }
+  private _hideNonce(el: Element): void {
+    if (!el.attribs.nonce) return;
+    if (!this.csp.policies.some((p) => p.source === 'header')) return;
+    this._nonceSlot.set(el, el.attribs.nonce);
+    el.attribs.nonce = '';
   }
 
   /** A copy's scripts, which a script made, so `async` is forced on in
@@ -20376,7 +20399,12 @@ export class DomHost {
           SUBMITS_OWED.set(doc, owed);
           return null;
         }
-        this._handle.submitForm(form, submitter, entries);
+        this._submitting = form;
+        try {
+          this._handle.submitForm(form, submitter, entries);
+        } finally {
+          this._submitting = null;
+        }
         return null;
       },
     ],
@@ -27087,6 +27115,8 @@ export class DomHost {
     if (!lazyFrame(frame)) this._lazyFrames.get(frame)?.();
   }
 
+  /** The form being sent, while the host is asked to (`submit`). */
+  private _submitting: Element | null = null;
   /** What a frame's next `srcdoc` document is of, where a step or a reload
    *  goes to one and the attribute may say another now (`srcdocAgain`). */
   private _srcdocs = new WeakMap<Element, string>();
@@ -27124,6 +27154,12 @@ export class DomHost {
     how: '' | 'reload' | 'traverse' = '',
   ): void {
     const reload = how === 'reload';
+    // a form of this document's that sends it: each redirect of it is held
+    // to where the document's forms may go (CSP 3, 6.3.1, `form-action`)
+    const form =
+      this._submitting && treeRootOf(this._submitting) === this.document
+        ? this._submitting
+        : null;
     if (!resumed && this._waitsLazily(frame, navigated, post)) return;
     // what the document it brings may use is what the frame said as its
     // navigation began, whatever a page sets after (Permissions Policy 9.4)
@@ -27337,7 +27373,10 @@ export class DomHost {
     // a nested navigation is blockable), at the first hop and at each a
     // redirect makes, which `nextHop` below holds to the same
     const mixed = this.prohibitsMixedContent();
-    if (src && mixed && insecureUrl(src)) src = null;
+    if (src && mixed && insecureUrl(src)) {
+      this.csp.mixedContent(src, frame);
+      src = null;
+    }
     // a frame its document sends on by its `src` keeps its storage access
     // where that document is of the frame's document's site
     if (src && !this._frameSent.has(frame)) {
@@ -27603,7 +27642,16 @@ export class DomHost {
                   arriving.last = originOf(to);
                   arriving.hops += 1;
                   const upgraded = this.csp.upgrade(to);
-                  if (mixed && insecureUrl(upgraded)) return null;
+                  if (mixed && insecureUrl(upgraded)) {
+                    this.csp.mixedContent(src!, frame);
+                    return null;
+                  }
+                  if (
+                    form &&
+                    !this.csp.allowsUrl('form-action', src!, form, {}, upgraded)
+                  ) {
+                    return null;
+                  }
                   return this.csp.request({ url: src!, destination }, frame, [
                     upgraded,
                   ])
@@ -28270,7 +28318,7 @@ export class DomHost {
         referrer: () => this.url,
         status: () => response.status,
         tell: () => {},
-        send: (to, body, type) => this._sendReport(to, body, type),
+        send: (to, body, type, bare) => this._sendReport(to, body, type, bare),
         endpoint: (group) => endpointUrl(endpoints.get(group), url),
       });
       own.addHeaders(response.headers);
@@ -32300,6 +32348,13 @@ export class DomHost {
     // an element in a shadow tree is where its host is, since a `<meta>` is
     // before nothing in another tree: a style put in one was held by none
     const stands = outermostHost(el);
+    // one in a document of this realm's that no frame shows, as a
+    // `DOMParser`'s is, is under the policies there were as it was made,
+    // where no `<meta>` comes before or after it (w3c/webappsec-csp#824)
+    const root = treeRootOf(stands);
+    if (root instanceof Document && root !== this.document) {
+      return this._cspMetas.length > 0;
+    }
     // domutils answers where its first node is from its second: PRECEDING
     // is a `<meta>` before the element, which never holds it
     return this._cspMetas.some(
@@ -32431,7 +32486,13 @@ export class DomHost {
     this._sendReport(url, body, type);
   }
 
-  private _sendReport(url: string, body: string, type: string): void {
+  private _sendReport(
+    url: string,
+    body: string,
+    type: string,
+    /** With no referrer and no credentials. */
+    bare = false,
+  ): void {
     if (this._disposed) return;
     const controller = new AbortController();
     void Promise.resolve()
@@ -32442,7 +32503,8 @@ export class DomHost {
             method: 'POST',
             headers: [['content-type', type]],
             body,
-            credentials: 'same-origin',
+            credentials: bare ? 'omit' : 'same-origin',
+            ...(bare && { referrer: null }),
             mode: 'no-cors',
             destination: 'report',
             client: this.url,
