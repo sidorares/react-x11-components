@@ -6559,6 +6559,10 @@ Nothing is made up, and what tells a page of the machine or its user is asked fo
 - **Idle Detection**: `IdleDetector`, in a window and a dedicated worker, is told what `devices.idle` says once the `idle-detection` permission is granted. With no seam a detector that may start fails with `NotSupportedError`, and a permission taken back tells it no more.
 - **Local Font Access**: `queryLocalFonts()` answers `devices.fonts()` sorted by PostScript name, behind `local-fonts`, and a font's file is read as its `blob()` is asked for. A user who says no is `NotAllowedError`, as the specification and Chrome have it, where one WPT test still expects an empty list.
 - **EyeDropper API**: `devices.eyeDropper(signal)` picks a colour, after a press. With no seam there is no `EyeDropper`, so that a page draws no button for what would come to nothing.
+- **Shape Detection**: `FaceDetector`, `BarcodeDetector` and `TextDetector` are each there only with `devices.shapes.faces`, `.barcodes` or `.text`, since a page with no detector loads its own.
+  The host is handed a picture's pixels and answers with what it found; nothing here finds anything.
+  Another origin's picture is a `SecurityError`, and one of no size has nothing in it.
+  A worker's ask its page's host.
 - **Contact Picker API**: `navigator.contacts` is there only with `devices.contacts`, as no desktop's browser has one. `select()` is the top-level document's, after a press, and a page is told only the properties it asked for.
 - **Managed Configuration**: `navigator.managed.getManagedConfiguration()` answers `devices.managed(keys, origin)`, and `NotAllowedError` where nothing manages the origin.
 - **Badging API**: `navigator.setAppBadge()` and `clearAppBadge()`, in a window and any worker, tell `devices.badge` a count, `'flag'` or null, with the origin. They resolve whether or not anything shows one, and a frame of another origin than its page's is refused.

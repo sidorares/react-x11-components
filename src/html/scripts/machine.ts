@@ -27,6 +27,7 @@ export interface MachineSeams {
   topOrigin(): boolean;
   origin(): string;
   base64(bytes: Uint8Array): string;
+  bytes(base64: string): Uint8Array;
   /** The `__machine` entry, with nothing told once the document has gone. */
   tell(message: object): void;
 }
@@ -111,7 +112,10 @@ export class PageMachine {
     return (
       (name === 'idle' && !!devices?.idle) ||
       (name === 'eyeDropper' && !!devices?.eyeDropper) ||
-      (name === 'contacts' && !!devices?.contacts)
+      (name === 'contacts' && !!devices?.contacts) ||
+      (name === 'faces' && !!devices?.shapes?.faces) ||
+      (name === 'barcodes' && !!devices?.shapes?.barcodes) ||
+      (name === 'text' && !!devices?.shapes?.text)
     );
   }
 
@@ -176,6 +180,35 @@ export class PageMachine {
           throw new Refused('AbortError', 'The user canceled the selection.');
         }
         return colour.toLowerCase();
+      }
+      case 'barcodeFormats':
+        return (await devices?.shapes?.barcodes?.formats()) ?? [];
+      case 'textReady': {
+        const text = devices?.shapes?.text;
+        return !!text && ((await text.ready?.()) ?? true);
+      }
+      case 'shapes': {
+        const asked = given as {
+          kind: 'faces' | 'barcodes' | 'text';
+          width: number;
+          height: number;
+          data: string;
+          options: never;
+        };
+        const data = s.bytes(asked.data);
+        // a detector of the host's goes by the size it is told
+        if (
+          !(asked.width > 0 && asked.height > 0) ||
+          data.length !== asked.width * asked.height * 4
+        ) {
+          throw new Refused('OperationError', 'The picture has no such size.');
+        }
+        const { width, height } = asked;
+        const found = await devices?.shapes?.[asked.kind]?.detect(
+          { width, height, data },
+          asked.options,
+        );
+        return found ?? [];
       }
       case 'contactProperties':
         return devices?.contacts?.properties() ?? [];

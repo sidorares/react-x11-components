@@ -11,6 +11,7 @@ import { Document } from 'domhandler';
 
 import type {
   HtmlIdle,
+  HtmlShapes,
   HtmlIdleState,
   HtmlPressure,
   HtmlPressureState,
@@ -113,6 +114,7 @@ const {
   notifies,
   deviceMemory,
   tellsIdle,
+  shapes,
   gpu,
   gpuLock,
   gpuInflight,
@@ -342,6 +344,43 @@ const idleThrough: HtmlIdle = {
   },
 };
 
+/** The page process's detectors, for this worker's (`HtmlShapes`). */
+const shapesAsked = new Map<
+  number,
+  [(found: unknown) => void, (error: Error) => void]
+>();
+let nextShapes = 1;
+const askShapes = (
+  of: 'faces' | 'barcodes' | 'text',
+  ask: 'detect' | 'formats' | 'ready',
+  ...given: unknown[]
+): Promise<never> =>
+  new Promise((resolve, reject) => {
+    const id = nextShapes++;
+    shapesAsked.set(id, [resolve as (found: unknown) => void, reject]);
+    tell({ kind: 'shapes', id, of, ask, given });
+  });
+const shapesThrough: HtmlShapes = {
+  ...(shapes.includes('faces') && {
+    faces: {
+      detect: (image, options) => askShapes('faces', 'detect', image, options),
+    },
+  }),
+  ...(shapes.includes('barcodes') && {
+    barcodes: {
+      formats: () => askShapes('barcodes', 'formats'),
+      detect: (image, options) =>
+        askShapes('barcodes', 'detect', image, options),
+    },
+  }),
+  ...(shapes.includes('text') && {
+    text: {
+      ready: () => askShapes('text', 'ready'),
+      detect: (image) => askShapes('text', 'detect', image),
+    },
+  }),
+};
+
 /** What this worker's `caches` asked, across the thread: its store is the
  *  page's. */
 const cacheAsks = new Map<number, (answer: HtmlCacheAnswer) => void>();
@@ -392,6 +431,7 @@ const seams: HostSeams = {
     pressure: pressureThrough,
     ...(deviceMemory !== null && { deviceMemory: () => deviceMemory }),
     ...(tellsIdle && { idle: idleThrough }),
+    ...(shapes.length && { shapes: shapesThrough }),
     badge: (badge) => tell({ kind: 'badge', badge }),
   },
   userAgent,
@@ -1211,6 +1251,11 @@ port.on('message', (m: ToWorker) => {
     heardNotification(m.id, m.told);
   } else if (m.kind === 'pressure') {
     pressureListeners.get(m.id)?.(m.state as HtmlPressureState, m.time);
+  } else if (m.kind === 'shapes') {
+    const waiting = shapesAsked.get(m.id);
+    shapesAsked.delete(m.id);
+    if (m.failed !== undefined) waiting?.[1](new Error(m.failed));
+    else waiting?.[0](m.found);
   } else if (m.kind === 'idle') {
     idleListeners.get(m.id)?.(m.state);
   } else if (m.kind === 'suspended') {

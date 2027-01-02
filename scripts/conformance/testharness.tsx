@@ -1911,6 +1911,12 @@ async function driver(
     if (!current) throw new Error('no document');
     return JSON.stringify({ id: await current.fake.nextMonitor() });
   }
+  if (what.startsWith('shapes-')) {
+    if (!current) throw new Error('no document');
+    return JSON.stringify(
+      await current.fake.shapes.nextAsk(what.slice(7) as 'faces'),
+    );
+  }
   if (what === 'delete-cookies') {
     current?.cookies.clear();
     return '{}';

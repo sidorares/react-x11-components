@@ -79691,6 +79691,44 @@ export function installDom(
         };
       },
       bytesOfBase64,
+      shapePixels: async (image: Any) => {
+        // a picture of no size has nothing in it, where a bitmap of one is
+        // none (Shape Detection, 2.1)
+        const canvas =
+          image instanceof HTMLCanvasElement ||
+          image instanceof OffscreenCanvas;
+        if (canvas && !(image.width && image.height)) return null;
+        if (
+          image instanceof HTMLImageElement &&
+          call('image', image._id, 'empty') === true
+        ) {
+          return null;
+        }
+        if (image instanceof HTMLVideoElement && !originClean(image)) {
+          throw new DOMException(
+            'The video is another origin’s.',
+            'SecurityError',
+          );
+        }
+        const bitmap = await createImageBitmap(image);
+        const slot = bitmapOf(bitmap);
+        if (slot.tainted) {
+          throw new DOMException(
+            'The picture is another origin’s.',
+            'SecurityError',
+          );
+        }
+        const { width, height } = slot;
+        const pixels = bitmapData(bitmap)!;
+        return {
+          width,
+          height,
+          data: base64OfBytes(
+            new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength),
+          ),
+        };
+      },
+      rect: (b: Any) => new DOMRectReadOnly(b?.x, b?.y, b?.width, b?.height),
     }));
   // nothing the page has touched, nothing to tell it of
   navigatorEntries.push([
@@ -79702,6 +79740,12 @@ export function installDom(
   ]);
   /** A window's interfaces of `machine-apis.ts`, which it makes as one is
    *  first touched. */
+  /** The detectors, and what the host has one by. */
+  const SHAPE_KINDS: Record<string, string> = {
+    FaceDetector: 'faces',
+    BarcodeDetector: 'barcodes',
+    TextDetector: 'text',
+  };
   const MACHINE_INTERFACES = [
     'IdleDetector',
     'FontData',
@@ -79711,6 +79755,7 @@ export function installDom(
     'NavigatorManagedData',
     'ScreenDetailed',
     'ScreenDetails',
+    ...Object.keys(SHAPE_KINDS),
   ];
   /** `queryLocalFonts()` and `getScreenDetails()` of the window that shows
    *  `docOf()`: a frame's are its own, asked in its document. */
@@ -79763,10 +79808,12 @@ export function installDom(
     if (!secure) return;
     lateInterfaces(
       MACHINE_INTERFACES.filter((name) =>
-        workerGlobal
-          ? dedicated && name === 'IdleDetector'
-          : !(name === 'EyeDropper' && noDropper) &&
-            !(name.startsWith('Contact') && noContacts),
+        name in SHAPE_KINDS
+          ? !lacks(SHAPE_KINDS[name])
+          : workerGlobal
+            ? dedicated && name === 'IdleDetector'
+            : !(name === 'EyeDropper' && noDropper) &&
+              !(name.startsWith('Contact') && noContacts),
       ),
       () => {
         const { classes } = machine();
