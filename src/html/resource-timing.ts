@@ -601,13 +601,13 @@ export function navigationFields(
   const own =
     redirected &&
     origin !== 'null' &&
-    hops.every(
-      (hop) =>
-        originOf(hop.url) === origin ||
-        (!clock.unreferred &&
-          hop !== last &&
-          timingAllowed(hop, origin, false, false, false)),
-    );
+    (hops.every((hop) => originOf(hop.url) === origin) ||
+      // once one of them was of another, each redirect has to let it see,
+      // the document's own origin's as well
+      (!clock.unreferred &&
+        hops
+          .slice(0, -1)
+          .every((hop) => timingAllowed(hop, origin, false, false, false))));
   const final = resourceEntry(
     {
       ...clock,

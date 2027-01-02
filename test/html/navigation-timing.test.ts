@@ -292,6 +292,7 @@ test('a navigation’s redirects are told where each was of the document’s ori
   assert.equal(count(to([`${own}/x`], [end])), 1);
   assert.equal(count(to(['https://b.test/x'], [end])), 0);
   assert.equal(count(to(['https://b.test/x', own], [end])), 1);
+  assert.equal(count(to([`${own}/x`], ['https://b.test/x', own], [end])), 0);
   assert.equal(count(to(['https://b.test/x', '*'], [end])), 1);
   assert.equal(count(to(['https://b.test/x', 'https://c.test'], [end])), 0);
   assert.equal(
