@@ -1575,8 +1575,16 @@ function rowsFill(
       const [from, to] = tracks[r];
       let at: RowEnd;
       let had = before;
-      if (r === 0) at = { column: k, offset: from - columnTop };
-      else {
+      if (r === 0) {
+        at = { column: k, offset: from - columnTop };
+        // a row past the column's foot, after a gap a break falls in, starts
+        // the next (WPT's css-gaps/grid/fragmentation/
+        // grid-gap-decorations-fragmentation-008)
+        if (before && at.offset >= tall(k) - EPS) {
+          at = { column: k + 1, offset: 0 };
+          had = false;
+        }
+      } else {
         const { column, offset } = ends[r - 1];
         const gap = Math.max(0, from - tracks[r - 1][1]);
         // the gap a break falls in goes with it

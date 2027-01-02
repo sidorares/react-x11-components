@@ -818,6 +818,14 @@ export const LANE_RECTS: Record<string, [string, string][]> = {
       '0,0,110,47 120,0,110,47 240,0,110,16 | 0,0,50,47 120,0,50,47 240,0,50,16 | 50,0,50,47 170,0,50,47 290,0,50,16',
     ],
     [
+      '<div style="columns:3;column-gap:10px;column-fill:auto;width:350px;height:47px"><div class=t style="display:flex;width:110px;height:110px;align-items:flex-start;"><div class=t style="width:50px"><div style="height:18px"></div></div><div class=t style="width:50px"><div style="height:18px"></div></div></div></div>',
+      '0,0,110,47 120,0,110,47 240,0,110,16 | 0,0,50,18 | 50,0,50,18',
+    ],
+    [
+      '<div style="columns:3;column-gap:0;column-fill:auto;width:100px;height:100px;"><div class=t style="display:grid;grid-template-rows:repeat(4,50px);row-gap:20px"><div class=t style=""></div><div class=t style=""></div><div class=t style=""></div><div class=t style=""></div></div></div>',
+      '0,0,33,100 33,0,33,100 67,0,33,50 | 0,0,33,50 | 0,70,33,30 33,0,33,20 | 33,40,33,50 | 67,0,33,50',
+    ],
+    [
       '<div style="columns:3;column-gap:10px;column-fill:auto;width:350px;height:47px"><div class=t style="display:flex;flex-wrap:wrap;column-gap:10px;width:110px;height:110px"><div class=t style="width:50px;background:red"><div style="height:18px"></div></div><div class=t style="width:50px;background:red"><div style="height:18px"></div></div><div class=t style="width:50px;background:red"><div style="height:18px"></div></div><div class=t style="width:50px;background:red"><div style="height:18px"></div></div></div></div>',
       '0,0,110,47 120,0,110,47 240,0,110,16 | 0,0,50,47 120,0,50,8 | 60,0,50,47 180,0,50,8 | 120,8,50,39 240,0,50,16 | 180,8,50,39 300,0,50,16',
     ],
