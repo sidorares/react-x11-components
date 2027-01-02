@@ -46873,7 +46873,7 @@ export function installDom(
         const width = size(o.width, 'width');
         const height = size(o.height, 'height');
         void o.disallowReturnToOpener;
-        void o.preferInitialWindowPlacement;
+        const initialSize = !!o.preferInitialWindowPlacement;
         // a top-level window's alone, and none of its own Picture-in-Picture
         // window's (Document Picture-in-Picture, 2.1, steps 1 to 3)
         if (self._frame || call('navigatorApi', 'topLevel') !== true) {
@@ -46897,7 +46897,8 @@ export function installDom(
         // one window at a time: the one open before closes (step 9)
         if (docPipWindow && !docPipWindow.closed) docPipWindow.close();
         docPipWindow = null;
-        const win = WINDOWS?.openPictureInPicture(width, height) ?? null;
+        const win =
+          WINDOWS?.openPictureInPicture(width, height, initialSize) ?? null;
         if (!win) refused('The PiP window could not be opened.');
         docPipWindow = win;
         resolve(win);
@@ -78739,11 +78740,13 @@ export function installDom(
     const w = Math.max(1, Math.floor(width));
     const h = Math.max(1, Math.floor(height));
     const was = windowSize ?? [viewport().width, viewport().height];
-    windowSize = [w, h];
-    call('windowResizeTo', w, h);
+    const came = call('windowResizeTo', w, h);
+    windowSize = came
+      ? (str(came).split(' ').map(Number) as [number, number])
+      : [w, h];
     // told at the next frame's resize steps (HTML 8.1.7.3), as a browser
     // tells it, so a page listens after it asks
-    if (was[0] !== w || was[1] !== h) wantFrame();
+    if (was[0] !== windowSize[0] || was[1] !== windowSize[1]) wantFrame();
   };
   /** A document Picture-in-Picture window is resized only with a user's
    *  activation behind it, which it spends (Document Picture-in-Picture,

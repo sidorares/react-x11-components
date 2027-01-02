@@ -131,7 +131,11 @@ export interface WindowInternals {
   bars(win: unknown, shown: () => boolean): void;
   /** Open a document Picture-in-Picture window of a size, at
    *  `about:blank`: its WindowProxy, or null where no window opened. */
-  openPictureInPicture(width: number, height: number): unknown;
+  openPictureInPicture(
+    width: number,
+    height: number,
+    initialSize: boolean,
+  ): unknown;
   /** Whether this window is one, which opens none of its own. */
   pictureInPicture(): boolean;
 }
@@ -648,7 +652,11 @@ export function installWindows(deps: WindowDeps): WindowInternals {
 
   return {
     open,
-    openPictureInPicture(width: number, height: number): Any {
+    openPictureInPicture(
+      width: number,
+      height: number,
+      initialSize: boolean,
+    ): Any {
       const seam = str(call('windowPopups'));
       if (seam === 'sandboxed' || seam === 'none') return null;
       const read: Any = { popup: true, pictureInPicture: true };
@@ -662,6 +670,7 @@ export function installWindows(deps: WindowDeps): WindowInternals {
             name: '',
             features: read,
             user: true,
+            initialSize,
           }),
         ),
       );

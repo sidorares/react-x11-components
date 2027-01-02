@@ -2059,7 +2059,7 @@ export interface HandleInternals {
     size: { width: number; height: number },
     baseUrl: string | undefined,
     charset: string | undefined,
-    frame: Element,
+    frame: Element | undefined,
     canvasFallback: boolean,
     /** Its origin (`viewOriginOf`). */
     documentOrigin: () => DocumentOrigin,
@@ -10243,6 +10243,9 @@ export class DomHost {
   /** The screen a frame's document's `device-width` and its kin are
    *  answered from: the page's, which its `screen.width` reads, and which
    *  is the page's viewport. */
+  screenSize(): { width: number; height: number } {
+    return this._screen();
+  }
   private _screen(): { width: number; height: number } {
     const page = this._seams.viewport();
     return { width: page.width, height: page.height };
@@ -12060,8 +12063,9 @@ export class DomHost {
         const shown = slot.runner?.host.document;
         if (shown && (pipOf(slot, mine) || pipOf(mine, slot))) {
           docs.push(shown);
-          // and its frames of the origin of the document used
-          withFramesIn(shown);
+          // and the frames of the window's own, of the origin of the
+          // document used: an opener's hear nothing of a press in it
+          if (pipOf(slot, mine)) withFramesIn(shown);
         }
       }
     }
@@ -20707,8 +20711,10 @@ export class DomHost {
         // a script's `resizeTo` in this window: a popup's host updates the
         // window it shows; a top-level tab has no popup and keeps the size
         // the realm already set (`windowSize`)
-        this._seams.popup?.resizeTo(Number(a) || 0, Number(b) || 0);
-        return null;
+        const { popup } = this._seams;
+        popup?.resizeTo(Number(a) || 0, Number(b) || 0);
+        // the size it came to, where that is held to something
+        return popup ? `${popup.width} ${popup.height}` : null;
       },
     ],
     [
