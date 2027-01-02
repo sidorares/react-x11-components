@@ -50,7 +50,11 @@ export interface CachesInternals {
   caches: unknown;
   /** What the storage key's caches and service worker registrations hold, in
    *  bytes, for `navigator.storage.estimate()`. */
-  usage(): Promise<{ caches: number; serviceWorkerRegistrations?: number }>;
+  /** A storage access handle's: its origin's own. */
+  firstCaches(): unknown;
+  usage(
+    first?: boolean,
+  ): Promise<{ caches: number; serviceWorkerRegistrations?: number }>;
 }
 
 export function installCaches(deps: CachesDeps): CachesInternals {
@@ -81,12 +85,12 @@ export function installCaches(deps: CachesDeps): CachesInternals {
   /** Asks the host, and what it answers. */
   const pending = new Map<number, { resolve: Any; reject: Any }>();
   let nextAsk = 1;
-  const ask = (message: Any): Any =>
+  const ask = (message: Any, first = false): Any =>
     new P((resolve: Any, reject: Any) => {
       const n = nextAsk;
       nextAsk += 1;
       pending.set(n, { resolve, reject });
-      call('cache', n, stringify(message));
+      call('cache', n, stringify(first ? { ...message, first } : message));
     });
   entry('__cache', () => {
     const [n, text] = input() as Any[];
@@ -211,9 +215,12 @@ export function installCaches(deps: CachesDeps): CachesInternals {
 
   class Cache {
     _name: string;
-    constructor(key?: Any, name?: Any) {
+    /** Whether it is a storage access handle's: its origin's own. */
+    _first: boolean;
+    constructor(key?: Any, name?: Any, first = false) {
       if (key !== KEY) throw new TypeError('Illegal constructor');
       this._name = name;
+      this._first = first;
     }
     match(request: Any, options?: Any): Any {
       if (!arguments.length) return short('match', 0, 1);
@@ -229,12 +236,15 @@ export function installCaches(deps: CachesDeps): CachesInternals {
       if (query && query.method !== 'GET' && !options?.ignoreMethod) {
         return resolved([]);
       }
-      return ask({
-        op: 'matchAll',
-        name: this._name,
-        request: query && requestOf(query),
-        options: queryOf(options),
-      }).then(responsesOf);
+      return ask(
+        {
+          op: 'matchAll',
+          name: this._name,
+          request: query && requestOf(query),
+          options: queryOf(options),
+        },
+        this._first,
+      ).then(responsesOf);
     }
     add(request: Any): Any {
       if (!arguments.length) return short('add', 0, 1);
@@ -280,7 +290,9 @@ export function installCaches(deps: CachesDeps): CachesInternals {
           }),
         ),
       )
-        .then((operations: Any[]) => ask({ op: 'batch', name, operations }))
+        .then((operations: Any[]) =>
+          ask({ op: 'batch', name, operations }, this._first),
+        )
         .then(
           () => undefined,
           (error: Any) => {
@@ -331,7 +343,7 @@ export function installCaches(deps: CachesDeps): CachesInternals {
       const bodies = handing();
       return puttable(made, D.responseHere(response), bodies)
         .then((operation: Any) =>
-          ask({ op: 'batch', name, operations: [operation] }),
+          ask({ op: 'batch', name, operations: [operation] }, this._first),
         )
         .then(
           () => undefined,
@@ -352,17 +364,20 @@ export function installCaches(deps: CachesDeps): CachesInternals {
       if (made.method !== 'GET' && !options?.ignoreMethod) {
         return resolved(false);
       }
-      return ask({
-        op: 'batch',
-        name: this._name,
-        operations: [
-          {
-            type: 'delete',
-            request: requestOf(made),
-            options: queryOf(options),
-          },
-        ],
-      }).then((answer: Any) => answer.value === true);
+      return ask(
+        {
+          op: 'batch',
+          name: this._name,
+          operations: [
+            {
+              type: 'delete',
+              request: requestOf(made),
+              options: queryOf(options),
+            },
+          ],
+        },
+        this._first,
+      ).then((answer: Any) => answer.value === true);
     }
     keys(request?: Any, options?: Any): Any {
       let query: Any = null;
@@ -374,18 +389,23 @@ export function installCaches(deps: CachesDeps): CachesInternals {
       if (query && query.method !== 'GET' && !options?.ignoreMethod) {
         return resolved([]);
       }
-      return ask({
-        op: 'keys',
-        name: this._name,
-        request: query && requestOf(query),
-        options: queryOf(options),
-      }).then(requestsOf);
+      return ask(
+        {
+          op: 'keys',
+          name: this._name,
+          request: query && requestOf(query),
+          options: queryOf(options),
+        },
+        this._first,
+      ).then(requestsOf);
     }
   }
 
   class CacheStorage {
-    constructor(key?: Any) {
+    _first: boolean;
+    constructor(key?: Any, first = false) {
       if (key !== KEY) throw new TypeError('Illegal constructor');
+      this._first = first;
     }
     match(request: Any, options?: Any): Any {
       if (!arguments.length) return short('match', 0, 1);
@@ -398,32 +418,40 @@ export function installCaches(deps: CachesDeps): CachesInternals {
       if (query.method !== 'GET' && !options?.ignoreMethod) {
         return resolved(undefined);
       }
-      return ask({
-        op: 'match',
-        name: options?.cacheName === undefined ? null : `${options.cacheName}`,
-        request: requestOf(query),
-        options: queryOf(options),
-      }).then((answer: Any) => responsesOf(answer)[0]);
+      return ask(
+        {
+          op: 'match',
+          name:
+            options?.cacheName === undefined ? null : `${options.cacheName}`,
+          request: requestOf(query),
+          options: queryOf(options),
+        },
+        this._first,
+      ).then((answer: Any) => responsesOf(answer)[0]);
     }
     has(name: Any): Any {
       if (!arguments.length) return short('has', 0, 1);
-      return ask({ op: 'has', name: `${name}` }).then(
+      return ask({ op: 'has', name: `${name}` }, this._first).then(
         (answer: Any) => answer.value === true,
       );
     }
     open(name: Any): Any {
       if (!arguments.length) return short('open', 0, 1);
       const named = `${name}`;
-      return ask({ op: 'open', name: named }).then(() => new Cache(KEY, named));
+      return ask({ op: 'open', name: named }, this._first).then(
+        () => new Cache(KEY, named, this._first),
+      );
     }
     delete(name: Any): Any {
       if (!arguments.length) return short('delete', 0, 1);
-      return ask({ op: 'delete', name: `${name}` }).then(
+      return ask({ op: 'delete', name: `${name}` }, this._first).then(
         (answer: Any) => answer.value === true,
       );
     }
     keys(): Any {
-      return ask({ op: 'names' }).then((answer: Any) => answer.names);
+      return ask({ op: 'names' }, this._first).then(
+        (answer: Any) => answer.names,
+      );
     }
   }
   D.idlAttributes(Cache);
@@ -457,6 +485,8 @@ export function installCaches(deps: CachesDeps): CachesInternals {
     CacheStorage,
     Cache,
     caches: new CacheStorage(KEY),
-    usage: () => ask({ op: 'usage' }).then((answer: Any) => answer.usage),
+    firstCaches: () => new CacheStorage(KEY, true),
+    usage: (first = false) =>
+      ask({ op: 'usage' }, first).then((answer: Any) => answer.usage),
   };
 }
