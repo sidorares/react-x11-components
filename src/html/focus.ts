@@ -41,6 +41,7 @@ import {
   topLayerOf,
   treeGeneration,
   showsMediaControls,
+  hasEditContext,
 } from './dom.js';
 import { INTERACTIVITY } from './css/passive-properties.js';
 import type { AnyNode, ChildNode, Element, ParentNode } from './dom.js';
@@ -263,7 +264,10 @@ export function shadowIncludingInclusiveAncestor(
  * parent the host.
  */
 export function isEditingHost(el: Element): boolean {
-  if (attr(el, 'contenteditable') === undefined || !isEditable(el)) {
+  if (
+    (attr(el, 'contenteditable') === undefined && !hasEditContext(el)) ||
+    !isEditable(el)
+  ) {
     return false;
   }
   const parent = el.parent;
@@ -274,6 +278,7 @@ export function isEditingHost(el: Element): boolean {
  *  it inherits. */
 export function isEditable(el: Element): boolean {
   for (let at: Element | null = el; at;) {
+    if (hasEditContext(at)) return true;
     const value = attr(at, 'contenteditable');
     if (value !== undefined) {
       const v = value.trim().toLowerCase();

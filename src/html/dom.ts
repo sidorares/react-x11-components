@@ -2031,6 +2031,29 @@ export function canHostShadow(el: Element, local = el.name): boolean {
   return SHADOW_HOSTS.has(local) || isCustomElementName(local);
 }
 
+/** The elements a page gave an `EditContext`, each an editing host whose
+ *  text is the page's and not its DOM's (EditContext API). */
+const EDIT_CONTEXTS = new WeakSet<Element>();
+let editContextsSeen = false;
+
+/** Whether an element can have an `EditContext`: one that can host a shadow
+ *  root, or a canvas. */
+export function canHaveEditContext(el: Element): boolean {
+  const local = tagOf(el);
+  return local === 'canvas' || canHostShadow(el, local);
+}
+
+export function setEditContext(el: Element, on: boolean): void {
+  if (on) {
+    editContextsSeen = true;
+    EDIT_CONTEXTS.add(el);
+  } else EDIT_CONTEXTS.delete(el);
+}
+
+export function hasEditContext(el: Element): boolean {
+  return editContextsSeen && EDIT_CONTEXTS.has(el);
+}
+
 /** Whether a name is a valid custom element name — a lower-case ASCII
  *  letter first, a hyphen somewhere, and no ASCII upper case, white space
  *  or colon — and none HTML keeps for itself (4.13.2; the parser has

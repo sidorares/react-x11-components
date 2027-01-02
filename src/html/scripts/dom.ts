@@ -41,6 +41,7 @@ import type { installMse } from './mse.js';
 import type { installEme } from './eme.js';
 import type { installMediaCapabilities } from './media-capabilities.js';
 import type { installBackgroundApis } from './background.js';
+import type { installEditContext } from './edit-context.js';
 import type { installObservable } from './observable.js';
 import type { installBoxQuads } from './box-quads.js';
 import type { installNavigatorApis } from './navigator-apis.js';
@@ -166,6 +167,7 @@ export function installDom(
   backgroundApi: typeof installBackgroundApis,
   privateTokensApi: typeof installPrivateTokens,
   observableApi: typeof installObservable,
+  editContextApi: typeof installEditContext,
   boxQuadsApi: typeof installBoxQuads,
   webnnApi: typeof installWebNN,
   webnnOps: typeof webnnOperations,
@@ -17550,6 +17552,40 @@ export function installDom(
     }
     get isContentEditable(): boolean {
       return editingHostOf(this) !== null;
+    }
+    /** What takes the text typed in the element in place of its DOM, or null
+     *  (EditContext API). */
+    get editContext(): Any {
+      void this._id;
+      return contextOf(this);
+    }
+    set editContext(value: Any) {
+      void this._id;
+      const next = value ?? null;
+      if (next && !editContextMade?.isContext(next)) {
+        throw new TypeError(
+          "Failed to set the 'editContext' property on 'HTMLElement': Failed to convert value to 'EditContext'.",
+        );
+      }
+      const was = contextOf(this);
+      if (next === was) return;
+      if (next && editContextMade!.elementOf(next)) {
+        throw new DOMException(
+          'An EditContext can be only be associated with a single element.',
+          'NotSupportedError',
+        );
+      }
+      if (call('editContext', this._id, !!next) === false) {
+        throw new DOMException(
+          `This element, <${this.localName}>, does not support EditContext.`,
+          'NotSupportedError',
+        );
+      }
+      if (was) editContextMade!.attach(was, null);
+      if (next) {
+        elementContexts.set(this, next);
+        editContextMade!.attach(next, this);
+      } else elementContexts.delete(this);
     }
     get innerText(): string {
       return String(call('text', this._id, 'rendered'));
@@ -41665,6 +41701,7 @@ export function installDom(
         if (CLIPBOARD_COMMANDS.has(name)) return clipboardCommand(name);
         const field = fieldFor(name);
         if (field) return fieldCommand(field, name, text);
+        if (activeContext()) return false;
         return editingCommand(name, text);
       });
     }
@@ -56771,6 +56808,11 @@ export function installDom(
   /** What a page's window has that a worker's global does not
    *  (`__becomeWorker`). */
   const WINDOW_ONLY = new Set([
+    'CharacterBoundsUpdateEvent',
+    'EditContext',
+    'TextFormat',
+    'TextFormatUpdateEvent',
+    'TextUpdateEvent',
     'PaymentManager',
     'PermissionsPolicy',
     // the DOM's nodes and what is made of them, and what HTML has of a
@@ -72858,6 +72900,8 @@ export function installDom(
    *  away, and a key then edits nothing (`editRange`). */
   const caretForFocus = (el: Any): void => {
     if (editingHostOf(el) !== el) return;
+    // no selection reaches what a canvas with an `EditContext` draws
+    if (el.localName === 'canvas') return;
     caretPut = el;
     const r = selectionOf(el.ownerDocument)._range;
     if (!r || !el.contains(r.startContainer)) caretAtStart(el);
@@ -73021,11 +73065,56 @@ export function installDom(
   /** How many editing commands are running: the selection they set is
    *  theirs, and focuses no editing host (`Selection._set`). */
   let commandsRunning = 0;
+  /** `edit-context.ts`, made as a page first touches it. */
+  let editContextMade: ReturnType<typeof installEditContext> | null = null;
+  const editContexts = (): Any =>
+    (editContextMade ??= editContextApi({
+      Event,
+      EventTarget,
+      DOMRect,
+      CompositionEvent,
+      Segmenter: (Intl as Any).Segmenter,
+      str,
+      trusted,
+      dispatch,
+      handlers: (proto: Any, types: readonly string[]) => {
+        for (const type of types) {
+          Object.defineProperty(proto, `on${type}`, {
+            get(this: Any): Any {
+              return this._handlers?.[type] ?? null;
+            },
+            set(this: Any, fn: Any) {
+              setHandler(this, type, handlerValue(fn));
+            },
+            configurable: true,
+            enumerable: true,
+          });
+        }
+      },
+      attributes: idlAttributes,
+      operations: idlOperations,
+    }));
+  /** The elements with an `EditContext`, each an editing host whose edits
+   *  are the context's and never its DOM's. */
+  const elementContexts = new WeakMap<object, Any>();
+  const contextOf = (el: Any): Any =>
+    editContextMade && el ? (elementContexts.get(el) ?? null) : null;
+  /** The context that takes what the user types where the focus is, or else
+   *  where the selection is: no command edits there. */
+  const activeContext = (): Any => {
+    if (!editContextMade) return null;
+    const focused = focusedIn(editDocument);
+    return contextOf(
+      editingHostOf(focused) ??
+        editingHostOf(editSelection._range?.startContainer ?? null),
+    );
+  };
+
   /** The editing host an element is in, or null. */
   const editingHostOf = (node: Any): Any => {
     for (let at = node; at; at = at.parentNode) {
       if (at.nodeType !== 1) continue;
-      const v = at.getAttribute('contenteditable');
+      const v = contextOf(at) ? '' : at.getAttribute('contenteditable');
       if (v === null) continue;
       const value = v.trim().toLowerCase();
       if (value === 'false') return null;
@@ -73038,7 +73127,7 @@ export function installDom(
         up && up.nodeType === 1;
         up = up.parentNode
       ) {
-        const u = up.getAttribute('contenteditable');
+        const u = contextOf(up) ? '' : up.getAttribute('contenteditable');
         if (u === null) continue;
         const w = u.trim().toLowerCase();
         if (w === 'false') return host;
@@ -73354,8 +73443,14 @@ export function installDom(
     pasted: { text: string; html: string; transfer: Any } | null = null,
     asked = true,
   ): void => {
-    const range = editRange(host);
-    if (!range) return;
+    // an `EditContext`'s text is in no DOM range, and what a canvas holds no
+    // selection reaches: only an insertion in any other host has one
+    const held = !!contextOf(host);
+    const range =
+      held && (host.localName === 'canvas' || inputType.startsWith('delete'))
+        ? null
+        : editRange(host);
+    if (!range && !held) return;
     const init = {
       bubbles: true,
       cancelable: true,
@@ -73368,12 +73463,20 @@ export function installDom(
     // a command's is told as an `input` alone, as a field's is
     if (asked) {
       const before = trusted(new InputEvent('beforeinput', init));
-      before._ranges = targetRanges(host, range, inputType);
+      before._ranges = range ? targetRanges(host, range, inputType) : [];
       if (!dispatch(host, before)) return;
-      if (!textInput(host, inputType, data)) return;
+      if (!held && !textInput(host, inputType, data)) return;
     }
+    // whose the edit is, a listener may have changed
+    const context = contextOf(editingHostOf(host));
+    if (context) {
+      editContextMade!.input(context, inputType, pasted ? pasted.text : data);
+      return;
+    }
+    if (!editingHostOf(host)) return;
     // a listener may have moved the selection, which is where the edit is
     const at = editRange(host) ?? range;
+    if (!at) return;
     const typing = inputType === 'insertText' && !pasted;
     if (
       !recorded(host, typing, () => editAt(host, inputType, data, pasted, at))
@@ -74036,7 +74139,7 @@ export function installDom(
   };
   /** A query, answered for the document edits are made in. */
   const askEditing = (method: string, name: string, none: Any): Any => {
-    if (!editsIn(editDocument)) return none;
+    if (!editsIn(editDocument) || activeContext()) return none;
     if (name === 'undo' || name === 'redo') {
       return method === 'queryCommandEnabled'
         ? !!editSteps()[name].length
@@ -74321,6 +74424,8 @@ export function installDom(
     ) {
       return true;
     }
+    // a listener made an `EditContext` the one that is typed in
+    if (asked && activeContext()) return true;
     from.pop();
     const records = observed(step.host, () => putBack(step.records, step.host));
     selectPoints(name === 'undo' ? step.before : step.after, step.host);
@@ -74633,6 +74738,8 @@ export function installDom(
     const field = editableField(at);
     if (field && field.selectionStart === field.selectionEnd) return false;
     const host = field ? null : editingHostOf(at);
+    // what is cut of an `EditContext` is the page's to say
+    if (contextOf(host)) return false;
     if (!field && (!host || (editRange(host)?.collapsed ?? true))) {
       return false;
     }
@@ -74663,6 +74770,7 @@ export function installDom(
       type === 'paste' ? 'read-only' : 'read/write',
       entries,
     );
+    const focused = focusedIn(editDocument);
     const go = dispatch(
       at,
       trusted(
@@ -74677,7 +74785,9 @@ export function installDom(
     TRANSFER.setMode(data, 'protected');
     if (type === 'paste') {
       if (!offered) return go;
-      if (go) pasteInto(at, entries);
+      // where the focus is now, which a listener may have moved
+      const now = focusedIn(editDocument);
+      if (go) pasteInto(now === focused ? at : now, entries);
       return false;
     }
     if (!go) {
@@ -75282,8 +75392,23 @@ export function installDom(
     ) {
       return false;
     }
+    const context = contextOf(host);
+    // a canvas's caret is the page's to move, and it has no text to select
+    if (
+      context &&
+      host.localName === 'canvas' &&
+      (/^(?:Arrow|Home$|End$)/.test(key) ||
+        (chord && key.toLowerCase() === 'a'))
+    ) {
+      return true;
+    }
     if (caretKey(host, key, e)) return true;
     const undoing = historyChord(e);
+    if (undoing && context) {
+      // told, and the page's to do, unless the page let go of it meanwhile
+      edit(host, undoing === 'undo' ? 'historyUndo' : 'historyRedo', null);
+      return true;
+    }
     if (undoing) return undoOrRedo(undoing, true) || true;
     // all of the host, where the document's own would select the page around
     // it, which no edit then reaches
@@ -79756,6 +79881,17 @@ export function installDom(
   placePeripheralApis();
   // in every realm (`observable.ts`)
   lateInterfaces(['Observable', 'Subscriber'], () => observables().classes);
+  // and where there is an element to type in (`edit-context.ts`)
+  lateInterfaces(
+    [
+      'EditContext',
+      'TextUpdateEvent',
+      'TextFormat',
+      'TextFormatUpdateEvent',
+      'CharacterBoundsUpdateEvent',
+    ],
+    () => editContexts().classes,
+  );
 
   // --- what a page may ask of the machine and its user ----------------------------
   //
@@ -83007,6 +83143,7 @@ export function installDom(
       case 'compositionupdate':
       case 'compositionend': {
         const data = String(e.data ?? '');
+        const context = contextOf(editingHostOf(target));
         if (e.type === 'compositionupdate') {
           dispatchTask(
             target,
@@ -83022,6 +83159,11 @@ export function installDom(
               }),
             ),
           );
+        }
+        // an `EditContext` hears it, and its text is what is composed
+        if (context) {
+          editContextMade!.compose(context, e.type, data);
+          return true;
         }
         if (e.type === 'compositionend') {
           fieldTyping = { inputType: 'insertCompositionText', data };
