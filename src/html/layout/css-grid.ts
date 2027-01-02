@@ -719,9 +719,13 @@ function layoutGridDown(
   const fixedRows: (number | null)[] = [];
   /** The rows whose least size is their content's. */
   const contentRows: boolean[] = [];
+  // a subgrid whose rows its parent has yet to size has those of a length
+  // less its own edges, as it will have them (`fromParent`)
+  const rowsLess = sub?.rows ? edgesOff(box, sub.rows) : null;
   for (let r = 0; r < rowCount; r += 1) {
     const { min, max } = sizing(rowDefs[r], definite);
-    fixedRows.push(typeof max === 'number' ? max : null);
+    const less = rowsLess?.[r] ?? 0;
+    fixedRows.push(typeof max === 'number' ? Math.max(0, max - less) : null);
     contentRows.push(typeof min !== 'number');
   }
   // and once they are sized, what they came to
@@ -967,9 +971,7 @@ function layoutGridDown(
             : { min: kept!.heights[r], max: kept!.heights[r] },
         );
       }
-      // a subgrid its parent is measuring, with its rows yet to be sized, has
-      // those of a length less its own edges, as it will have them (`fromParent`)
-      if (sub?.rows) lessEdges(rowTracks, edgesOff(box, sub.rows));
+      if (rowsLess) lessEdges(rowTracks, rowsLess);
       let sizedItems = sizedBy(items, 'rows');
       if (cut < rowCount) sizedItems = sizedItems.filter((i) => i.row < cut);
       return sizeTracks(
@@ -1089,8 +1091,15 @@ function layoutGridDown(
   // ones add running past it.
   // — and an item of a subgrid of its columns, whose height is what the
   // subgrid's rows gave it (`subgridTakers`)
-  const takers = givenCols ? [] : subgridTakers(items, cut);
-  if (!givenCols && (items.some(takingHeight) || takers.length)) {
+  // — and not in a subgrid row lanes are measuring for their rows, which
+  // hands them its items at their content's heights
+  const unsized = !givenRows && inUnsizedLanes(box);
+  const takers = givenCols || unsized ? [] : subgridTakers(items, cut);
+  if (
+    !givenCols &&
+    !unsized &&
+    (items.some(takingHeight) || takers.length)
+  ) {
     sizedRows = { heights, tops };
     const again: { item: Item; base: number; serial: number }[] = [];
     const heightOf = new Map<Item, number>();
@@ -1119,7 +1128,9 @@ function layoutGridDown(
       // twice as tall, and itself twice that (WPT's
       // grid-item-percentage-quirk-001)
       layOut(0, cut, true);
-      handOnRows();
+      // — but not a subgrid's the parent has yet to size, which would hand
+      // it back what its items made of the lengths it gave
+      if (givenRows) handOnRows();
       if (!givenRows) ({ heights, tops } = placeSizedRows());
     } else {
       // nothing moved: as the rows found it, and kept as a layout keeps it
@@ -2240,6 +2251,25 @@ function subgridRowEdges(
   const style = box.style;
   const gap = style.rowGapNormal ? sub.gap : gapOf(style.rowGap, NaN);
   return [...blockEdges(box), (gap - sub.gap) / 2];
+}
+
+/** Forget what a subgrid of its parent's rows, and those in it, measured of
+ *  their widths, which were at other rows. */
+export function forgetWidthsAtRows(box: Box): void {
+  box.intrinsicMinContent = -1;
+  box.intrinsicMaxContent = -1;
+  for (const child of box.children) {
+    if (SUBGRIDS.get(child)?.rows) forgetWidthsAtRows(child);
+  }
+}
+
+/** Whether a grid is a subgrid of row lanes that have yet to size it, or of
+ *  the rows of one. */
+function inUnsizedLanes(box: Box): boolean {
+  const rows = SUBGRIDS.get(box)?.rows;
+  if (!rows || rows.placed) return false;
+  const around = box.parent;
+  return !!around && (around.style.gridLanes || inUnsizedLanes(around));
 }
 
 /** What the edges of a subgrid of its parent's rows take off each of them:

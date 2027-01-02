@@ -72,6 +72,7 @@ import {
   clampTo,
   keptIn,
   extent,
+  forgetWidthsAtRows,
   fromParent,
   indexOfKept,
   inherited,
@@ -717,8 +718,7 @@ export function layoutGridLanes(
         );
         child.percentHeightBase = area;
         // what it measured of its own widths was in the lanes before
-        child.intrinsicMinContent = -1;
-        child.intrinsicMaxContent = -1;
+        forgetWidthsAtRows(child);
         layoutItem(
           item,
           Number.isFinite(contentWidth)
