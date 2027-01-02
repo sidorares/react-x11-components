@@ -441,6 +441,7 @@ import {
   requestLock,
 } from './page-channels.js';
 import type { ChannelEnd } from './page-channels.js';
+import { meetsAllowlist, requiredAllowlist } from '../connection-allowlist.js';
 import { FsError, opfsOp, releaseOwner } from './opfs.js';
 import {
   ANIMATED,
@@ -8246,6 +8247,9 @@ export class DomHost {
       initiator: from,
       noVarySearchHint: rule.noVarySearchHint,
       tags: speculationTags(tags),
+      ...(this.csp.policies.some((p) => p.allowlist) && {
+        nextHop: (to: string) => (this.csp.connects(url, [to]) ? to : null),
+      }),
     });
     return typeof answer === 'number' ? answer : null;
   }
@@ -26601,7 +26605,8 @@ export class DomHost {
     const raw = (
       (frame.name === 'object' ? frame.attribs.data : frame.attribs.src) ?? ''
     ).trim();
-    if (!raw || raw === 'about:blank' || /^javascript:/i.test(raw)) {
+    // `about:` with nothing after it is a blank one, as in Chromium
+    if (!raw || /^(?:about:(?:blank)?$|javascript:)/i.test(raw)) {
       return null;
     }
     // against the document the frame is in, a frame's of this realm's as
@@ -27159,6 +27164,13 @@ export class DomHost {
     const requires: [string, string][] = required.size
       ? [['Sec-Required-Document-Policy', policyText(required)]]
       : [];
+    const allowlist =
+      frame.name === 'iframe'
+        ? requiredAllowlist(frame.attribs.connectionallowlist)
+        : null;
+    if (allowlist) {
+      requires.push(['Sec-Required-Connection-Allowlist', allowlist]);
+    }
     const landed = /^blob:/i.test(src)
       ? blob
         ? Promise.resolve(blob)
@@ -27330,6 +27342,7 @@ export class DomHost {
           response.url || src!,
           sandbox,
           redirects,
+          allowlist,
         );
         if (refused) {
           release(response);
@@ -27854,7 +27867,10 @@ export class DomHost {
     /** The way it came, whose redirects are held to the embedder policy as
      *  it is. */
     hops: RedirectHop[] = [],
+    /** What the frame's `connectionallowlist` requires of it. */
+    allowlist: string | null = null,
   ):
+    | 'connection allowlist'
     | 'frame-ancestors'
     | 'x-frame-options'
     | 'embedder policy'
@@ -27908,6 +27924,20 @@ export class DomHost {
       )
     ) {
       return 'document policy';
+    }
+    // nor one without the `Connection-Allowlist` its frame requires, which
+    // one that lets its embedder say so is held to
+    if (!refused && allowlist && /^https?:/i.test(url)) {
+      const met = meetsAllowlist(
+        allowlist,
+        response.headers,
+        originOf(url),
+        this._docOrigin(this._ownerOf(frame)),
+      );
+      if (!met) return 'connection allowlist';
+      if (met === 'allowed') {
+        response.headers.push(['connection-allowlist', allowlist]);
+      }
     }
     return refused;
   }
@@ -29948,6 +29978,18 @@ export class DomHost {
       // One whose URL does not parse asks for nothing and is told nothing
       const url = this._resolve(href, null, true);
       if (!url || !asks('prefetch', url)) return;
+      // and a frame's document of this realm's to its own, its response's
+      // among them
+      const doc = shadowIncludingRoot(el);
+      const held = doc instanceof Document && this.frameStylePolicies(doc);
+      if (
+        held &&
+        held.ownPolicies() &&
+        !held.csp.request({ url, destination: '' }, el)
+      ) {
+        setTimeout(() => tell('error'), 0);
+        return;
+      }
       const cors = el.attribs.crossorigin;
       this._timedFetch({
         url,
@@ -32077,6 +32119,8 @@ export class DomHost {
           ? held.csp.inline('navigation', text(a), '', doc as never, where)
           : held.csp.compile(text(a), where);
       }
+      case 'connects':
+        return this.mayConnect(text(a));
       case 'nav': {
         // no element where the document itself was sent there
         const node = b ? this._node(b) : null;

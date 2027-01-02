@@ -1894,14 +1894,6 @@ export function installServiceWorkers(
       }).then((answer: Any) => freeze(answer.clients.map(clientOf)));
     }
     openWindow(url: Any): Any {
-      if (windowAllowed < 1) {
-        return rejected(
-          new DOMException(
-            'Not allowed to open a window.',
-            'InvalidAccessError',
-          ),
-        );
-      }
       let target: Any;
       try {
         target = new D.URL(`${url}`, D.base());
@@ -1909,6 +1901,24 @@ export function installServiceWorkers(
         return rejected(
           new TypeError(
             "Failed to execute 'openWindow' on 'Clients': The URL provided is invalid.",
+          ),
+        );
+      }
+      // held to the worker's `Connection-Allowlist` before it is asked
+      // whether it may open one at all, as Chromium asks
+      if (call('csp', 'connects', target.href) !== true) {
+        return rejected(
+          new DOMException(
+            `Failed to open '${target.href}': a Connection-Allowlist refuses it.`,
+            'SecurityError',
+          ),
+        );
+      }
+      if (windowAllowed < 1) {
+        return rejected(
+          new DOMException(
+            'Not allowed to open a window.',
+            'InvalidAccessError',
           ),
         );
       }
