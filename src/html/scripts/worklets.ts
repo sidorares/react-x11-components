@@ -61,12 +61,15 @@ export function installWorklets(deps: WorkletDeps) {
         );
       }
       let url: string;
+      // as the page says it, which a policy's URL hash is of
+      let written = '';
       try {
-        url = new URL(String(moduleURL), deps.base()).href;
+        written = String(moduleURL);
+        url = new URL(written, deps.base()).href;
       } catch {
         return P.reject(
           new DOMException(
-            `Failed to execute 'addModule' on 'Worklet': The URL '${String(moduleURL)}' is invalid.`,
+            `Failed to execute 'addModule' on 'Worklet': The URL '${written}' is invalid.`,
             'SyntaxError',
           ),
         );
@@ -93,6 +96,7 @@ export function installWorklets(deps: WorkletDeps) {
             scope: scope.id,
             kind: scope.kind,
             url,
+            written,
             credentials,
             sampleRate: scope.sampleRate,
             quantum: scope.quantum,

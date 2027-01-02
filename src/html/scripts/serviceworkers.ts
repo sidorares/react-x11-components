@@ -1914,6 +1914,14 @@ export function installServiceWorkers(
           ),
         );
       }
+      // nothing a window could be opened at (Service Workers 1, 4.3.3)
+      if (!/^https?:$/.test(target.protocol)) {
+        return rejected(
+          new TypeError(
+            `Failed to execute 'openWindow' on 'Clients': '${target.href}' cannot be opened.`,
+          ),
+        );
+      }
       // after its URL is read (Service Workers 1, 4.2.8, steps 1 to 4)
       // held to the worker's `Connection-Allowlist` before it is asked
       // whether it may open one at all, as Chromium asks

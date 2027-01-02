@@ -201,6 +201,7 @@ export interface PageWorkersSeams {
     id: number,
     url: string,
     type?: ValueModule,
+    written?: CspRequest['written'],
   ): Promise<string | null | { source: string; url: string }>;
   /** A worker's thread started, or ended, whoever ended it. */
   started?(id: number, init: WorkerInit): void;
@@ -440,6 +441,8 @@ type SyncAsk =
       credentials?: 'omit' | 'same-origin' | 'include';
       /** Its URL as the page wrote it (`WorkerInit.written`). */
       written?: string;
+      /** And an import's, as the script that imports it says it. */
+      importing?: CspRequest['written'];
     }
   | { id: number; request: FetchRequest }
   | { id: number; abort: true }
@@ -1203,7 +1206,7 @@ export class PageWorkers implements PageWorkersLike {
             }
           : undefined;
       void (
-        this._seams.script?.(id, m.url, m.type) ??
+        this._seams.script?.(id, m.url, m.type, m.importing) ??
         this._load(
           m.url,
           id,

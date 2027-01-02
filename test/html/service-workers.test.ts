@@ -2435,7 +2435,9 @@ test("a worker's matchAll lists the windows in the order they last had the focus
           return Promise.all(['about:blank', 'file:///', 'view-source://x'].map(function (to) {
             return all[0].navigate(to).then(
               function () { return 'went'; }, function (err) { return err.name; });
-          })).then(function (went) { port.postMessage(text + ': ' + went.join(' ')); });
+          }).concat(['about:blank', '/page'].map(function (to) {
+            return clients.openWindow(to).catch(function (err) { return err.name; });
+          }))).then(function (went) { port.postMessage(text + ': ' + went.join(' ')); });
         }));
       };`,
     },
@@ -2447,7 +2449,7 @@ test("a worker's matchAll lists the windows in the order they last had the focus
   const page = await show(site.url('/page'), network, keeper, {}, false);
   assert.equal(
     await page.text('out'),
-    'b c a page: TypeError TypeError TypeError, /sub/, /sub/, TypeError',
+    'b c a page: TypeError TypeError TypeError TypeError InvalidAccessError, /sub/, /sub/, TypeError',
     page.logs.join('\n'),
   );
 });

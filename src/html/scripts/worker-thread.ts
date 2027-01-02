@@ -907,6 +907,7 @@ const importScript = (
     ...(type ? { type } : {}),
     ...(own ? OWN_SCRIPT : {}),
     ...(own && init.written ? { written: init.written } : {}),
+    ...(!own && written !== undefined ? { importing: written } : {}),
   });
   const answer = waitFor(
     (

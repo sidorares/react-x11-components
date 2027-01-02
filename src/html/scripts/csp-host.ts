@@ -867,7 +867,11 @@ export class PageCsp<T = unknown> {
       effectiveDirective: effective,
       violatedDirective: effective,
       originalPolicy: policy.text,
-      sourceFile: where.sourceFile ? reportedUrl(where.sourceFile) : '',
+      // what a `//# sourceURL` names that is no URL is no address
+      sourceFile:
+        where.sourceFile && hasScheme(where.sourceFile)
+          ? reportedUrl(where.sourceFile)
+          : '',
       sample,
       disposition: policy.disposition,
       statusCode: this._seams.status(),
@@ -958,6 +962,9 @@ export class PageCsp<T = unknown> {
     }
   }
 }
+
+/** Whether a source's name is a URL of its own. */
+const hasScheme = (name: string): boolean => /^[a-z][a-z0-9+.-]*:/i.test(name);
 
 declare const URL: new (
   url: string,

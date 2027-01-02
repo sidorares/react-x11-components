@@ -18,6 +18,7 @@
 // as the next request asks about the scope (`_sync`).
 import { connectionAllowed } from '../connection-allowlist.js';
 import { policiesOfHeaders } from '../csp.js';
+import type { CspRequest } from '../csp.js';
 import {
   determineReferrer,
   referrerPolicyOf,
@@ -220,7 +221,11 @@ export interface ServiceClientSeams {
    *  `url`, telling the violation where they do not: the graph is fetched
    *  under the job's client (Service Workers 1, "Update", its fetch of a
    *  module worker script graph), each request a `serviceworker`'s. */
-  workerAllowed?(url: string): boolean;
+  workerAllowed?(
+    url: string,
+    written?: CspRequest['written'],
+    type?: ValueModule,
+  ): boolean;
   /** Whether its `Connection-Allowlist`s let it be sent to `url`. */
   mayConnect?(url: string): boolean;
   /** Whether another origin's `no-cors` response is kept from it
@@ -279,7 +284,7 @@ interface Version {
   routes: RouterRule[];
   /** While the job that made it runs, what its client's policies say of a
    *  module it imports (`ServiceClientSeams.workerAllowed`). */
-  allows?: (url: string) => boolean;
+  allows?: NonNullable<ServiceClientSeams['workerAllowed']>;
 }
 
 interface Registration {
@@ -326,7 +331,7 @@ interface Job {
   referrer?: string;
   /** What the client that asked for it lets a module worker import, for
    *  the graph its update fetches (`ServiceClientSeams.workerAllowed`). */
-  allows?: (url: string) => boolean;
+  allows?: NonNullable<ServiceClientSeams['workerAllowed']>;
   /** Those waiting on it: an equivalent job joins the one queued. */
   answers: {
     resolve(registration: Registration | boolean): void;
@@ -1183,7 +1188,8 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           );
         }
       },
-      script: (id, url, type) => this._importScript(id, url, type),
+      script: (id, url, type, written) =>
+        this._importScript(id, url, type, written),
       exited: (id) => this._threadGone(id),
       caches: (origin, ask) => Promise.resolve(this.caches(origin, ask)),
       databases: () => (this._databases ??= new MemoryIndexedDB()),
@@ -1604,6 +1610,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     thread: number,
     url: string,
     type?: ValueModule,
+    written?: CspRequest['written'],
   ): Promise<string | null | { source: string; url: string }> {
     const version = this._byThread.get(thread);
     if (!version) return null;
@@ -1619,7 +1626,11 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       return null;
     }
     // a module's import is its graph's, fetched under the job's client
-    if (version.type === 'module' && version.allows && !version.allows(url)) {
+    if (
+      version.type === 'module' &&
+      version.allows &&
+      !version.allows(url, written, type)
+    ) {
       return null;
     }
     try {

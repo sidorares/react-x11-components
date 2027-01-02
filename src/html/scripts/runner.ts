@@ -1087,20 +1087,27 @@ export class ScriptRunner {
     // and one of a blob URL this realm made read from the realm as it is
     // asked for, since no network has the URL, and only where the blob's
     // type is a script's, as a module's response has to be
-    this.host.workletFetch = (url, destination, credentials) => {
+    this.host.workletFetch = (url, destination, credentials, written, json) => {
       if (url.startsWith('blob:')) {
         const text = this._blobSource(url);
         const type = this.engine.call('__blobType', [url]);
         return Promise.resolve(
-          text !== null && blobModuleAllowed(String(type ?? ''), 'javascript')
+          text !== null &&
+            blobModuleAllowed(String(type ?? ''), json ? 'json' : 'javascript')
             ? text
             : null,
         );
       }
-      return this._scriptFrom(url, null, true, 'javascript', null, {
-        destination,
-        credentials,
-      }).then((script) => script?.text ?? null);
+      return this._scriptFrom(
+        url,
+        null,
+        true,
+        json ? 'json' : 'javascript',
+        null,
+        // a JSON module is a `json` to the policies, which is `connect-src`'s
+        { destination: json ? 'json' : destination, credentials },
+        { policy: '', written },
+      ).then((script) => script?.text ?? null);
     };
     slot?.adopt(this);
     // a window goes by the name it was opened under, and a frame's by its
@@ -1325,9 +1332,13 @@ export class ScriptRunner {
         caches: (origin, ask) => this.host.askCaches(origin, ask),
         databases: () => this.host.keptDatabases(),
         blob: (url) => this._blobOf(url),
-        workerAllowed: (url) => {
+        workerAllowed: (url, written, type) => {
           this.host.cspScan();
-          return this.host.csp.request({ url, destination: 'serviceworker' });
+          return this.host.csp.request({
+            url,
+            written,
+            destination: type ?? 'serviceworker',
+          });
         },
         mayConnect: (url) => this.host.mayConnect(url),
         corpRefuses: (corp, destination, asked) =>

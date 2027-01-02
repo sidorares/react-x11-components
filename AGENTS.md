@@ -10059,6 +10059,8 @@ closes a way out a DOM binding opens by accident:
 - **A URL hash is of the URL as written** (`CspRequest.written`), which only the
   element says: **anything new that asks for a script hands over what its
   attribute held**, or the hash is looked for of the address it came to.
+  A worklet's module and a worker's import say theirs as the page or the module
+  wrote it.
 - **Whether a URL dangles is asked of it as written** (`danglingUrl`, in `dom.ts`
   and again in the facade), since a parsed URL has lost its line breaks.
 - **A script's `[[ScriptText]]` is what the parser closed it with or a
@@ -10671,6 +10673,19 @@ scroll at a document's load does not yet.
   page or a 404's JSON, since its `navigator` has to answer for it and a claim
   reaches it, and `fetch` from its window has to be its own. `DomShared.realms`
   was HTML with scripts alone, and a frame's `controller` read the page's.
+- **A module worker's graph is its maker's to allow** (`FetchRequest.graph`,
+  `policed`): its own script and what it imports statically are held to the
+  policies of the document or the worker that made it, and what its code asks
+  for, an `import()` among it, to its own. A worker made in a worker has its
+  maker's asked across the thread (`policy` in `worker-thread.ts`). So
+  **anything new a worker's thread fetches says which of the two it is**.
+- **A platform object's member called on another realm's object runs that
+  realm's member** (`memberElsewhere`, in `idlOperations` and
+  `idlAttributes`): its promise, and what it throws, are that realm's.
+- **A traversal held by its precommit handler has moved nothing**
+  (`ongoing.target`, `ongoing.committing`): the history's step is the one
+  before until it commits, so **anything new that reads where the history is
+  reads `jointStep`, and never what a pending traversal goes to**.
 - **A worker's policies are its main script's response's, kept with the
   script** (`Version.csp`, `WorkerInit.csp`): a service worker is started
   from what the registry kept, not from a response, so a policy that is not

@@ -29,6 +29,7 @@ import type { VmContext, VmModule, VmScript } from './platform.js';
 import { builtinModule } from './platform.js';
 import { paintScope } from './paint-scope.js';
 import { FACADE, lockStacks } from './stacks.js';
+import type { CspRequest } from '../csp.js';
 import { workletScope } from './worklet-scope.js';
 
 // the runtime's own, which the build's types leave out
@@ -59,6 +60,11 @@ interface WorkletModule {
     linker: (
       specifier: string,
       referencing: WorkletModule,
+      extra?: {
+        attributes?: { type?: string };
+        /** What Node 20 calls them. */
+        assert?: { type?: string };
+      },
     ) => Promise<WorkletModule>,
   ): Promise<void>;
   evaluate(options?: { timeout?: number }): Promise<void>;
@@ -152,11 +158,15 @@ export function readRegistered(text: unknown): [string, WorkletParam[]][] {
 export interface WorkletSeams {
   /** A module's source as the document fetches it for a worklet, with the
    *  worklet's destination and its credentials mode, held to the document's
-   *  policies; null where it was refused or failed. */
+   *  policies; null where it was refused or failed. `written` is the URL or
+   *  the specifier as the page or the module wrote it, and `json` that it is
+   *  a JSON module an import's `type` names. */
   fetch(
     url: string,
     destination: string,
     credentials: string,
+    written: CspRequest['written'],
+    json: boolean,
   ): Promise<string | null>;
   /** Whether the document's policies let a string be compiled, and
    *  WebAssembly. */
@@ -251,23 +261,36 @@ export class PageWorklets {
     url: string,
     destination: string,
     credentials: string,
+    written: CspRequest['written'],
+    json = false,
   ): Promise<WorkletModule> {
-    let module = scope.modules.get(url);
+    // a module is its URL and its type
+    const key = json ? `json ${url}` : url;
+    let module = scope.modules.get(key);
     if (!module) {
-      module = this._seams.fetch(url, destination, credentials).then((code) => {
-        if (code === null) throw new WorkletFetchError(url);
-        return new SourceTextModule!(code, {
-          context: scope.context,
-          identifier: url,
-          importModuleDynamically: scope.refuse,
+      module = this._seams
+        .fetch(url, destination, credentials, written, json)
+        .then((code) => {
+          if (code === null) throw new WorkletFetchError(url);
+          // its value made in the scope, by the scope's own `JSON`; what is no
+          // JSON is no module, as it is parsed (HTML, "create a JSON module
+          // script")
+          if (json) {
+            JSON.parse(code);
+            code = `export default JSON.parse(${JSON.stringify(code)});`;
+          }
+          return new SourceTextModule!(code, {
+            context: scope.context,
+            identifier: url,
+            importModuleDynamically: scope.refuse,
+          });
         });
-      });
       // a module that did not come is asked for again by the next
       // `addModule`, as HTML's module map keeps none for it
       module.catch(() => {
-        if (scope.modules.get(url) === module) scope.modules.delete(url);
+        if (scope.modules.get(key) === module) scope.modules.delete(key);
       });
-      scope.modules.set(url, module);
+      scope.modules.set(key, module);
     }
     return module;
   }
@@ -284,6 +307,7 @@ export class PageWorklets {
     url: string,
     credentials: string,
     sampleRate = 0,
+    written?: string,
   ): Promise<WorkletAdded> {
     const scope = this._scope(id, kind, sampleRate);
     const destination = `${kind}worklet`;
@@ -303,16 +327,27 @@ export class PageWorklets {
     if (!SourceTextModule) return { status: 'abort', names: names() };
     let root: WorkletModule;
     try {
-      root = await this._module(scope, url, destination, credentials);
+      root = await this._module(scope, url, destination, credentials, written);
       if (root.status === 'unlinked') {
-        await root.link((specifier, referencing) => {
+        await root.link((specifier, referencing, extra) => {
           let to: string;
           try {
             to = new URL(specifier, referencing.identifier).href;
           } catch {
             return Promise.reject(new WorkletFetchError(specifier));
           }
-          return this._module(scope, to, destination, credentials);
+          const type = (extra?.attributes ?? extra?.assert)?.type;
+          if (type !== undefined && type !== 'json') {
+            return Promise.reject(new TypeError(`'${type}' is no module type`));
+          }
+          return this._module(
+            scope,
+            to,
+            destination,
+            credentials,
+            { specifier },
+            type === 'json',
+          );
         });
       }
     } catch (error) {

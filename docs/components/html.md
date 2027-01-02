@@ -2598,6 +2598,7 @@ them, and to another peer the host can reach.
   where a module of it did not come, a `SyntaxError` where one did not
   compile, and resolved whatever its code threw. A module of a blob URL the
   page made is read from the page, where the blob's type is a script's.
+  An import with `type: 'json'` brings a JSON module, held to `connect-src`.
   `registerProcessor` checks what Web Audio checks — a name not yet had, a
   constructor, and `parameterDescriptors` an iterable whose names are its
   own and whose defaults are in their ranges — and throws the
@@ -3119,6 +3120,9 @@ to the network; `navigationPreload`, `clients.get`, `matchAll`, `claim`,
 document answered by a worker is at the address that was asked for, whatever
 URL its response came from, which is how an application's shell answers every
 route of it.
+`matchAll` lists the windows by when each last had the focus, the latest first.
+`navigate` and `openWindow` reject with a `TypeError` where nothing could be
+opened: `about:`, `file:`, and for `navigate` an insecure URL.
 What an `<object>` or an `<embed>` holds is asked for past every worker.
 A navigation a worker passes on with `fetch(event.request)`, or has preloaded,
 goes to the network as whoever started it, its site and its referrer.
@@ -3127,6 +3131,7 @@ A hard reload asks past the worker (`network.document`'s
 A secure response of the page's own site that says `Clear-Site-Data:
 "storage"`, or `"*"`, unregisters its origin's workers at once, those that
 control a page among them, and empties the `caches` kept with them.
+A `register()` still under way then is an `AbortError`.
 What the origin's pages keep, `localStorage`, `sessionStorage`, IndexedDB and
 `caches`, goes as well where the network is handed the storage
 (`HtmlNetwork({ storage })`), and stays where it is not. A response another
@@ -3315,7 +3320,8 @@ the two, a state, an `info` — and `addHandler()` adds a handler that runs
 after the commit. Only once every precommit handler has fulfilled does the
 URL change and `committed` settle; one that rejects aborts the navigation
 with nothing of it done, and so do `window.stop()` and a new navigation in
-the meantime. Only a cancelable navigate event takes one, and a traversal
+the meantime. So does the entry a held traversal goes to being cleared.
+Only a cancelable navigate event takes one, and a traversal
 is cancelable only where it stays in the document of a top-level window. A
 traversal's handlers are called before its `popstate`.
 Each entry keeps where the document was scrolled to as it left it, which a
@@ -5421,7 +5427,7 @@ What a policy holds, and where it is asked:
 | `connect-src`                          | a page's `fetch`, `XMLHttpRequest`, `navigator.sendBeacon` and `EventSource` at every hop, and its WebSockets and WebTransport sessions.                                                                                                                                                                                                                                                                                  |
 | `worker-src`, `child-src`              | a `Worker` and a `SharedWorker`, which hear `error` and start no thread, and what a module worker's script imports statically, under the policies of the document that started it. What a worker's `import()` brings is a script, held to the worker's own `script-src`, as an `importScripts` is.                                                                                                                        |
 | `frame-src`, `child-src`               | what a frame is sent to, before and after its redirects: refused, it shows `about:blank` and still hears its `load`.                                                                                                                                                                                                                                                                                                      |
-| `form-action`                          | where a form is submitted, which falls back to no other directive.                                                                                                                                                                                                                                                                                                                                                        |
+| `form-action`                          | where a form is submitted, and where a redirect takes one sent to a frame, which falls back to no other directive.                                                                                                                                                                                                                                                                                                        |
 | `base-uri`                             | the first `<base href>`: refused, the document's base is its own address.                                                                                                                                                                                                                                                                                                                                                 |
 | `webrtc`                               | a peer connection, `'allow'` or not. One refused is made and negotiates, is handed no server and no candidate, and fails: nothing is sent.                                                                                                                                                                                                                                                                                |
 
@@ -5506,6 +5512,8 @@ for the document's own origin alone, and held to no policy. A document refused w
 `frame-ancestors` names none of the origins it is framed in is reported by
 its own policies, a report-only one too, though it is never shown and no
 page hears of it.
+That report says nothing of the page around it: no referrer, no status and no
+source, sent with no credentials.
 Every violation is also a report a `ReportingObserver` hears (Reporting
 API), whatever the policy says of where reports are sent: a `Report` of type
 `csp-violation`, its `body` a plain object of CSPViolationReportBody's
@@ -5561,7 +5569,7 @@ answer, before `script-src` is asked. A string timer, a worker's URL and a
 `javascript:` navigation are not held to them yet.
 
 Not here yet: a top-level navigation upgraded by
-`upgrade-insecure-requests`, a navigation's
+`upgrade-insecure-requests`, a top-level form's
 redirects held to `form-action`, `navigate-to`, and a policy for an `<object>`
 or an `<embed>`'s plug-in, which no document here has.
 

@@ -344,6 +344,8 @@ test("under a service worker, a prefetch of the page's own origin goes through i
           '<!doctype html><html><head><meta name=referrer content=origin></head><body>' +
           '<a href="doc-a">a</a><a class=no href="doc-b">b</a><a href="http://a.example/c">c</a>' +
           '<a href="#self">self</a>' +
+          // one that swallowed markup, as an injected attribute does
+          '<a href="/took?\n<input value=secret>">took</a>' +
           '<script>document.title = HTMLScriptElement.supports("speculationrules")</script>' +
           '<script type="speculationrules">{"tag":"t","prefetch":[' +
           '{"urls":["list-a","list-a#x"]},' +

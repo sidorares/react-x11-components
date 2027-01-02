@@ -2,6 +2,7 @@
 // never shown, of a redirect, of a worker's own worker, and of a document
 // `DOMParser` made.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { afterEach, test as nodeTest } from 'node:test';
 import { cleanup, renderX11 } from 'react-x11/test';
 
@@ -15,6 +16,10 @@ await preloadHtmlScripts();
 
 const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
 const APP = 'https://app.example';
+
+/** A source that allows a URL as it is written. */
+const urlHash = (url: string): string =>
+  `'url-sha256-${createHash('sha256').update(url).digest('base64')}'`;
 
 interface Answer {
   headers?: [string, string][];
@@ -35,6 +40,14 @@ async function page(
       source,
       partial: false,
       baseUrl: `${APP}/`,
+      // a script, and a module a worklet imports, which the page's `fetch`
+      // is not asked for
+      onResource: (request: { kind: string; url: string }) => {
+        const answer = answers[new URL(request.url).pathname];
+        return request.kind === 'script' && answer
+          ? { kind: 'script' as const, text: answer.body ?? '' }
+          : null;
+      },
       scripts: {
         headers,
         log: (_level, text) => void logs.push(text),
@@ -169,21 +182,71 @@ test("a module worker's graph is held to the policies of what made it, a JSON mo
   assert.equal(await said('inner error'), 'Event');
 });
 
-test("a document DOMParser made is under the page's own policies, and the nonce a second html tag left on the first is hidden", async () => {
+test("a document DOMParser made is under the policies of the page's own <meta>", async () => {
   const { said } = await page(
     `<html><head><meta http-equiv="Content-Security-Policy" content="style-src 'none'"></head><body>
-     <html nonce=secret>
      <script>
        const made = new DOMParser().parseFromString(
          '<div style="color: red"></div><style>a { color: red }</style>', 'text/html');
        console.log('parsed: ' + made.querySelector('div').style.color + '|' +
          made.querySelector('style').sheet);
-       console.log('nonce: ' + document.documentElement.getAttribute('nonce') +
-         '|' + document.documentElement.nonce);
+     </script>`,
+  );
+  assert.equal(await said('parsed'), '|null');
+});
+
+test('the nonce a second html tag leaves on the first is hidden, once scripts have run', async () => {
+  const { said } = await page(
+    `<html><body><script>1</script><html nonce=secret>
+     <script>
+       const root = document.documentElement;
+       console.log('nonce: ' + root.getAttribute('nonce') + '|' + root.nonce);
      </script>`,
     {},
     [['content-security-policy', "img-src 'none'"]],
   );
-  assert.equal(await said('parsed'), '|null');
   assert.equal(await said('nonce'), '|secret');
+});
+
+test('a worklet is allowed by the hash of its URL as the page wrote it, and a JSON module it imports is held to connect-src', async () => {
+  const { said } = await page(
+    `<script nonce=n>
+       addEventListener('securitypolicyviolation', (e) =>
+         console.log('blocked ' + e.effectiveDirective + ': ' + e.blockedURI));
+       const add = (name, url) => new AudioContext().audioWorklet.addModule(url)
+         .then(() => 'added', (e) => e.name).then((r) => console.log(name + ': ' + r));
+       add('dotted', './a.js').then(() => add('other', './a.js?')).then(() => add('json', './json.js'));
+     </script>`,
+    {
+      '/a.js': { body: '' },
+      '/json.js': { body: "import d from './d.json' with { type: 'json' };" },
+      '/d.json': { body: '{}' },
+    },
+    [
+      [
+        'content-security-policy',
+        `connect-src 'none'; script-src 'nonce-n' ${urlHash('./a.js')} ${urlHash('./json.js')}`,
+      ],
+    ],
+  );
+  assert.equal(await said('dotted'), 'added');
+  assert.equal(await said('other'), 'AbortError');
+  assert.equal(await said('json'), 'AbortError');
+  assert.equal(await said('blocked connect-src'), `${APP}/d.json`);
+});
+
+test('a violation in a script whose sourceURL is no URL names no source file', async () => {
+  const { said } = await page(
+    `<script>
+       addEventListener('securitypolicyviolation', (e) =>
+         console.log('from ' + e.blockedURI.slice(-1) + ': ' + e.sourceFile));
+       const ask = (at, name) => (0, eval)('fetch("/' + at + '").catch(() => {});\\n//# sourceURL=' + name);
+       ask('a', 'named.js');
+       ask('b', 'https://dummy.test/x.js#y');
+     </script>`,
+    {},
+    [['content-security-policy', "connect-src 'none'"]],
+  );
+  assert.equal(await said('from a'), '');
+  assert.equal(await said('from b'), 'https://dummy.test/x.js');
 });

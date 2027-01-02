@@ -135,6 +135,7 @@ import type { ImageResponse } from '../resources.js';
 import type { MediaEventKind } from '../media.js';
 import type { MediaAction } from '../media-controls.js';
 import {
+  danglingUrl,
   CONTENT_HOSTS,
   PLACEHOLDER_SIZE,
   MEDIA_CUES,
@@ -708,6 +709,7 @@ import { allowsCspFrom, cspSubsumes, requiredCsp } from '../csp-subsumption.js';
 import type { CspPolicy, CspRequest } from '../csp.js';
 import type { PaintAnswer, PaintAsk } from '../painted.js';
 import { PageWorklets } from './worklet-host.js';
+import type { WorkletSeams } from './worklet-host.js';
 import type { CookieListItem, HtmlDocumentCookies } from '../cookies.js';
 import { publicSuffixList, publicSuffixNow } from '../cookies.js';
 import { MemoryStorageArea, defaultStorage } from '../storage.js';
@@ -7469,13 +7471,7 @@ export class DomHost {
   windows: ReturnType<typeof windowOps> | null = null;
   /** A worklet's module's source, fetched as the document's for the
    *  worklet's destination, which its runner answers (`worklet-host.ts`). */
-  workletFetch:
-    | ((
-        url: string,
-        destination: string,
-        credentials: string,
-      ) => Promise<string | null>)
-    | null = null;
+  workletFetch: WorkletSeams['fetch'] | null = null;
   /** The page's worklets, made as it first adds a module to one. */
   private _workletsMade: PageWorklets | null = null;
   /** The document's worklets (`worklet-host.ts`), made as one is first
@@ -7484,9 +7480,8 @@ export class DomHost {
     return (this._workletsMade ??= new PageWorklets({
       // the document's clock, which starts at its own time origin
       now: () => performance.now() - this.clockFrom,
-      fetch: (url, destination, credentials) =>
-        this.workletFetch?.(url, destination, credentials) ??
-        Promise.resolve(null),
+      fetch: (...asked) =>
+        this.workletFetch?.(...asked) ?? Promise.resolve(null),
       // what the document's enforced policies let be compiled, which a
       // worklet's global is held to natively (CSP 3, 4.4)
       compiles: () => {
@@ -8316,6 +8311,18 @@ export class DomHost {
     const linksNow = (): { el: Element; href: string }[] => {
       if (links) return links;
       const found: { el: Element; href: string }[] = (links = []);
+      // nor is one whose URL swallowed markup, or a relative one against a
+      // base that did, which an injected attribute leaves and which would
+      // carry what it swallowed to a server nobody followed a link to
+      const from = DomUtils.findOne(
+        (el) =>
+          el.name === 'base' && el.attribs.href !== undefined && !isForeign(el),
+        this.document.children,
+      );
+      const tainted = !!from && danglingUrl(from.attribs.href);
+      const dangles = (href: string): boolean =>
+        danglingUrl(href) ||
+        (tainted && !/^[a-z][a-z0-9+.-]*:/i.test(href.trim()));
       // the flat tree's: a link a shadow tree's slot does not take is no
       // link of the document's
       const walk = (nodes: readonly AnyNode[]): void => {
@@ -8324,7 +8331,8 @@ export class DomHost {
           if (
             (node.name === 'a' || node.name === 'area') &&
             node.attribs.href !== undefined &&
-            namespaceOf(node) === XHTML_NS
+            namespaceOf(node) === XHTML_NS &&
+            !dangles(node.attribs.href)
           ) {
             const href = this._resolve(node.attribs.href, node, true);
             if (/^https?:/i.test(href)) found.push({ el: node, href });
@@ -15570,6 +15578,7 @@ export class DomHost {
           scope: number;
           kind: string;
           url: string;
+          written?: string;
           credentials: string;
           sampleRate: number;
         };
@@ -15584,6 +15593,7 @@ export class DomHost {
             String(ask.url),
             String(ask.credentials),
             Number(ask.sampleRate) || 0,
+            ask.written === undefined ? undefined : String(ask.written),
           )
           .then((added) => {
             if (this._disposed) return;
