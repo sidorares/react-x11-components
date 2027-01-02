@@ -386,3 +386,27 @@ test('an iframe a page puts into the document of a frame with a realm of its own
     cleanup();
   }
 });
+
+test('window.stop() as a document is parsed ends its parse, and it is complete at once', async () => {
+  const s = await page(
+    `<iframe src="${APP}f"></iframe><script>
+      const heard = [];
+      onmessage = (e) => heard.push(e.data);
+      onload = () => setTimeout(() => console.log('heard ' + heard.join() + ' ' + document.querySelector('iframe').contentDocument.body.innerHTML), 50);
+    </script>`,
+    {
+      [`${APP}f`]: {
+        body: `<body>a<script>
+          const say = (what) => parent.postMessage(what, '*');
+          document.onreadystatechange = () => say(document.readyState);
+          document.addEventListener('DOMContentLoaded', () => say('content'));
+          onload = () => say('load');
+          window.stop();
+          say('stopped');
+          document.currentScript.remove();
+        </script><b>b</b><script>say('second')</script>`,
+      },
+    },
+  );
+  assert.equal(await s.until('heard'), 'interactive,complete,stopped a');
+});

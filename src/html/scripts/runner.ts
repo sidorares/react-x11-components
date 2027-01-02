@@ -676,6 +676,14 @@ export class ScriptRunner {
     // a realm as the writing starts (`takeWrittenFrame`)
     this.host.takeWrittenFrame = (doc, frame) =>
       this.takeWrittenFrame(doc, frame)?.host ?? null;
+    this.host.onLoadAborted = () => {
+      // from inside the script that stopped it, whose own turn ends first
+      this._ready = 'complete';
+      this._queue = [];
+      if (_link) {
+        setTimeout(() => _link.parent.host.frameAborted(_link.frame), 0);
+      }
+    };
     this.host.onLoadDelayed = (on, left) => {
       if (left) this.abortLoad();
       if (on) this._delaying += 1;
@@ -2453,6 +2461,7 @@ export class ScriptRunner {
     const deferred = this._queue.filter((q) => q.deferred);
     for (const group of [waited, deferred]) {
       if (group === deferred) {
+        if (this._ready === 'complete') break;
         this.engine.call('__ready', ['interactive', false, 'readiness']);
         if (this._disposed) return;
       }
@@ -3452,6 +3461,8 @@ export class ScriptRunner {
 
   private _advance(state: 'interactive' | 'complete'): void {
     if (this._disposed || (state === 'complete' && this._aborted)) return;
+    // one its own script stopped is complete already (`window.stop()`)
+    if (this._ready === 'complete') return;
     this._ready = state;
     const framed = state === 'complete' && !!this._link;
     this.engine.call('__ready', [state, framed]);

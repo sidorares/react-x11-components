@@ -9206,6 +9206,13 @@ export class DomHost {
   private readonly _frameFetches = new WeakMap<Element, number>();
   /** Told once no frame in the document is loading. */
   onFramesLoaded: (() => void) | null = null;
+  /** `window.stop()` ended the document's load (the `loadAborted` op). */
+  onLoadAborted: (() => void) | null = null;
+  /** A frame whose document's load its own script ended: it hears no `load`,
+   *  and holds the page's no more. */
+  frameAborted(frame: Element): void {
+    this._frameDone(frame);
+  }
   /** Whether a frame in the document is still loading its document, or a
    *  media element its source (`_mediaDelaying`): either holds `load`. */
   get framesLoading(): boolean {
@@ -16905,6 +16912,17 @@ export class DomHost {
       'holdsDocument',
       function (op, a, b, c, d) {
         return this._holdsDocument(this._element(a));
+      },
+    ],
+    // `window.stop()` before the document was complete: its parse ends where
+    // it is, and its runner tells it nothing more of its load
+    [
+      'loadAborted',
+      function (op, a, b, c, d) {
+        parseOf(this.document)?.stop();
+        this.completed = true;
+        this.onLoadAborted?.();
+        return null;
       },
     ],
     // a document's loading stopped (`window.stop()`): the navigations of its

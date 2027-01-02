@@ -79002,6 +79002,22 @@ export function installDom(
     if (document._ready !== 'complete' || !completelyLoaded) {
       document._loadAborted = true;
     }
+    // at once: its parser reads no further, and it is interactive and then
+    // complete before `stop()` returns, with no `DOMContentLoaded` to come
+    // (HTML 13.2.7, "abort a parser")
+    if (document._ready !== 'complete') {
+      call('loadAborted');
+      for (const state of ['interactive', 'complete']) {
+        if (document._ready === state) continue;
+        document._ready = state;
+        const change = new Event('readystatechange');
+        change.isTrusted = true;
+        dispatch(document, change);
+      }
+      completelyLoaded = true;
+      revealOwed = true;
+      wantFrame();
+    }
     const s = pageSession.session;
     const running = s.ongoing;
     if (running?.event?._dispatching) running.event.preventDefault();
