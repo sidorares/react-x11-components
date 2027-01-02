@@ -1246,7 +1246,10 @@ own send queue as RFC 8831's one byte under payload protocol 56 or 57
 with no rid, is routed by its MID (`routeByMid`, wrapping its router's
 `routeRtp`): werift drops it, and WPT's simulcast harness receives every
 layer so. What a codec preference means is held through werift's
-transceiver manager (`keepPreferredCodecs`). And four are negotiation's.
+transceiver manager (`keepPreferredCodecs`). A data channel's
+priority is put into the message that opens it and read off the one that
+comes, on the association's own `send` and `onReceive` (`_keepPriorities`),
+since werift writes 0 there and tells nobody. And four are negotiation's.
 A remote offer's m-section is paired as JSEP 5.10 has it, only with a
 transceiver `addTrack` made and only where the m-section receives, and a
 rollback keeps one a remote offer made that `addTrack` gave a track,

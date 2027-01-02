@@ -215,11 +215,13 @@ export interface VideoEncoderLike {
   readonly implementation?: string;
   readonly powerEfficient?: boolean;
   /** Encodes one frame, a key frame where `key` asks for one, at a time on
-   *  a 90 kHz clock: what it came to, nothing where the codec held it. */
+   *  a 90 kHz clock: what it came to, nothing where the codec held it. At
+   *  most at `cap` bits a second, where one is given (`maxBitrate`). */
   encode(
     frame: MediaVideoFrame,
     key: boolean,
     time: number,
+    cap?: number,
   ): Promise<EncodedFrame[]>;
   close(): void;
 }
@@ -320,6 +322,15 @@ export function qualityOf(
 export const bitRateFor = (width: number, height: number): number =>
   Math.max(150_000, Math.min(2_500_000, Math.round(width * height * 3)));
 
+/** The rate a frame of a size is coded at, no more than `cap` where there
+ *  is one, and never so little that an encoder is handed none. */
+export const cappedRate = (
+  width: number,
+  height: number,
+  cap?: number,
+): number =>
+  Math.max(10_000, Math.min(bitRateFor(width, height), cap ?? Infinity));
+
 /** An I420 frame as one array libav.js takes, with the layout it reads. */
 function packed(frame: MediaVideoFrame): LibAVFrame & { data: Uint8Array } {
   const f = toI420(frame);
@@ -356,8 +367,9 @@ class LibAVVideoEncoder implements VideoEncoderLike {
     private readonly _codec: VideoCodecName,
   ) {}
 
-  private _ready(width: number, height: number) {
-    const size = `${width}x${height}`;
+  private _ready(width: number, height: number, cap?: number) {
+    const rate = cappedRate(width, height, cap);
+    const size = `${width}x${height}@${rate}`;
     if (this._open && this._size === size) return this._open;
     this._release();
     this._size = size;
@@ -370,7 +382,7 @@ class LibAVVideoEncoder implements VideoEncoderLike {
             width,
             height,
             pix_fmt: libav.AV_PIX_FMT_YUV420P,
-            bit_rate: bitRateFor(width, height),
+            bit_rate: rate,
             gop_size: 1 << 30,
             keyint_min: 1 << 30,
           },
@@ -387,10 +399,11 @@ class LibAVVideoEncoder implements VideoEncoderLike {
     frame: MediaVideoFrame,
     key: boolean,
     time: number,
+    cap?: number,
   ): Promise<EncodedFrame[]> {
     if (this._closed) return [];
     const input = packed(frame);
-    const open = await this._ready(input.width!, input.height!);
+    const open = await this._ready(input.width!, input.height!, cap);
     if (!open || this._closed) return [];
     const [c, f, p] = open;
     input.pts = time;
@@ -522,10 +535,12 @@ class PlatformVideoEncoder implements VideoEncoderLike {
     frame: MediaVideoFrame,
     key: boolean,
     time: number,
+    cap?: number,
   ): Promise<EncodedFrame[]> {
     if (this._closed) return [];
     const f = toI420(frame);
-    const size = `${f.width}x${f.height}`;
+    const rate = cappedRate(f.width, f.height, cap);
+    const size = `${f.width}x${f.height}@${rate}`;
     if (!this._encoder || this._size !== size) {
       this._encoder?.close();
       this._encoder = null;
@@ -535,7 +550,7 @@ class PlatformVideoEncoder implements VideoEncoderLike {
           width: f.width,
           height: f.height,
           frameRate: 30,
-          bitRate: bitRateFor(f.width, f.height),
+          bitRate: rate,
           realTime: true,
         });
       } catch {
@@ -2093,10 +2108,11 @@ class ThreadVideoEncoder extends ThreadCodec implements VideoEncoderLike {
     frame: MediaVideoFrame,
     key: boolean,
     time: number,
+    cap?: number,
   ): Promise<EncodedFrame[]> {
     return this._ask<EncodedFrame[]>(
       'encode',
-      [ownFrame(frame), key, time],
+      [ownFrame(frame), key, time, cap],
       [],
     );
   }

@@ -1408,6 +1408,37 @@ test('targetLatency is held, fixed for the connection’s life, and an encoding�
   assert.ok(logs.includes('ptime|true|false|false'), logs.join('\n'));
 });
 
+test('an encoding’s encodingComplexity is held for video and checked, and a connection that requires RTP header encryption takes no media without it', async () => {
+  const logs = await run(`
+    function threw(f) { try { f(); return 'none'; } catch (e) { return e.name; } }
+    var pc = new RTCPeerConnection();
+    var video = pc.addTransceiver('video', { sendEncodings: [{ encodingComplexity: 'high' }] }).sender;
+    var audio = pc.addTransceiver('audio', { sendEncodings: [{ encodingComplexity: 'high' }] }).sender;
+    var p = video.getParameters(), was = p.encodings[0].encodingComplexity;
+    p.encodings[0].encodingComplexity = 'low';
+    await video.setParameters(p);
+    var now = video.getParameters().encodings[0].encodingComplexity;
+    p = video.getParameters();
+    p.encodings[0].encodingComplexity = 'nope';
+    log('complexity', was, now, 'encodingComplexity' in audio.getParameters().encodings[0],
+      await video.setParameters(p).then(function () { return 'none'; }, function (e) { return e.name; }),
+      threw(function () { pc.addTransceiver('video', { sendEncodings: [{ encodingComplexity: 'nope' }] }); }));
+    var offer = await pc.createOffer();
+    var strict = new RTCPeerConnection({ rtpHeaderEncryptionPolicy: 'require' });
+    log('policy', pc.getConfiguration().rtpHeaderEncryptionPolicy, strict.getConfiguration().rtpHeaderEncryptionPolicy,
+      await strict.setRemoteDescription(offer).then(function () { return 'taken'; }, function (e) { return e.name; }));
+    pc.close(); strict.close();
+  `);
+  assert.ok(
+    logs.includes('complexity|high|low|false|TypeError|TypeError'),
+    logs.join('\n'),
+  );
+  assert.ok(
+    logs.includes('policy|negotiate|require|InvalidAccessError'),
+    logs.join('\n'),
+  );
+});
+
 test('an operation’s length, an event handler’s brand check and a required argument are Web IDL’s', async () => {
   const logs = await run(`
     var P = RTCPeerConnection.prototype;
