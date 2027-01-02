@@ -5374,6 +5374,13 @@ no response of its own, `about:blank` or a `srcdoc` in a frame, has the
 policies of the one it is in, and a worker whose script is a blob's or a `data:` URL's those of the
 document that started it; another worker has its own script's response's.
 
+**An `integrity` may name a key, `ed25519-<key>`** (Signature-based SRI): a
+`fetch()`'s or a script's answer then has to be signed with one it names, as HTTP
+Message Signatures have it, over its `Unencoded-Digest`.
+The request asks for it with `Accept-Signature`, with no CORS preflight.
+A response whose signature does not verify is a network error for anyone that
+asks for it through `HtmlNetwork`, and `script-src` may name a key too.
+
 What a policy holds, and where it is asked:
 
 | directive                              | holds                                                                                                                                                                                                                                                                                                                                                                                                                     |
