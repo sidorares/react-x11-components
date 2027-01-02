@@ -13,6 +13,7 @@
 // that: each member is optional, and one left out is that thing unknown.
 
 import type { HtmlPayments } from './payments.js';
+import type { HtmlBluetooth } from './bluetooth.js';
 import type { HtmlUsb } from './usb.js';
 import type { HtmlXR } from './webxr.js';
 import type { VirtualAuthenticator } from './webauthn.js';
@@ -197,6 +198,10 @@ export interface HtmlDevices {
    *  `usb.ts`), which `nodeUsb()` is over the `usb` package. Absent, a page
    *  finds no device. */
   usb?: HtmlUsb;
+  /** The Bluetooth devices near, the chooser that hands a page one and the
+   *  way to connect to it (Web Bluetooth, `bluetooth.ts`). Absent, a page is
+   *  told there is no adapter. */
+  bluetooth?: HtmlBluetooth;
   /** The headset, or what stands for one (WebXR). Absent, a page has no
    *  `navigator.xr`. */
   xr?: HtmlXR;

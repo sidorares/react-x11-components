@@ -665,6 +665,8 @@ import type { HtmlWebGPU } from '../webgpu.js';
 import type { HtmlWebNN } from '../webnn.js';
 import { PageML } from './ml.js';
 import { PageMachine } from './machine.js';
+import { PageBluetooth, type BluetoothMessage } from './bluetooth.js';
+import { BLUETOOTH_NAMES } from './bluetooth-names.js';
 import {
   usbConnect,
   type UsbConnect,
@@ -10992,6 +10994,43 @@ export class DomHost {
   }
   private _usb: UsbPort | null = null;
 
+  /** The `bluetooth` op (`bluetooth-apis.ts`), checked again here as USB's
+   *  is. */
+  private _bluetoothOp(what: string, id: number, given: string): void {
+    const args = JSON.parse(given || '{}') as { doc?: number };
+    const doc = args.doc === undefined ? this.document : this._node(args.doc);
+    const origin = this._usbOrigin();
+    const tell = (message: BluetoothMessage): void => {
+      if (!this._disposed) this.entries?.call('__bluetooth', message);
+    };
+    if (
+      !(doc instanceof Document) ||
+      origin === null ||
+      !this._secureContext() ||
+      !this._featureAllowed('bluetooth', doc) ||
+      (what === 'request' && !this._transientlyActive())
+    ) {
+      // told as every answer is, once the op is over
+      void Promise.resolve().then(() =>
+        tell({
+          id,
+          error: 'SecurityError',
+          message: 'Access to the Web Bluetooth API is denied.',
+        }),
+      );
+      return;
+    }
+    this._bluetooth ??= new PageBluetooth(
+      () => this._seams.devices?.bluetooth,
+      origin,
+      tell,
+      base64Of,
+      bytesOf,
+    );
+    this._bluetooth.op(what, id, given);
+  }
+  private _bluetooth: PageBluetooth | null = null;
+
   /** Whether it has a WebSocket of its own open, which its `pagehide` may
    *  close (`ScriptRunner.freeze`). */
   get socketsOpen(): boolean {
@@ -11001,7 +11040,10 @@ export class DomHost {
   /** Whether a connection but its own WebSockets is open. */
   get heldBeside(): boolean {
     return (
-      !!this._peersMade?.open || !!this._usb?.open || !!this.workers?.connected
+      !!this._peersMade?.open ||
+      !!this._usb?.open ||
+      !!this._bluetooth?.open ||
+      !!this.workers?.connected
     );
   }
 
@@ -11033,6 +11075,7 @@ export class DomHost {
     this._machine.dispose();
     this._usb?.dispose();
     this._usb = null;
+    this._bluetooth?.dispose();
     for (const c of this._confirmations.values()) c.abort();
     this._confirmations.clear();
     this._geoWatch?.();
@@ -22145,6 +22188,20 @@ export class DomHost {
       function (op, a, b, c, d) {
         this._usbOp(text(a), Number(b), text(c));
         return null;
+      },
+    ],
+    // and `bluetooth-apis.ts` of its Bluetooth devices, and the names it has
+    [
+      'bluetooth',
+      function (op, a, b, c, d) {
+        this._bluetoothOp(text(a), Number(b), text(c));
+        return null;
+      },
+    ],
+    [
+      'bluetoothNames',
+      function (op, a, b, c, d) {
+        return BLUETOOTH_NAMES;
       },
     ],
     // and what `machine-apis.ts` asks of it and of its user
