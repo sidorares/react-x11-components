@@ -11298,6 +11298,8 @@ function pastPieces(box: Box, pieces: readonly ColumnPiece[]): ColumnPiece[] {
       };
     }
     if (!next || all.length > pieces.length + 1000) return all;
+    // and as far down as what starts there
+    next.height = columnsFoot(box, next, { x: 0, y: 0 }, true) - next.y;
     all.push(next);
   }
 }
@@ -11311,15 +11313,17 @@ function columnsFoot(
   box: Box,
   piece: ColumnPiece,
   rules: { x: number; y: number; frame?: FlexFrame },
+  /** Whether the piece is one past the box's last (`pastPieces`). */
+  past = false,
 ): number {
   let foot = piece.y + piece.height;
   // and a flex box's items run on past its last, and a grid's rows
   if (rules.frame || (box.style.grid && !box.style.gridLanes)) {
     const last = COLUMN_PIECES.get(box)?.at(-1);
-    if (piece !== last) return foot;
+    if (piece !== last && !past) return foot;
     for (const item of box.children) {
       if (item.outOfFlow) continue;
-      for (const own of COLUMN_PIECES.get(item) ?? []) {
+      for (const own of COLUMN_PIECES.get(item) ?? [item]) {
         if (own.x + 0.5 >= piece.x && own.x < piece.x + piece.width) {
           foot = Math.max(foot, own.y + own.height);
         }
