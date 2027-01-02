@@ -1422,6 +1422,11 @@ test('a kept document with a BroadcastChannel is let go as another posts to it, 
   doc.run('history.back();');
   await until(doc, 'a loaded', 2);
   assert.ok(!doc.logs.includes('a heard 1'), doc.logs.join('\n'));
+  // and its entry says so
+  doc.run(
+    'say(performance.getEntriesByType("navigation")[0].notRestoredReasons.reasons.map(function (r) { return r.reason; }).join());',
+  );
+  await until(doc, 'a broadcastchannel-message');
 });
 
 test(

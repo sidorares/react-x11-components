@@ -332,14 +332,21 @@ export function installDom(
    *  are required, what the default policy makes of none is what it takes,
    *  a sanitizer among them. */
   const setInner = (self: Any, v: Any, sink: string): void => {
-    const [text, flags, json] = innerHtml(v === null ? '' : v, sink);
+    const [text, flags, json] = innerHtml(self, v === null ? '' : v, sink);
     call('setHtml', self._id, text, flags ? 3 : false, json);
   };
   /** Markup a sink with no options takes, with what the default policy makes
    *  of none where Trusted Types are required: whether its scripts run, and
    *  its sanitizer's configuration. */
-  const innerHtml = (html: Any, sink: string): [string, string, Any] => {
-    if (!ttOf?.required) return [str(html), '', undefined];
+  const innerHtml = (
+    self: Any,
+    html: Any,
+    sink: string,
+  ): [string, string, Any] => {
+    // an XML document's has no options to parse with
+    if (!ttOf?.required || self.ownerDocument.contentType !== 'text/html') {
+      return [trustedString(html, 'TrustedHTML', sink), '', undefined];
+    }
     const [text, options] = vettedHtml(html, undefined, sink);
     return [
       text,
@@ -16220,6 +16227,7 @@ export function installDom(
     // parent is a document cannot be replaced
     set outerHTML(v: Any) {
       const [markup, flags, json] = innerHtml(
+        this,
         v === null ? '' : v,
         'Element outerHTML',
       );
@@ -16237,6 +16245,7 @@ export function installDom(
     // parent or a document's
     insertAdjacentHTML(where: Any, html: Any): void {
       const [markup, flags, json] = innerHtml(
+        this,
         html,
         'Element insertAdjacentHTML',
       );

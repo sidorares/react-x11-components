@@ -249,11 +249,14 @@ test('what a policy is asked of is its own Sanitizer, and what a default one ans
      box.innerHTML = markup(1);
      box.firstChild.outerHTML = markup(2);
      box.insertAdjacentHTML('beforeend', markup(3));
+     const xml = document.implementation.createDocument(null, 'x').documentElement;
+     xml.innerHTML = '<b/>';
+     out.push(xml.innerHTML);
      return [...out, ran, box.querySelectorAll('i').length, box.querySelectorAll('b').length];`,
   );
   assert.deepEqual(out, [
     ...[true, true, true],
-    ...[false, false, false, [1, 2, 3], 2, 0],
+    ...[false, false, false, '<b/>', [1, 2, 3], 2, 0],
   ]);
 });
 
