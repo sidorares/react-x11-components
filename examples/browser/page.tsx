@@ -337,6 +337,7 @@ const network = new HtmlNetwork({
   userAgent: DEFAULT_USER_AGENT,
   cookies,
   httpCache: profile?.httpCache ?? undefined,
+  storage: profile?.storage,
   serviceWorkers,
   // on a thread of its own: a page that keeps this one busy laying itself
   // out and running its scripts holds back no download — the 2.3 MB
