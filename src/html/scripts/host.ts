@@ -1298,6 +1298,18 @@ interface PageRequest extends FetchRequest {
   preflight?: boolean;
 }
 
+/** What the realm names a database of its origin's own by (`_idb`), and the
+ *  ops whose first argument is a name. */
+const FIRST_DB = '\u0000first:';
+const IDB_NAMED = new Set([
+  'meta',
+  'stamp',
+  'delete',
+  'begin',
+  'list',
+  'usage',
+]);
+
 /** The module types a `<link rel=modulepreload>`'s `as` names. */
 const MODULE_PRELOAD_TYPES: Record<string, ModuleType> = {
   json: 'json',
@@ -7730,6 +7742,30 @@ export class DomHost {
     if (this.storagePartition) return this.storagePartition;
     return this._keyFrom(this._origin(), this.frameParent);
   }
+  /** Whether a `StorageAccessHandle` was granted here (Extending the Storage
+   *  Access API to Non-Cookie Storage). */
+  private _storageHandle = false;
+  /** Whose storage an op is about: this document's own key's, or, for what a
+   *  handle asks (`first`), its origin's as its first-party pages have it.
+   *  Decided here, since a page can talk its realm round. */
+  private _keyFor(first: boolean): string {
+    const key = this.storageKey();
+    if (!first || key === this._origin()) return key;
+    if (!this._storageHandle) {
+      throw new DomError('SecurityError', 'Access to storage is not allowed.');
+    }
+    return this._origin();
+  }
+  /** The blob URLs a handle made, which are its origin's own (`blobFirst`),
+   *  and the workers started since it was granted, which read them. */
+  private readonly _firstBlobs = new Set<string>();
+  private readonly _firstWorkers = new Set<number>();
+  /** Whether a blob URL this realm made is a handle's, and worker `id` is not
+   *  one that reads those. */
+  blobHeldFrom(url: string, id: number): boolean {
+    return this._firstBlobs.has(url) && !this._firstWorkers.has(id);
+  }
+
   /** The storage key a document of `url` would have in a frame of this
    *  document's: what a navigation of the frame is answered by. */
   storageKeyOfFrame(url: string): string {
@@ -15498,11 +15534,15 @@ export class DomHost {
     ],
     [
       'sharedWorkerRuns',
-      function (op, a, b) {
+      function (op, a, b, c) {
         // of the document's own origin, as one it starts is
         return (
           this._workerAllowed(text(a), true) &&
-          !!this.workers?.sharedRuns?.(this.storageKey(), text(a), text(b))
+          !!this.workers?.sharedRuns?.(
+            this._keyFor(c === true),
+            text(a),
+            text(b),
+          )
         );
       },
     ],
@@ -15515,10 +15555,11 @@ export class DomHost {
             "Failed to construct 'Worker': workers are not supported here.",
           );
         }
-        const init = JSON.parse(text(a)) as Omit<
+        const { first, ...init } = JSON.parse(text(a)) as Omit<
           WorkerInit,
           'source' | 'origin'
-        >;
+        > & { first?: boolean };
+        const storageKey = this._keyFor(!!first);
         // its script asked for securely where the document's policies
         // upgrade insecure requests (Upgrade Insecure Requests, 4.1)
         this.cspScan();
@@ -15532,7 +15573,7 @@ export class DomHost {
         const runs =
           !!init.shared &&
           !!this.workers.sharedRuns?.(
-            this.storageKey(),
+            storageKey,
             String(init.url),
             init.name ?? '',
           );
@@ -15589,13 +15630,13 @@ export class DomHost {
           }, 0);
           return id;
         }
-        return this.workers.start({
+        const id = this.workers.start({
           ...init,
           source: typeof b === 'string' ? b : null,
           origin: this._origin(),
           ...(this.originless &&
             typeof b === 'string' && { opaque: String(this._token) }),
-          storage: this.storageKey(),
+          storage: storageKey,
           // whatever the facade says of a third party's
           ...(init.shared &&
             this.storageKey() !== this._origin() && {
@@ -15621,6 +15662,8 @@ export class DomHost {
                 (f) => !this._featureAllowed(f) || handed.withheld.includes(f),
               ),
         });
+        if (this._storageHandle) this._firstWorkers.add(Number(id));
+        return id;
       },
     ],
     [
@@ -21758,8 +21801,24 @@ export class DomHost {
           return blob ? `${blob.type}\u0000${blob.base64}` : null;
         }
         // a window's: one another realm of its storage key made
-        const blob = this.blobOfAnother(url);
+        const blob =
+          this.blobOfAnother(url) ??
+          // and one of its origin's own, where it was given the handle to them
+          (this._storageHandle
+            ? this.blobOfAnother(url, this._origin())
+            : null);
         return blob ? `${blob.type}\u0000${blob.base64}` : null;
+      },
+    ],
+    // a blob URL a storage access handle made (`b`), or whether one is its
+    // origin's own, which a handle's shared worker runs the script of
+    [
+      'blobFirst',
+      function (op, a, b) {
+        const key = this._keyFor(true);
+        const url = text(a);
+        if (b === true) this._firstBlobs.add(url);
+        return this._firstBlobs.has(url) || !!this.blobOfAnother(url, key);
       },
     ],
     [
@@ -21773,7 +21832,7 @@ export class DomHost {
       'blobRevoke',
       function (op, a, b, c, d) {
         if (this._seams.blobRevoked) this._seams.blobRevoked(text(a));
-        else this.revokeBlob(text(a));
+        else this.revokeBlob(text(a), b === true);
         return null;
       },
     ],
@@ -21968,7 +22027,8 @@ export class DomHost {
       'bcOpen',
       function (op, a, b, c, d) {
         // an opaque origin talks to itself, whatever else is opaque
-        const key = `${this.originless ? this._token : this.storageKey()} ${text(b)}`;
+        const own = this.originless ? '' : this._keyFor(c === true);
+        const key = `${own || this._token} ${text(b)}`;
         const end = {
           id: Number(a),
           tell: this._channelTold,
@@ -21980,8 +22040,7 @@ export class DomHost {
         // which keys an opaque one by the worker: every thread's host.ts
         // counts its tokens from h1
         if (this._seams.broadcast) {
-          const origin = this.originless ? '' : this.storageKey();
-          this._seams.broadcast('open', end.id, origin, text(b), '');
+          this._seams.broadcast('open', end.id, own, text(b), '');
         } else openChannel(key, end);
         return null;
       },
@@ -22028,7 +22087,7 @@ export class DomHost {
           );
         }
         return requestLock(
-          this.storageKey(),
+          this._keyFor(text(d).includes('f')),
           {
             id: Number(a),
             name: text(b),
@@ -22059,7 +22118,9 @@ export class DomHost {
             false,
             '',
           );
-        } else releaseLock(this.storageKey(), Number(a), this._lockClient);
+        } else {
+          releaseLock(this._keyFor(b === true), Number(a), this._lockClient);
+        }
         return null;
       },
     ],
@@ -22078,7 +22139,7 @@ export class DomHost {
             '',
           );
         }
-        return queryLocks(this.storageKey());
+        return queryLocks(this._keyFor(a === true));
       },
     ],
     [
@@ -22249,7 +22310,12 @@ export class DomHost {
     [
       'storageAccess',
       function (op, a, b, c, d) {
-        return this._storageAccess(text(a), Number(b), Number(c));
+        return this._storageAccess(
+          text(a),
+          Number(b),
+          Number(c),
+          text(d) || 'c',
+        );
       },
     ],
     [
@@ -27721,7 +27787,11 @@ export class DomHost {
   /** The other realms of the page whose blob URLs one of `origin` may name:
    *  those of its origin and its storage key, or of any key where `key` is
    *  null. */
-  private *_blobRealms(origin: string, key: string | null): Iterable<DomHost> {
+  private *_blobRealms(
+    origin: string,
+    key: string | null,
+    url: string,
+  ): Iterable<DomHost> {
     const realms = new Set<DomHost>();
     for (let host = this.frameParent; host; host = host.frameParent) {
       realms.add(host);
@@ -27736,7 +27806,8 @@ export class DomHost {
     }
     for (const host of realms) {
       if (host === this || host._origin() !== origin) continue;
-      if (key === null || host.storageKey() === key) yield host;
+      const made = host._firstBlobs.has(url) ? origin : host.storageKey();
+      if (key === null || made === key) yield host;
     }
   }
 
@@ -27757,7 +27828,7 @@ export class DomHost {
     if (!origin || origin === 'null' || key === 'null') return null;
     // a window opened at one reads itself, whichever key it was made under
     if (!this.frameParent && url === this.url.split('#')[0]) key = null;
-    for (const host of this._blobRealms(origin, key)) {
+    for (const host of this._blobRealms(origin, key, url)) {
       const base64 = host.entries?.call('__blobBytes', [url]);
       if (typeof base64 !== 'string') continue;
       const type = host.entries?.call('__blobType', [url]);
@@ -27771,12 +27842,12 @@ export class DomHost {
 
   /** Revoke a blob URL a realm of this one's storage key made (File API
    *  8.4): this one's own, for a worker of its. */
-  revokeBlob(url: string): void {
+  revokeBlob(url: string, first = false): void {
     if (this.entries?.call('__blobRevoke', [url]) === true) return;
-    const key = this.storageKey();
+    const key = this._keyFor(first);
     const origin = originOf(url);
     if (!origin || origin === 'null' || key === 'null') return;
-    for (const host of this._blobRealms(origin, key)) {
+    for (const host of this._blobRealms(origin, key, url)) {
       if (host.entries?.call('__blobRevoke', [url]) === true) return;
     }
     if (this._s.workerBlobs.get(url)?.key === key) {
@@ -33582,7 +33653,17 @@ export class DomHost {
    * permission's: with no host to ask it is `denied`, and asking needs the
    * user's press or key, by the host's clock.
    */
-  private _storageAccess(what: string, id: number, ask: number): Primitive {
+  private _storageAccess(
+    what: string,
+    id: number,
+    ask: number,
+    /** What is asked for: `c` the cookies, `h` a handle to the rest. */
+    types: string,
+  ): Primitive {
+    const grant = (): void => {
+      if (types.includes('c')) this._hasStorageAccess = true;
+      if (types.includes('h')) this._storageHandle = true;
+    };
     const doc = this._nodes.get(id);
     if (!(doc instanceof Document) || !this._docFullyActive(doc)) {
       return 'invalid';
@@ -33597,6 +33678,10 @@ export class DomHost {
       if (topOrigin === 'null') return false;
       if (topLevel || origin === topOrigin) return true;
       if (sameSite) return this._hasStorageAccess;
+      // where the jar holds no other site's cookies back, it has its own
+      if (this._seams.cookies?.allowsThirdParty?.(this.url, this.top)) {
+        return true;
+      }
       if (this._permissionState('storage-access') === 'granted') {
         return this._hasStorageAccess;
       }
@@ -33608,7 +33693,7 @@ export class DomHost {
     if (origin === 'null' || topOrigin === 'null') return 'denied';
     if (this.sandbox & SB_STORAGE_ACCESS) return 'denied';
     const granted = (): 'granted' => {
-      this._hasStorageAccess = true;
+      grant();
       return 'granted';
     };
     if (topLevel || sameSite) return granted();
@@ -33626,7 +33711,7 @@ export class DomHost {
     const tell = (state: string): void => {
       if (this._disposed) return;
       this._permissionMoved('storage-access');
-      if (state === 'granted') this._hasStorageAccess = true;
+      if (state === 'granted') grant();
       this.entries?.call('__storageAccess', [ask, state]);
     };
     void asked.then(
@@ -35018,7 +35103,10 @@ export class DomHost {
   ): Primitive {
     if (op === 'allowed') return !this.originless;
     const storage = this._storageOf();
-    const origin = this.storageKey();
+    // a storage access handle's area is its origin's own
+    const first = kind.endsWith('!');
+    if (first) kind = kind.slice(0, -1);
+    const origin = this._keyFor(first);
     // sharing `null` would be every sandbox's store in one (HTML 12.2.3)
     if (this.originless) {
       throw new DomError(
@@ -35092,7 +35180,12 @@ export class DomHost {
   private _storageChanged(change: HtmlStorageChange): void {
     if (this._disposed || change.source === this._token) return;
     if (this.entries?.frozen) return;
-    if (change.origin !== this.storageKey()) return;
+    // or to its origin's own, which a handle's area hears of
+    const first =
+      change.origin !== this.storageKey() && change.origin === this._origin();
+    if (first ? !this._storageHandle : change.origin !== this.storageKey()) {
+      return;
+    }
     // a session's change is its window's alone
     if (
       change.kind === 'session' &&
@@ -35101,7 +35194,7 @@ export class DomHost {
       return;
     }
     this.entries?.call('__storage', [
-      change.kind,
+      change.kind + (first ? '!' : ''),
       change.key,
       change.oldValue,
       change.newValue,
@@ -35202,6 +35295,8 @@ export class DomHost {
   keptDatabases(): HtmlIndexedDB | null {
     return this._storageOf().indexedDB ?? null;
   }
+  private _idbFirst: IdbEngine | null = null;
+  private readonly _idbFirstTxs = new Set<number>();
   private _idbOf(): IdbEngine {
     if (!this._idbEngine) {
       const kept = this._seams.databases ?? this._storageOf().indexedDB;
@@ -35222,9 +35317,24 @@ export class DomHost {
    * (`packStrings`).
    */
   private _idb(op: string, a: string, b: string, c: string): Primitive {
-    const engine = this._idbOf();
-    const store = engine.store;
-    const origin = this.storageKey();
+    const { store } = this._idbOf();
+    // a storage access handle's databases are its origin's own, named so, and
+    // a transaction of one is known by its number
+    let first = false;
+    if (IDB_NAMED.has(op)) {
+      first = a.startsWith(FIRST_DB);
+      if (first) a = a.slice(FIRST_DB.length);
+      if (first && op === 'begin') this._idbFirstTxs.add(Number(b));
+    } else if (!op.startsWith('blob')) {
+      first = this._idbFirstTxs.has(Number(a));
+      if (op === 'commit' || op === 'abort') {
+        this._idbFirstTxs.delete(Number(a));
+      }
+    }
+    const origin = this._keyFor(first);
+    const engine = first
+      ? (this._idbFirst ??= new IdbEngine(store, () => this._keyFor(true)))
+      : this._idbOf();
     switch (op) {
       case 'on':
         return true;
@@ -35318,17 +35428,28 @@ export class DomHost {
     if (op === 'opaque') return this.originless;
     // a handle's clone names the tree it is of, which no other key's realm
     // makes a handle to
-    if (op === 'origin') return this.originless ? 'null' : this.storageKey();
+    if (op === 'origin' && this.originless) return 'null';
     if (this.originless) {
       throw new DomError(
         'SecurityError',
         'Storage directory access is denied.',
       );
     }
+    // a path a storage access handle's root starts is of its origin's own
+    const first = a.startsWith('["/"');
+    const key = this._keyFor(first);
+    if (op === 'origin') return key;
+    if (first) a = JSON.stringify((JSON.parse(a) as string[]).slice(1));
+    if (op === 'move' && b.startsWith('["/"') !== first) {
+      throw new DomError('NotAllowedError', 'An entry stays in its storage.');
+    }
+    if (op === 'move' && first) {
+      b = JSON.stringify((JSON.parse(b) as string[]).slice(1));
+    }
     try {
       return this._seams.opfs
-        ? this._seams.opfs(this.storageKey(), op, a, b, c)
-        : opfsOp(this.storageKey(), this._lockClient, op, a, b, c);
+        ? this._seams.opfs(key, op, a, b, c)
+        : opfsOp(key, this._lockClient, op, a, b, c);
     } catch (error) {
       if (error instanceof FsError)
         throw new DomError(error.kind, error.message);
@@ -37430,8 +37551,10 @@ export class DomHost {
   private _cacheOp(n: number, json: string): void {
     const run = async (): Promise<unknown> => {
       if (this._origin() === 'null') return { error: 'SecurityError' };
-      const origin = this.storageKey();
-      const ask = JSON.parse(json) as HtmlCacheAsk;
+      const { first, ...ask } = JSON.parse(json) as HtmlCacheAsk & {
+        first?: boolean;
+      };
+      const origin = this._keyFor(!!first);
       if (ask.op === 'batch') {
         const steps = ask.operations as unknown as {
           bytes: Uint8Array;
