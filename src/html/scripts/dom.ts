@@ -77918,6 +77918,8 @@ export function installDom(
     streams: streamInternals as Any,
     WritableStream,
     WritableStreamDefaultWriter,
+    picked: (what: string, given: Any) => machine().picked(what, given),
+    hostFile: (told: Any) => hostFile(told),
     idbUsage: (first: boolean) => idbUsage(first),
     cacheUsage: (first: boolean) => CACHES.usage(first),
     task: (fn: () => void) => {
@@ -80556,6 +80558,8 @@ export function installDom(
         };
       },
       rect: (b: Any) => new DOMRectReadOnly(b?.x, b?.y, b?.width, b?.height),
+      pickedHandle: (told: Any) => storageHandles.picked(told),
+      placeOf: (handle: Any) => storageHandles.place(handle),
     }));
   // nothing the page has touched, nothing to tell it of
   navigatorEntries.push([
@@ -80593,6 +80597,18 @@ export function installDom(
     getScreenDetails(): Any {
       return machine().screenDetails(docOf());
     },
+    // there only where the host has a picker to show
+    ...(call('machine', 'has', 'filePickers') === true && {
+      showOpenFilePicker(): Any {
+        return machine().showPicker(docOf(), 'open', arguments[0]);
+      },
+      showSaveFilePicker(): Any {
+        return machine().showPicker(docOf(), 'save', arguments[0]);
+      },
+      showDirectoryPicker(): Any {
+        return machine().showPicker(docOf(), 'directory', arguments[0]);
+      },
+    }),
   });
   const machineMembers = {
     get contacts(): Any {
@@ -80797,6 +80813,10 @@ export function installDom(
     'Bluetooth',
     'BluetoothDevice',
     'BluetoothRemoteGATTServer',
+    'BluetoothRemoteGATTService',
+    'BluetoothRemoteGATTCharacteristic',
+    'BluetoothRemoteGATTDescriptor',
+    'BluetoothCharacteristicProperties',
   ];
   /** `navigator.bluetooth` and its interfaces, a secure context's alone, and
    *  `BluetoothUUID`, any window's. */

@@ -10,6 +10,9 @@ import type {
   HtmlDevices,
   HtmlLocalFont,
 } from '../devices.js';
+import type { HtmlFile } from '../files.js';
+import { FsError } from './opfs.js';
+import { PickedFiles } from './picked-files.js';
 
 declare const AbortController: new () => {
   signal: HtmlAbortSignal;
@@ -30,6 +33,10 @@ export interface MachineSeams {
   bytes(base64: string): Uint8Array;
   /** The `__machine` entry, with nothing told once the document has gone. */
   tell(message: object): void;
+  /** Who holds the streams a page opens on what was picked (`opfs.ts`). */
+  owner(): string;
+  /** A file as the page's realm is told of one (`hostFile`). */
+  told(file: HtmlFile): object;
 }
 
 const CONTACT: readonly HtmlContactProperty[] = [
@@ -56,11 +63,19 @@ export class PageMachine {
   /** The fonts a page was last told of, whose bytes it may ask for. */
   private _fonts: readonly HtmlLocalFont[] = [];
 
-  constructor(private readonly _seams: MachineSeams) {}
+  private readonly _picked: PickedFiles;
+
+  constructor(private readonly _seams: MachineSeams) {
+    this._picked = new PickedFiles({
+      ..._seams,
+      pickers: () => _seams.devices()?.filePickers,
+    });
+  }
 
   dispose(): void {
     for (const stop of this._stops.values()) stop();
     this._stops.clear();
+    this._picked.dispose();
   }
 
   /** The `machine` op. */
@@ -99,7 +114,12 @@ export class PageMachine {
       (error: unknown) =>
         s.tell({
           id,
-          error: error instanceof Refused ? error.as : 'OperationError',
+          error:
+            error instanceof Refused
+              ? error.as
+              : error instanceof FsError
+                ? error.kind
+                : 'OperationError',
           message: error instanceof Error ? error.message : String(error),
         }),
     );
@@ -113,6 +133,7 @@ export class PageMachine {
       (name === 'idle' && !!devices?.idle) ||
       (name === 'eyeDropper' && !!devices?.eyeDropper) ||
       (name === 'contacts' && !!devices?.contacts) ||
+      (name === 'filePickers' && !!devices?.filePickers) ||
       (name === 'faces' && !!devices?.shapes?.faces) ||
       (name === 'barcodes' && !!devices?.shapes?.barcodes) ||
       (name === 'text' && !!devices?.shapes?.text)
@@ -145,6 +166,8 @@ export class PageMachine {
   ): Promise<unknown> {
     const s = this._seams;
     const devices = s.devices();
+    if (what.startsWith('picked-'))
+      return this._picked.ask(what.slice(7), given);
     switch (what) {
       case 'fonts': {
         if (!this._may('local-fonts')) {

@@ -10939,6 +10939,11 @@ a `DataCloneError`.
   anything new a connection tells carries `c`. And the assigned names are the
   host's text (`bluetooth-names.ts`), asked for at a page's first touch: never
   written into `installBluetoothApis`, which every realm parses.
+  What a connected device has goes by the link as well (`Link.known`): a call on
+  a service, a characteristic or a descriptor is `_gatt`'s, which asks the grant,
+  the blocklist and the properties before the seam, and the page's half fails
+  those under way as the connection ends (`gatt`), so **anything new asked of a
+  device goes through both**.
   What the two share is `device-idl.ts` in the page (Web IDL's conversions, an
   interface's objects and members) and `device-grants.ts` on the host: a third
   API of devices takes both.
@@ -11857,6 +11862,13 @@ connection meets that first.
   or a delete calls its `next`**, or every request after it on that name
   waits for good, and **anything new that closes a connection or finishes
   a transaction calls `idbClosing`**, or the request waiting for it does.
+- **What the user picked is named by a number, and never a place**
+  (`picked-files.ts`): a page's ask is the host's number for a pick and names
+  under it, each checked there before `HtmlFilePickers` hears it, and an
+  entry's name is its last. So **anything new asked of a pick goes through
+  `PickedFiles.ask`**, which hands on no error of a host's, since one says a
+  path; and anything that changes one asks `_writes` first. A lock's token is
+  a count anybody can guess, so `opfs.ts` takes one only from who took it.
 - **The origin private file system is the process's, and a worker asks for
   it** (`storage-manager.ts` in the realm, `opfs.ts` on the host, the `opfs`
   op). The tree and its locks are by storage key at `opfs.ts`'s module scope,

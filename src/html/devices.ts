@@ -12,6 +12,7 @@
 // and no share target. A host that hands one says what it knows, and only
 // that: each member is optional, and one left out is that thing unknown.
 
+import type { HtmlFile } from './files.js';
 import type { HtmlPayments } from './payments.js';
 import type { HtmlBluetooth } from './bluetooth.js';
 import type { HtmlUsb } from './usb.js';
@@ -146,6 +147,9 @@ export interface HtmlDevices {
    *  each time chosen by the user. Absent, there is no
    *  `navigator.contacts`, as in a desktop's browser. */
   contacts?: HtmlContacts;
+  /** The file pickers of File System Access. Absent, a page has no
+   *  `showOpenFilePicker()` nor its two kin, as in Firefox and Safari. */
+  filePickers?: HtmlFilePickers;
   /** What whoever manages this machine configured for an origin (Managed
    *  Configuration API): the values of the keys there are, or null where the
    *  origin is not managed. Absent, no origin is, and a page's
@@ -298,6 +302,70 @@ export interface HtmlContactAddress {
   region?: string;
   sortingCode?: string;
   addressLine?: readonly string[];
+}
+
+/** What a page asked a picker for. Every word of it is the page's. */
+export interface HtmlPickerRequest {
+  kind: 'open' | 'save' | 'directory';
+  /** More than one file may be picked (`open`). */
+  multiple?: boolean;
+  /** The kinds of file it takes: extensions by MIME type. */
+  types?: { description: string; accept: Record<string, string[]> }[];
+  /** No choice of every file beside `types`. */
+  excludeAcceptAllOption?: boolean;
+  /** The name to offer (`save`), with nothing in it that is a place. */
+  suggestedName?: string;
+  /** Where to start: a directory every desktop has, or what was picked
+   *  before. */
+  startIn?:
+    | 'desktop'
+    | 'documents'
+    | 'downloads'
+    | 'music'
+    | 'pictures'
+    | 'videos'
+    | HtmlPickedEntry;
+  /** The page's own name for this picker, to start where it last was. */
+  id?: string;
+  /** What a directory is for. */
+  mode?: 'read' | 'readwrite';
+}
+/** A file the user picked, or one in a directory they did. */
+export interface HtmlPickedFile {
+  kind: 'file';
+  /** Its name alone: no path reaches a page. */
+  name: string;
+  read(): Promise<HtmlFile>;
+  /** All of what it holds now, in place of what it held. */
+  write(bytes: Uint8Array): Promise<void>;
+}
+export interface HtmlPickedDirectory {
+  kind: 'directory';
+  name: string;
+  entries(): Promise<readonly HtmlPickedEntry[]>;
+  /** One by its name, which has no separator in it, or null. **A link that
+   *  leads out of the directory is the host's to answer null for.** */
+  get(name: string): Promise<HtmlPickedEntry | null>;
+  create(name: string, kind: 'file' | 'directory'): Promise<HtmlPickedEntry>;
+  /** One gone, a directory with all it holds only where `recursive`. */
+  remove(name: string, recursive: boolean): Promise<void>;
+}
+export type HtmlPickedEntry = HtmlPickedFile | HtmlPickedDirectory;
+/** The user's files, as a page may ask for them (File System Access). What a
+ *  page can reach is what `show` answered and what is in it, and nothing of
+ *  where that is. */
+export interface HtmlFilePickers {
+  /** Ask the user, with a press of theirs behind it: what they picked, or
+   *  null where they gave it up. Nothing is opened but by this. The same
+   *  entry handed back is the same one to a page. */
+  show(
+    request: HtmlPickerRequest,
+    origin: string,
+  ): Promise<readonly HtmlPickedEntry[] | null>;
+  /** Whether a page may change what was picked: asked once for each entry
+   *  `show` answered, before the first change. Nothing is written without a
+   *  `true`. */
+  mayWrite(entry: HtmlPickedEntry, origin: string): Promise<boolean>;
 }
 
 export interface HtmlContacts {
