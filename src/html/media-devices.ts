@@ -140,6 +140,100 @@ export interface MediaPermissionRequest {
   microphone: boolean;
   /** A screen, a window or a tab (`getDisplayMedia`). */
   display: boolean;
+  /** The page means to pan, tilt or zoom the camera as well. */
+  panTiltZoom?: boolean;
+}
+
+/** A range a camera's setting can take, and how finely. */
+export interface PhotoRange extends MediaRange {
+  step: number;
+}
+
+/** A point of a picture, each side from 0 to 1. */
+export interface PhotoPoint {
+  x: number;
+  y: number;
+}
+
+/** How a camera sets its focus, its exposure or its white balance. */
+export type MeteringMode = 'none' | 'manual' | 'single-shot' | 'continuous';
+
+/**
+ * What a camera's controls can be set to (MediaStream Image Capture,
+ * `MediaTrackCapabilities`): a member left out is a control it has not got.
+ */
+export interface PhotoControlCapabilities {
+  whiteBalanceMode?: MeteringMode[];
+  exposureMode?: MeteringMode[];
+  focusMode?: MeteringMode[];
+  exposureCompensation?: PhotoRange;
+  exposureTime?: PhotoRange;
+  colorTemperature?: PhotoRange;
+  iso?: PhotoRange;
+  brightness?: PhotoRange;
+  contrast?: PhotoRange;
+  saturation?: PhotoRange;
+  sharpness?: PhotoRange;
+  focusDistance?: PhotoRange;
+  pan?: PhotoRange;
+  tilt?: PhotoRange;
+  zoom?: PhotoRange;
+  torch?: boolean;
+}
+
+/** What a camera's controls are at, or are to be set to. */
+export interface PhotoControlSettings {
+  whiteBalanceMode?: MeteringMode;
+  exposureMode?: MeteringMode;
+  focusMode?: MeteringMode;
+  pointsOfInterest?: PhotoPoint[];
+  exposureCompensation?: number;
+  exposureTime?: number;
+  colorTemperature?: number;
+  iso?: number;
+  brightness?: number;
+  contrast?: number;
+  saturation?: number;
+  sharpness?: number;
+  focusDistance?: number;
+  pan?: number;
+  tilt?: number;
+  zoom?: number;
+  torch?: boolean;
+}
+
+/** What one photo is taken with (`PhotoSettings`). */
+export interface PhotoSettings {
+  fillLightMode?: 'auto' | 'off' | 'flash';
+  imageHeight?: number;
+  imageWidth?: number;
+  redEyeReduction?: boolean;
+}
+
+/** A camera's controls as they are now. */
+export interface PhotoState {
+  capabilities: PhotoControlCapabilities;
+  settings: PhotoControlSettings;
+  /** What a photo may be (`PhotoCapabilities`). */
+  photo: {
+    redEyeReduction: 'never' | 'always' | 'controllable';
+    imageHeight?: PhotoRange;
+    imageWidth?: PhotoRange;
+    fillLightMode: ('auto' | 'off' | 'flash')[];
+  };
+  /** What one is taken with where a page says nothing. */
+  photoSettings: PhotoSettings;
+}
+
+/** A camera's controls and its photo mode (`HtmlMediaDevices.photo`). */
+export interface PhotoControls {
+  state(): Promise<PhotoState>;
+  /** Sets the controls named, each within what `state` said. */
+  set(settings: PhotoControlSettings): Promise<void>;
+  /** Takes a photo, an image file of its type. A page that has read what
+   *  the camera can do is refused what it cannot; one that has not may ask
+   *  for a size outside it, and is given what the camera has nearest. */
+  take(settings: PhotoSettings): Promise<{ type: string; bytes: Uint8Array }>;
 }
 
 /**
@@ -467,6 +561,17 @@ export interface HtmlMediaDevices {
     ask: MediaPermissionRequest,
     wants?: DisplayWants,
   ): Promise<MediaSourceLike | DisplayCapture | null>;
+  /**
+   * The controls of a picture's source, or null where it has none: a
+   * device's `deviceId` as `devices` lists it, and no id for any other
+   * source, a canvas's among them. Absent, no source has any: a track's
+   * zoom, torch and the rest are constraints nothing meets, and
+   * `takePhoto()` is the track's next frame.
+   */
+  photo?(source: MediaSourceLike, deviceId?: string): PhotoControls | null;
+  /** Whether a page may pan, tilt and zoom a camera. Absent, where it may
+   *  have the camera. */
+  panTiltZoom?(origin: string): MediaPermission;
   /** Tells `changed` whenever the devices change (`devicechange`), until
    *  the function it answers is called. */
   watch?(changed: () => void): () => void;
@@ -525,6 +630,7 @@ export type MediaErrorName =
   | 'NotAllowedError'
   | 'NotFoundError'
   | 'NotReadableError'
+  | 'NotSupportedError'
   | 'OverconstrainedError';
 
 /** An error a media seam rejects with, its `name` the one the page's

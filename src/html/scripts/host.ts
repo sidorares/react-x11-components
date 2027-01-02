@@ -32987,6 +32987,13 @@ export class DomHost {
     if (POLICY_FEATURES.has(name) && !this._featureAllowed(name)) {
       return 'denied';
     }
+    if (name === 'pan-tilt-zoom') {
+      // never more than the camera itself, whose policy is this one's too
+      const camera = this._permissionState('camera');
+      return camera === 'denied'
+        ? camera
+        : (seams.mediaDevices?.panTiltZoom?.(origin) ?? camera);
+    }
     const media = name === 'camera' || name === 'microphone';
     const device = media && seams.mediaDevices;
     if (media && !device) return 'denied';

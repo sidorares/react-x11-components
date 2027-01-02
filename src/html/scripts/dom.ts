@@ -64011,6 +64011,8 @@ export function installDom(
   const permissionsHeard = new Map<Any, string>();
   class PermissionStatus extends EventTarget {
     _name = '';
+    /** What the host is asked for: a camera's descriptor may ask for more. */
+    _asks = '';
     constructor() {
       super();
       if (!makingPermissions) throw new TypeError('Illegal constructor');
@@ -64019,7 +64021,7 @@ export function installDom(
       return this._name;
     }
     get state(): string {
-      return permissionState(this._name);
+      return permissionState(this._asks);
     }
     override addEventListener(type: Any, ...rest: Any[]): void {
       super.addEventListener(type, ...(rest as [Any]));
@@ -64028,7 +64030,7 @@ export function installDom(
   }
   const hearPermission = (status: Any): void => {
     if (!permissionsHeard.has(status)) {
-      permissionsHeard.set(status, permissionState(status._name));
+      permissionsHeard.set(status, permissionState(status._asks));
     }
   };
   idlAttributes(PermissionStatus);
@@ -64075,6 +64077,7 @@ export function installDom(
         // a descriptor of `midi`'s is its own type, read over again
         // (Permissions 7.1, Web MIDI 11)
         if (name === 'midi') void descriptor.name;
+        const moves = name === 'camera' && !!descriptor.panTiltZoom;
         if (call('fullyActive') === false) {
           throw new DOMException(
             'The document is not fully active.',
@@ -64085,6 +64088,7 @@ export function installDom(
         try {
           const status = new PermissionStatus();
           status._name = name;
+          status._asks = moves ? 'pan-tilt-zoom' : name;
           resolve(status);
         } finally {
           makingPermissions = false;
@@ -81405,29 +81409,55 @@ export function installDom(
         if (!track) throw new TypeError(`${what}: Illegal invocation`);
         return track;
       };
-      /** What a photo's capabilities or settings come to, a task later
-       *  ("in parallel"): an `OperationError` where the track ended in
-       *  between. */
-      const gathered = (track: Any, what: string, out: Any): Promise<Any> =>
-        new Promise((resolve, reject) => {
-          setTimer(
-            () => {
-              if (internals.output(track) === 'ended') {
-                reject(
-                  new DOMException(
-                    `${what}: The associated Track ended.`,
-                    'OperationError',
-                  ),
-                );
-              } else {
-                resolve(out);
-              }
-            },
-            0,
-            [],
-            false,
-          );
+      /** What the track's camera says of a photo, or `out` where it has no
+       *  controls: an `OperationError` where the track ended meanwhile. */
+      const gathered = (
+        track: Any,
+        what: string,
+        of: 'photo' | 'photoSettings',
+        out: Any,
+      ): Promise<Any> =>
+        internals.photo(track).then((state: Any) => {
+          if (internals.output(track) === 'ended') {
+            throw new DOMException(
+              `${what}: The associated Track ended.`,
+              'OperationError',
+            );
+          }
+          return state ? state[of] : out;
         });
+      /** The captures whose page has read what a photo may be. */
+      const TOLD = new WeakSet<object>();
+      /** `PhotoSettings` as Web IDL reads it, its members in order. */
+      const photoSettings = (v: Any, what: string): Any => {
+        const out: Any = {};
+        const number = (name: string): void => {
+          const given = v?.[name];
+          if (given === undefined) return;
+          const n = Number(given);
+          if (!Number.isFinite(n)) {
+            throw new TypeError(
+              `${what}: Failed to read the '${name}' property from 'PhotoSettings': The provided double value is non-finite.`,
+            );
+          }
+          out[name] = n;
+        };
+        const light = v?.fillLightMode;
+        if (light !== undefined) {
+          const mode = `${light}`;
+          if (mode !== 'auto' && mode !== 'off' && mode !== 'flash') {
+            throw new TypeError(
+              `${what}: Failed to read the 'fillLightMode' property from 'PhotoSettings': The provided value '${mode}' is not a valid enum value of type FillLightMode.`,
+            );
+          }
+          out.fillLightMode = mode;
+        }
+        number('imageHeight');
+        number('imageWidth');
+        const red = v?.redEyeReduction;
+        if (red !== undefined) out.redEyeReduction = !!red;
+        return out;
+      };
       const live = (track: Any, what: string): void => {
         if (internals.output(track) === 'ended') {
           throw new DOMException(
@@ -81472,8 +81502,9 @@ export function installDom(
             return Promise.reject(error);
           }
         }
-        /** A still of the track's next frame, as a PNG: nothing here has
-         *  a camera's photo mode, so its settings change nothing. */
+        /** What the track's camera takes, where the host handed its
+         *  controls, and otherwise a still of the track's next frame, as a
+         *  PNG, which settings change nothing of. */
         takePhoto(): Promise<Any> {
           const what = "Failed to execute 'takePhoto' on 'ImageCapture'";
           try {
@@ -81489,23 +81520,33 @@ export function installDom(
                 `${what}: The provided value is not of type 'PhotoSettings'.`,
               );
             }
+            const take = photoSettings(settings, what);
             live(track, what);
-            return grab(track, what).then((p: Any) => {
-              const bytes = encodedBitmap(p.width, p.height, p.data);
-              if (!bytes) {
-                throw new DOMException(
-                  `${what}: The photo could not be made.`,
-                  'UnknownError',
-                );
-              }
-              return new Blob([bytes], { type: 'image/png' });
-            });
+            return internals
+              .photo(track, take, TOLD.has(this))
+              .then(async (photo: Any) => {
+                if (photo) {
+                  return new Blob([bytesOfBase64(photo.bytes)], {
+                    type: photo.type,
+                  });
+                }
+                const p = await grab(track, what);
+                const bytes = encodedBitmap(p.width, p.height, p.data);
+                if (!bytes) {
+                  throw new DOMException(
+                    `${what}: The photo could not be made.`,
+                    'UnknownError',
+                  );
+                }
+                return new Blob([bytes], { type: 'image/png' });
+              });
           } catch (error) {
             return Promise.reject(error);
           }
         }
-        /** What a photo may be: the track's frame size alone, with no
-         *  red-eye reduction and no fill light. */
+        /** What a photo may be: the camera's word for it, or else the
+         *  track's frame size alone, with no red-eye reduction and no fill
+         *  light. */
         getPhotoCapabilities(): Promise<Any> {
           const what =
             "Failed to execute 'getPhotoCapabilities' on 'ImageCapture'";
@@ -81518,12 +81559,16 @@ export function installDom(
               out.imageHeight = { max: height, min: height, step: 0 };
             if (width! > 0)
               out.imageWidth = { max: width, min: width, step: 0 };
-            return gathered(track, what, out);
+            return gathered(track, what, 'photo', out).then((told: Any) => {
+              TOLD.add(this);
+              return told;
+            });
           } catch (error) {
             return Promise.reject(error);
           }
         }
-        /** What a photo is taken with: the track's frame size. */
+        /** What a photo is taken with: the camera's, or the track's frame
+         *  size. */
         getPhotoSettings(): Promise<Any> {
           const what = "Failed to execute 'getPhotoSettings' on 'ImageCapture'";
           try {
@@ -81533,7 +81578,7 @@ export function installDom(
             const out: Any = { redEyeReduction: false };
             if (height! > 0) out.imageHeight = height;
             if (width! > 0) out.imageWidth = width;
-            return gathered(track, what, out);
+            return gathered(track, what, 'photoSettings', out);
           } catch (error) {
             return Promise.reject(error);
           }

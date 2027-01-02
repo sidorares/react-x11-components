@@ -27,10 +27,18 @@ import type {
   MediaSourceEvents,
   MediaSourceLike,
   MediaVideoFrame,
+  PhotoControls,
+  PhotoSettings,
+  PhotoState,
   ShownSource,
 } from '../media-devices.js';
 import type { CanvasPixels } from './host.js';
-import { selectSettings } from './constraints.js';
+import {
+  photoAsked,
+  photoOpened,
+  selectSettings,
+  sourceSettings,
+} from './constraints.js';
 import { frameFromText, frameToText, pushSource } from './track-frames.js';
 import type { PushSource } from './track-frames.js';
 import type { Constrainable, ConstraintSet } from './constraints.js';
@@ -194,6 +202,8 @@ export class PageSources {
    *  otherwise — a screen, say — has a view of its own, with no device
    *  id. */
   private readonly _views = new Map<number, Constrainable>();
+  /** The device each of those is, by its source's number. */
+  private readonly _opened = new Map<number, MediaDeviceDescription>();
   /** A display's picture as it was picked, by its source's number: what
    *  its `applyConstraints` fits a size to, as `getDisplayMedia` did. */
   private readonly _displays = new Map<number, MediaSettings>();
@@ -712,6 +722,7 @@ export class PageSources {
           this._handOver(id, false);
           this._held.delete(id);
           this._views.delete(id);
+          this._opened.delete(id);
           this._displays.delete(id);
           this._ids.delete(held.source);
           held.readers.clear();
@@ -837,6 +848,9 @@ export class PageSources {
       case 'mdApply':
         this._apply(Number(a), text(b));
         return null;
+      case 'mdPhoto':
+        void this._photo(Number(a), text(b));
+        return null;
       case 'mdGetDisplayMedia':
         void this._getDisplayMedia(Number(a), text(b));
         return null;
@@ -894,6 +908,90 @@ export class PageSources {
       defaults: device.defaults,
       modes: device.modes,
     };
+  }
+
+  /** The controls of a source's camera, or null where it has none. */
+  private _controls(
+    source: MediaSourceLike,
+    deviceId?: string,
+  ): PhotoControls | null {
+    if (source.kind !== 'video') return null;
+    return this._seams.devices()?.photo?.(source, deviceId) ?? null;
+  }
+
+  /** What they are at, less pan, tilt and zoom where the page may not have
+   *  them. */
+  private async _photoState(
+    controls: PhotoControls | null,
+  ): Promise<PhotoState | null> {
+    if (!controls) return null;
+    const state = await controls.state();
+    const allowed = this._seam().panTiltZoom?.(this._seams.origin());
+    if (allowed === undefined || allowed === 'granted') return state;
+    const capabilities = { ...state.capabilities };
+    const settings = { ...state.settings };
+    for (const name of ['pan', 'tilt', 'zoom'] as const) {
+      delete capabilities[name];
+      delete settings[name];
+    }
+    return { ...state, capabilities, settings };
+  }
+
+  /** What an `ImageCapture` asks of its track's camera: null where it has
+   *  none, and the page takes the track's frame. */
+  private async _photo(req: number, json: string): Promise<void> {
+    try {
+      const {
+        source: id,
+        take,
+        known,
+      } = JSON.parse(json) as {
+        source: number;
+        take?: PhotoSettings;
+        known?: boolean;
+      };
+      const source = this._held.get(id)?.source;
+      const controls =
+        source && this._controls(source, this._opened.get(id)?.deviceId);
+      const state = controls ? await this._photoState(controls) : null;
+      if (!controls || !state || !take) {
+        this._tell('__mdSettled', [req, true, state]);
+        return;
+      }
+      const { photo } = state;
+      const outside = (
+        v: number | undefined,
+        r: { min: number; max: number } | undefined,
+      ) => v !== undefined && !(r && v >= r.min && v <= r.max);
+      // what Chrome refuses, and WPT: settings outside what the page was told
+      const refused =
+        (take.redEyeReduction && photo.redEyeReduction === 'never') ||
+        (take.fillLightMode !== undefined &&
+          !photo.fillLightMode.includes(take.fillLightMode)) ||
+        outside(take.imageHeight, photo.imageHeight) ||
+        outside(take.imageWidth, photo.imageWidth);
+      if (known && refused) {
+        throw mediaError(
+          'NotSupportedError',
+          'The camera cannot take a photo with these settings.',
+        );
+      }
+      const { type, bytes } = await controls.take(take);
+      this._tell('__mdSettled', [
+        req,
+        true,
+        {
+          type,
+          bytes: Buffer.from(
+            bytes.buffer,
+            bytes.byteOffset,
+            bytes.byteLength,
+          ).toString('base64'),
+        },
+      ]);
+    } catch (error) {
+      this._tell('__mdSettled', [req, false, errorOf(error)]);
+    }
   }
 
   /** Whether the document may be told about a kind of device: its
@@ -1057,11 +1155,7 @@ export class PageSources {
               )
             : denied();
         }
-        const {
-          deviceId: _id,
-          groupId: _group,
-          ...settings
-        } = selected.settings;
+        const settings = sourceSettings(selected.settings);
         chosen.push({
           kind,
           device: of[selected.index],
@@ -1075,6 +1169,7 @@ export class PageSources {
             camera: kinds.includes('video'),
             microphone: kinds.includes('audio'),
             display: false,
+            ...(asksPanTiltZoom(asked.video) ? { panTiltZoom: true } : {}),
           })
         : true;
       if (!allowed) throw denied();
@@ -1087,12 +1182,32 @@ export class PageSources {
           const source = await seam.open(device.deviceId, settings);
           opened.push(source);
           const ids = { deviceId: view.deviceId, groupId: view.groupId };
+          // a camera's controls are known once it is open, and what the
+          // constraints ask of them set then
+          const controls = this._controls(source, device.deviceId);
+          let photo = await this._photoState(controls);
+          if (controls && photo) {
+            const set = photoOpened(photo, asConstraints(asked.video));
+            if (set) {
+              await controls.set(set);
+              photo = await this._photoState(controls);
+            }
+          }
           tracks.push({
             source: 0,
             kind,
             label: source.label || device.label,
-            settings: { ...settings, ...source.settings(), ...ids },
-            capabilities: { ...source.capabilities(), ...ids },
+            settings: {
+              ...settings,
+              ...source.settings(),
+              ...photo?.settings,
+              ...ids,
+            },
+            capabilities: {
+              ...source.capabilities(),
+              ...photo?.capabilities,
+              ...ids,
+            },
           });
         }
       } catch (error) {
@@ -1107,6 +1222,7 @@ export class PageSources {
         const id = this.register(source);
         (tracks[i] as { source: number }).source = id;
         this._views.set(id, chosen[i].view);
+        this._opened.set(id, chosen[i].device);
       });
       this._tell('__mdSettled', [req, true, tracks]);
     } catch (error) {
@@ -1161,7 +1277,10 @@ export class PageSources {
           defaults: {},
           fixed: source.settings(),
         };
-        const selected = selectSettings([view], asConstraints(constraints));
+        const controls = this._controls(source, this._opened.get(id)?.deviceId);
+        let photo = await this._photoState(controls);
+        const asked = asConstraints(constraints);
+        const selected = selectSettings([{ ...view, photo }], asked);
         if ('failed' in selected) {
           throw mediaError(
             'OverconstrainedError',
@@ -1169,12 +1288,13 @@ export class PageSources {
             selected.failed,
           );
         }
-        const {
-          deviceId: _id,
-          groupId: _group,
-          ...settings
-        } = selected.settings;
+        const settings = sourceSettings(selected.settings);
         if (device) await source.reconfigure(settings);
+        const set = photo && photoAsked(selected.settings, asked);
+        if (controls && set) {
+          await controls.set(set);
+          photo = await this._photoState(controls);
+        }
         const ids =
           device?.deviceId !== undefined
             ? { deviceId: device.deviceId, groupId: device.groupId }
@@ -1182,7 +1302,14 @@ export class PageSources {
         this._tell('__mdSettled', [
           req,
           true,
-          { settings: { ...settings, ...source.settings(), ...ids } },
+          {
+            settings: {
+              ...settings,
+              ...source.settings(),
+              ...photo?.settings,
+              ...ids,
+            },
+          },
         ]);
       } catch (error) {
         this._tell('__mdSettled', [req, false, errorOf(error)]);
@@ -1347,6 +1474,15 @@ export class PageSources {
 }
 
 type Constraint = Record<string, unknown>;
+
+/** Whether a `getUserMedia`'s video asks for pan, tilt or zoom. */
+function asksPanTiltZoom(video: unknown): boolean {
+  const c = asConstraints(video);
+  const sets = [c, ...(Array.isArray(c.advanced) ? c.advanced : [])];
+  return ['pan', 'tilt', 'zoom'].some((name) =>
+    sets.some((set) => set?.[name] !== undefined && set[name] !== false),
+  );
+}
 
 /** A constraint as far as the display's fit reads one: its members, or
  *  none. */

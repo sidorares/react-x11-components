@@ -70,6 +70,10 @@ export interface MediaStreamsInternals {
   ): unknown;
   /** The host source a track is over, or -1 for what is not a track. */
   sourceOf(track: unknown): number;
+  /** What a track's camera says of a photo, or the photo `take` comes to:
+   *  null where it has no controls. `known` says the page has read what
+   *  one may be, and is held to it. */
+  photo(track: unknown, take?: unknown, known?: boolean): Promise<unknown>;
   /** Mutes a remote track at once, and fires its `mute`. */
   mute(track: unknown): void;
   /** What a track gives a sink such as a peer connection's sender (Media
@@ -1113,6 +1117,24 @@ export function installMediaStreams(deps: MediaStreamsDeps): {
         'cursor',
         'restrictOwnAudio',
         'suppressLocalAudioPlayback',
+        // a camera's controls (Image Capture)
+        'whiteBalanceMode',
+        'exposureMode',
+        'focusMode',
+        'pointsOfInterest',
+        'exposureCompensation',
+        'exposureTime',
+        'colorTemperature',
+        'iso',
+        'brightness',
+        'contrast',
+        'saturation',
+        'sharpness',
+        'focusDistance',
+        'pan',
+        'tilt',
+        'zoom',
+        'torch',
       ]) {
         out[name] = true;
       }
@@ -1448,6 +1470,13 @@ export function installMediaStreams(deps: MediaStreamsDeps): {
             ? apply(wmGet, slots, [track])
             : null;
         return s?.track ? s.source : -1;
+      },
+      photo: (track: Any, take: Any = undefined, known = false) => {
+        const s: TrackSlot = apply(wmGet, slots, [track]);
+        // another realm's track has its source there
+        return s.home
+          ? P.resolve(null)
+          : ask('mdPhoto', { source: s.source, take, known });
       },
       output: (track: Any) => {
         const s: TrackSlot | undefined =

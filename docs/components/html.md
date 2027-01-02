@@ -2419,12 +2419,32 @@ them, and to another peer the host can reach.
   `<video srcObject>` drawn on a canvas reads it, and answers an
   `ImageBitmap`; a track that is disabled, muted or ended is an
   `InvalidStateError`.
-  `takePhoto()` is that frame as a PNG, since nothing here has a camera's
-  photo mode, and `getPhotoCapabilities()` and `getPhotoSettings()` say the
-  track's frame size alone, a task later, an `OperationError` where the
-  track ended in between.
-  Every frame it can read is the page's own, a camera's, a canvas's or a
-  peer's, so it reaches nothing a page could not draw already.
+  `takePhoto()` is that frame as a PNG where the host hands no camera
+  controls, and `getPhotoCapabilities()` and `getPhotoSettings()` say the
+  track's frame size alone then, an `OperationError` where the track ended in
+  between.
+- **A camera's controls are the host's to hand in**
+  (`HtmlMediaDevices.photo`), and none is by default, core's devices
+  included: a source's controls say what they can be set to and are at, are
+  set, and take a photo.
+  Its zoom, pan, tilt, torch, focus, exposure, white balance and picture
+  settings are then in the track's `getCapabilities()` and `getSettings()`,
+  and are constraints `applyConstraints()` sets, points of interest among
+  them.
+  With none, a constraint that requires one is an `OverconstrainedError`.
+  Only the controls a page's constraints name are set; the rest stay as they
+  are.
+  Pan, tilt and zoom are kept from a page that `panTiltZoom` does not say
+  `granted` of, and a `getUserMedia` that asks for one says so in the
+  request.
+  They choose no camera: `getUserMedia` sets what the camera it chose has of
+  them, and leaves out the rest.
+  `takePhoto()` is the camera's own photo, of the type the host says.
+  Settings outside what it can take are a `NotSupportedError` only once the
+  page has read `getPhotoCapabilities()`, as in Chrome.
+  A track handed to another realm is photographed by its frames there.
+  Every frame `ImageCapture` can read is the page's own, a camera's, a
+  canvas's or a peer's, so it reaches nothing a page could not draw already.
   `getUserMedia` refuses a range of `pan`, `tilt` or `zoom` with a
   `TypeError`, as Image Capture has it.
 - **`MediaRecorder` records a stream as WebM** (MediaStream Recording,
