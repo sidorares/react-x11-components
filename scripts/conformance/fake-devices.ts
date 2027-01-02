@@ -39,6 +39,18 @@ export const FAKE = '\u0001FAKE';
 const MOCKED =
   /^\/(?:battery-status|idle-detection|contacts|managed|webusb|shape-detection|mediacapture-image)\//;
 
+/** WebOTP's mock, which its tests ask a browser to bring: what each request
+ *  is to be answered with, in order. */
+const OTP_HELPER = '/credential-management/support/otpcredential-helper.js';
+const OTP_MOCK = `const say = (o) => console.log(${JSON.stringify(FAKE)} + JSON.stringify(o));
+  export const Status = { SUCCESS: 0, UNHANDLED_REQUEST: 1, CANCELLED: 2, ABORTED: 3 };
+  export function expectOTPRequest() {
+    return { async andReturn(callback) {
+      const { status, otp } = await callback();
+      say({ otp: status === Status.SUCCESS ? otp : null });
+    } };
+  }`;
+
 const SAY = `const say = (o) => console.log(${JSON.stringify(FAKE)} + JSON.stringify(o));`;
 
 const MOCKS: Record<string, string> = {
@@ -256,6 +268,7 @@ const IMAGE_CAPTURE_MOJOM = `${SAY}
 /** What a script's address is answered with for a page at `page`, or null
  *  for what WPT's server answers. */
 export function mockAt(path: string, page: string): string | null {
+  if (path === OTP_HELPER) return OTP_MOCK;
   if (!MOCKED.test(new URL(page).pathname)) return null;
   if (path === '/gen/media/capture/mojom/image_capture.mojom.m.js') {
     return IMAGE_CAPTURE_MOJOM;
@@ -725,6 +738,13 @@ export class FakeDevices {
   private _contacts: HtmlContact[] | null | 'coming' = [];
   private _come: (() => void)[] = [];
   private _managed: Record<string, unknown> | null = null;
+  private readonly _codes: (string | null)[] = [];
+  /** What `set_virtual_wallet_behavior` set: how a wallet answers. */
+  walletDoes: {
+    action: string;
+    protocol?: string | null;
+    response?: unknown;
+  } = { action: 'wait' };
 
   constructor(
     private readonly _platform: string,
@@ -746,10 +766,12 @@ export class FakeDevices {
             icon?: { type: string; b: string }[];
           })[];
       managed?: Record<string, unknown> | null;
+      otp?: string | null;
       shapes?: ShapeKind;
       photo?: 'mocked' | 'gone' | number;
     };
-    if (said.photo !== undefined) {
+    if (said.otp !== undefined) this._codes.push(said.otp);
+    else if (said.photo !== undefined) {
       this.photos.said(said as Parameters<FakePhotos['said']>[0]);
     } else if (said.shapes !== undefined) {
       this.shapes.said(said as Parameters<FakeShapes['said']>[0]);
@@ -794,8 +816,22 @@ export class FakeDevices {
     | 'eyeDropper'
     | 'contacts'
     | 'managed'
+    | 'wallet'
+    | 'oneTimeCode'
     | 'shapes'
   > = {
+    wallet: {
+      request: async () => {
+        const { action, protocol, response } = this.walletDoes;
+        if (action === 'decline') return null;
+        if (action !== 'respond') return new Promise(() => {});
+        return { protocol: protocol ?? '', data: response };
+      },
+    },
+    oneTimeCode: () => {
+      const code = this._codes.shift();
+      return code === undefined ? new Promise(() => {}) : Promise.resolve(code);
+    },
     shapes: this.shapes.shapes,
     battery: () => this._battery,
     // the user who runs a test is there, but where one makes up another

@@ -743,12 +743,15 @@ export function useForms(options: FormsOptions): Forms {
     visible: boolean;
     said: boolean;
   } | null>(null);
-  const leave = (el: Element, to: Element | null) => {
+  const leave = (el: Element, to: Element | null, user = false) => {
     // what the user typed in it shows from here: while they type, a field
     // is not told off for what they have not finished (HTML 4.10.18.5)
     if (forms.takeEdited(el)) showValidity(el);
     commit(el);
-    fire('focusout', el, { relatedTarget: to });
+    // what a script asked of it while it had the focus already is over, or
+    // the user's next focus of it is taken for that one
+    if (asked.current?.el === el) asked.current = null;
+    fire('focusout', el, { relatedTarget: to, user });
   };
   // Each field has a selection of its own, where core keeps one range lit in
   // a window and lets a field's go, its caret left where the range ended, as
@@ -811,7 +814,8 @@ export function useForms(options: FormsOptions): Forms {
         view.current?.setFocus(el, visible);
       }
       if (was !== el) {
-        if (was) leave(was, el);
+        const user = !owing && ask?.el !== el;
+        if (was) leave(was, el, user);
         if (isTextField(el)) {
           values.current.set(el, forms.value(el));
           userEdited.current.delete(el);
@@ -828,7 +832,7 @@ export function useForms(options: FormsOptions): Forms {
           }
         }
         pageSelected.current = null;
-        fire('focusin', el, { relatedTarget: was });
+        fire('focusin', el, { relatedTarget: was, user });
         // a field that selects its text as it hears of the focus keeps it
         // selected through the press that brought it, as in Chromium and
         // Gecko: core's press puts its caret there after this

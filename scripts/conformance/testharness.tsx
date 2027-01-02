@@ -550,6 +550,11 @@ function Run(props: {
           const at = session.current?.url;
           if (at && bare(at) === bare(url)) id = tab;
         }
+        // a window still at the `about:blank` it opened with has no entry
+        // of a session: the last opened, as its opener means by it
+        if (id === null && bare(url) === 'about:blank') {
+          id = opened.filter((w) => w.url === 'about:blank').at(-1)?.id ?? null;
+        }
         if (id === null) {
           if (asking) setFront(asking.tab);
           return false;
@@ -1391,8 +1396,8 @@ function Tab(props: {
         }
         if (page.headsets.heard(text)) return;
         if (page !== current) return;
-        // a worker's line says which worker it is of first
-        const said = text.startsWith('[worker ')
+        // a worker's line says which worker it is of first, and a frame's
+        const said = /^\[(?:worker|frame) /.test(text)
           ? text.slice(text.indexOf('] ') + 2)
           : text;
         if (said.startsWith(FAKE)) {
@@ -1931,6 +1936,10 @@ async function driver(
     current?.cookies.clear();
     return '{}';
   }
+  if (what === 'wallet') {
+    if (current) current.fake.walletDoes = JSON.parse(body ?? '{}');
+    return '{}';
+  }
   if (what === 'bounce-tracking') {
     return JSON.stringify(current?.bounces.run(true) ?? []);
   }
@@ -2250,7 +2259,10 @@ async function driver(
   // one sequence at a time, as WebDriver takes them: a test that goes on as
   // its `keydown` is heard asks for the next while the last has a `keyUp`
   // to go, and interleaved they hold each other's modifiers
-  const turn = sequences.then(() => {
+  const turn = sequences.then(async () => {
+    // a window the page opened just now is mounted by the time a driver's
+    // command gets there
+    if (at === 'about:blank') await pump(20);
     // where the frame is as each move is made, and not as the command came:
     // what the command before it told a page may have moved it since
     const inFrame = fronting?.(at ?? null, asking) === false && asking;

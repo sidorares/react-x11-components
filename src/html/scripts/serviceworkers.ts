@@ -832,13 +832,15 @@ export function installServiceWorkers(
   }
   idlAttributes(ExtendableEvent);
 
-  // `registration.sync`, `periodicSync` and `backgroundFetch`
+  // `registration.sync`, `periodicSync`, `backgroundFetch` and `index`
   const background: Any = D.background({
     KEY,
     EventTarget,
     ExtendableEvent,
     DOMException,
     Request: D.Request,
+    URL: D.URL,
+    base: D.base,
     ask,
     handlerProperty,
     idlAttributes,

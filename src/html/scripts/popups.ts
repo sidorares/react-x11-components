@@ -44,6 +44,7 @@ import type {
 import type { HtmlServiceWorkers } from '../service-workers.js';
 import type { ServiceClient } from './sw-registry.js';
 import { makeHtmlHandle } from '../index.js';
+import type { HtmlHandle } from '../index.js';
 import { reportEndpointsOf, runningScriptAt } from './csp-host.js';
 import {
   determineReferrer,
@@ -73,7 +74,7 @@ import {
   blankDocument,
   trustworthy,
 } from './host.js';
-import type { FramePost } from './host.js';
+import type { FramePost, HandleInternals } from './host.js';
 import type { RunnerSeams, ScriptRunner } from './runner.js';
 import { ScriptEngine } from './engine.js';
 import { SB_DOWNLOADS, SB_ORIGIN, sandboxOfPolicy } from './sandbox.js';
@@ -253,7 +254,13 @@ export interface PopupAsk {
   /** The referrer policy of the link that opened it, where it has one of its
    *  own, which its first document is asked for under. */
   policy?: ReferrerPolicy;
+  /** Whether a Picture-in-Picture window is to be at its first size and not
+   *  the one the last was left at (`preferInitialWindowPlacement`). */
+  initialSize?: boolean;
 }
+
+/** The size each page's last Picture-in-Picture window was left at. */
+const PIP_SIZES = new WeakMap<object, { width: number; height: number }>();
 
 /** A runner made for a document the host asked for. */
 export type MakeRunner = (
@@ -871,6 +878,22 @@ function policyFrom(runner: ScriptRunner): PolicyOf {
   };
 }
 
+/** What a handle answers from where its boxes are, and changes nothing. */
+const MEASURES: ReadonlySet<PropertyKey> = new Set([
+  'elementRect',
+  'elementRects',
+  'elementAt',
+  'pageElementAt',
+  'elementsAt',
+  'offsetRect',
+  'clientBox',
+  'checkVisibility',
+  'innerText',
+  'textRects',
+  // and a frame's document in it, in the same way
+  'viewless',
+]);
+
 /** A handle on no `<Html>`, which answers nothing: a window's until the host
  *  mounts one. */
 const idleHandle = () => makeHtmlHandle({ current: null }, () => {});
@@ -907,6 +930,10 @@ export class Popup implements HtmlPopup {
     (size: { width: number; height: number }) => void
   >();
   private _views: RunnerSeams[] = [];
+  /** A Picture-in-Picture window's greatest size, and who keeps the size it
+   *  is left at. */
+  private readonly _most?: { width: number; height: number };
+  private readonly _left?: (size: { width: number; height: number }) => void;
   private _sheets: string[] = [];
   private _idle = idleHandle();
   private _referred = false;
@@ -941,6 +968,24 @@ export class Popup implements HtmlPopup {
     this.features = ask.features;
     this._width = Math.max(0, Math.floor(ask.features.width ?? 0));
     this._height = Math.max(0, Math.floor(ask.features.height ?? 0));
+    if (opener && ask.features.pictureInPicture) {
+      // smaller than the screen, whatever it asks or is resized to, and two
+      // fifths of it where nothing says (Document Picture-in-Picture, 2.1,
+      // step 11): a page cannot cover the screen with a window kept over all
+      const page = opener.host;
+      const { width, height } = page.screenSize();
+      this._most = {
+        width: Math.floor(width * 0.8),
+        height: Math.floor(height * 0.8),
+      };
+      const last = ask.initialSize ? undefined : PIP_SIZES.get(page);
+      this._width = last?.width ?? (this._width || Math.floor(width * 0.4));
+      this._height = last?.height ?? (this._height || Math.floor(height * 0.4));
+      this._width = Math.min(this._width, this._most.width);
+      this._height = Math.min(this._height, this._most.height);
+      this._left = (size) => void PIP_SIZES.set(page, size);
+      this._left({ width: this._width, height: this._height });
+    }
     this.creator = creator;
     this.referrer = ask.features.noreferrer ? null : creator;
     this.post = ask.post ?? null;
@@ -968,12 +1013,20 @@ export class Popup implements HtmlPopup {
   }
 
   resizeTo(width: number, height: number): void {
-    const w = Math.max(0, Math.floor(Number(width) || 0));
-    const h = Math.max(0, Math.floor(Number(height) || 0));
+    const { _most: most } = this;
+    const w = Math.min(
+      Math.max(0, Math.floor(Number(width) || 0)),
+      most?.width ?? Infinity,
+    );
+    const h = Math.min(
+      Math.max(0, Math.floor(Number(height) || 0)),
+      most?.height ?? Infinity,
+    );
     if (w === this._width && h === this._height) return;
     this._width = w;
     this._height = h;
     const size = { width: w, height: h };
+    this._left?.(size);
     for (const listener of [...this._resizes]) listener(size);
   }
 
@@ -1079,9 +1132,55 @@ export class Popup implements HtmlPopup {
    *  mounted, and that view's after, as a frame's do (`bindFrame`). */
   seams(opener: RunnerSeams): RunnerSeams {
     const current = (): RunnerSeams => this._views.at(-1) ?? opener;
+    // what is measured in it before then is read in a view no window draws,
+    // as a frame's is (`DomHost._viewless`): a page that opens a window,
+    // writes into it and measures, in one task, finds it laid out
+    let standIn: { view: HtmlHandle; width: number; height: number } | null =
+      null;
+    const measured = (): HtmlHandle | null => {
+      const host = this.initial?.host;
+      if (!host) return null;
+      const { width, height } = viewport();
+      if (standIn?.width === width && standIn.height === height) {
+        return standIn.view;
+      }
+      const view = (
+        opener.handle as HtmlHandle & Partial<HandleInternals>
+      ).viewless?.(
+        host.document,
+        { width, height },
+        host.documentBaseUrl(),
+        'UTF-8',
+        undefined,
+        false,
+        () => host.viewOriginOf(host.document),
+      );
+      standIn = view ? { view, width, height } : null;
+      return view ?? null;
+    };
+    /** Whether a view is mounted and its pane has a size. */
+    const laidOut = (): boolean => !!this._views.at(-1)?.viewport().width;
+    const viewport: RunnerSeams['viewport'] = () => {
+      const v = current().viewport();
+      return laidOut()
+        ? v
+        : {
+            ...v,
+            width: this._width || v.width,
+            height: this._height || v.height,
+            scrollX: 0,
+            scrollY: 0,
+          };
+    };
     const handle = new Proxy({} as RunnerSeams['handle'], {
-      get: (_, key) =>
-        Reflect.get(this._views.at(-1)?.handle ?? this._idle, key),
+      get: (_, key) => {
+        if (key === 'refresh') standIn = null;
+        return Reflect.get(
+          (MEASURES.has(key) && !laidOut() && measured()) ||
+            (this._views.at(-1)?.handle ?? this._idle),
+          key,
+        );
+      },
     });
     const adopt = (sheets: string[]): void => {
       this._sheets = sheets;
@@ -1131,6 +1230,7 @@ export class Popup implements HtmlPopup {
     return new Proxy({} as RunnerSeams, {
       get: (_, key) => {
         if (key === 'handle') return handle;
+        if (key === 'viewport') return viewport;
         if (key === 'adopt') return adopt;
         if (key === 'navigate') return navigate;
         if (key === 'stopWindow') return stopWindow;
