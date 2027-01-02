@@ -47,6 +47,8 @@ import type { installNavigatorApis } from './navigator-apis.js';
 import type { installMachineApis } from './machine-apis.js';
 import type { installShapedText } from './shaped-text.js';
 import type { installPeripheralApis } from './peripheral-apis.js';
+import type { installBluetoothApis } from './bluetooth-apis.js';
+import type { DeviceIdl, installDeviceIdl } from './device-idl.js';
 import type { installUsbApis } from './usb-apis.js';
 import type { installSensors } from './sensors.js';
 import type { installPressure } from './pressure.js';
@@ -156,7 +158,9 @@ export function installDom(
   peripheralApisApi: typeof installPeripheralApis,
   machineApisApi: typeof installMachineApis,
   shapedTextApi: typeof installShapedText,
+  deviceIdlApi: typeof installDeviceIdl,
   usbApisApi: typeof installUsbApis,
+  bluetoothApisApi: typeof installBluetoothApis,
   sensorsApi: typeof installSensors,
   pressureApi: typeof installPressure,
   mediaRecorderApi: typeof installMediaRecorder,
@@ -34210,6 +34214,93 @@ export function installDom(
       enumerable: true,
     });
   }
+  // --- a page's profiler ----------------------------------------------------
+  //
+  // JS Self-Profiling: the host samples the thread and cuts what it finds to
+  // this realm's own functions (`profiler.ts`), and hands over a trace once
+  // it is asked to stop.
+  interface ProfilerState {
+    id: number;
+    interval: number;
+    stopped: boolean;
+  }
+  const PROFILERS = new WeakMap<object, ProfilerState>();
+  /** Those whose buffer may yet fill, which hear of it. */
+  const profiling = new Map<number, Any>();
+  let profilerIds = 0;
+  class Profiler extends EventTarget {
+    constructor(options: Any) {
+      super();
+      const what = "Failed to construct 'Profiler'";
+      if (!arguments.length) {
+        throw new TypeError(
+          `${what}: 1 argument required, but only 0 present.`,
+        );
+      }
+      if (
+        options != null &&
+        typeof options !== 'object' &&
+        typeof options !== 'function'
+      ) {
+        throw new TypeError(
+          `${what}: The provided value is not of type 'ProfilerInitOptions'.`,
+        );
+      }
+      // in the order Web IDL reads a dictionary's members
+      const most = options?.maxBufferSize;
+      if (most === undefined) {
+        throw new TypeError(
+          `${what}: Failed to read the 'maxBufferSize' property from 'ProfilerInitOptions': Required member is undefined.`,
+        );
+      }
+      const held = unsignedLong(most);
+      const given = options.sampleInterval;
+      const interval = Number(given);
+      if (given === undefined || !Number.isFinite(interval)) {
+        throw new TypeError(
+          `${what}: Failed to read the 'sampleInterval' property from 'ProfilerInitOptions': ${given === undefined ? 'Required member is undefined' : 'The provided double value is non-finite'}.`,
+        );
+      }
+      if (interval < 0) {
+        throw new RangeError(`${what}: Expected non-negative sample interval`);
+      }
+      const id = ++profilerIds;
+      const at = call('profilerStart', id, interval, held);
+      if (typeof at !== 'number') {
+        throw new DOMException(
+          `${what}: JS profiling is disabled by Document Policy, or not available.`,
+          'NotAllowedError',
+        );
+      }
+      PROFILERS.set(this, { id, interval: at, stopped: false });
+      profiling.set(id, this);
+    }
+    get sampleInterval(): number {
+      return PROFILERS.get(this)!.interval;
+    }
+    get stopped(): boolean {
+      return PROFILERS.get(this)!.stopped;
+    }
+    stop(): Promise<Any> {
+      const state = PROFILERS.get(this)!;
+      if (state.stopped) {
+        return Promise.reject(
+          new DOMException('Profiler already stopped.', 'InvalidStateError'),
+        );
+      }
+      state.stopped = true;
+      profiling.delete(state.id);
+      const trace = call('profilerStop', state.id);
+      return Promise.resolve(JSON.parse(String(trace)));
+    }
+  }
+  idlAttributes(Profiler);
+  idlOperations(Profiler, {}, ['stop']);
+  Object.defineProperty(Profiler.prototype, Symbol.toStringTag, {
+    value: 'Profiler',
+    configurable: true,
+  });
+
   /** A media element's one `RemotePlayback` (`[SameObject]`). */
   const remotePlaybackOf = (media: Any): Any => {
     let remote = remotePlaybacks.get(media);
@@ -41634,6 +41725,9 @@ export function installDom(
     /** Storage Access API 3.2: whether this document has access to its
      *  unpartitioned cookies, as the host decides (`DomHost._storageAccess`),
      *  answered in a task. */
+    hasUnpartitionedCookieAccess(): Any {
+      return this.hasStorageAccess();
+    }
     hasStorageAccess(): Any {
       if (!(this instanceof Document)) {
         return Promise.reject(new TypeError('Illegal invocation'));
@@ -41656,14 +41750,30 @@ export function installDom(
      *  top-level or same-site document, to one the user granted the
      *  `storage-access` permission to, and asks the user, behind a press
      *  of theirs, where it is still a question. A refusal spends the
-     *  user's activation. */
-    requestStorageAccess(): Any {
+     *  user's activation. Asked for `types`, it answers a handle to what
+     *  they name of its origin's own storage (Extending the Storage Access
+     *  API to Non-Cookie Storage), and the cookies only where they do. */
+    requestStorageAccess(types?: Any): Any {
       if (!(this instanceof Document)) {
         return Promise.reject(new TypeError('Illegal invocation'));
       }
-      return new Promise((ok, fail) => {
+      return new Promise((settle, fail) => {
+        const asked = types === undefined ? null : storageTypes(types);
+        if (asked && !asked.size) {
+          throw new DOMException(
+            'You must request access for at least one storage/communication medium.',
+            'InvalidStateError',
+          );
+        }
+        const ok = (): void => settle(asked ? storageHandle(asked) : undefined);
         const ask = ++storageAccessSeq;
-        const answer = call('storageAccess', 'request', this._id, ask);
+        const answer = call(
+          'storageAccess',
+          'request',
+          this._id,
+          ask,
+          `${!asked || asked.has('cookies') ? 'c' : ''}${asked ? 'h' : ''}`,
+        );
         if (answer === 'invalid') {
           fail(
             new DOMException(
@@ -41681,7 +41791,7 @@ export function installDom(
         // navigation under way puts another document here: a frame's goes in
         // parallel first (HTML 7.4.2.2), and its first document is still the
         // one that asked (WPT's srcdoc-lifecycle-crash-crbug-1472607)
-        if (answer === 'granted') ok(undefined);
+        if (answer === 'granted') ok();
         else storageAccessSettle({ ok, fail }, false);
       });
     }
@@ -45999,6 +46109,7 @@ export function installDom(
     // Storage Access API's operations (3.2), enumerable as Web IDL has
     // them (3.7.7)
     'hasStorageAccess',
+    'hasUnpartitionedCookieAccess',
     'requestStorageAccess',
   ]) {
     Object.defineProperty(Document.prototype, name, { enumerable: true });
@@ -56963,6 +57074,7 @@ export function installDom(
     'FormDataEvent',
     // nor a close request (HTML 6.10.3)
     'CloseWatcher',
+    'StorageAccessHandle',
     'Location',
     'Navigator',
     'Audio',
@@ -57505,15 +57617,20 @@ export function installDom(
         typeof url === 'string' &&
         /^blob:/.test(url) &&
         !ttOf?.required &&
-        !!call('sharedWorkerRuns', url, name);
+        !!call('sharedWorkerRuns', url, name, storageFirst);
       const { resolved, source } = runs
         ? { resolved: url as string, source: null }
         : workerScript(url, 'SharedWorker');
-      const key = `${resolved}\u0000${name}`;
+      const first = storageFirst;
+      const key = `${first ? '!' : ''}${resolved}\u0000${name}`;
       let id = sharedThreads.get(key);
       // one of that script and name with other options is no connection to
       // it: the new one hears `error`, a task later, and its port nothing
-      if (id !== undefined && sharedOptions.get(id) !== optionsKey) {
+      // and a handle's is its origin's own, which another key's blob is not
+      if (
+        (id !== undefined && sharedOptions.get(id) !== optionsKey) ||
+        (first && /^blob:/.test(resolved) && !call('blobFirst', resolved))
+      ) {
         SHARED_PORTS.set(this, madePort());
         failWorker(this);
         return;
@@ -57528,6 +57645,7 @@ export function installDom(
               name,
               credentials,
               shared: true,
+              ...(first && { first }),
               sharedOptions: optionsKey,
               ...(allow && { allow }),
               ...(extendedLifetime && { extended: true }),
@@ -59181,7 +59299,16 @@ export function installDom(
   const idbDatabases = new Map<string, IdbData>();
   /** About how many bytes the origin's databases hold, for
    *  `navigator.storage.estimate()`: the host's to say, which holds them. */
-  const idbUsage = (): number => Number(call('idb', 'usage')) || 0;
+  /** What a database of a storage access handle's is named by here and at the
+   *  host: one of its origin's own. */
+  const IDB_FIRST_NAME = '\u0000first:';
+  const IDB_FIRST = new WeakSet<object>();
+  const idbNamed = (factory: object, name: string): string =>
+    IDB_FIRST.has(factory) ? IDB_FIRST_NAME + name : name;
+  const idbShown = (name: string): string =>
+    name.startsWith(IDB_FIRST_NAME) ? name.slice(IDB_FIRST_NAME.length) : name;
+  const idbUsage = (first: boolean): number =>
+    Number(call('idb', 'usage', first ? IDB_FIRST_NAME : undefined)) || 0;
 
   /** Keys as their encodings, which sort as the keys do (`idb-codec.ts`):
    *  what the host keeps records and index entries by. */
@@ -59273,7 +59400,17 @@ export function installDom(
         return;
       }
       const fresh = idbFromHost(data.name);
-      if (!fresh) return;
+      if (!fresh) {
+        // one that was there is gone with its origin's storage: what was
+        // open on it closes abnormally (IndexedDB 3, 5.2, "forced")
+        if (!data.stamp) return;
+        idbDatabases.delete(data.name);
+        for (const db of [...data.connections] as Any[]) {
+          db.close();
+          setTimer(() => dispatchTask(db, new Event('close')), 0, [], false);
+        }
+        return;
+      }
       if (fresh.version === data.version) {
         data.stores = fresh.stores;
         data.stamp = fresh.stamp;
@@ -59364,16 +59501,18 @@ export function installDom(
    *  in it the host's to keep apart where it keeps them so. */
   const idbSerialize = (
     value: Any,
+    apart: boolean,
   ): { text: string; aside: IdbAside; ids: string[] } => {
     const aside: IdbAside = [];
     const ids: string[] = [];
-    const text = idbBlobsApart()
-      ? serializeClone(value, undefined, undefined, (blob) => {
-          const id = idbBlobAside(blob, aside);
-          if (id) ids.push(id);
-          return id;
-        })
-      : serializeClone(value);
+    const text =
+      apart && idbBlobsApart()
+        ? serializeClone(value, undefined, undefined, (blob) => {
+            const id = idbBlobAside(blob, aside);
+            if (id) ids.push(id);
+            return id;
+          })
+        : serializeClone(value);
     return { text, aside, ids };
   };
 
@@ -59609,7 +59748,7 @@ export function installDom(
       this._data = data;
     }
     get name(): string {
-      return this._data.name;
+      return idbShown(this._data.name);
     }
     get version(): number {
       return this._data.version;
@@ -59727,6 +59866,12 @@ export function installDom(
       // what another document committed since, where nothing of this
       // realm's is under way
       idbRefresh(this._data);
+      if (this._closed) {
+        throw new DOMException(
+          'The database connection is closed.',
+          'InvalidStateError',
+        );
+      }
       const tx = new IDBTransaction(this, [...new Set(list)], mode);
       tx._durability = durability;
       return tx;
@@ -60342,8 +60487,12 @@ export function installDom(
               unique.push(index.id);
             }
           }
-          const { text, aside, ids } = idbSerialize(clone);
           const tx = this._tx;
+          // the host keeps a blob apart by this document's own key
+          const { text, aside, ids } = idbSerialize(
+            clone,
+            !tx._db._data.name.startsWith(IDB_FIRST_NAME),
+          );
           tx._writes += 1;
           const refused = call(
             'idb',
@@ -61122,7 +61271,7 @@ export function installDom(
     );
   class IDBFactory {
     open(name: Any, version?: Any): Any {
-      const dbName = str(name);
+      const dbName = idbNamed(this, str(name));
       let wanted: number | undefined;
       if (version !== undefined) {
         // `[EnforceRange] unsigned long long` (Web IDL 3.2.4.9): a finite
@@ -61225,7 +61374,7 @@ export function installDom(
       return request;
     }
     deleteDatabase(name: Any): Any {
-      const dbName = str(name);
+      const dbName = idbNamed(this, str(name));
       if (idbOpaque()) throw idbRefused();
       const request = new IDBOpenDBRequest();
       idbEnqueue(dbName, (next) => {
@@ -61258,13 +61407,17 @@ export function installDom(
       if (idbOpaque()) return Promise.reject(idbRefused());
       const all = new Map<string, number>();
       try {
-        for (const d of JSON.parse(str(call('idb', 'list')) || '[]')) {
+        const first = IDB_FIRST.has(this) ? IDB_FIRST_NAME : undefined;
+        for (const d of JSON.parse(str(call('idb', 'list', first)) || '[]')) {
           all.set(str(d.name), Number(d.version));
         }
       } catch {
         // this realm's alone
       }
-      for (const d of idbDatabases.values()) all.set(d.name, d.version);
+      for (const d of idbDatabases.values()) {
+        const name = idbShown(d.name);
+        if (idbNamed(this, name) === d.name) all.set(name, d.version);
+      }
       return Promise.resolve(
         [...all].map(([name, version]) => ({ name, version })),
       );
@@ -61545,8 +61698,9 @@ export function installDom(
   /** `localStorage` and `sessionStorage`, kept by the host per origin. */
   /** Which storage a `Storage` is: the object and the proxy a page holds
    *  both, since the methods are the prototype's and run with either. */
-  const storageKinds = new WeakMap<object, 'local' | 'session'>();
-  const kindOf = (store: Any): 'local' | 'session' => {
+  type StorageKind = 'local' | 'session' | 'local!' | 'session!';
+  const storageKinds = new WeakMap<object, StorageKind>();
+  const kindOf = (store: Any): StorageKind => {
     const kind = storageKinds.get(store);
     if (!kind) throw new TypeError('Illegal invocation');
     return kind;
@@ -61555,11 +61709,11 @@ export function installDom(
    *  any string, a NUL among them. */
   /** An item's value, or null: the host marks it, as a value may start
    *  with what the bridge reads as an error. */
-  const storageItem = (kind: 'local' | 'session', key: string): Any => {
+  const storageItem = (kind: StorageKind, key: string): Any => {
     const marked = call('storage', kind, 'get', key);
     return typeof marked === 'string' ? marked.slice(1) : null;
   };
-  const storageKeys = (kind: 'local' | 'session'): string[] => {
+  const storageKeys = (kind: StorageKind): string[] => {
     const s = call('storage', kind, 'keys');
     return typeof s === 'string' && s ? (JSON.parse(s) as string[]) : [];
   };
@@ -61605,7 +61759,7 @@ export function installDom(
    *  prototype chain (the named property visibility algorithm, since
    *  `Storage` has no `[LegacyOverrideBuiltIns]`), and what a page sets,
    *  defines or deletes by a string goes to the items. */
-  const storage = (kind: 'local' | 'session'): Any => {
+  const storage = (kind: StorageKind): Any => {
     const target = Object.create(Storage.prototype);
     storageKinds.set(target, kind);
     const item = (key: string): Any => storageItem(kind, key) ?? undefined;
@@ -64166,50 +64320,81 @@ export function installDom(
       if (!makingPermissions) throw new TypeError('Illegal constructor');
     }
     query(descriptor: Any): Any {
+      return new Promise((resolve) =>
+        resolve(permissionFor('query', descriptor)),
+      );
+    }
+    /** Asks the user for what is still a question (Requesting Permissions,
+     *  3): behind a press or a key of theirs, as every question here is, and
+     *  else the status as it stands. */
+    request(descriptor: Any): Any {
       return new Promise((resolve) => {
-        if (typeof descriptor !== 'object' || descriptor === null) {
-          throw new TypeError(
-            "Failed to execute 'query' on 'Permissions': parameter 1 is not of type 'PermissionDescriptor'.",
-          );
+        const status = permissionFor('request', descriptor);
+        if (
+          workerGlobal ||
+          !hasTransientActivation() ||
+          status.state !== 'prompt'
+        ) {
+          return resolve(status);
         }
-        const named = descriptor.name;
-        if (named === undefined) {
-          throw new TypeError(
-            "Failed to execute 'query' on 'Permissions': Required member is undefined.",
-          );
-        }
-        const name = str(named);
-        if (!isPermissionName(name)) {
-          throw new TypeError(
-            `Failed to execute 'query' on 'Permissions': The provided value '${name}' is not a valid enum value of type PermissionName.`,
-          );
-        }
-        // a descriptor of `midi`'s is its own type, read over again
-        // (Permissions 7.1, Web MIDI 11)
-        if (name === 'midi') void descriptor.name;
-        const moves = name === 'camera' && !!descriptor.panTiltZoom;
-        if (call('fullyActive') === false) {
-          throw new DOMException(
-            'The document is not fully active.',
-            'InvalidStateError',
-          );
-        }
-        makingPermissions = true;
-        try {
-          const status = new PermissionStatus();
-          status._name = name;
-          status._asks = moves ? 'pan-tilt-zoom' : name;
-          resolve(status);
-        } finally {
-          makingPermissions = false;
-        }
+        NOTE.ask(status._asks, () => resolve(status));
+      });
+    }
+    /** Gives up what the user allowed (Relinquishing Permissions, 3), where
+     *  the host lets a page (`HtmlPermissions.revoke`). */
+    revoke(descriptor: Any): Any {
+      return new Promise((resolve) => {
+        const status = permissionFor('revoke', descriptor);
+        call('permissionRevoke', status._asks);
+        resolve(status);
       });
     }
   }
+  /** The status a descriptor names, for the operation it was handed to. */
+  const permissionFor = (what: string, descriptor: Any): Any => {
+    if (typeof descriptor !== 'object' || descriptor === null) {
+      throw new TypeError(
+        `Failed to execute '${what}' on 'Permissions': parameter 1 is not of type 'PermissionDescriptor'.`,
+      );
+    }
+    const named = descriptor.name;
+    if (named === undefined) {
+      throw new TypeError(
+        `Failed to execute '${what}' on 'Permissions': Required member is undefined.`,
+      );
+    }
+    const name = str(named);
+    if (!isPermissionName(name)) {
+      throw new TypeError(
+        `Failed to execute '${what}' on 'Permissions': The provided value '${name}' is not a valid enum value of type PermissionName.`,
+      );
+    }
+    // a descriptor of `midi`'s is its own type, read over again
+    // (Permissions 7.1, Web MIDI 11)
+    if (name === 'midi') void descriptor.name;
+    const moves = name === 'camera' && !!descriptor.panTiltZoom;
+    if (call('fullyActive') === false) {
+      throw new DOMException(
+        'The document is not fully active.',
+        'InvalidStateError',
+      );
+    }
+    makingPermissions = true;
+    try {
+      const status = new PermissionStatus();
+      status._name = name;
+      status._asks = moves ? 'pan-tilt-zoom' : name;
+      return status;
+    } finally {
+      makingPermissions = false;
+    }
+  };
   /** What a permission is for this document, as the host has it. */
   const permissionState = (name: string): string =>
     str(call('permission', name) ?? 'denied');
-  Object.defineProperty(Permissions.prototype, 'query', { enumerable: true });
+  for (const key of ['query', 'request', 'revoke']) {
+    Object.defineProperty(Permissions.prototype, key, { enumerable: true });
+  }
   const madePermissions = (): Any => {
     makingPermissions = true;
     try {
@@ -65422,6 +65607,9 @@ export function installDom(
 
   // --- BroadcastChannel (HTML 9.5) -------------------------------------------
 
+  /** Whether what is being made is a storage access handle's: its origin's
+   *  own, where a third party's would be its own key's. */
+  let storageFirst = false;
   let channelSeq = 0;
   const channelsOpen = new Map<number, Any>();
   class BroadcastChannel extends EventTarget {
@@ -65442,7 +65630,7 @@ export function installDom(
       this._name = str(name);
       this._id = channelSeq += 1;
       channelsOpen.set(this._id, this);
-      call('bcOpen', this._id, this._name);
+      call('bcOpen', this._id, this._name, storageFirst);
     }
     get name(): string {
       return this._name;
@@ -65534,6 +65722,8 @@ export function installDom(
   /** The lock managers this realm made, which an operation is called on or
    *  rejects with a `TypeError` (Web IDL 3.7.6, a promise operation). */
   const LOCK_MANAGERS = new WeakSet<object>();
+  /** And a storage access handle's, whose locks are its origin's own. */
+  const FIRST_LOCKS = new WeakSet<object>();
   const locksInactive = (on: string): Any =>
     new DOMException(
       `Failed to execute '${on}' on 'LockManager': The document is not fully active.`,
@@ -65608,11 +65798,12 @@ export function installDom(
           return;
         }
         const id = (lockSeq += 1);
+        const first = FIRST_LOCKS.has(this);
         let held = false;
         let stolen = false;
         const release = (): void => {
           lockRequests.delete(id);
-          call('lockRelease', id);
+          call('lockRelease', id, first);
         };
         lockRequests.set(id, {
           granted() {
@@ -65651,7 +65842,7 @@ export function installDom(
             reject(signal.reason);
           });
         }
-        const flags = `${ifAvailable ? 'i' : ''}${steal ? 's' : ''}`;
+        const flags = `${ifAvailable ? 'i' : ''}${steal ? 's' : ''}${first ? 'f' : ''}`;
         let asked: Any;
         try {
           asked = call(
@@ -65681,7 +65872,9 @@ export function installDom(
       }
       if (!locksActive(this)) return Promise.reject(locksInactive('query'));
       try {
-        return Promise.resolve(JSON.parse(str(call('lockQuery'))));
+        return Promise.resolve(
+          JSON.parse(str(call('lockQuery', FIRST_LOCKS.has(this)))),
+        );
       } catch (error) {
         return Promise.reject(error);
       }
@@ -65706,17 +65899,21 @@ export function installDom(
    *  page's, a frame's window's and a worker's, so a frame put back has a
    *  new one with its new navigator. */
   const lockManagers = new WeakMap<object, Any>();
+  const madeLockManager = (): Any => {
+    makingLock = true;
+    try {
+      const made = new LockManager();
+      LOCK_MANAGERS.add(made);
+      return made;
+    } finally {
+      makingLock = false;
+    }
+  };
   const locksOf = (nav: object): Any => {
     let made = lockManagers.get(nav);
     if (!made) {
-      makingLock = true;
-      try {
-        made = new LockManager();
-      } finally {
-        makingLock = false;
-      }
+      made = madeLockManager();
       made._docOf = NAVIGATOR_DOCS.get(nav) ?? null;
-      LOCK_MANAGERS.add(made);
       lockManagers.set(nav, made);
     }
     return made;
@@ -70033,6 +70230,142 @@ export function installDom(
   >();
   /** A request's answer, in a task: a refusal spends the user's activation
    *  (Storage Access API 3.2, "process permission state"). */
+  const STORAGE_TYPES = [
+    'cookies',
+    'sessionStorage',
+    'localStorage',
+    'indexedDB',
+    'locks',
+    'caches',
+    'getDirectory',
+    'estimate',
+    'createObjectURL',
+    'revokeObjectURL',
+    'BroadcastChannel',
+    'SharedWorker',
+  ];
+  /** A `StorageAccessTypes` dictionary's, `all` of them where it says so. */
+  const storageTypes = (types: Any): Set<string> => {
+    if (
+      types !== null &&
+      typeof types !== 'object' &&
+      typeof types !== 'function'
+    ) {
+      throw new TypeError(
+        "Failed to execute 'requestStorageAccess' on 'Document': The provided value is not of type 'StorageAccessTypes'.",
+      );
+    }
+    const all = !!types?.all;
+    return new Set(STORAGE_TYPES.filter((type) => !!types?.[type] || all));
+  };
+  /** What a handle was granted, and what it handed out (`[SameObject]`). */
+  const STORAGE_HANDLES = new WeakMap<object, Set<string>>();
+  const firstStores = new Map<string, Any>();
+  /** A store of the origin's own, made once for the realm: what each asks of
+   *  the host says so, and the host holds it to the grant (`_keyFor`). */
+  const firstStore = (handle: Any, type: string, make: () => Any): Any => {
+    const granted = STORAGE_HANDLES.get(handle);
+    if (!granted) throw new TypeError('Illegal invocation');
+    if (!granted.has(type)) {
+      throw new DOMException(
+        `${type} was not requested when the handle was obtained.`,
+        'SecurityError',
+      );
+    }
+    let store = firstStores.get(type);
+    if (store === undefined) {
+      storageFirst = true;
+      try {
+        store = make();
+      } finally {
+        storageFirst = false;
+      }
+    }
+    return store;
+  };
+  const keptFirst = (handle: Any, type: string, make: () => Any): Any => {
+    const store = firstStore(handle, type, make);
+    firstStores.set(type, store);
+    return store;
+  };
+  // as it is before a page can replace it
+  const makeObjectURL: Any = URL.createObjectURL;
+  class StorageAccessHandle {
+    constructor() {
+      throw new TypeError('Illegal constructor');
+    }
+    get sessionStorage(): Any {
+      return keptFirst(this, 'sessionStorage', () => storage('session!'));
+    }
+    get localStorage(): Any {
+      return keptFirst(this, 'localStorage', () => storage('local!'));
+    }
+    get indexedDB(): Any {
+      return keptFirst(this, 'indexedDB', () => {
+        const factory = new IDBFactory();
+        IDB_FIRST.add(factory);
+        return factory;
+      });
+    }
+    get locks(): Any {
+      return keptFirst(this, 'locks', () => {
+        const manager = madeLockManager();
+        FIRST_LOCKS.add(manager);
+        return manager;
+      });
+    }
+    get caches(): Any {
+      return keptFirst(this, 'caches', () => CACHES.firstCaches());
+    }
+    async getDirectory(): Promise<Any> {
+      return firstStore(this, 'getDirectory', () => STORAGE.firstDirectory());
+    }
+    async estimate(): Promise<Any> {
+      return firstStore(this, 'estimate', () => STORAGE.firstEstimate());
+    }
+    createObjectURL(obj: Any): string {
+      return firstStore(this, 'createObjectURL', () => {
+        const url = makeObjectURL(obj);
+        call('blobFirst', url, true);
+        return url;
+      });
+    }
+    revokeObjectURL(url: Any): void {
+      firstStore(this, 'revokeObjectURL', () => {
+        const href = str(url);
+        if (!blobUrls.delete(href) && /^blob:/i.test(href)) {
+          call('blobRevoke', href, true);
+        }
+      });
+    }
+    BroadcastChannel(name: Any): Any {
+      return firstStore(this, 'BroadcastChannel', () => {
+        return new BroadcastChannel(name);
+      });
+    }
+    SharedWorker(url: Any, options: Any = {}): Any {
+      return firstStore(this, 'SharedWorker', () => {
+        return new SharedWorker(url, options);
+      });
+    }
+  }
+  idlAttributes(StorageAccessHandle);
+  idlOperations(
+    StorageAccessHandle,
+    {
+      createObjectURL: 1,
+      revokeObjectURL: 1,
+      BroadcastChannel: 1,
+      SharedWorker: 1,
+    },
+    ['getDirectory', 'estimate'],
+  );
+  const storageHandle = (granted: Set<string>): Any => {
+    const handle = Object.create(StorageAccessHandle.prototype);
+    STORAGE_HANDLES.set(handle, granted);
+    return handle;
+  };
+
   const storageAccessSettle = (
     ask: { ok: (v?: Any) => void; fail: (e: Any) => void },
     granted: boolean,
@@ -77008,6 +77341,7 @@ export function installDom(
     FontFaceSet,
     FontFaceSetLoadEvent,
     PerformanceObserver,
+    Profiler,
     PerformanceNavigation,
     PerformanceObserverEntryList,
     MessageEvent,
@@ -77050,6 +77384,7 @@ export function installDom(
     EventSource,
     BroadcastChannel,
     CloseWatcher,
+    StorageAccessHandle,
     TransformStreamDefaultController,
     TextDecoderStream,
     TextEncoderStream,
@@ -77402,8 +77737,8 @@ export function installDom(
     streams: streamInternals as Any,
     WritableStream,
     WritableStreamDefaultWriter,
-    idbUsage: () => idbUsage(),
-    cacheUsage: () => CACHES.usage(),
+    idbUsage: (first: boolean) => idbUsage(first),
+    cacheUsage: (first: boolean) => CACHES.usage(first),
     task: (fn: () => void) => {
       setTimer(fn, 0, [], false);
     },
@@ -80266,45 +80601,49 @@ export function installDom(
   const usbIsView = ArrayBuffer.isView;
   const usbStringify = JSON.stringify;
   let usbMade: ReturnType<typeof installUsbApis> | null = null;
-  const usbApis = (): Any =>
-    (usbMade ??= usbApisApi({
-      call: call as Any,
-      EventTarget,
-      Event,
-      DOMException,
+  let deviceIdl: DeviceIdl | null = null;
+  const usbDeps = () => ({
+    call: call as Any,
+    EventTarget,
+    Event,
+    DOMException,
+    Promise: UsbPromise,
+    Map,
+    Uint8Array: UsbBytes,
+    DataView: UsbView,
+
+    stringify: usbStringify,
+    idl: (deviceIdl ??= deviceIdlApi({
       Promise: UsbPromise,
-      Map,
       Uint8Array: UsbBytes,
-      DataView: UsbView,
       isView: usbIsView,
-      stringify: usbStringify,
       idlAttributes,
-      handlerProperty,
-      fire: (target: Any, event: Any) => {
-        dispatch(target, asTrusted(event));
-      },
-      docOf: (nav: Any) => {
-        const of = NAVIGATOR_DOCS.get(nav);
-        return of ? (of() ?? null) : undefined;
-      },
-      active: (doc: Any) =>
-        !!doc &&
-        !doc._unloaded &&
-        (doc === document
-          ? call('fullyActive') !== false
-          : activeToTheTop(doc)),
-      allowed: (feature: string, doc: Any, quiet = false) =>
-        call(
-          quiet ? 'featureAllowed' : 'featureUsed',
-          feature,
-          !doc || doc === document ? undefined : idOf(doc),
-        ) === true,
-      docId: (doc: Any) => (doc ? idOf(doc) : undefined),
-      hasTransientActivation: () => hasTransientActivation(),
-      bytesOfBase64,
-      base64OfBytes,
-      worker: workerGlobal,
-    }));
+    })),
+    handlerProperty,
+    fire: (target: Any, event: Any) => {
+      dispatch(target, asTrusted(event));
+    },
+    docOf: (nav: Any) => {
+      const of = NAVIGATOR_DOCS.get(nav);
+      return of ? (of() ?? null) : undefined;
+    },
+    active: (doc: Any) =>
+      !!doc &&
+      !doc._unloaded &&
+      (doc === document ? call('fullyActive') !== false : activeToTheTop(doc)),
+    allowed: (feature: string, doc: Any, quiet = false) =>
+      call(
+        quiet ? 'featureAllowed' : 'featureUsed',
+        feature,
+        !doc || doc === document ? undefined : idOf(doc),
+      ) === true,
+    docId: (doc: Any) => (doc ? idOf(doc) : undefined),
+    hasTransientActivation: () => hasTransientActivation(),
+    bytesOfBase64,
+    base64OfBytes,
+  });
+  const usbApis = (): Any =>
+    (usbMade ??= usbApisApi({ ...usbDeps(), worker: workerGlobal }));
   // nothing the page has touched, nothing to tell it of
   navigatorEntries.push([
     '__usb',
@@ -80359,6 +80698,60 @@ export function installDom(
     lateInterfaces(USB_INTERFACES, () => usbApis().classes);
   };
   placeUsbApis();
+
+  // --- Web Bluetooth -----------------------------------------------------------
+  //
+  // `bluetooth-apis.ts`: `navigator.bluetooth` over the host's devices (the
+  // `bluetooth` op and `__bluetooth` entry), in a window alone.
+  const bluetoothParse = JSON.parse;
+  let bluetoothMade: ReturnType<typeof installBluetoothApis> | null = null;
+  const bluetoothApis = (): Any =>
+    (bluetoothMade ??= bluetoothApisApi({
+      ...usbDeps(),
+      Set,
+      parse: bluetoothParse,
+      fireAt: (targets: Any[], event: Any) => {
+        fireAt(targets, event);
+      },
+    }));
+  navigatorEntries.push([
+    '__bluetooth',
+    () => {
+      const message = input();
+      bluetoothMade?.told(message);
+    },
+  ]);
+  const BLUETOOTH_INTERFACES = [
+    'Bluetooth',
+    'BluetoothDevice',
+    'BluetoothRemoteGATTServer',
+  ];
+  /** `navigator.bluetooth` and its interfaces, a secure context's alone, and
+   *  `BluetoothUUID`, any window's. */
+  const placeBluetoothApis = (): void => {
+    const own = Object.getPrototypeOf(navigator);
+    const proto = own === Object.prototype ? navigator : own;
+    delete proto.bluetooth;
+    for (const name of BLUETOOTH_INTERFACES) delete G[name];
+    delete G.BluetoothUUID;
+    if (workerGlobal) return;
+    lateInterfaces(['BluetoothUUID'], () => bluetoothApis().classes);
+    if (call('secureContext') !== true) return;
+    const get = function (this: Any): Any {
+      if (NAVIGATOR_DOCS.get(this) === undefined) {
+        throw new TypeError('Illegal invocation');
+      }
+      return bluetoothApis().bluetooth(this);
+    };
+    Object.defineProperty(get, 'name', { value: 'get bluetooth' });
+    Object.defineProperty(proto, 'bluetooth', {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
+    lateInterfaces(BLUETOOTH_INTERFACES, () => bluetoothApis().classes);
+  };
+  placeBluetoothApis();
 
   // --- a device's motion and environment sensors ---------------------------------
   //
@@ -84046,6 +84439,7 @@ export function installDom(
       placePeripheralApis(service);
       placeMachineApis(!shared && !service);
       placeUsbApis(service);
+      placeBluetoothApis();
       // a dedicated worker's alone of the workers' (Generic Sensor,
       // `[Exposed=(DedicatedWorker, Window)]`)
       if (service || shared) {
@@ -84629,6 +85023,14 @@ export function installDom(
   // where it was told inside the op of the document that changed it
   entry('__storage', () => {
     const [kind, key, oldValue, newValue, url] = input();
+    // an area a storage access handle handed out is its origin's own
+    const storageArea =
+      kind === 'session'
+        ? sessionArea
+        : kind === 'local'
+          ? localArea
+          : firstStores.get(`${kind.slice(0, -1)}Storage`);
+    if (!storageArea) return true;
     setTimer(
       () =>
         dispatch(
@@ -84638,7 +85040,7 @@ export function installDom(
             oldValue,
             newValue,
             url,
-            storageArea: kind === 'session' ? sessionArea : localArea,
+            storageArea,
           }),
         ),
       0,
@@ -85657,6 +86059,13 @@ export function installDom(
   entry('__noteScripts', () => {
     noting = true;
     if (frameTimer) call('frameAt', 'owed');
+  });
+  entry('__profilerFull', () => {
+    const full = profiling.get(input());
+    if (!full) return;
+    const event = new Event('samplebufferfull');
+    event.isTrusted = true;
+    dispatchTask(full, event);
   });
   entry('__longFrame', () => {
     const { whose, frame, ...record } = input();

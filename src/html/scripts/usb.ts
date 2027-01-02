@@ -25,6 +25,7 @@ import type {
   HtmlUsbSetup,
 } from '../usb.js';
 import type { HtmlAbortSignal } from '../devices.js';
+import { DeviceError, DeviceGrants, deviceFailure } from './device-grants.js';
 
 declare const AbortController: new () => {
   signal: HtmlAbortSignal;
@@ -156,65 +157,34 @@ interface Grant {
   serialNumber: string | null;
 }
 
-/** The grants of each seam, by origin: every `<Html>` handed one seam shares
- *  what its user chose, as tabs of a browser do. In memory alone. */
-const GRANTS = new WeakMap<HtmlUsb, Map<string, Grant[]>>();
-
-const grantsOf = (usb: HtmlUsb, origin: string): Grant[] => {
-  let byOrigin = GRANTS.get(usb);
-  if (!byOrigin) GRANTS.set(usb, (byOrigin = new Map()));
-  let grants = byOrigin.get(origin);
-  if (!grants) byOrigin.set(origin, (grants = []));
-  return grants;
-};
+const GRANTS = new DeviceGrants<HtmlUsb, Grant>();
 
 const grantMatches = (g: Grant, d: HtmlUsbDevice): boolean =>
   g.vendorId === d.vendorId &&
   g.productId === d.productId &&
   (g.serialNumber ? g.serialNumber === d.serialNumber : g.id === d.id);
 
-/** An error a page is told by its name. */
-class UsbError extends Error {
-  constructor(name: string, message: string) {
-    super(message);
-    this.name = name;
-  }
-}
-
-const NAMES = new Set([
-  'AbortError',
-  'DataError',
-  'IndexSizeError',
-  'InvalidAccessError',
-  'InvalidStateError',
-  'NetworkError',
-  'NotAllowedError',
-  'NotFoundError',
-  'NotSupportedError',
-  'SecurityError',
-]);
-
-const gone = (): UsbError =>
-  new UsbError('NotFoundError', 'The device was disconnected.');
-const busy = (): UsbError =>
-  new UsbError(
+const gone = (): DeviceError =>
+  new DeviceError('NotFoundError', 'The device was disconnected.');
+const busy = (): DeviceError =>
+  new DeviceError(
     'InvalidStateError',
     'An operation that changes the device state is in progress.',
   );
-const notOpen = (): UsbError =>
-  new UsbError('InvalidStateError', 'The device must be opened first.');
-const unconfigured = (): UsbError =>
-  new UsbError(
+const notOpen = (): DeviceError =>
+  new DeviceError('InvalidStateError', 'The device must be opened first.');
+const unconfigured = (): DeviceError =>
+  new DeviceError(
     'InvalidStateError',
     'The device must have a configuration selected first.',
   );
-const noInterface = (): UsbError =>
-  new UsbError(
+const noInterface = (): DeviceError =>
+  new DeviceError(
     'NotFoundError',
     'The interface number provided is not supported by the device in its current configuration.',
   );
-const noEndpoint = (): UsbError =>
-  new UsbError(
+const noEndpoint = (): DeviceError =>
+  new DeviceError(
     'NotFoundError',
     'The specified endpoint is not part of a claimed and selected alternate interface.',
   );
@@ -281,15 +251,12 @@ export class PageUsb implements UsbPort {
     const answering = this._answer(what, d, args);
     void answering.then(
       (value) => this._send({ id, value, ...this._stateFor(d) }),
-      (error: unknown) => {
-        const name = error instanceof Error ? error.name : '';
+      (error: unknown) =>
         this._send({
           id,
-          error: NAMES.has(name) ? name : 'NetworkError',
-          message: error instanceof Error ? error.message : String(error),
+          ...deviceFailure(error),
           ...this._stateFor(d),
-        });
-      },
+        }),
     );
   }
 
@@ -322,7 +289,7 @@ export class PageUsb implements UsbPort {
   private _granted(device: HtmlUsbDevice): boolean {
     const usb = this._usb();
     if (!usb) return false;
-    return grantsOf(usb, this._origin).some((g) => grantMatches(g, device));
+    return GRANTS.of(usb, this._origin).some((g) => grantMatches(g, device));
   }
 
   private _visible(device: HtmlUsbDevice): boolean {
@@ -452,7 +419,7 @@ export class PageUsb implements UsbPort {
   private _forgetUnnamed(device: HtmlUsbDevice): void {
     const usb = this._usb();
     if (!usb || device.serialNumber) return;
-    const grants = grantsOf(usb, this._origin);
+    const grants = GRANTS.of(usb, this._origin);
     for (let i = grants.length - 1; i >= 0; i--) {
       if (grants[i].id === device.id) grants.splice(i, 1);
     }
@@ -494,8 +461,8 @@ export class PageUsb implements UsbPort {
   }
 
   private async _request(args: Record<string, unknown>): Promise<object> {
-    const none = (): UsbError =>
-      new UsbError(
+    const none = (): DeviceError =>
+      new DeviceError(
         'NotFoundError',
         "Failed to execute 'requestDevice' on 'USB': No device selected.",
       );
@@ -526,7 +493,7 @@ export class PageUsb implements UsbPort {
       chosen && (await this._list()).find((each) => each.id === chosen.id);
     if (!device || this._disposed) throw none();
     if (!this._granted(device)) {
-      grantsOf(usb, this._origin).push({
+      GRANTS.of(usb, this._origin).push({
         id: device.id,
         vendorId: device.vendorId,
         productId: device.productId,
@@ -581,7 +548,7 @@ export class PageUsb implements UsbPort {
         case 'forget':
           return await this._deviceChange(held, async () => {
             const usb = this._seam();
-            const grants = grantsOf(usb, this._origin);
+            const grants = GRANTS.of(usb, this._origin);
             for (let i = grants.length - 1; i >= 0; i--) {
               if (grantMatches(grants[i], held.device)) grants.splice(i, 1);
             }
@@ -596,7 +563,7 @@ export class PageUsb implements UsbPort {
               (c) => c.configurationValue === value,
             );
             if (!config) {
-              throw new UsbError(
+              throw new DeviceError(
                 'NotFoundError',
                 'The configuration value provided is not supported by the device.',
               );
@@ -625,7 +592,7 @@ export class PageUsb implements UsbPort {
           return await this._interfaceChange(held, n, async () => {
             const { connection, iface } = this._interface(held, n);
             if (iface.alternates.some((a) => PROTECTED.has(a.interfaceClass))) {
-              throw new UsbError(
+              throw new DeviceError(
                 'SecurityError',
                 'The requested interface implements a protected class.',
               );
@@ -653,13 +620,13 @@ export class PageUsb implements UsbPort {
             if (
               !iface.alternates.some((a) => a.alternateSetting === alternate)
             ) {
-              throw new UsbError(
+              throw new DeviceError(
                 'NotFoundError',
                 'The alternate setting provided is not supported by the device.',
               );
             }
             if (!held.claimed.has(n)) {
-              throw new UsbError(
+              throw new DeviceError(
                 'InvalidStateError',
                 'The interface has not been claimed.',
               );
@@ -673,7 +640,7 @@ export class PageUsb implements UsbPort {
     } catch (error) {
       // one that failed because the device went says so
       if (held.gone) throw gone();
-      if (error instanceof UsbError) throw error;
+      if (error instanceof DeviceError) throw error;
       const still = await this._list().catch(() => null);
       if (still && !still.some((d) => d.id === held.device.id)) {
         held.gone = true;
@@ -778,7 +745,7 @@ export class PageUsb implements UsbPort {
     if (held.busy) throw busy();
     this._configuration(held);
     if (number > 15) {
-      throw new UsbError(
+      throw new DeviceError(
         'IndexSizeError',
         'The specified endpoint number is out of range.',
       );
@@ -786,7 +753,7 @@ export class PageUsb implements UsbPort {
     const { endpoint, iface } = this._endpoint(held, direction, number);
     if (held.changing.has(iface)) throw busy();
     if (!types.includes(endpoint.type)) {
-      throw new UsbError(
+      throw new DeviceError(
         'InvalidAccessError',
         `The endpoint is not of a type this transfer can use (${endpoint.type}).`,
       );
@@ -806,13 +773,13 @@ export class PageUsb implements UsbPort {
       if (held.changing.has(n)) throw busy();
       const { iface } = this._interface(held, n);
       if (iface.alternates.some((a) => PROTECTED.has(a.interfaceClass))) {
-        throw new UsbError(
+        throw new DeviceError(
           'SecurityError',
           'The requested interface implements a protected class.',
         );
       }
       if (!held.claimed.has(n)) {
-        throw new UsbError(
+        throw new DeviceError(
           'InvalidStateError',
           'The interface has not been claimed.',
         );
@@ -830,7 +797,7 @@ export class PageUsb implements UsbPort {
 
   private _sized(length: number): void {
     if (length > MOST) {
-      throw new UsbError(
+      throw new DeviceError(
         'DataError',
         'The data buffer exceeded its maximum size.',
       );
@@ -916,7 +883,7 @@ export class PageUsb implements UsbPort {
         this._sized(Math.max(total, data.length));
         this._endpointFor(held, 'out', number, ['isochronous']);
         if (data.length !== total) {
-          throw new UsbError(
+          throw new DeviceError(
             'DataError',
             'The data buffer does not have the size the packet lengths say.',
           );
@@ -928,12 +895,12 @@ export class PageUsb implements UsbPort {
         return connection.isochronousTransferOut(number, data, lengths);
       }
     }
-    throw new UsbError('NotSupportedError', 'Not supported.');
+    throw new DeviceError('NotSupportedError', 'Not supported.');
   }
 }
 
-const unsupported = (): UsbError =>
-  new UsbError(
+const unsupported = (): DeviceError =>
+  new DeviceError(
     'NotSupportedError',
     'Isochronous transfers are not implemented here.',
   );

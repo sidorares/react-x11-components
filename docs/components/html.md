@@ -389,6 +389,17 @@ when:
     A page that observes none has none of its boxes looked at, so `buffered`
     answers what came since a page first observed them, where a browser has
     them from the page's start.
+  - **A `Profiler`** (JS Self-Profiling) samples the page's own JavaScript, where
+    its response says `Document-Policy: js-profiling`, or `js-profiling-mode=eager`
+    or `lazy`.
+    Any other page is refused with a `NotAllowedError`, and a worker goes by its
+    own script's response.
+    A trace names only the page's own functions: nothing of the application's, of
+    another document's, or of another origin's script that came with no CORS.
+    The least interval is 10 ms, and a trace holds 60,000 samples at most.
+    It costs some 10 to 30 ms to start and 20 to stop, and nothing to a page that
+    makes none.
+    On Bun, whose inspector does not say whose a function is, it is always refused.
   - **Long animation frames** (`long-animation-frame`) are told of from the first
     observer on too: a rendering update and the tasks before it that took 50 ms
     or more, with each script of 5 ms or more, what called it, and the style and
@@ -3111,8 +3122,11 @@ route of it. A hard reload asks past the worker (`network.document`'s
 `serviceWorkers: 'bypass'`), and what it brings is uncontrolled.
 A secure response of the page's own site that says `Clear-Site-Data:
 "storage"`, or `"*"`, unregisters its origin's workers at once, those that
-control a page among them, and empties the `caches` kept with them. The
-pages' own `localStorage` and IndexedDB stay.
+control a page among them, and empties the `caches` kept with them.
+What the origin's pages keep, `localStorage`, `sessionStorage`, IndexedDB and
+`caches`, goes as well where the network is handed the storage
+(`HtmlNetwork({ storage })`), and stays where it is not. A response another
+site's page asked for clears only what the origin keeps under that page.
 A worker's
 requests go to the network the host gave it and no worker hears them.
 
@@ -5416,6 +5430,13 @@ no response of its own, `about:blank` or a `srcdoc` in a frame, has the
 policies of the one it is in, and a worker whose script is a blob's or a `data:` URL's those of the
 document that started it; another worker has its own script's response's.
 
+**An `integrity` may name a key, `ed25519-<key>`** (Signature-based SRI): a
+`fetch()`'s or a script's answer then has to be signed with one it names, as HTTP
+Message Signatures have it, over its `Unencoded-Digest`.
+The request asks for it with `Accept-Signature`, with no CORS preflight.
+A response whose signature does not verify is a network error for anyone that
+asks for it through `HtmlNetwork`, and `script-src` may name a key too.
+
 What a policy holds, and where it is asked:
 
 | directive                              | holds                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -5724,6 +5745,16 @@ synchronous `XMLHttpRequest`.
 A document whose policy has no `unload` is told `pagehide` and no `unload` as it
 goes.
 
+**A frame of another site asks for its first-party storage with
+`document.requestStorageAccess({ localStorage: true, … })`** (Extending the
+Storage Access API to Non-Cookie Storage), behind the same `storage-access`
+permission.
+It is answered a handle with the stores it named and no others, `all` of them
+where it says so, each its origin's own where the frame's are its partition's:
+the two storage areas, IndexedDB, locks, caches, the file system, `estimate()`,
+blob URLs, `BroadcastChannel` and `SharedWorker`.
+Its cookies come with it only where it asked for `cookies`.
+
 A page reads its policy in `document.permissionsPolicy`, and what an `<iframe>`'s
 attributes would make of its document's in `iframe.permissionsPolicy`.
 `features()` leaves out the features nothing here uses, such as
@@ -5919,7 +5950,8 @@ in every context, the `__Secure-`, `__Host-`, `__Http-` and `__Host-Http-`
 prefixes — a `__Host-` cookie says `Path=/` itself, and an `__Http-` one is
 `HttpOnly` and `Secure`, so HTTP's alone — and Chrome's caps.
 A cookie that names no `SameSite` is `None`'s, as Firefox and Safari have
-it; `thirdParty: false` sends none on another site's request. The Public
+it, or `Lax` with `laxByDefault: true`, as Chrome has it.
+`thirdParty: false` sends none on another site's request. The Public
 Suffix List comes from the optional peer `tldts` through
 `publicSuffixList()`; without it only a top-level domain is a suffix. Its
 cookies live in an `HtmlCookieStore` — memory by default — which the jar
@@ -6507,6 +6539,11 @@ registration, so a reload forgets them, and a click on one the window showed
 calls `focus` rather than waking its worker. A worker's notifications go through
 its page's seam.
 
+**`navigator.permissions.request()` asks for one, behind a press or a key**, and
+anywhere else answers where it stands; in a worker it never asks.
+`revoke()` gives one up where the host has `HtmlPermissions.revoke`, and changes
+nothing where it has not.
+
 **`navigator.permissions` answers what asking would come to**, in this order,
 which is `DomHost._permissionState`:
 
@@ -6896,6 +6933,35 @@ The `usb` package is a native addon with prebuilt binaries for Linux, macOS and 
 The permissions policy feature is `usb`, and a `Permissions-Policy: usb=()` turns the API off.
 A sandboxed frame without `allow-same-origin` that is given `usb` by its `allow` is still refused.
 `npm run examples:html-webusb` is a page that asks for a device and reads it, with a chooser.
+
+### Web Bluetooth
+
+```jsx
+const bluetooth = {
+  available: async () => true,
+  // look for devices, show those `matches` is true of, answer the user's pick
+  choose: ({ origin, matches, signal }) => pickDevice(origin, matches, signal),
+};
+
+<Html source={source} scripts={{ devices: { bluetooth } }} />;
+```
+
+`navigator.bluetooth` (Web Bluetooth), in a window of a secure context, over `scripts.devices.bluetooth` (`HtmlBluetooth`).
+No Bluetooth library is behind it, and none is bundled: an adapter for one is the application's.
+Without one, `getAvailability()` is false and `requestDevice()` finds no adapter (`NotFoundError`).
+
+What a page has so far is choosing a device, the devices it was given before, and connecting to one.
+Services, characteristics and descriptors are not here yet.
+
+- **A page is given the device the user picks.** `requestDevice()` needs a user gesture, and `choose()` is handed a `matches(device)` that knows the page's filters, for a chooser to show devices by as it finds them. A device the filters leave out is never the page's, whatever the chooser answers.
+- **The choice is kept** for the origin of the top-level page, with the services the page named, for as long as the process runs. The page knows the device by an id of its origin's own, never the host's. `forget()` takes it back.
+- **What no page asks for**: the services on [Web Bluetooth's blocklist](https://github.com/WebBluetoothCG/registries/blob/master/gatt_blocklist.txt), security keys and firmware updates among them, and the data iBeacons send (`SecurityError`). One in `optionalServices` is left out.
+- **A connection** is a document's own: it ends as the page lets go of it, as the device goes (`gattserverdisconnected`, which bubbles to `navigator.bluetooth`) and as the document goes. A document with one open is not kept in the back-forward cache.
+- `gatt.maxWriteWithoutResponseSize` follows the size the two ends settled on, as the host tells it.
+- A filter's `serviceData` is not read, `watchAdvertisements()` is `NotSupportedError`, and there is no `requestLEScan()`.
+
+The permissions policy feature is `bluetooth`. `BluetoothUUID` is in any window.
+`test/fake-bluetooth.ts` is an adapter with nothing behind it, for a test.
 
 ### Hardware there is none of
 

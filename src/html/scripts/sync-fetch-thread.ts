@@ -51,7 +51,11 @@ async function run(job: SyncJob): Promise<SyncAnswer> {
   const store = job.cookies ? new CopiedCookies(job.cookies) : null;
   const suffix = store && job.publicSuffix ? await publicSuffixList() : null;
   const cookies = store
-    ? new CookieJar({ store, ...(suffix && { publicSuffix: suffix }) })
+    ? new CookieJar({
+        ...job.jar,
+        store,
+        ...(suffix && { publicSuffix: suffix }),
+      })
     : undefined;
   const network = new HtmlNetwork({
     ...job.options,
