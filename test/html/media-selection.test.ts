@@ -23,11 +23,16 @@ const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
 /** A page whose media loads over a network: `clip.mp4` plays, and
  *  `broken.mp4` fails a moment later, as WPT's `delayed-broken-video.py`
  *  does. What the page logs with `out` is the answer. */
-async function page(body: string, fetched: string[] = []): Promise<unknown> {
+async function page(
+  body: string,
+  fetched: string[] = [],
+  headers: [string, string][] = [],
+): Promise<unknown> {
   const clips: Record<string, Uint8Array> = {
     'clip.mp4': mp4(4),
     'av.mp4': mp4(0.3, ['vide', 'soun']),
     'a.mp4': mp4(0.3, ['soun']),
+    'silent.mp4': mp4(4, ['vide']),
   };
   const logs: string[] = [];
   const result = await renderX11(
@@ -36,6 +41,7 @@ async function page(body: string, fetched: string[] = []): Promise<unknown> {
       partial: false,
       baseUrl: PAGE,
       scripts: {
+        headers,
         log: (level: string, text: string) =>
           void logs.push(`${level}: ${text}`),
         fetch: async (request: FetchRequest) => {
@@ -343,4 +349,17 @@ test('a video’s first frame is the document’s first contentful paint, its si
     'first-paint',
     'first-paint,first-contentful-paint',
   ]);
+});
+
+test('a video with no sound in it starts by itself where the document is refused autoplay, and one with sound does not', async () => {
+  // WPT's the-iframe-element/sandbox_002, a sandbox being refused it
+  const played = await page(
+    `<script>${OUT} var r = []; function note(e) { r.push(e.target.id); }</script>` +
+      '<video id="silent" src="silent.mp4" autoplay onplay="note(event)"></video>' +
+      '<video id="sound" src="av.mp4" autoplay onplay="note(event)"></video>' +
+      '<script>onload = function () { setTimeout(function () { out(r); }, 100); };</script>',
+    [],
+    [['permissions-policy', 'autoplay=()']],
+  );
+  assert.deepEqual(played, ['silent']);
 });

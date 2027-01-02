@@ -1246,7 +1246,10 @@ own send queue as RFC 8831's one byte under payload protocol 56 or 57
 with no rid, is routed by its MID (`routeByMid`, wrapping its router's
 `routeRtp`): werift drops it, and WPT's simulcast harness receives every
 layer so. What a codec preference means is held through werift's
-transceiver manager (`keepPreferredCodecs`). And four are negotiation's.
+transceiver manager (`keepPreferredCodecs`). A data channel's
+priority is put into the message that opens it and read off the one that
+comes, on the association's own `send` and `onReceive` (`_keepPriorities`),
+since werift writes 0 there and tells nobody. And four are negotiation's.
 A remote offer's m-section is paired as JSEP 5.10 has it, only with a
 transceiver `addTrack` made and only where the m-section receives, and a
 rollback keeps one a remote offer made that `addTrack` gave a track,
@@ -13956,7 +13959,8 @@ its frames, so they are late by that much at most, and a scroll that brings
 it in wakes it. And the animations of a box a drag's layout set aside run no
 frame until the drag rests (`_setAsideNow`): a wave of font weights below the
 fold built and repainted the window twenty-five times a second while a hand
-held its edge still.
+held its edge still. One a scroll drives is never held: it has
+no frame but the scroll's, so held it kept the place before.
 
 **A `::before` or an `::after` an animation turns, scales or fades is
 restyled where it is**, as an element's box is (`_restyleInPlace`): its new
@@ -14824,6 +14828,9 @@ each corner's region outside its curve, worked out as WPT's
 then only near what is drawn. **Anything new that moves a shaped edge goes
 through `movedEdge`**, or it is drawn as the same shape at smaller radii,
 which every corner but a round one is not.
+A shadow's spread moves one by its outset-adjusted radius (`spreadRadius`),
+so a small corner stays sharp: WPT's corner-shape-box-shadow-spread-bevel and
+-elliptical want the whole spread, against CSS Borders 4, 3, and stay failed.
 Where two of those regions meet, as inside a scoop's thick border, a fill rule
 counts what both take twice, so such an edge is no hole in another path:
 `fillRing` fills the rectangle less it, cut to the outside (`cornersMeet`), and
@@ -16154,7 +16161,9 @@ that list**, or `insertRule` takes what `cssRules` will not list. What an
 `@page` holds is its page-margin rules alone, which `keptRules` drops anywhere:
 so **what lists an `@page`'s rules asks the rule's `_texts`**, and what writes
 its text again hands `pageText` those with the declarations, or a page that
-sets `style.margin` loses them.
+sets `style.margin` loses them. The block is kept as read, by its text
+(`PAGE_BLOCKS`), since it holds every property a page sets and each read was a
+parse of all of it: **anything new that hands a block on hands a copy**.
 
 **An `@property` with no block runs to its `;`, whatever braces its value
 holds** (`PROPERTY_STATEMENT`): a colon in the prelude says so, in the
@@ -17957,7 +17966,9 @@ are load-bearing. **Anything new that scrolls what an anchor is in moves
 the boxes anchored across it, and asks `refitAnchored` after**: whether
 one now overflows an edge of what it is placed in that is not its
 anchor's — the anchor's move with it — which has the next layout try its
-position options there, and what `position-visibility` hides. **A layout
+position options there, and what `position-visibility` hides, which is
+in `CLAMPED` for paint and in `UNSEEN` for a scroller's reach, where it
+counts still. **A layout
 places such a box afresh** (`forgetPaneShift`), so what the pane moved it
 by is forgotten with it. And a box fixed to the viewport that follows its
 anchor is still one of `FIXED_BOXES`, which the pane's blit would hold in

@@ -4469,7 +4469,11 @@ test('a filter() of an image is the image, with the list its pixels are put thro
   const { node } = await render(
     '<div id="a" style="background-image:' +
       'filter(url(a.png), drop-shadow(5px 0 0 green))"></div>' +
-      '<div id="b" style="background-image:filter(url(a.png), none)"></div>',
+      '<div id="b" style="background-image:filter(url(a.png), none)"></div>' +
+      '<div id="c" style="background-image:filter(url(a.png), url(b.png), ' +
+      'blur(3px))"></div>' +
+      '<div id="d" style="background-image:filter(cross-fade(url(a.png), ' +
+      'url(b.png)), none)"></div>',
   );
   const el = view(node);
   const image = (id: string) =>
@@ -4481,9 +4485,11 @@ test('a filter() of an image is the image, with the list its pixels are put thro
     a.filter?.map((f) => f.fn),
     ['drop-shadow'],
   );
-  // a list of none is the image as it is
-  const b = image('b');
-  assert.ok(typeof b === 'string' && b.endsWith('a.png'), String(b));
+  // `none` is no list of filters, and there is one list
+  // (WPT's css/filter-effects/parsing/filter-function-invalid)
+  assert.strictEqual(image('b'), null);
+  assert.strictEqual(image('c'), null);
+  assert.strictEqual(image('d'), null);
 });
 
 metric(

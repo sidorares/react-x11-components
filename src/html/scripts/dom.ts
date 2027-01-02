@@ -19649,6 +19649,9 @@ export function installDom(
     returnValue: string;
     /** What had the focus as it was shown, given it back as it closes. */
     previous: Any;
+    /** Whether a method showed it, and not its `open` attribute alone,
+     *  whose going says no `close` (`dialogUnopened`). */
+    shown: boolean;
     /** The state its pending `toggle` started from, while one is. */
     toggleFrom: string | null;
     /** What the last change before that `toggle` was made by (HTML
@@ -19672,6 +19675,7 @@ export function installDom(
       state = {
         returnValue: '',
         previous: null,
+        shown: false,
         toggleFrom: null,
         toggleSource: null,
         watcher: null,
@@ -19840,6 +19844,7 @@ export function installDom(
     const state = dialogState(el);
     if (result !== null) state.returnValue = result;
     state.requestCloseValue = null;
+    state.shown = false;
     const previous = state.previous;
     state.previous = null;
     if (previous?.isConnected && previous !== el) {
@@ -19864,7 +19869,8 @@ export function installDom(
   let closingDialog: Any = null;
   /** An open dialog's `open` attribute was taken away by nothing that closes
    *  it (whatwg/html#10124): it is closed all the same, a modal one out of
-   *  the top layer, with `close` told and the focus given back to nothing. */
+   *  the top layer, with `close` told where a method showed it, and the
+   *  focus given back to nothing. */
   const dialogUnopened = (el: Any): void => {
     const modal = isModalDialog(el);
     const open = openDialogs.indexOf(el);
@@ -19876,7 +19882,11 @@ export function installDom(
       const i = modalDialogs.indexOf(el);
       if (i >= 0) modalDialogs.splice(i, 1);
     }
-    dialogState(el).previous = null;
+    const state = dialogState(el);
+    state.previous = null;
+    // one its attribute alone had open is told nothing (WPT's dialog-open)
+    if (!state.shown) return;
+    state.shown = false;
     queueDialogClose(el);
   };
   /** The open dialogs list as the `open` attributes have it: a dialog
@@ -19978,6 +19988,7 @@ export function installDom(
     modalDialogs.push(el);
     dialogOpened(el);
     dialogState(el).previous = focusedIn(document);
+    dialogState(el).shown = true;
     // the popovers it is not in close, as it goes over them (HTML
     // 4.11.4.2, "hide all popovers until" its topmost popover ancestor)
     hidePopoversUntil(topmostPopoverAncestor(el, null), false, true);
@@ -20004,6 +20015,7 @@ export function installDom(
       this.setAttribute('open', '');
       dialogOpened(this);
       dialogState(this).previous = focusedIn(document);
+      dialogState(this).shown = true;
       // a dialog shown closes the popovers it is not in, as a modal one
       // does (HTML 4.11.4.2, the show() method's steps)
       hidePopoversUntil(topmostPopoverAncestor(this, null), false, true);
@@ -22157,6 +22169,10 @@ export function installDom(
 
   /** What each invoker shows interest in, and the timers on their way. */
   const interests = new Map<Any, Any>();
+  /** The invokers whose interest showed the popover they name, which alone
+   *  hide it again: one something else had open stays open as its interest
+   *  goes (WPT's interestfor-command-invoker). */
+  const interestShown = new Set<Any>();
   const interestStarts = new Map<Any, number>();
   const interestEnds = new Map<Any, number>();
   /** The invokers what the pointer is over, and what has the focus, keep. */
@@ -22238,6 +22254,7 @@ export function installDom(
   const interestDropped = (el: Any): void => {
     interestTimer(interestStarts, el);
     interestTimer(interestEnds, el);
+    interestShown.delete(el);
     if (interests.delete(el)) call('interest', el._id, 0);
   };
   /** An `interestfor` set or taken away: what it showed goes unsaid. */
@@ -22279,8 +22296,9 @@ export function installDom(
       // a listener that took it away has it lost, and hides nothing
       if (interestHeld(invoker) !== target) return true;
     }
+    const shown = interestShown.has(invoker);
     interestDropped(invoker);
-    if (hide && popoverShowing(target)) {
+    if (hide && shown && popoverShowing(target)) {
       hidePopoverOf(target, true, true, false);
     }
     return true;
@@ -22319,6 +22337,7 @@ export function installDom(
     interests.set(invoker, target);
     call('interest', invoker._id, target._id);
     if (popoverType(target) !== null && !popoverShowing(target)) {
+      interestShown.add(invoker);
       showPopoverOf(target, false, invoker);
     }
   };
@@ -32547,9 +32566,10 @@ export function installDom(
   /** Whether a media element may not start by itself: its document is not
    *  allowed `autoplay` by its Permissions Policy and the user has not
    *  used it, and it has a sound to make (HTML 4.8.11.8, "allowed to
-   *  play"; a muted one every browser lets play). */
+   *  play"; a muted one every browser lets play). One whose source turns
+   *  out to hold no sound starts once that is known (WPT's sandbox_002). */
   const autoplayRefused = (el: Any): boolean => {
-    if (el.muted) return false;
+    if (el.muted || askOf(el).kinds === 'v') return false;
     const doc = el.ownerDocument;
     if (doc === document ? stickyActivation : documentActivations.has(doc)) {
       return false;
@@ -47116,8 +47136,8 @@ export function installDom(
     v.scrollY - v.originY;
 
   /** Where this realm's clock starts on the host's, which is the process's:
-   *  a worker's, whose time is its own (`__becomeWorker`). */
-  let clockFrom = 0;
+   *  a document's time origin, and a worker's own (`__becomeWorker`). */
+  let clockFrom = Number(bridge('clockFrom')) || 0;
   // read to five microseconds, as a browser coarsens what a page can time
   // (HR Time 4.3), and each read here costs less than that
   const now = (): number =>
@@ -77694,7 +77714,7 @@ export function installDom(
   // drifting from the monotonic one, and came to a millisecond or so
   // before the host's: a source stamped as a packet came was read as after
   // the `performance.now()` the page read straight after asking for it.
-  let timeOrigin = Number(bridge('timeOrigin'));
+  let timeOrigin = Number(bridge('timeOrigin')) + clockFrom;
   /** How the page's document came to be shown, for its navigation entry. */
   const pageArrival = (): string | null =>
     pageSession.session.arrived?.type ?? null;

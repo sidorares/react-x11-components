@@ -325,6 +325,7 @@ import { BOX_SHORTHANDS, BOX_SPECIFIED } from '../css/box-specified.js';
 import { GRID_SHORTHANDS, GRID_SPECIFIED } from '../css/grid-specified.js';
 import {
   borderDeclared,
+  borderComposed,
   collapseBorders,
   colorRead,
 } from '../css/borders-specified.js';
@@ -4072,6 +4073,23 @@ function listedLonghands(
 /** The longhands of the shorthands a block writes back. */
 const SHORTHAND_LONGHAND = new Set(Object.values(READ_SHORTHANDS).flat());
 
+/** Whether a block's radii come to one `border-radius`. */
+const RADII = ['top-left', 'top-right', 'bottom-right', 'bottom-left'].map(
+  (corner) => `border-${corner}-radius`,
+);
+function wholeRadius(
+  decls: readonly { prop: string; value: string; important: boolean }[],
+): boolean {
+  const of = RADII.map((n) => decls.find((d) => d.prop === n));
+  return (
+    of.every((d) => d && d.important === of[0]!.important) &&
+    !!borderComposed(
+      'border-radius',
+      (n) => of[RADII.indexOf(n)]?.value ?? null,
+    )
+  );
+}
+
 /** A block's declarations with the alignment, gap and flex shorthands
  *  said where the block has all of a shorthand's longhands, each as
  *  important as the rest, and their value makes one (CSSOM 6.7.2,
@@ -4099,6 +4117,11 @@ function withAlignShorthands(
       const names = table[shorthand];
       const parts = names.map((n) => decls.find((e) => e.prop === n));
       if (!parts.every((p) => p && p.important === d.important)) return false;
+      // `border-radius` has more of them than a side's radii, and is
+      // written by `collapseBorders`, after this
+      if (names.every((n) => RADII.includes(n)) && wholeRadius(decls)) {
+        return false;
+      }
       // nor where a declaration between its first longhand and its last is
       // of their logical property group and the other mapping logic: the
       // shorthand would put it before what it was set after (CSSOM 6.7.2)
@@ -4387,7 +4410,7 @@ const BLOCK_KINDS: Record<
   string,
   | ((
       block: string | null | undefined,
-    ) => { prop: string; value: string; important: boolean }[])
+    ) => readonly { prop: string; value: string; important: boolean }[])
   | undefined
 > = {
   'font-face': faceDeclarations,
@@ -4509,13 +4532,39 @@ function pageDescriptor(name: string, value: string): string | null {
   return turns[0] === 'landscape' ? `${sizes[0]} landscape` : sizes[0];
 }
 
+/** What says how a box is laid out among others, which a page is no box for:
+ *  an `@page` rule takes none of it (WPT's css-cascade/declaration-context),
+ *  where it keeps any other property that does not apply (css-page/cssom/
+ *  margin-001). */
+const NOT_A_PAGES = /^(?:display|position|float|clear)$/;
+
+/** What the last `@page` blocks read came to, by their text: a page that
+ *  copies a computed style into one property by property has the whole block
+ *  read at each (WPT's declaration-context, 14 seconds of it). */
+const PAGE_BLOCKS = new Map<
+  string,
+  readonly { prop: string; value: string; important: boolean }[]
+>();
+
+function keepPageBlock(
+  block: string,
+  declarations: readonly { prop: string; value: string; important: boolean }[],
+): void {
+  if (PAGE_BLOCKS.size >= 4) {
+    PAGE_BLOCKS.delete(PAGE_BLOCKS.keys().next().value!);
+  }
+  PAGE_BLOCKS.set(block, declarations);
+}
+
 /** An `@page` block's declarations, in order: its descriptors by their
  *  grammars (`pageDescriptor`), and every property as any block takes it,
  *  one that does not apply to a page among them, a shorthand as its
  *  longhands; the last of each name standing. */
 function pageDeclarations(
   block: string | null | undefined,
-): { prop: string; value: string; important: boolean }[] {
+): readonly { prop: string; value: string; important: boolean }[] {
+  const kept = block ? PAGE_BLOCKS.get(block) : undefined;
+  if (kept) return kept;
   const out: { prop: string; value: string; important: boolean }[] = [];
   const put = (d: { prop: string; value: string; important: boolean }) => {
     const at = out.findIndex((x) => x.prop === d.prop);
@@ -4529,11 +4578,13 @@ function pageDeclarations(
       if (value !== null) put({ prop, value, important: d.important });
       continue;
     }
+    if (NOT_A_PAGES.test(prop)) continue;
     // a page has no siblings to count (CSS Values 5, 9)
     if (hasTreeCounting(d.value)) continue;
     const one = `${prop}: ${d.value}${d.important ? ' !important' : ''}`;
     for (const x of declarationsIn(one)) put(x);
   }
+  if (block) keepPageBlock(block, out);
   return out;
 }
 
@@ -4575,6 +4626,7 @@ function withPageDeclaration(
     if (said === null) return null;
     set = said ? [{ prop, value: said, important }] : [];
   } else {
+    if (NOT_A_PAGES.test(prop)) return null;
     // as a block of it alone takes it
     const alone = withDeclaration('', prop, value, priority);
     if (alone === null) return null;
@@ -4588,7 +4640,9 @@ function withPageDeclaration(
   const at = decls.findIndex((d) => names.has(d.prop));
   const kept = decls.filter((d) => !names.has(d.prop));
   kept.splice(at < 0 ? kept.length : at, 0, ...set);
-  return serializeDeclarations(kept);
+  const said = serializeDeclarations(kept);
+  if (said) keepPageBlock(said, kept);
+  return said;
 }
 
 /** The properties a block declares, in order, joined by commas. */
@@ -7218,6 +7272,8 @@ export class DomHost {
    *  asked for. */
   private _worklets(): PageWorklets {
     return (this._workletsMade ??= new PageWorklets({
+      // the document's clock, which starts at its own time origin
+      now: () => performance.now() - this.clockFrom,
       fetch: (url, destination, credentials) =>
         this.workletFetch?.(url, destination, credentials) ??
         Promise.resolve(null),
@@ -9431,7 +9487,7 @@ export class DomHost {
     const loaded = best.url
       ? (this._lcpFound.get(best.el)?.get(best.url) ?? performance.now())
       : 0;
-    return [this.idOf(best.el), best.size, best.url, loaded];
+    return [this.idOf(best.el), best.size, best.url, this.local(loaded)];
   }
 
   /**
@@ -9526,7 +9582,7 @@ export class DomHost {
     }) => [r.x, r.y, r.width, r.height];
     this.entries.call('__layoutShift', {
       value: shift.value,
-      input: this._inputAt,
+      input: this.local(this._inputAt),
       sources: shift.sources.map((one) => [
         one.node && !this._inShadowOf(one.node) ? this.idOf(one.node) : 0,
         box(one.from),
@@ -9553,7 +9609,12 @@ export class DomHost {
       const loaded = c.url
         ? (this._lcpFound.get(c.el)?.get(c.url) ?? performance.now())
         : 0;
-      (out ??= []).push([this.idOf(c.el), c.url, loaded, ...c.timed]);
+      (out ??= []).push([
+        this.idOf(c.el),
+        c.url,
+        this.local(loaded),
+        ...c.timed,
+      ]);
     }
     return out;
   }
@@ -17472,7 +17533,12 @@ export class DomHost {
             clock,
             own ? this._origin() : this._originOfDocument(node as Document),
           );
-        return fields ? JSON.stringify(fields) : '';
+        if (!fields) return '';
+        for (const key of ENTRY_TIMES) {
+          const times = fields as unknown as Record<string, number>;
+          if (times[key]) times[key] = this.local(times[key]);
+        }
+        return JSON.stringify(fields);
       },
     ],
     [
@@ -18665,7 +18731,7 @@ export class DomHost {
       function (op, a, b, c, d) {
         const what = text(a);
         if (what === 'rejects') this.longFrames?.rejects();
-        else this.longFrames?.at(what, Number(b));
+        else this.longFrames?.at(what, Number(b) + this.clockFrom);
         // each view times its own work, and one may be new
         if (what === 'render') this.timeWork();
         return null;
@@ -18675,7 +18741,11 @@ export class DomHost {
       'scriptRan',
       function (op, a, b, c, d) {
         if (!this.longFrames) return null;
-        const [start, end] = text(c).split(' ').map(Number);
+        // -1 for a script that began before anything was noted
+        const [start, end] = text(c)
+          .split(' ')
+          .map(Number)
+          .map((at) => (at < 0 ? at : at + this.clockFrom));
         this.longFrames.note({
           type: text(a),
           invoker: text(b),
@@ -20046,6 +20116,13 @@ export class DomHost {
       'now',
       function (op, a, b, c, d) {
         return performance.now();
+      },
+    ],
+    // where this document's clock starts on `now`'s (`DomHost.clockFrom`)
+    [
+      'clockFrom',
+      function (op, a, b, c, d) {
+        return this.clockFrom;
       },
     ],
     // where `now` counts from, which the realm's `performance.timeOrigin`
@@ -35396,9 +35473,18 @@ export class DomHost {
   }
 
   /** Where the realm's `performance.now()` counts from on this thread's
-   *  clock: 0 for a document's, and where a worker was made for a worker's,
-   *  whose thread may have been waiting for one since long before. */
+   *  clock (HR Time 3, the time origin): a document's navigation start, or
+   *  when its realm was made, and where a worker was made for a worker's,
+   *  whose thread may have been waiting for one since long before. Every
+   *  time the host stamps goes to the realm through `local`, and every time
+   *  the realm hands the host comes back by adding this. */
   clockFrom = 0;
+
+  /** A time of this thread's clock as the realm's; 0, which says there was
+   *  no such time, stays 0, and no time comes to it. */
+  local(at: number): number {
+    return at && this.clockFrom ? Math.max(at - this.clockFrom, 0.005) : at;
+  }
 
   /** A resource timing entry told, its times moved from `later` before this
    *  thread's clock to the realm's own. */

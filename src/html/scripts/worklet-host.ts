@@ -32,7 +32,6 @@ import { FACADE, lockStacks } from './stacks.js';
 import { workletScope } from './worklet-scope.js';
 
 // the runtime's own, which the build's types leave out
-declare const performance: { now(): number };
 
 /** What locks a scope's stacks (`lockStacks`), run in it as the engine runs
  *  it in a page's realm, with the one name a transpiler may call that it does
@@ -162,6 +161,8 @@ export interface WorkletSeams {
   /** Whether the document's policies let a string be compiled, and
    *  WebAssembly. */
   compiles(): { strings: boolean; wasm: boolean };
+  /** The page's `performance.now()`, which a scope's code reads. */
+  now(): number;
 }
 
 /** How `addModule` came out: `ok` and the names now registered, `abort`
@@ -375,7 +376,7 @@ export class PageWorklets {
     const give = this._compiled(scope, '__args').runInContext(
       scope.context,
     ) as (...a: (string | number)[]) => void;
-    give(performance.now(), ...args);
+    give(this._seams.now(), ...args);
   }
 
   /**

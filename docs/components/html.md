@@ -1751,7 +1751,7 @@ shows none of its own. A page may set `Error.prepareStackTrace`, by assignment
 or with `Object.defineProperty`, as V8 lets a page in Chrome, and its formatter
 is handed call sites for those frames alone: of the page's own realm, answering
 what V8's do, with `getThis()` and `getFunction()` `undefined`, as V8 answers
-for strict code. An `Error.captureStackTrace` is formatted by it too. Three
+for strict code. An `Error.captureStackTrace` is formatted by it too. Four
 things differ from Chrome:
 
 - reading `Error.prepareStackTrace` gives a function of `<Html>`'s, where the
@@ -1763,6 +1763,13 @@ things differ from Chrome:
 - a stack first read while another is being formatted — inside a page's
   formatter, or a getter on an error's `message` — is the runtime's own format,
   with the host's frames in it, as no formatter is asked for one then.
+- `window.Error` cannot be replaced, so a page's own top-level `class Error`,
+  `let Error` or `const Error` is a `SyntaxError`.
+  Node reads that property to format a stack, and a page that put its own there
+  would be handed the host's frames, file paths and all. A binding can be
+  shadowed by a page's declaration only where it can be replaced too.
+  JetStream 3's `OfflineAssembler` declares such a class, so a full run of the
+  benchmark stops there.
 
 **`EventSource` is built on the page's own requests**, so a stream is held to
 CORS and to the document's network as a `fetch` is, and it connects again after
@@ -2143,7 +2150,7 @@ them, and to another peer the host can reach.
   dropped, and anything that is no frame errors the stream. A transform
   once put on a sender or a receiver is that one's for good, taken off it
   or not. `generateKeyFrame()` makes the sender's next frame a key frame and
-  settles with its RTP timestamp, and `sendKeyFrameRequest()` sends the
+  settles once it is made, and `sendKeyFrameRequest()` sends the
   peer a PLI; each is a video transform's, of its side. A frame's metadata
   is the stack's: its SSRC, payload type, RTP timestamp, MIME type,
   contributing sources, a video frame's size, spatial and temporal index,
@@ -2925,8 +2932,11 @@ the codec its sender sends while the negotiated codecs have it, and
 `getParameters` is one transaction for a task: called twice in it, with
 microtasks or a `setParameters` between, it answers the same
 `transactionId`, and a `setParameters` after the task is refused.
-A sender keeps its `degradationPreference` and gives nothing up by it yet, and
-a `scalabilityMode` of several layers reads `L1T1` once VP8 or H.264, which
+An encoding's `maxBitrate` is what its frames are coded at, at most.
+Where that is less than a bit a second for each pixel the frames are made
+smaller and keep coming, unless the sender's `degradationPreference` is to
+keep its resolution, and `qualityLimitationReason` says `bandwidth`.
+A `scalabilityMode` of several layers reads `L1T1` once VP8 or H.264, which
 have none, is negotiated.
 A preference for one H.264 format keeps that format and its rtx alone:
 werift takes the first configured codec of a preferred MIME type, so the
@@ -2936,6 +2946,11 @@ Two of WebRTC Extensions' members are held and change nothing: a
 connection's `targetLatency`, `lowest` unless the page made it `none` and
 fixed for the connection's life, and an encoding's `adaptivePtime`, false
 unless the page sets it, since Opus is sent at 20 ms whatever it says.
+A video encoding's `encodingComplexity` is held as well.
+No RTP header is encrypted (RFC 9335): a connection made with
+`rtpHeaderEncryptionPolicy: 'require'` refuses a description with media, and
+the default, `negotiate`, goes on without.
+A data channel's `priority` is told to the far side as it opens.
 A third does something: a connection made with `alwaysNegotiateDataChannels`
 offers an m-section for data whether or not it has a data channel, first of
 the m-sections an offer adds, so a channel either side makes later needs no
@@ -4416,6 +4431,7 @@ only where the user's activation made its group and has not been spent by a
 
 A dialog whose `open` attribute is taken away is closed too, a modal one out
 of the top layer: it hears `close`, and the focus goes back to nothing.
+One that only the attribute had open, and no method showed, hears nothing.
 
 **`closedby` says what closes a dialog** (HTML 4.11.4), and `closedBy`
 reads it: `any` is closed by a press outside it, as well as by Escape;
@@ -4550,7 +4566,8 @@ Once the pointer or the focus has stayed on one for its
 `interest-delay-start`, half a second by default, the element is told
 `interest`, and is shown where it is a popover, anchored to the invoker.
 Once both have been off it for its `interest-delay-end`, a quarter of a second
-by default, the element is told `loseinterest`, and a popover hides.
+by default, the element is told `loseinterest`, and a popover that interest
+showed hides; one something else opened stays open.
 The page may cancel either event, whose `source` is the invoker.
 The interest stays while the pointer or the focus is in the element, or in
 what an invoker in it shows interest in.
@@ -7457,6 +7474,7 @@ them.
 A document whose Permissions Policy denies it `autoplay`, another origin's
 frame with no `allow="autoplay"` among them, plays nothing with sound until
 the user has pressed or typed in it: `play()` rejects with `NotAllowedError`.
+A video that turns out to hold no sound starts once its head is read.
 `scripts.autoplay: 'allowed'` lets every document play by itself whatever its
 policy, as browsers have a setting for.
 
@@ -7901,7 +7919,9 @@ animation frame callbacks and resize observers, which blurs it (HTML
 Its document hears `focusreset` in the mutation observers' microtask, unless
 something is focused before then.
 `interactivity: inert` makes an element and what it holds inert as the `inert`
-attribute does, and `interactivity: auto` in it takes that back. One set back
+attribute does, and `interactivity: auto` in it takes that back.
+What an `inert` attribute makes inert, no `interactivity` takes back, though it
+computes to `auto` there. One set back
 with `initial` is still as its parent is, where CSS has it `auto`.
 That update asks the element itself, as the change left it, so the first
 frame after the change blurs it however late the document is redrawn.
@@ -14292,6 +14312,7 @@ for a box fixed to it whose anchor the pane scrolls (`anchor-visible`, the
 initial value) — on the axes it follows the anchor on, as Chromium has it —
 and where it overflows its inset-modified containing block (`no-overflow`); a
 scroll that changes either hides or shows it in the frame it scrolls.
+Hidden so, it still counts in how far its scroll container scrolls.
 Focusing what is in a fixed box scrolls the pane for none of it, and for a
 fixed box anchored to something the pane scrolls only on the axes it follows
 that anchor on.
@@ -14379,7 +14400,8 @@ was where it is set to one.
 Its `style`, a `CSSPageDescriptors`, holds `size` and `page-orientation` by
 their own grammars, `size` written with its page size first and a `portrait`
 left out, and every property as any block holds it, a shorthand as its
-longhands, one that does not apply to a page among them.
+longhands, one that does not apply to a page among them, but for `display`,
+`position`, `float` and `clear`, which say how a box is laid out among others.
 `page-orientation` is a descriptor and no property: an element's style and a
 style rule take no value of it but a keyword every property takes.
 A page-margin rule, `@top-left` and its kin, is a `CSSMarginRule` in its `@page`'s
