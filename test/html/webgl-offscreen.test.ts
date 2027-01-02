@@ -329,3 +329,33 @@ test('a texture is copied from a drawing buffer that is antialiased, as every ca
   );
   assert.equal(await p.until('copied|'), '0|0,0,255,255');
 });
+
+test('a uniform reads back as it was set, and an image takes only its own format', async () => {
+  const p = await glPage(
+    `<canvas id="c"></canvas><script>
+      const gl = document.getElementById('c').getContext('webgl2');
+      const program = gl.createProgram();
+      for (const [type, source] of [
+        [gl.VERTEX_SHADER, '#version 300 es\\nuniform vec2 at[2]; uniform int n; void main() { gl_Position = vec4(at[n], at[0]); }'],
+        [gl.FRAGMENT_SHADER, '#version 300 es\\nprecision highp float; uniform float unset; out vec4 o; void main() { o = vec4(unset); }'],
+      ]) {
+        const shader = gl.createShader(type);
+        gl.shaderSource(shader, source); gl.compileShader(shader); gl.attachShader(program, shader);
+      }
+      gl.linkProgram(program); gl.useProgram(program);
+      const where = (name) => gl.getUniformLocation(program, name);
+      gl.uniform2fv(where('at'), [1, 2, 3, 4]);
+      gl.uniform1i(where('n'), 1);
+      const out = [[...gl.getUniform(program, where('at'))], [...gl.getUniform(program, where('at[1]'))],
+        gl.getUniform(program, where('n')), gl.getUniform(program, where('unset'))];
+      gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RG16F, 1, 1);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1, 1, gl.RG, gl.HALF_FLOAT, new Uint16Array(2));
+      out.push(gl.getError());
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1, 1, gl.RGBA, gl.HALF_FLOAT, new Uint16Array(4));
+      out.push(gl.getError());
+      console.log('said ' + JSON.stringify(out));
+    </script>`,
+  );
+  assert.equal(await p.until('said'), '[[1,2],[3,4],1,0,0,1282]');
+});

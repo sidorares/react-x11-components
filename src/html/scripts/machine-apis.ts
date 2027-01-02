@@ -60,6 +60,13 @@ export interface MachineApiDeps {
   reason(signal: unknown): unknown;
   onAbort(signal: unknown, fn: () => void): () => void;
   bytesOfBase64(text: string): Uint8Array;
+  /** A picture's pixels for a detector, as an `ImageBitmapSource` has them:
+   *  null for one of no size, and rejected for one that cannot be read or
+   *  that is another origin's. */
+  shapePixels(
+    image: unknown,
+  ): Promise<{ width: number; height: number; data: string } | null>;
+  rect(box: unknown): unknown;
 }
 
 /** What `installDom` has of this, once a page has touched some of it. */
@@ -419,6 +426,147 @@ export function installMachineApis(deps: MachineApiDeps): MachineApiInternals {
     }
   }
 
+  // --- Shape Detection ------------------------------------------------------
+  //
+  // (https://wicg.github.io/shape-detection-api/) What finds a shape is the
+  // host's, and each detector is there only where the host has one.
+
+  const points = (list: Any): Any[] =>
+    [...(list ?? [])].map((p: Any) => ({ x: Number(p.x), y: Number(p.y) }));
+  const detect = (kind: string, image: Any, options: Any, made: Any): Any =>
+    D.shapePixels(image).then((pixels: Any) =>
+      pixels === null
+        ? []
+        : ask('shapes', { kind, options, ...pixels }).then((found: Any[]) =>
+            found.map((f) => ({
+              boundingBox: D.rect(f.boundingBox),
+              ...made(f),
+            })),
+          ),
+    );
+  const textOf = (f: Any): Any => ({
+    rawValue: String(f.rawValue),
+    cornerPoints: points(f.cornerPoints),
+  });
+  const required = (args: IArguments, name: string): void => {
+    if (args.length < 1) {
+      throw new TypeError(
+        `Failed to execute 'detect' on '${name}': 1 argument required, but only 0 present.`,
+      );
+    }
+  };
+  class FaceDetector {
+    constructor() {
+      const o = dictionary(arguments[0], 'FaceDetectorOptions');
+      slots.set(this, {
+        kind: 'faces',
+        fastMode: !!o.fastMode,
+        maxDetectedFaces:
+          o.maxDetectedFaces === undefined
+            ? 10
+            : whole(o.maxDetectedFaces) & 0xffff,
+      });
+    }
+    detect(image: Any): Any {
+      const given = arguments;
+      return promised(() => {
+        const { maxDetectedFaces, fastMode } = slot(this, 'faces');
+        required(given, 'FaceDetector');
+        return detect(
+          'faces',
+          image,
+          { maxDetectedFaces, fastMode },
+          (f: Any) => ({
+            landmarks: [...(f.landmarks ?? [])].map((l: Any) => ({
+              locations: points(l.locations),
+              ...(l.type !== undefined ? { type: l.type } : {}),
+            })),
+          }),
+        );
+      });
+    }
+  }
+  const FORMATS = [
+    'aztec',
+    'code_128',
+    'code_39',
+    'code_93',
+    'codabar',
+    'data_matrix',
+    'ean_13',
+    'ean_8',
+    'itf',
+    'pdf417',
+    'qr_code',
+    'unknown',
+    'upc_a',
+    'upc_e',
+  ];
+  class BarcodeDetector {
+    constructor() {
+      const what = "Failed to construct 'BarcodeDetector'";
+      const given = dictionary(arguments[0], 'BarcodeDetectorOptions').formats;
+      let formats: string[] = [];
+      if (given !== undefined) {
+        formats = [...given].map(String);
+        for (const f of formats) {
+          if (!FORMATS.includes(f)) {
+            throw new TypeError(
+              `${what}: The provided value '${f}' is not a valid enum value of type BarcodeFormat.`,
+            );
+          }
+        }
+        if (!formats.length) {
+          throw new TypeError(`${what}: Hint option provided, but is empty.`);
+        }
+        if (formats.includes('unknown')) {
+          throw new TypeError(
+            `${what}: Hint option provided, but contains unknown formats.`,
+          );
+        }
+      }
+      slots.set(this, { kind: 'barcodes', formats });
+    }
+    static getSupportedFormats(): Any {
+      return ask('barcodeFormats', null).then((list: Any[]) =>
+        list.filter((f) => f !== 'unknown' && FORMATS.includes(f)),
+      );
+    }
+    detect(image: Any): Any {
+      const given = arguments;
+      return promised(() => {
+        const { formats } = slot(this, 'barcodes');
+        required(given, 'BarcodeDetector');
+        return detect('barcodes', image, { formats }, (f: Any) => ({
+          ...textOf(f),
+          format: FORMATS.includes(f.format) ? f.format : 'unknown',
+        }));
+      });
+    }
+  }
+  class TextDetector {
+    constructor() {
+      slots.set(this, { kind: 'text' });
+    }
+    /** A detector once it can be used, which may have a model to load. */
+    static create(): Any {
+      return ask('textReady', null).then((ready: Any) => {
+        if (ready !== true) {
+          refuse('NotSupportedError', 'Text detection is not available.');
+        }
+        return new TextDetector();
+      });
+    }
+    detect(image: Any): Any {
+      const given = arguments;
+      return promised(() => {
+        slot(this, 'text');
+        required(given, 'TextDetector');
+        return detect('text', image, null, textOf);
+      });
+    }
+  }
+
   // --- Contact Picker --------------------------------------------------------
 
   const ADDRESS = [
@@ -745,6 +893,9 @@ export function installMachineApis(deps: MachineApiDeps): MachineApiInternals {
     NavigatorManagedData,
     ScreenDetailed,
     ScreenDetails,
+    FaceDetector,
+    BarcodeDetector,
+    TextDetector,
   };
   for (const [name, Kind] of Object.entries(WINDOW)) {
     Object.defineProperty(Kind.prototype, Symbol.toStringTag, {

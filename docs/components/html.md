@@ -2426,12 +2426,32 @@ them, and to another peer the host can reach.
   `<video srcObject>` drawn on a canvas reads it, and answers an
   `ImageBitmap`; a track that is disabled, muted or ended is an
   `InvalidStateError`.
-  `takePhoto()` is that frame as a PNG, since nothing here has a camera's
-  photo mode, and `getPhotoCapabilities()` and `getPhotoSettings()` say the
-  track's frame size alone, a task later, an `OperationError` where the
-  track ended in between.
-  Every frame it can read is the page's own, a camera's, a canvas's or a
-  peer's, so it reaches nothing a page could not draw already.
+  `takePhoto()` is that frame as a PNG where the host hands no camera
+  controls, and `getPhotoCapabilities()` and `getPhotoSettings()` say the
+  track's frame size alone then, an `OperationError` where the track ended in
+  between.
+- **A camera's controls are the host's to hand in**
+  (`HtmlMediaDevices.photo`), and none is by default, core's devices
+  included: a source's controls say what they can be set to and are at, are
+  set, and take a photo.
+  Its zoom, pan, tilt, torch, focus, exposure, white balance and picture
+  settings are then in the track's `getCapabilities()` and `getSettings()`,
+  and are constraints `applyConstraints()` sets, points of interest among
+  them.
+  With none, a constraint that requires one is an `OverconstrainedError`.
+  Only the controls a page's constraints name are set; the rest stay as they
+  are.
+  Pan, tilt and zoom are kept from a page that `panTiltZoom` does not say
+  `granted` of, and a `getUserMedia` that asks for one says so in the
+  request.
+  They choose no camera: `getUserMedia` sets what the camera it chose has of
+  them, and leaves out the rest.
+  `takePhoto()` is the camera's own photo, of the type the host says.
+  Settings outside what it can take are a `NotSupportedError` only once the
+  page has read `getPhotoCapabilities()`, as in Chrome.
+  A track handed to another realm is photographed by its frames there.
+  Every frame `ImageCapture` can read is the page's own, a camera's, a
+  canvas's or a peer's, so it reaches nothing a page could not draw already.
   `getUserMedia` refuses a range of `pan`, `tilt` or `zoom` with a
   `TypeError`, as Image Capture has it.
 - **`MediaRecorder` records a stream as WebM** (MediaStream Recording,
@@ -2678,6 +2698,11 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   uploaded to the display as it is first drawn and freed by `destroy()`
   alone, so a canvas that changes at every frame, as a WebGL stage does, made
   one of its whole size each frame and kept every one.
+  A uniform reads back as the page set it, and `texSubImage2D` and
+  `copyTexImage2D` hold to the format an image was made with, which desktop
+  GL does not.
+  `drawingBufferToneMapping()` is held for the page and changes nothing that
+  is drawn.
 - **WebCodecs' data is a page's and its dedicated worker's**
   (`src/html/scripts/webcodecs.ts`): `VideoFrame`, `AudioData`,
   `EncodedVideoChunk`, `EncodedAudioChunk` and `VideoColorSpace`.
@@ -6600,6 +6625,10 @@ Nothing is made up, and what tells a page of the machine or its user is asked fo
 - **Idle Detection**: `IdleDetector`, in a window and a dedicated worker, is told what `devices.idle` says once the `idle-detection` permission is granted. With no seam a detector that may start fails with `NotSupportedError`, and a permission taken back tells it no more.
 - **Local Font Access**: `queryLocalFonts()` answers `devices.fonts()` sorted by PostScript name, behind `local-fonts`, and a font's file is read as its `blob()` is asked for. A user who says no is `NotAllowedError`, as the specification and Chrome have it, where one WPT test still expects an empty list.
 - **EyeDropper API**: `devices.eyeDropper(signal)` picks a colour, after a press. With no seam there is no `EyeDropper`, so that a page draws no button for what would come to nothing.
+- **Shape Detection**: `FaceDetector`, `BarcodeDetector` and `TextDetector` are each there only with `devices.shapes.faces`, `.barcodes` or `.text`, since a page with no detector loads its own.
+  The host is handed a picture's pixels and answers with what it found; nothing here finds anything.
+  A `Blob`, an SVG `<image>` and a `VideoFrame` are refused, as in Chrome, another origin's picture is a `SecurityError`, and one of no size has nothing in it.
+  A worker's ask its page's host.
 - **Contact Picker API**: `navigator.contacts` is there only with `devices.contacts`, as no desktop's browser has one. `select()` is the top-level document's, after a press, and a page is told only the properties it asked for.
 - **Managed Configuration**: `navigator.managed.getManagedConfiguration()` answers `devices.managed(keys, origin)`, and `NotAllowedError` where nothing manages the origin.
 - **Badging API**: `navigator.setAppBadge()` and `clearAppBadge()`, in a window and any worker, tell `devices.badge` a count, `'flag'` or null, with the origin. They resolve whether or not anything shows one, and a frame of another origin than its page's is refused.

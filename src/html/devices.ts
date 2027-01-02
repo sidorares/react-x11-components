@@ -38,6 +38,67 @@ export interface HtmlShareData {
   files?: { name: string; type: string; bytes: Uint8Array }[];
 }
 
+/** A picture a page asks about: its pixels, four bytes each, straight sRGB. */
+export interface HtmlShapeImage {
+  width: number;
+  height: number;
+  data: Uint8Array;
+}
+
+export interface HtmlShapePoint {
+  x: number;
+  y: number;
+}
+
+/** What was found in a picture, in its pixels. */
+export interface HtmlShape {
+  boundingBox: { x: number; y: number; width: number; height: number };
+}
+
+export interface HtmlDetectedFace extends HtmlShape {
+  landmarks?: readonly {
+    type?: 'mouth' | 'eye' | 'nose';
+    locations: readonly HtmlShapePoint[];
+  }[];
+}
+
+export interface HtmlDetectedText extends HtmlShape {
+  rawValue: string;
+  /** Its corners, clockwise from its top left. */
+  cornerPoints: readonly HtmlShapePoint[];
+}
+
+export interface HtmlDetectedBarcode extends HtmlDetectedText {
+  /** One of the API's formats, `qr_code` or `ean_13` say. */
+  format: string;
+}
+
+/** What a page's `FaceDetector`, `BarcodeDetector` and `TextDetector` ask,
+ *  each there only where its member is. */
+export interface HtmlShapes {
+  faces?: {
+    detect(
+      image: HtmlShapeImage,
+      options: { maxDetectedFaces: number; fastMode: boolean },
+    ): Promise<readonly HtmlDetectedFace[]>;
+  };
+  barcodes?: {
+    /** The formats it reads. */
+    formats(): Promise<readonly string[]>;
+    /** `formats` is what the page looks for, none for any. */
+    detect(
+      image: HtmlShapeImage,
+      options: { formats: readonly string[] },
+    ): Promise<readonly HtmlDetectedBarcode[]>;
+  };
+  text?: {
+    /** Whether it can be used, which may have a model to load first. Absent,
+     *  it can. */
+    ready?(): Promise<boolean>;
+    detect(image: HtmlShapeImage): Promise<readonly HtmlDetectedText[]>;
+  };
+}
+
 export interface HtmlDevices {
   /** How a foldable screen is held now (Device Posture API). Absent, it is
    *  one that does not fold: `continuous`. */
@@ -75,6 +136,11 @@ export interface HtmlDevices {
    *  does. Absent, a page has no `EyeDropper`, as in a browser with none, so
    *  that it draws no button that comes to nothing. */
   eyeDropper?(signal: HtmlAbortSignal): Promise<string | null>;
+  /** What finds faces, barcodes and text in a page's pictures (Accelerated
+   *  Shape Detection). Absent, or for a kind it has none for, a page has no
+   *  such detector, as in a browser on a machine with none, so that it
+   *  loads one of its own. */
+  shapes?: HtmlShapes;
   /** The user's contacts (Contact Picker API), one asked for at a time and
    *  each time chosen by the user. Absent, there is no
    *  `navigator.contacts`, as in a desktop's browser. */

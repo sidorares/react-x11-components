@@ -212,7 +212,7 @@ export const DRIVER = `(function () {
     return post('display', { features: [] }).then(function () {});
   };
   internal.set_permission = function (params) {
-    return post('permission', { name: params.descriptor && params.descriptor.name, state: params.state }).then(function () {});
+    return post('permission', { name: params.descriptor && params.descriptor.name, panTiltZoom: params.descriptor && params.descriptor.panTiltZoom, state: params.state }).then(function () {});
   };
   // where an element is, for the host to find it in the document it
   // holds: each child's index from the document down, -1 into a shadow
@@ -353,7 +353,7 @@ export const DRIVER = `(function () {
   if (internal.bidi && internal.bidi.permissions) {
     internal.bidi.permissions.set_permission = function (params) {
       var d = (params && params.descriptor) || {};
-      return post('permission', { name: d.name, state: params.state }).then(function () {});
+      return post('permission', { name: d.name, panTiltZoom: d.panTiltZoom, state: params.state }).then(function () {});
     };
   }
   // WebDriver BiDi's emulation.setGeolocationOverride: the runner's

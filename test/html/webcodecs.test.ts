@@ -1199,3 +1199,48 @@ test("WebCodecs' interfaces have the shapes their IDL gives them, and a CSS imag
     'SecurityError',
   ]);
 });
+
+test('an ImageDecoder takes the buffers it is transferred, and a context holds its tone mapping', async () => {
+  const gif = gifBytes({
+    width: 2,
+    height: 2,
+    palette: [
+      [255, 0, 0],
+      [0, 0, 0],
+      [0, 0, 0],
+      [0, 0, 0],
+    ],
+    frames: [{ pixels: [0, 0, 0, 0], delay: 3 }],
+  });
+  const doc = await page(
+    `var bytes = Uint8Array.from(${JSON.stringify([...gif])});` +
+      'var spare = new ArrayBuffer(4), r = [];' +
+      'function threw(f) { try { f(); return "none" } catch (e) { return e.name } }' +
+      'r.push(threw(function () { new ImageDecoder({ data: bytes, type: "image/gif", transfer: [spare, spare] }) }),' +
+      '  threw(function () { new ImageDecoder({ data: new Uint8Array(0), type: "image/gif", transfer: [spare] }) }), spare.byteLength);' +
+      'var d = new ImageDecoder({ data: bytes, type: "image/gif", transfer: [bytes.buffer, spare] });' +
+      'r.push((await d.decode()).image.codedWidth);' +
+      'var gl = document.createElement("canvas").getContext("webgl");' +
+      'r.push(gl.drawingBufferToneMapping().mode, gl.drawingBufferToneMapping({ mode: "extended" }).mode,' +
+      '  threw(function () { gl.drawingBufferToneMapping({ mode: "no" }) }), gl.drawingBufferToneMapping().mode,' +
+      '  gl.drawingBufferToneMapping({}).mode);' +
+      // and a texture is bound to the unit that is active
+      'var tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex); gl.activeTexture(gl.TEXTURE1);' +
+      'r.push(gl.getParameter(gl.TEXTURE_BINDING_2D)); gl.activeTexture(gl.TEXTURE0);' +
+      'r.push(gl.getParameter(gl.TEXTURE_BINDING_2D) === tex);' +
+      'out(r);',
+  );
+  assert.deepEqual(await said(doc), [
+    'DataCloneError',
+    'TypeError',
+    4,
+    2,
+    'standard',
+    'extended',
+    'TypeError',
+    'extended',
+    'standard',
+    null,
+    true,
+  ]);
+});

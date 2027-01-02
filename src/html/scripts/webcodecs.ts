@@ -62,6 +62,9 @@ export interface WebCodecsInternals {
   /** Whether a value is a frame, an audio data or a chunk, which a message
    *  serializes (`[Serializable]`). */
   serializable(value: unknown): boolean;
+  /** A dictionary's `transfer`, checked, and its buffers detached. */
+  transferList(list: unknown, where: string): ArrayBuffer[];
+  detachAll(list: ArrayBuffer[]): void;
   /** A clone within this realm, over the same bytes: a `DataCloneError`
    *  for one closed. */
   clone(value: unknown): unknown;
@@ -1907,6 +1910,8 @@ export function installWebCodecs(deps: WebCodecsDeps): WebCodecsInternals {
       if (s.what === 'VideoFrame') s.res = null;
       else if (s.what === 'AudioData') s.closed = true;
     },
+    transferList,
+    detachAll,
     serializable: (v: Any) => {
       const kind = kindOf(v);
       return (
