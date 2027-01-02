@@ -7073,6 +7073,16 @@ A scroll counts in `sx` and `sy` beside them: the earlier picture is moved by
 the scroll there has been since before the two are compared, so a box moved and
 scrolled in one frame is judged by what layout did alone.
 
+**Which interaction the page's code runs for is a number beside its scheduling
+state** (`schedulingStore`, `soft-navigation.ts`), from when a page observes
+`soft-navigation` or `interaction-contentful-paint`, and nothing of it before
+(`softNav` null, `DomHost.soft` null). An `await` carries it by itself. So
+**anything new that keeps a callback of the page's for a later task hands it
+to `softNav.bound`**, or keeps `softNav.current()`, as a timer does, and what
+it brings about is nobody's otherwise; and a change that paints a node anew
+joins `_softMarked`. Each op that sets one of the store's two numbers keeps
+the other.
+
 **A long animation frame is put together on the host, from notes nobody makes
 until a page observes one** (`LongFrames`, `ScriptRunner.noteFrames`). The
 engine tells it each task and each script it runs, the facade each callback

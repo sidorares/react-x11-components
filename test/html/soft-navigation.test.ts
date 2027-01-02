@@ -43,6 +43,7 @@ const PAGE = (onclick: string, before = ''): string =>
          : 'paint ' + [e.largestContentfulPaint.id, e.interactionId > 0, e.navigationId]);
      }); };
      var add = function (id, text) { var p = document.createElement('p'); p.id = id; p.textContent = text; main.append(p); };
+     go.addEventListener('mousedown', function () { scheduler.postTask(function () {}); });
      go.addEventListener('click', async function () { ${onclick} });
      setTimeout(function () { console.log('ready ' + performance.mark('m').navigationId); }, 50);
    </script>`;
@@ -53,6 +54,8 @@ for (const [name, code] of Object.entries({
   'at once': "history.pushState({}, '', 'two'); add('a', 'words');",
   'after an await, a timer and a frame':
     "await 1; setTimeout(function () { requestAnimationFrame(async function () { history.pushState({}, '', 'two'); await scheduler.yield(); scheduler.postTask(function () { add('a', 'words'); }); }); }, 5);",
+  'in a task queued behind one that is nobody’s':
+    "scheduler.postTask(function () { history.pushState({}, '', 'two'); add('a', 'words'); });",
   'by a fragment, painted first':
     "add('a', 'words'); setTimeout(function () { location.hash = 'two'; }, 60);",
 })) {

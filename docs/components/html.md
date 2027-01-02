@@ -392,6 +392,11 @@ when:
     A scroll in the same frame is no part of how far a box moved, a box with
     nothing in it and nothing to paint is no shift, and a text counts as the
     line boxes it is on.
+  - **Soft navigations** (`soft-navigation`, and `interaction-contentful-paint`
+    for what each interaction paints) are told of from the first observer on.
+    One is a URL the page's own history came to and a paint, both of one press
+    or key, followed through its promises, timers, frames and scheduled tasks.
+    A frame's are not told of.
   - **Long animation frames** (`long-animation-frame`) are told of from the first
     observer on too: a rendering update and the tasks before it that took 50 ms
     or more, with each script of 5 ms or more, what called it, and the style and
