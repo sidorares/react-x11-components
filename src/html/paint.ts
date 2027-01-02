@@ -13515,21 +13515,19 @@ export function spreadCorners(
   }
   if (!rounded) return null;
   if (!c.shape) return { x, y };
-  // the edge moved as far as each round corner's radius would be, and out
-  // by all of it: a shaped one is its curve moved along its normals however
-  // small its radii are (WPT's corner-shape-box-shadow-spread-bevel)
+  // the edge moved as far as each round corner's radius would be: CSS
+  // Borders 4, 3 has a small radius grow by less, whatever its shape. WPT's
+  // corner-shape-box-shadow-spread-bevel wants it all, against the text
   const ax = [0, 1, 2, 3].map((i) => {
     if (!(c.x[i] > 0 && c.y[i] > 0)) return 0;
     const across = i === 0 || i === 3 ? left : right;
     const coverage = 2 * Math.min(c.x[i] / width, c.y[i] / height);
-    if (across > 0) return -across;
     return c.x[i] - spreadRadius(c.x[i], across, coverage);
   });
   const ay = [0, 1, 2, 3].map((i) => {
     if (!(c.x[i] > 0 && c.y[i] > 0)) return 0;
     const down = i < 2 ? top : bottom;
     const coverage = 2 * Math.min(c.x[i] / width, c.y[i] / height);
-    if (down > 0) return -down;
     return c.y[i] - spreadRadius(c.y[i], down, coverage);
   });
   return { x, y, shape: c.shape, edge: movedEdge(c, ax, ay) };
