@@ -4078,7 +4078,6 @@ it is, and a text goes on the end of the one before it, as a browser's parser
 has them.
 What a sanitizer is to judge waits for the end of its outermost element, and so
 does a script, which runs as it closes, before what comes after it is read.
-A script with a source does not hold the stream yet.
 A stream before a child errors with `HierarchyRequestError` once that child
 has moved, and `streamHTML` empties its node as it is called.
 Where its scripts run, a stream reads no further than a script with a source
