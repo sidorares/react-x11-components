@@ -22157,6 +22157,16 @@ export class DomHost {
       },
     ],
     [
+      'permissionRevoke',
+      function (op, a, b, c, d) {
+        const name = text(a);
+        if (this.originless || !this._secureContext()) return null;
+        this._seams.permissions?.revoke?.(name, this._origin());
+        this._permissionMoved(name);
+        return null;
+      },
+    ],
+    [
       'permissionAsk',
       function (op, a, b, c, d) {
         this._permissionAsk(Number(a), text(b));
