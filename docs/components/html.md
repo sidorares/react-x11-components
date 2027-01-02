@@ -5356,14 +5356,17 @@ name does, and hold none of its frames.
 It is in an agent cluster of its origin and that policy alone, so a document of
 its origin under another policy is another origin's to it: `contentDocument` is
 null, and a window says what crosses origins.
+In a page whose own headers isolate it, a document of its origin is isolated as it
+is already, and the policy parts nothing.
 Its dedicated workers and its documents of no response have its policy, and what
-it refuses is a `dip` report.
+it refuses is a `dip` report, an image's as much as a `fetch`'s, by the address it
+was asked for at.
 
 **A `<iframe credentialless>` has storage of its own.**
 Its storage, its cookies, its locks and its shared workers are its page's
 credentialless frames' and nobody else's, and go with the page; its navigations
-carry no credentials, it is granted no storage access, and a window it opens has
-no opener.
+and what its documents and workers ask for carry those cookies and none of the
+profile's, it is granted no storage access, and a window it opens has no opener.
 `window.credentialless` says so, in a frame inside it as well.
 
 **A message may hand over leave to go fullscreen** (WICG's Capability

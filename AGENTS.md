@@ -8621,7 +8621,11 @@ closes a way out a DOM binding opens by accident:
   (`renderingSteps`), updates the scroll-driven animations, sends the CSS
   animations' and transitions' events each document owes, then runs
   `requestAnimationFrame`'s callbacks in a task after its microtasks, which
-  is where a browser's checkpoint puts a finished promise. **Anything new
+  is where a browser's checkpoint puts a finished promise. Each callback is an entry of its
+  own (`__again`, which the host asks for while one is left), since the
+  context runs its microtasks only as an entry ends and a browser runs them
+  between two callbacks: **anything new that runs several of the page's
+  callbacks in one step leaves the rest to `again`**. **Anything new
   that reads the document's time reads `taskNow`**. Each document has a
   default timeline of its own (`timelineOf`), a frame's the realm runs and
   one with no browsing context, whose timeline is inactive: **anything that
@@ -9746,13 +9750,18 @@ closes a way out a DOM binding opens by accident:
   to is the stricter of the two (`resourcePolicyOf`). **Anything that compares
   two documents by origin-domain compares it as well**, since each policy is a
   cluster apart: `sameOriginDomainWith`, `_scriptable` and the runner's
-  `foreign`. And a frame's document under another policy than its page's has a
+  `foreign`. They compare `clusterPolicy`'s answer and never the policy itself,
+  since a group its top-level document isolated has every document of that
+  document's origin in one cluster whatever policy it names. And a frame's document under another policy than its page's has a
   realm of its own, or its own frames take the page's.
 - **A credentialless frame's storage is a partition of its page's**
   (`DomHost._partition`), worked out up its frames from what each navigation
   began with (`ContainerAttributes.credentialless`). `storageKey()` says it, so
   anything kept by storage key is apart with no more said, and **anything new
-  that reaches the jar for a document asks `_partition()` for its**.
+  that reaches the jar for a document asks `_partition()` for its**. So is a
+  request: **anything new that sends one for a document hands the network its
+  `cookiePartition`** (`FetchRequest`, `ResourceRequest`), or it carries the
+  profile's cookies out of a frame that has none of them.
 - **What a resource of another origin hands a page is judged on the host, by
   where it landed.** `script-origin.ts` says whether a script runs and whether
   its errors are muted, and `fetch-hops.ts` what each hop of a page's request
