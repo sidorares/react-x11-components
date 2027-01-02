@@ -4410,6 +4410,7 @@ only where the user's activation made its group and has not been spent by a
 
 A dialog whose `open` attribute is taken away is closed too, a modal one out
 of the top layer: it hears `close`, and the focus goes back to nothing.
+One that only the attribute had open, and no method showed, hears nothing.
 
 **`closedby` says what closes a dialog** (HTML 4.11.4), and `closedBy`
 reads it: `any` is closed by a press outside it, as well as by Escape;
@@ -4544,7 +4545,8 @@ Once the pointer or the focus has stayed on one for its
 `interest-delay-start`, half a second by default, the element is told
 `interest`, and is shown where it is a popover, anchored to the invoker.
 Once both have been off it for its `interest-delay-end`, a quarter of a second
-by default, the element is told `loseinterest`, and a popover hides.
+by default, the element is told `loseinterest`, and a popover that interest
+showed hides; one something else opened stays open.
 The page may cancel either event, whose `source` is the invoker.
 The interest stays while the pointer or the focus is in the element, or in
 what an invoker in it shows interest in.
@@ -7434,6 +7436,7 @@ them.
 A document whose Permissions Policy denies it `autoplay`, another origin's
 frame with no `allow="autoplay"` among them, plays nothing with sound until
 the user has pressed or typed in it: `play()` rejects with `NotAllowedError`.
+A video that turns out to hold no sound starts once its head is read.
 `scripts.autoplay: 'allowed'` lets every document play by itself whatever its
 policy, as browsers have a setting for.
 
@@ -7878,7 +7881,9 @@ animation frame callbacks and resize observers, which blurs it (HTML
 Its document hears `focusreset` in the mutation observers' microtask, unless
 something is focused before then.
 `interactivity: inert` makes an element and what it holds inert as the `inert`
-attribute does, and `interactivity: auto` in it takes that back. One set back
+attribute does, and `interactivity: auto` in it takes that back.
+What an `inert` attribute makes inert, no `interactivity` takes back, though it
+computes to `auto` there. One set back
 with `initial` is still as its parent is, where CSS has it `auto`.
 That update asks the element itself, as the change left it, so the first
 frame after the change blurs it however late the document is redrawn.
@@ -14269,6 +14274,7 @@ for a box fixed to it whose anchor the pane scrolls (`anchor-visible`, the
 initial value) — on the axes it follows the anchor on, as Chromium has it —
 and where it overflows its inset-modified containing block (`no-overflow`); a
 scroll that changes either hides or shows it in the frame it scrolls.
+Hidden so, it still counts in how far its scroll container scrolls.
 Focusing what is in a fixed box scrolls the pane for none of it, and for a
 fixed box anchored to something the pane scrolls only on the axes it follows
 that anchor on.
@@ -14356,7 +14362,8 @@ was where it is set to one.
 Its `style`, a `CSSPageDescriptors`, holds `size` and `page-orientation` by
 their own grammars, `size` written with its page size first and a `portrait`
 left out, and every property as any block holds it, a shorthand as its
-longhands, one that does not apply to a page among them.
+longhands, one that does not apply to a page among them, but for `display`,
+`position`, `float` and `clear`, which say how a box is laid out among others.
 `page-orientation` is a descriptor and no property: an element's style and a
 style rule take no value of it but a keyword every property takes.
 A page-margin rule, `@top-left` and its kin, is a `CSSMarginRule` in its `@page`'s

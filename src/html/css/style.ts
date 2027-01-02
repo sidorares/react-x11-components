@@ -3429,6 +3429,7 @@ const INHERIT_LENGTHS = [
   'columnGap',
   'rowGap',
   'columnWidth',
+  'columnHeight',
   'containIntrinsicWidth',
   'containIntrinsicHeight',
   'fitTolerance',
@@ -3548,6 +3549,9 @@ function zoomLen<T extends Len | 'none'>(v: T, r: number): T {
   if (typeof v !== 'object' || v.px === undefined) return v;
   return { ...v, px: v.px * r } as T;
 }
+
+const hasPixels = (v: Len): boolean =>
+  typeof v === 'number' ? v !== 0 : typeof v === 'object' && !!v.px;
 
 /** The initial values that are lengths other than nothing: `medium`
  *  widths, which a style's lengths hold at its effective zoom. */
@@ -3765,7 +3769,9 @@ function zoomInherited(
   }
   if (style.timelineTriggers !== NO_TIMELINE_TRIGGERS) {
     const edge = <T extends RangeEdge | null>(e: T): T =>
-      e && e.offset !== 0 ? { ...e, offset: zoomLen(e.offset, r) } : e;
+      // one with no pixels in it is itself, by which an end left at its
+      // initial value is told (`RANGE_END`)
+      e && hasPixels(e.offset) ? { ...e, offset: zoomLen(e.offset, r) } : e;
     const t = style.timelineTriggers;
     out.timelineTriggers = {
       ...t,

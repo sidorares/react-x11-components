@@ -26616,6 +26616,9 @@ export class HtmlViewNode extends Node {
     const until = animationClock.now() + UNSEEN_FRAME_MS;
     for (const element of own) {
       if (!outOfView(first.get(element), shown)) continue;
+      // one a scroll drives has no frame but the scroll's, which it is to be
+      // styled at whether it is in view or not
+      if (this._timeline.drivenByScroll(element)) continue;
       this._unseen.set(element, until);
       this._timeline.defer(element, until);
     }

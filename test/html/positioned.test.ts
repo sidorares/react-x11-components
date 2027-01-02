@@ -66,6 +66,7 @@ import {
 } from './harness.js';
 import type { LaidBox, PaintOp } from './harness.js';
 import type { HtmlViewNode } from '../../src/html/node.js';
+import { scrollStateOf } from '../../src/html/layout/scroll.js';
 
 afterEach(cleanup);
 
@@ -5949,4 +5950,17 @@ test("a cell's relative offset down is a percentage of its row's own height", as
   const y = (id: string) => boxOf(el, id).y - boxOf(el, `r${id}`).y;
   assert.strictEqual(y('a'), 10);
   assert.strictEqual(y('b'), 0);
+});
+
+test('a box its hidden anchor hides is reached by what scrolls it all the same', async () => {
+  // WPT's css-anchor-position/anchor-scroll-011: `position-visibility` hides
+  // it as `visibility` would, where a box past a clamp point is nowhere
+  const { node } = await render(
+    '<style>#o{width:200px;height:200px;position:relative;overflow:scroll}' +
+      '#i{width:100px;height:100px;overflow:scroll}#a{anchor-name:--a;height:20px}' +
+      '#p{position:absolute;position-anchor:--a;left:anchor(left);top:anchor(bottom);width:100px;height:100px}</style>' +
+      '<div id="o"><div id="i"><div style="height:330px"></div><div id="a"></div></div><div id="p"></div></div>',
+  );
+  const state = scrollStateOf(boxOf(view(node), 'o') as unknown as Box);
+  assert.equal(state.height, 450);
 });

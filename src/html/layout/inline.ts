@@ -1866,8 +1866,10 @@ function layoutLines(block: Box, options: InlineOptions): InlineResult {
     : linesOf(block, roomForCluster(block, options, items), items, floatCount);
   const held = hyphenLimited(block, result.lines, options.unhyphenated);
   if (held) return layoutLines(block, { ...options, unhyphenated: held });
-  // an ogham space mark a line ends on goes, which is known once it has
+  // an ogham space mark a line ends on goes, which is known once it has,
+  // and a ruby column's base ends no line of its own
   if (
+    !inRubyColumn(block) &&
     items.some((item) => item.kind === 'text' && /\u1680/.test(item.run.text))
   ) {
     const ending = endingOgham(items, result.lines, options.oghamAt);
@@ -3198,6 +3200,16 @@ function layLinesOf(
       open = openLine(last ? indents.forced : indents.soft);
       placeDeferred();
       return;
+    }
+    // a ruby column that came to nothing stands where the empty inline box it
+    // is would have its text, which what is positioned in it is placed from
+    // (WPT's abs-in-ruby-base), and not on the baseline as an atomic does
+    if (annotated.any && fonts && line.height > 0) {
+      for (const placed of line.atomics) {
+        if (!emptyRubyColumn(placed.box)) continue;
+        const { ascent } = faceExtent(fonts, placed.box.style);
+        placed.y = line.y + line.baseline - ascent;
+      }
     }
     // A line with no text on it — a control, an image or an inline-block
     // that wrapped on its own — stands where the text around it does: an
