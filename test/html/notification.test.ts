@@ -473,6 +473,45 @@ test('a permission a page asked for moves its own status as well', async () => {
   assert.equal(await shown.until('moved'), 'granted');
 });
 
+test('a page asks for a permission only behind a press, and gives one up where the host lets it', async () => {
+  const given: string[] = [];
+  const asked = permissions();
+  const revokes: HtmlPermissions = {
+    ...asked,
+    revoke(name, origin) {
+      given.push(`${name} ${origin}`);
+      asked.move(name, 'prompt');
+    },
+  };
+  const script = `<script>
+    const d = { name: 'geolocation' }, all = navigator.permissions;
+    all.request(d).then((s) => console.log('unpressed', s.state, s.name));
+    all.request({ name: 'nope' }).catch((e) => console.log('name', e.name));
+    document.documentElement.addEventListener('mousedown', async () => {
+      const s = await all.request(d);
+      console.log('asked', s instanceof PermissionStatus, s.state);
+      console.log('given up', (await all.revoke(d)).state, s.state);
+    });
+  </script>`;
+  const shown = await page(script, { permissions: revokes });
+  assert.equal(await shown.until('unpressed'), 'prompt geolocation');
+  assert.equal(await shown.until('name'), 'TypeError');
+  await shown.press();
+  assert.equal(await shown.until('asked'), 'true granted');
+  assert.equal(await shown.until('given up'), 'prompt prompt');
+  assert.deepEqual(given, ['geolocation https://example.test']);
+});
+
+test('a host that lets no page give up a permission keeps it', async () => {
+  const shown = await page(
+    `<script>
+    navigator.permissions.revoke({ name: 'geolocation' }).then((s) => console.log('kept', s.state));
+  </script>`,
+    { permissions: permissions({ geolocation: 'granted' }) },
+  );
+  assert.equal(await shown.until('kept'), 'granted');
+});
+
 test('a clipboard read is what asks for clipboard-read, and a query follows', async () => {
   const asked = permissions();
   const shown = await page(

@@ -52,6 +52,7 @@ function log(cors = true) {
     },
     () => 'TestAgent/1',
     () => 0.5,
+    0,
   );
   return {
     sent,
@@ -70,7 +71,7 @@ function log(cors = true) {
         response: status ? { status, headers } : null,
         error,
       });
-      await new Promise((go) => setImmediate(go));
+      await new Promise((go) => setTimeout(go, 10));
       return reports
         .splice(0)
         .map((r) => [r.url, (r.body as { type: string }).type].join(' '));
@@ -123,11 +124,40 @@ test('a policy over subdomains covers where their names come to nothing, and not
   assert.deepEqual(await l.note('https://www.shop.test/x', 404), []);
   assert.deepEqual(
     await l.note('https://no.shop.test/x', 0, [], { code: 'ENOTFOUND' }),
-    ['https://no.shop.test/x dns.name_not_resolved'],
+    // and no more of the URL than whose name it was
+    ['https://no.shop.test/ dns.name_not_resolved'],
   );
   assert.deepEqual(
     await l.note('https://other.test/x', 0, [], { code: 'ENOTFOUND' }),
     [],
+  );
+});
+
+test("a policy's group may be one its response's Reporting-Endpoints names", async () => {
+  const l = log();
+  await l.note(`${SITE}/a`, 200, [
+    ['NEL', '{"report_to":"g","max_age":60,"success_fraction":1}'],
+    [
+      'Reporting-Endpoints',
+      'other="https://no.test/", g="https://collect.test/g"',
+    ],
+  ]);
+  assert.equal(l.sent.at(-1)?.url, 'https://collect.test/g');
+});
+
+test('reports of one moment go together, one delivery an origin', async () => {
+  // WPT's sends-report-on-subdomain-dns-failure looks at the first delivery
+  // alone
+  const l = log();
+  const policy = asks({ success_fraction: 1 });
+  await Promise.all([
+    l.note(`${SITE}/a`, 200, policy),
+    l.note(`${SITE}/b`, 404),
+    l.note('https://two.test/c', 200, policy),
+  ]);
+  assert.deepEqual(
+    l.sent.map((s) => s.method),
+    ['OPTIONS', 'OPTIONS', 'POST', 'POST'],
   );
 });
 
@@ -166,7 +196,7 @@ test('a network reports only where its host says so, and nothing of its reports'
       { url: `${SITE}/api`, method: 'GET', headers: [], body: null },
       new AbortController().signal,
     );
-    await new Promise((go) => setTimeout(go, 10));
+    await new Promise((go) => setTimeout(go, on ? 250 : 10));
     assert.deepEqual(
       sent,
       on

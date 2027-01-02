@@ -5442,14 +5442,17 @@ export class HtmlViewNode extends Node {
       for (const { href, params } of linksOf(headers)) {
         const rel = relTokens(params.rel);
         const module = rel.includes('modulepreload');
-        if (!module && !rel.includes('preload')) continue;
+        // a prefetch is the realm's to make, as its element's is, and no
+        // 103's (HTML 7.4.6 names preloads alone)
+        const prefetch = !early && rel.includes('prefetch');
+        if (!module && !prefetch && !rel.includes('preload')) continue;
         const attribs: Record<string, string> = {};
         for (const name of LINK_HEADER_ATTRIBUTES) {
           if (Object.hasOwn(params, name)) attribs[name] = params[name];
         }
         attribs.href = base ? resolveUrl(href, base) : href;
         const link = new Element('link', attribs);
-        if (module || hostPreload(link)) {
+        if (module || prefetch || hostPreload(link)) {
           // held to the document's policies as the realm fetches it
           if (early) {
             EARLY_HINT_LINKS.add(link);

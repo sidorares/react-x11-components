@@ -3477,6 +3477,19 @@ function corsSafelisted(name: string, value: string): boolean {
         !!range && (range[2] === '' || BigInt(range[1]) <= BigInt(range[2]))
       );
     }
+    // the first client hints, which browsers still let a page send with no
+    // preflight, each only as the number or the word it is
+    case 'device-memory':
+    case 'dpr':
+    case 'width':
+    case 'viewport-width':
+    case 'rtt':
+    case 'downlink':
+      return /^\d+(\.\d+)?$/.test(value);
+    case 'save-data':
+      return value.toLowerCase() === 'on';
+    case 'ect':
+      return /^(slow-2g|[234]g)$/.test(value);
     default:
       return false;
   }
@@ -22373,6 +22386,16 @@ export class DomHost {
         return text(a) === 'has'
           ? this._machine.has(text(b))
           : this._machine.op(text(a), Number(b), text(c));
+      },
+    ],
+    [
+      'permissionRevoke',
+      function (op, a, b, c, d) {
+        const name = text(a);
+        if (this.originless || !this._secureContext()) return null;
+        this._seams.permissions?.revoke?.(name, this._origin());
+        this._permissionMoved(name);
+        return null;
       },
     ],
     [
