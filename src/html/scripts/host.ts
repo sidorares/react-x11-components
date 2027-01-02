@@ -37303,6 +37303,14 @@ export class DomHost {
             // with what a `match` holds it to under an embedder policy,
             // which no page is told (`corp`)
             const kept = this._opaques.get(step.held);
+            // a part of a response is none to keep, which the realm cannot
+            // tell of one it reads no status of
+            if (kept?.status === 206) {
+              return {
+                error: 'TypeError',
+                message: 'Partial response (status code 206) is unsupported',
+              };
+            }
             step.response = {
               ...this._heldHead(step.held),
               ...(kept && kept.type !== 'opaqueredirect'

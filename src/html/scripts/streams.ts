@@ -1906,15 +1906,16 @@ export function installStreams(
   };
 
   /** A chunk as StructuredClone copies it, where it is bytes: a view of
-   *  the same kind over a copy of its bytes, or a copy of a buffer; any
+   *  the same kind at the same place in a copy of its buffer, or a copy of a buffer; any
    *  other chunk as it is. */
   const cloneChunk = (chunk: Any): Any => {
     if (viewKind(chunk) !== null) {
       const info = viewInfo(chunk);
-      const copy = cloneBuffer(info.buffer, info.byteOffset, info.byteLength);
+      const end = info.byteOffset + info.byteLength;
+      const copy = cloneBuffer(info.buffer, 0, end);
       return info.ctor === DV
-        ? new DV(copy)
-        : new info.ctor(copy, 0, info.length);
+        ? new DV(copy, info.byteOffset)
+        : new info.ctor(copy, info.byteOffset, info.length);
     }
     if (isObject(chunk)) {
       try {

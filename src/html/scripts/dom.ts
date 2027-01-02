@@ -48900,7 +48900,7 @@ export function installDom(
      *  it, a request's own, a `no-cors` request's safelisted few, a
      *  response's, or none of it — a network response's. */
     _guard = 'none';
-    constructor(init?: Any) {
+    constructor(init: Any = undefined) {
       HEADERS.add(this);
       // `optional HeadersInit`: absent is nothing, and null is no record
       if (init !== undefined) fillHeaders(this, init, 'Headers');
@@ -49090,7 +49090,7 @@ export function installDom(
       }
       return out;
     }
-    forEach(fn: Any, self?: Any): void {
+    forEach(fn: Any, self: Any = undefined): void {
       headersOf(this, 'forEach');
       needs(arguments.length, 1, 'forEach');
       if (typeof fn !== 'function') {
@@ -50037,6 +50037,11 @@ export function installDom(
       });
     }
     static redirect(url: Any, status: Any = 302): Any {
+      if (!arguments.length) {
+        throw new TypeError(
+          "Failed to execute 'redirect' on 'Response': 1 argument required, but only 0 present.",
+        );
+      }
       // parsed against the current settings object's API base URL: a frame
       // window's own `Response`'s is that window's document
       // (`windowConstructor`)
@@ -50716,7 +50721,7 @@ export function installDom(
   const deferredFetches = new Map<number, { doc: Any; send: () => void }>();
   const activatedResults = new WeakSet<object>();
   class FetchLaterResult {
-    constructor(key?: Any) {
+    constructor(key: Any = undefined) {
       if (key !== NO_WORKER) throw new TypeError('Illegal constructor');
     }
     get activated(): boolean {
@@ -50911,7 +50916,9 @@ export function installDom(
     _url = '';
     _method = 'GET';
     _headers: Any;
+    /** What aborts it, and the signal a page reads. */
     _signal: Any;
+    _ownSignal: Any = null;
     _mode = 'cors';
     _credentials = 'same-origin';
     _cache = 'default';
@@ -51053,8 +51060,10 @@ export function installDom(
         this._method = normalizeMethod(given.method, on);
       }
       if (given.priority !== undefined) this._priority = str(given.priority);
+      // null in the init follows nothing, its request's signal included
       this._signal =
-        given.signal ?? from?._signal ?? new AbortController().signal;
+        (given.signal === undefined ? from?._signal : given.signal) ??
+        new AbortController().signal;
       if (this._mode === 'no-cors' && !/^(GET|HEAD|POST)$/.test(this._method)) {
         throw new TypeError(
           `${on}: '${this._method}' is unsupported in no-cors mode.`,
@@ -51178,8 +51187,12 @@ export function installDom(
     get isHistoryNavigation(): boolean {
       return this._isHistoryNavigation;
     }
+    /** A signal of its own, which follows the one it was given (Fetch 5.4,
+     *  step 30). Made as it is first read: a signal a page keeps for good
+     *  would hold one for each request it ever made. */
     get signal(): Any {
-      return this._signal;
+      this._ownSignal ??= dependentSignal([this._signal], AbortSignal);
+      return this._ownSignal;
     }
     get duplex(): string {
       return 'half';
@@ -77426,6 +77439,13 @@ export function installDom(
     'fetch',
     {
       fetch(this: Any, input: Any, init: Any = undefined): Promise<Any> {
+        if (!arguments.length) {
+          return Promise.reject(
+            new TypeError(
+              "Failed to execute 'fetch': 1 argument required, but only 0 present.",
+            ),
+          );
+        }
         const frame =
           this && this !== G && typeof this === 'object'
             ? proxiedFrames.get(this)
