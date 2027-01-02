@@ -7461,6 +7461,17 @@ test('a control under a mask is mounted only where the mask shows it', async () 
   },
 );
 
+test("a drop-down the page draws is as wide as an option's label of spaces alone", async () => {
+  // WPT's option-label-whitespace-2
+  const { result, node } = await render(
+    `<select id="styled" style="border:0"><option></option></select>
+     <select id="both" style="border:0"><option label="    "></option></select>`,
+  );
+  const widthOf = (id: string) => boxOf(view(node), id).width;
+  assert.ok(widthOf('both') > widthOf('styled'));
+  result.unmount();
+});
+
 test('an option shows its images by their alt, an optgroup in a list box its legend, and an option in no select its text', async () => {
   // WPT's option-image-alt, select-optgroup-legend-label and
   // standalone-option-no-shadow-tree

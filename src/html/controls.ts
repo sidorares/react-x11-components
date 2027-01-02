@@ -2063,7 +2063,11 @@ function widestText(
   fonts: FontsLike | null,
 ): number | null {
   return widestOf(
-    optionsOf(el).flatMap((option) => (option.label ? [option.label] : [])),
+    // a label's spaces take their room, one of spaces alone among them,
+    // which an engine hangs at a line's end (WPT's option-label-whitespace-2)
+    optionsOf(el).flatMap((option) =>
+      option.label ? [option.label.replace(/ /g, '\u00a0')] : [],
+    ),
     style,
     fonts,
   );

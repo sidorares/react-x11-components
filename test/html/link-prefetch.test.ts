@@ -20,12 +20,18 @@ scripted(
           document.head.appendChild(l);
         });
       }
+      // and a prerender, which is fetched and no more
+      var early = document.createElement('link');
+      early.rel = 'prerender'; early.href = 'https://example.test/r';
+      document.head.appendChild(early);
+      var rels = document.createElement('link').relList;
       Promise.all([prefetch('https://example.test/p'), prefetch('https://other.test/q')])
-        .then(function (r) { console.log('out ' + [document.createElement('link').relList.supports('prefetch')].concat(r).join('|')); });
+        .then(function (r) { console.log('out ' + [['prefetch', 'prerender', 'canonical', 'search'].map(function (t) { return rels.supports(t); })].concat(r).join('|')); });
     </script>`,
       [['Content-Security-Policy', "default-src 'self' 'unsafe-inline'"]],
     );
-    assert.equal(await page.until('out'), 'true|load|error');
+    assert.equal(await page.until('out'), 'true,true,true,false|load|error');
+    assert.ok(page.sent.some((r) => r.url === 'https://example.test/r'));
     assert.ok(page.sent.some((r) => r.url === 'https://example.test/p'));
     assert.ok(!page.sent.some((r) => r.url === 'https://other.test/q'));
     page.unmount();

@@ -17281,6 +17281,16 @@ export class DomHost {
         return at;
       },
     ],
+    // a lazy `<iframe>` goes nowhere as it comes near: what it waited to
+    // load was ended by another navigation
+    [
+      'frameLazyDropped',
+      function (op, a) {
+        const frame = this._element(a);
+        if (this._lazyFrames.delete(frame)) this._frameDone(frame);
+        return null;
+      },
+    ],
     [
       'frameNavigate',
       function (op, a, b, c, d) {
@@ -30584,7 +30594,9 @@ export class DomHost {
       this._linkFetches.set(el, key);
       return !same;
     };
-    const prefetch = /(?:^|\s)prefetch(?:\s|$)/i.test(rel);
+    // a prerender is fetched as a prefetch is, and nothing is run, which is
+    // all Chrome makes of the link type
+    const prefetch = /(?:^|\s)pre(?:fetch|render)(?:\s|$)/i.test(rel);
     const dictionary = /(?:^|\s)compression-dictionary(?:\s|$)/i.test(rel);
     if (
       !prefetch &&

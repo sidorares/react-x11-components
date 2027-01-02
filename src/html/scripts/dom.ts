@@ -19341,6 +19341,9 @@ export function installDom(
   // what Chromium's link types are (HTML 4.6.7)
   const LINK_TYPES = [
     'alternate',
+    'apple-touch-icon',
+    'apple-touch-icon-precomposed',
+    'canonical',
     'compression-dictionary',
     'dns-prefetch',
     'expect',
@@ -19351,7 +19354,7 @@ export function installDom(
     'preconnect',
     'prefetch',
     'preload',
-    'search',
+    'prerender',
     'stylesheet',
   ];
 
@@ -68256,7 +68259,14 @@ export function installDom(
     // a document that is unloading, or gone, goes nowhere, and tells no
     // `navigate` of it (HTML 7.4.2.2, "navigate")
     if (s.ctx.owner()._unloadCounter > 0 || !s.ctx.active()) return 'canceled';
-    if (rateLimited(s)) return 'canceled';
+    if (rateLimited(s)) {
+      // the navigation a lazy frame waits to make is its ongoing one, which
+      // this one ends though it goes nowhere itself (HTML 7.4.2.2; WPT's
+      // navigate_too_many_calls)
+      const lazy = sessionFrames.get(s);
+      if (lazy) call('frameLazyDropped', lazy._id);
+      return 'canceled';
+    }
     url = handledUrl(url);
     // a `javascript:` URL is no navigation `navigate` hears of: its script
     // runs in the document a task later, which nothing of this stays for

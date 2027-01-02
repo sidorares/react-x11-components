@@ -1251,6 +1251,40 @@ test("a refresh put in a lazy iframe's blank document takes the place of what it
   assert.deepEqual(asked, ['/sent.html']);
 });
 
+test('a navigation of a lazy iframe past the rate limit goes nowhere, and nor does what the frame waited to load', async () => {
+  // WPT's navigate_too_many_calls
+  const asked: string[] = [];
+  const page = await show(
+    '<iframe id="f" loading="lazy" src="waits.html" hidden></iframe>' +
+      '<iframe id="g" loading="lazy" src="beside.html" hidden></iframe>' +
+      '<script>var w = f.contentWindow;' +
+      'for (var i = 0; i < 200; i++) w.history.pushState(i, "");' +
+      'w.location.hash = "past";' +
+      'g.onload = function () { log("g", w.location.href); };' +
+      // both in view from here on
+      'f.hidden = g.hidden = false;</script>',
+    {},
+    {
+      scripts: {
+        fetch: async (request) => {
+          asked.push(new URL(request.url).pathname);
+          return {
+            url: request.url,
+            status: 200,
+            statusText: 'OK',
+            redirected: false,
+            headers: [['content-type', 'text/html']],
+            body: '<!doctype html><p>in</p>',
+          };
+        },
+      },
+    },
+  );
+  assert.deepEqual(await logged(page, 1), ['g about:blank']);
+  await turns();
+  assert.deepEqual(asked, ['/dir/beside.html']);
+});
+
 test("a lazy iframe's location.reload() before it loads leaves what it waits to load", async () => {
   // a reload of its initial about:blank, which every engine leaves the lazy
   // load beside (WPT's iframe-loading-lazy-reload-location-reload)
