@@ -793,6 +793,7 @@ import {
   authEntryFor,
   basicAuthorization,
   keepAuthEntry,
+  urlCredentials,
 } from '../auth-entries.js';
 import { encodeJpeg, encodePng, taggedColours } from './png.js';
 import { isJxl } from '../jxl.js';
@@ -35849,8 +35850,12 @@ export class DomHost {
     if (signature) headers.push(['accept-signature', signature]);
     const named = agentHeaders(raw.uaHeaders, method, headers);
     const agent = signature ? [...(named ?? []), 'accept-signature'] : named;
+    const url = this._resolve(String(raw.url ?? ''));
+    // no network is handed credentials in a URL, which a worker's request
+    // has where the page's had them (`_forWorker`)
+    const userinfo = raw.userinfo ?? urlCredentials(url);
     return {
-      url: this._resolve(String(raw.url ?? '')),
+      url: urlCredentials(url)?.url ?? url,
       method,
       headers,
       body: typeof raw.body === 'string' ? raw.body : null,
@@ -35889,13 +35894,13 @@ export class DomHost {
         ? { initiator: raw.initiator }
         : {}),
       ...(raw.preflight === true ? { preflight: true } : {}),
-      ...(raw.userinfo &&
-      typeof raw.userinfo.username === 'string' &&
-      typeof raw.userinfo.password === 'string'
+      ...(userinfo &&
+      typeof userinfo.username === 'string' &&
+      typeof userinfo.password === 'string'
         ? {
             userinfo: {
-              username: raw.userinfo.username,
-              password: raw.userinfo.password,
+              username: userinfo.username,
+              password: userinfo.password,
             },
           }
         : {}),
@@ -37351,9 +37356,16 @@ export class DomHost {
 
   /** A request as a worker's `fetch` event reads it. */
   private _forWorker(request: PageRequest): HtmlServiceWorkerRequest {
-    // the URL's credentials are the network's to send, and no worker's to
-    // read
-    const { userinfo: _userinfo, element: _element, ...rest } = request;
+    const { userinfo, element: _element, ...rest } = request;
+    // the URL's credentials are in the URL a worker reads and keeps in a
+    // cache, and on their own again in what it goes on to fetch
+    // (`_pageRequest`)
+    if (userinfo) {
+      const url = new URL(request.url);
+      url.username = userinfo.username;
+      url.password = userinfo.password;
+      rest.url = url.href;
+    }
     // its referrer as main fetch determined it before the worker heard it,
     // under its own policy or its client's, which its `referrerPolicy` then
     // says (Fetch 4.1, steps 8 and 9): handed the client's address as it

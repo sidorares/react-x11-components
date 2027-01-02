@@ -1610,6 +1610,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         undefined,
         false,
         version.type === 'classic' ? version.embedder : null,
+        version.type === 'module',
       );
       const {
         referrerPolicy: _policy,
@@ -1785,6 +1786,8 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         undefined,
         job.referrer,
         job.kind === 'update',
+        null,
+        job.type === 'module',
       );
     } catch (error) {
       if (job.kind === 'register') this._dropEmpty(registration);
@@ -1840,6 +1843,11 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           script.url,
           version.registration,
           false,
+          undefined,
+          undefined,
+          false,
+          null,
+          version.type === 'module',
         );
         if (!sameBytes(now.body, script.body)) return false;
       } catch {
@@ -1864,6 +1872,9 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     /** For a classic worker's import, a `no-cors` request, the worker's
      *  embedder policy, which another origin's script is held to. */
     embedder: EmbedderPolicy | null = null,
+    /** For a module worker's graph, whose requests carry no credentials
+     *  (Service Workers 1, "Update", step 8.8). */
+    graph = false,
   ): Promise<
     HtmlServiceWorkerScript & {
       referrerPolicy: string;
@@ -1919,7 +1930,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
               ? [['accept', MODULE_ACCEPT[module]]]
               : [],
           body: null,
-          credentials: 'same-origin',
+          credentials: graph ? 'omit' : 'same-origin',
           // a worker's script, and what it imports a script's
           mode: main ? 'same-origin' : 'no-cors',
           destination: main ? 'serviceworker' : (module ?? 'script'),

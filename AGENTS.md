@@ -4005,8 +4005,9 @@ A document's subresource does the same in `HtmlNetwork._exchange`
 `http://user:pass@…` is asked for with the credentials taken out, and with
 them once a 401 asks. The entries are one set for both, as a browser keeps
 them. **Anything new that sends a page's request with credentials of a URL
-hands them on as `userinfo`**, and a service worker hears none of them
-(`_forWorker`).
+hands them on as `userinfo`**, and a service worker reads them in its
+request's URL (`_forWorker`), which `_pageRequest` takes apart again as the
+worker fetches it.
 
 `scripts` is the one switch that executes anything, and it keeps the same
 rule: it is off unless an application turns it on, and what a page loads

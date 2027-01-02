@@ -51120,7 +51120,9 @@ export function installDom(
           throw new TypeError(`${on}: Failed to parse URL from ${asWritten}`);
         }
       })();
-      if (/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*@/i.test(parsed.href)) {
+      // a string's alone: a request a worker was handed may have them (Fetch
+      // 5.4, the constructor's step 5)
+      if (!from && /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*@/i.test(parsed.href)) {
         throw new TypeError(
           `${on}: Request cannot be constructed from a URL that includes credentials: ${parsed.href}`,
         );
@@ -57713,7 +57715,9 @@ export function installDom(
   /** A `Request` made of one, its members what they were, a `navigate` mode
    *  among them, which no page can give one, and its headers read-only. */
   const requestFrom = (wire: Any, signal?: Any): Any => {
-    const request: Any = new Request(wire.url, {
+    // no page makes one of a URL with credentials, and a worker may be
+    // handed one (`_forWorker`)
+    const request: Any = new Request(withoutCredentials(str(wire.url))[0], {
       method: wire.method,
       headers: wire.headers,
       ...(wire.base64
@@ -57725,6 +57729,7 @@ export function installDom(
     });
     // set after, as its mode is: `only-if-cached` with a mode a page may not
     // give one is refused, and the event was never answered
+    request._url = str(wire.url);
     request._cache = wire.cache ?? 'default';
     request._mode = wire.mode ?? 'cors';
     // what a request was made with crosses as it reads, and a referrer
