@@ -112,7 +112,7 @@ import {
 import type { LaidUnder, LayoutContext } from './block.js';
 import type { FlexNode } from './flex-line.js';
 import type { FontsLike } from './inline.js';
-import { legendPlacedIn } from './fieldset.js';
+import { isFieldset, legendPlacedIn } from './fieldset.js';
 
 // `react-x11/yoga` re-exports yoga's own declarations, so the node shape and
 // the enum constants are typed rather than written out here and cast at every
@@ -239,7 +239,10 @@ export function layoutFlex(
     root.setHeightAuto();
     const extra = box.verticalExtra;
     const min = Math.max(
-      clampHeight(box, extra) - extra,
+      // — a fieldset's least height is its own, and not the box's in it that
+      // its items are laid out in (HTML 15.3.13; WPT's css-flexbox/
+      // fieldset-as-container-justify-center)
+      isFieldset(box) ? 0 : clampHeight(box, extra) - extra,
       box.style.flexDirection.startsWith('row') ? strut : 0,
     );
     if (min > 0) {
@@ -3490,6 +3493,7 @@ function autoMinimums(
       // not shrunk under needs no measure of
       let tall =
         box.kind === 'replaced' && style.height === AUTO ? Infinity : height;
+      let pressed: number | null = null;
       // a height that is a percentage is the specified size suggestion as it
       // resolves against the flex box's height, and not the height the item
       // was shrunk to; a compressible control's percentage is nothing there
@@ -3498,7 +3502,9 @@ function autoMinimums(
       // flex-item-compressible-002)
       if (isPct(style.height) && !style.height.of) {
         const extra = style.boxSizing === 'border-box' ? 0 : box.setExtraY;
-        if (compressible(box)) tall = (style.height.px ?? 0) + extra;
+        // — with what its size has beside the percentage, whatever its
+        // natural one: a slider `calc(140px + 100%)` tall is no shorter
+        if (compressible(box)) tall = pressed = (style.height.px ?? 0) + extra;
         else {
           const own = resolveOrNull(style.height, box.percentHeightBase);
           if (own !== null) tall = own + extra;
@@ -3519,7 +3525,7 @@ function autoMinimums(
       if (box.kind !== 'replaced') {
         content = transferredHeight(box, content, containingWidth);
       }
-      least = worked(Math.min(tall, content));
+      least = worked(pressed ?? Math.min(tall, content));
       const extra = style.boxSizing === 'border-box' ? 0 : box.setExtraY;
       if (style.maxHeight !== 'none') {
         const most = resolveOrNull(style.maxHeight, NaN);

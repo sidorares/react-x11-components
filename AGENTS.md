@@ -17092,6 +17092,16 @@ overflow, cut into the columns its own height reaches, and neither makes
 the row below one with it nor follows that row to a later column.
 **Anything new that reads where a grid item ends for the breaks asks its
 area.**
+A plain grid's rows, and those of grid lanes in rows, are then set one at a
+time (`Parallel.rows`, `rowsFill`): each starts where the one before ended, so
+an item of a later row is not pushed on by an item beside it that a break made
+longer, and where an item's box ends is its last row's to say
+(`LanePlace.stop`), never its own content's. A row grows by what a break
+pushed on in it only where its content sizes it (`heldRows` in `GRID_TRACKS`
+says which a length holds). **Anything new that makes a grid's rows say
+whether a length sizes each fills `heldRows`**, or a fixed row grows.
+`test/html/lane-rects.ts` holds both to Chromium's rectangles over generated
+grids.
 And a forced break at the top of any lane is the row's (`groupsOf`), so an
 item too tall to keep whole takes the items beside it to the next column.
 A wrapped column flex box's lines are lanes too, and **each weighs the break

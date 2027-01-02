@@ -1537,6 +1537,22 @@ test('groove and ridge are two bands, inset and outset one, lit from the top lef
   ]);
 });
 
+test('the halves of a ridge of an odd width are whole pixels, the nearer the larger', async () => {
+  // css-gaps/grid/grid-gap-decorations-016's reference, in Blink
+  const { node } = await render(
+    '<style>body{margin:0} div{width:40px;height:20px}</style>' +
+      '<div style="border-bottom:5px ridge #ffffff"></div>' +
+      '<div style="border-top:5px ridge #ffffff"></div>',
+  );
+  const bands = (await fillsOf(view(node))).map((f) => [f.y, f.h]);
+  assert.deepStrictEqual(bands, [
+    [23, 2],
+    [20, 3],
+    [25, 3],
+    [28, 2],
+  ]);
+});
+
 metric(
   'sides of different colours meet on the diagonal of the corner they share',
   async () => {

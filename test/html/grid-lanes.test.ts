@@ -958,3 +958,76 @@ test('an item as tall as its row lane is as wide as its ratio makes that, which 
     c: [60, 0, 20, 10],
   });
 });
+
+test("dense packing takes a hole as high as the item's own place, in an earlier lane", async () => {
+  // css-gaps/grid-lanes/column-gap-decorations-007
+  const item = (h: number, more = '') =>
+    `<div style="height:${h}px;${more}"></div>`;
+  assert.deepStrictEqual(
+    await rulesIn(
+      '<div style="display:grid-lanes;grid-template-columns:repeat(3,80px);' +
+        'grid-lanes-pack:dense;gap:10px;width:max-content;row-rule:4px solid #ff0000">' +
+        `${item(110)}${item(40)}${item(40)}${item(40, 'grid-column:1/span 2')}` +
+        `${item(60)}${item(40)}${item(40)}</div>`,
+      '#ff0000',
+    ),
+    [
+      [0, 113, 80, 4],
+      [90, 43, 80, 4],
+      [90, 113, 80, 4],
+      [180, 43, 80, 4],
+      [180, 93, 80, 4],
+    ],
+  );
+});
+
+test('a rule between two lanes is drawn beside the lanes an item stands in, and its ends join the rules that cross there', async () => {
+  const lanes = (style: string, items: string) =>
+    `<div style="display:grid-lanes;gap:20px;width:max-content;${style}">${items}</div>`;
+  // css-gaps/grid-lanes/column-gap-decorations-rule-visibility-items-between-003
+  assert.deepStrictEqual(
+    await rulesIn(
+      lanes(
+        'grid-template-columns:repeat(4,60px);column-rule:4px solid #0000ff;' +
+          'column-rule-visibility-items:between',
+        '<div style="height:60px;grid-column:1"></div>' +
+          '<div style="height:60px;grid-column:2/span 2;justify-self:start;width:60px"></div>' +
+          '<div style="height:60px;grid-column:4"></div>',
+      ),
+      '#0000ff',
+    ),
+    [[68, 0, 4, 60]],
+  );
+  // column-gap-decorations-inset-overlap-join-multi-width: past the wider of
+  // the two rules that meet it
+  const two = '<div style="grid-column:2;height:20px"></div>';
+  assert.deepStrictEqual(
+    await rulesIn(
+      lanes(
+        'grid-template-columns:repeat(2,80px);column-rule:8px solid #0000ff;' +
+          'row-rule-style:solid;row-rule-width:4px,12px;' +
+          'column-rule-inset-junction-end:overlap-join',
+        `<div style="grid-column:1;height:60px"></div>${two}${two}` +
+          '<div style="grid-column:1/-1;height:60px"></div>',
+      ),
+      '#0000ff',
+    ),
+    [[86, 0, 8, 76]],
+  );
+  // row-gap-decorations-inset-overlap-join-track-reverse.tentative: the
+  // lanes' rules are counted from the last
+  const of = (lane: number, h: number) =>
+    `<div style="grid-column:${lane};height:${h}px"></div>`;
+  assert.deepStrictEqual(
+    await rulesIn(
+      lanes(
+        'grid-template-columns:repeat(3,80px);grid-lanes-direction:column track-reverse;' +
+          'column-rule:solid #0000ff;column-rule-width:4px,16px;' +
+          'row-rule:8px solid #ff0000;row-rule-inset-junction:overlap-join',
+        of(1, 100) + of(2, 40) + of(2, 40) + of(3, 100),
+      ),
+      '#ff0000',
+    ),
+    [[82, 46, 110, 8]],
+  );
+});

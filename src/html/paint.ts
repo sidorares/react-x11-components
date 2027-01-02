@@ -10972,29 +10972,44 @@ function pieceRules(
   }
   if (s.display !== 'flex' && s.display !== 'inline-flex') return null;
   const [cx, cy] = inset(pieces[0]);
+  const pieceAt = (x: number, y: number): number =>
+    Math.max(
+      0,
+      pieces.findIndex(
+        (p) =>
+          x + 0.5 >= p.x &&
+          x < p.x + p.width &&
+          y + 0.5 >= p.y &&
+          y < p.y + p.height,
+      ),
+    );
   const place = (item: Box): [number, number, number, number] => {
     // an item columns broke too stands where its first piece does, as
-    // wide as it and as tall as all of them, where its own rect takes in
-    // every column
-    const own = COLUMN_PIECES.get(item)?.[0];
-    const x = own ? own.x : item.x;
-    const y = own ? own.wholeY : item.y;
-    const width = own ? own.width : item.width;
-    const height = own ? own.wholeHeight : item.height;
-    const k = pieces.findIndex(
-      (p) =>
-        x + 0.5 >= p.x &&
-        x < p.x + p.width &&
-        y + 0.5 >= p.y &&
-        y < p.y + p.height,
-    );
-    const p = pieces[Math.max(0, k)];
-    return [
-      x - p.x + pieces[0].x,
-      y - p.wholeY + pieces[0].wholeY,
-      width,
-      height,
-    ];
+    // wide as it, and ends where its last does, where its own rect takes in
+    // every column: what an item beside it was pushed on by is none of it
+    // (WPT's css-gaps/flex/fragmentation/flex-gap-decorations-
+    // fragmentation-013)
+    const own = COLUMN_PIECES.get(item);
+    const { x, width } = own?.[0] ?? item;
+    const y = own ? own[0].wholeY : item.y;
+    const p = pieces[pieceAt(x, y)];
+    const top = y - p.wholeY + pieces[0].wholeY;
+    let height = own ? own[0].wholeHeight : item.height;
+    const last = own && own.length > 1 ? own[own.length - 1] : undefined;
+    if (last) {
+      const end = pieces[pieceAt(last.x, last.y)];
+      const foot = last.y + last.height - end.wholeY + pieces[0].wholeY;
+      height = Math.max(0, foot - top);
+    }
+    return [x - p.x + pieces[0].x, top, width, height];
+  };
+  /** Where an item ends in the last piece it is in: one no break may fall in
+   *  hangs out of its column, and is not in the next. */
+  const endsIn = (item: Box, end: number): number => {
+    if (COLUMN_PIECES.has(item)) return end;
+    const k = pieceAt(item.x, item.y);
+    const next = pieces[k + 1];
+    return next ? Math.min(end, next.y - next.wholeY + pieces[0].wholeY) : end;
   };
   return {
     x: pieces[0].x,
@@ -11010,6 +11025,7 @@ function pieceRules(
         pieces[0].wholeHeight -
         (box.borderTop + box.padTop + box.borderBottom + box.padBottom),
       place,
+      endsIn,
     },
   };
 }
@@ -11253,7 +11269,10 @@ function paintColumnPieces(
     // multicol-rule-nested-balancing-004)
     const wide = box.style.columns && !box.style.grid;
     ctx.restore();
-    if (rules && !wide) pieceGapRules(ctx, box, pieces, k, rules, options);
+    if (rules && !wide) {
+      const foot = columnsFoot(box, piece, rules);
+      pieceGapRules(ctx, box, pieces, k, rules, options, foot);
+    }
     if (rules && wide) {
       const from = Math.floor(Math.min(piece.x, box.boundsX) + options.originX);
       const to = Math.ceil(
@@ -11272,6 +11291,52 @@ function paintColumnPieces(
       ctx.restore();
     }
   }
+  if (!rules || !box.style.grid || box.style.gridLanes) return;
+  const all = pastPieces(box, pieces);
+  for (let k = pieces.length; k < all.length; k += 1) {
+    pieceGapRules(ctx, box, all, k, rules, options);
+  }
+}
+
+/** A broken grid's pieces, and those its rows would have past its last: a
+ *  grid of a height of its own ends where that does, as a forced break uses
+ *  it up, and its rows go on in the columns after with the rules between
+ *  them (WPT's css-gaps/grid/subgrid/fragmentation/
+ *  subgrid-gap-decorations-fragmentation-016). */
+function pastPieces(box: Box, pieces: readonly ColumnPiece[]): ColumnPiece[] {
+  const all = [...pieces];
+  for (;;) {
+    const last = all[all.length - 1];
+    let next: ColumnPiece | null = null;
+    for (const item of box.children) {
+      const own = item.outOfFlow ? undefined : COLUMN_PIECES.get(item);
+      if (!own) continue;
+      // the item's piece in the column after the last, by how far it is from
+      // the one it has in that
+      const i = own.findIndex(
+        (p) => p.x + 0.5 >= last.x && p.x < last.x + last.width,
+      );
+      const from = own[i];
+      const to = own[i + 1];
+      if (i < 0 || !to || from.y + 0.5 < last.y) continue;
+      const y = Math.min(next?.y ?? Infinity, to.y);
+      next = {
+        x: last.x + to.x - from.x,
+        y,
+        width: last.width,
+        height: Math.max(
+          (next ? next.y + next.height : 0) - y,
+          to.y + to.height - y,
+        ),
+        wholeY: last.wholeY + to.wholeY - from.wholeY,
+        wholeHeight: last.wholeHeight,
+      };
+    }
+    if (!next || all.length > pieces.length + 1000) return all;
+    // and as far down as what starts there
+    next.height = columnsFoot(box, next, { x: 0, y: 0 }, true) - next.y;
+    all.push(next);
+  }
 }
 
 /** How far down a piece of a multicol container its row of columns goes,
@@ -11282,9 +11347,25 @@ function paintColumnPieces(
 function columnsFoot(
   box: Box,
   piece: ColumnPiece,
-  rules: { x: number; y: number },
+  rules: { x: number; y: number; frame?: FlexFrame },
+  /** Whether the piece is one past the box's last (`pastPieces`). */
+  past = false,
 ): number {
   let foot = piece.y + piece.height;
+  // and a flex box's items run on past its last, and a grid's rows
+  if (rules.frame || (box.style.grid && !box.style.gridLanes)) {
+    const last = COLUMN_PIECES.get(box)?.at(-1);
+    if (piece !== last && !past) return foot;
+    for (const item of box.children) {
+      if (item.outOfFlow) continue;
+      for (const own of COLUMN_PIECES.get(item) ?? [item]) {
+        if (own.x + 0.5 >= piece.x && own.x < piece.x + piece.width) {
+          foot = Math.max(foot, own.y + own.height);
+        }
+      }
+    }
+    return foot;
+  }
   if (!box.style.columns) return foot;
   const dy = piece.wholeY + (piece.unclone ?? 0) - rules.y;
   for (const row of COLUMN_BOXES.get(box) ?? []) {
@@ -23528,9 +23609,16 @@ function paintSculpted(
       if (style === 'inset' || style === 'outset') {
         return [[0, 1, shade(style === 'inset')]];
       }
+      // the two halves are whole pixels, the one on the top or the left the
+      // larger of an odd width, as Blink has them (WPT's css-gaps/grid/
+      // grid-gap-decorations-016)
+      const near = Math.ceil(width / 2);
+      const half = !Number.isInteger(width)
+        ? 0.5
+        : (side === 0 || side === 3 ? near : width - near) / width;
       return [
-        [0, 0.5, shade(style === 'groove')],
-        [0.5, 1, shade(style !== 'groove')],
+        [0, half, shade(style === 'groove')],
+        [half, 1, shade(style !== 'groove')],
       ];
     },
   );

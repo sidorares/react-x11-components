@@ -3,6 +3,7 @@
 // another gap, or the container's edge — and which gap it is, which a list
 // of rules gives a value by. Drawing them is `paint.ts`'s.
 import type { GapRule } from './css/style.js';
+import { ruleValue } from './css/gap-rule.js';
 import {
   Box,
   COLUMN_BOXES,
@@ -359,6 +360,14 @@ function laneSegments(
         item.marginRight
       : item.height + item.marginTop + item.marginBottom;
     const area = stack?.areas[i] ?? [lead, lead + extent];
+    // where it is across its lanes
+    const left = item.x - box.contentX;
+    const top = item.y - box.contentY;
+    const across: Span = rows
+      ? [top, top + item.height]
+      : grid.mirror === undefined
+        ? [left, left + item.width]
+        : [grid.mirror - left - item.width, grid.mirror - left];
     if (part && !rows) {
       // where the column the piece is in has it: none of it, or a part that
       // may have started in a column before
@@ -370,6 +379,7 @@ function laneSegments(
         box: [top, foot] as Span,
         pos: area[0],
         gutter: (stack?.reverse ? [foot, foot + d] : [top - d, top]) as Span,
+        across: [-Infinity, Infinity] as Span,
         here: at !== null,
         starts: at !== null && at[2],
       };
@@ -381,6 +391,7 @@ function laneSegments(
       pos: area[0],
       // the stacking gap before it, where it is
       gutter: span([area[0] - d, area[0]]),
+      across,
       here: true,
       starts: true,
     };
@@ -429,11 +440,21 @@ function laneSegments(
   for (let lane = 0; lane < lanes.length; lane += 1) {
     const before =
       lane > 0
-        ? junction(true, lanes[lane][0] - lanes[lane - 1][1], lane - 1, gaps)
+        ? junction(
+            true,
+            lanes[lane][0] - lanes[lane - 1][1],
+            laneIndex(lane - 1),
+            gaps,
+          )
         : CAP;
     const after =
       lane < gaps
-        ? junction(true, lanes[lane + 1][0] - lanes[lane][1], lane, gaps)
+        ? junction(
+            true,
+            lanes[lane + 1][0] - lanes[lane][1],
+            laneIndex(lane),
+            gaps,
+          )
         : CAP;
     for (const g of gutters[lane]) {
       stacked.push({
@@ -449,12 +470,22 @@ function laneSegments(
   }
 
   const along: RuleSegment[] = [];
+  const stackRule = rows ? style.columnRule : style.rowRule;
+  const stackWidth = (g: { index: number; of: number }): number =>
+    stackRule.widths
+      ? ruleValue(stackRule.widths, g.index, g.of)
+      : stackRule.width;
+  /** Whether an item stands in a lane of its, not aligned out of it. */
+  const standsIn = (it: (typeof items)[number], lane: number): boolean =>
+    it.span === 1 ||
+    (it.across[1] > lanes[lane][0] + 1e-6 &&
+      it.across[0] < lanes[lane][1] - 1e-6);
   const visibility = shown(gridRule, 'all');
   /** Where a lane is filled: its items, and its gutters between them. */
   const filled = (lane: number): Span[] =>
     merged([
       ...inLane(lane)
-        .filter((it) => it.here)
+        .filter((it) => it.here && standsIn(it, lane))
         .map((it) => it.box),
       ...gutters[lane].map((g) => g.span),
     ]);
@@ -481,6 +512,11 @@ function laneSegments(
       const last = joins[joins.length - 1];
       if (last && m.span[0] <= last.span[1] + 1e-6) {
         last.span[1] = Math.max(last.span[1], m.span[1]);
+        // and an `overlap-join` reaches past the wider of their rules
+        if (stackWidth(m) > stackWidth(last)) {
+          last.index = m.index;
+          last.of = m.of;
+        }
       } else joins.push(m);
     }
     // the gap's segments: between the range's ends, the spanners'
@@ -647,8 +683,23 @@ function multicolSegments(box: Box): {
         'between',
       );
       if (mirror !== undefined) mirrored(box, mirror, down2, across2);
-      wrapped.push(...down2);
-      across.push(...across2);
+      // the gaps are counted on through every run of rows, those after a
+      // spanner too, and none is between the two parts of a row the columns
+      // about the container cut (WPT's css-gaps/multicol/
+      // multicol-gap-decorations-overlap-join-spanner and fragmentation/
+      // multicol-gap-decorations-fragmentation-004)
+      const at = runNumbers(all, i);
+      const counted = (e: RuleEnd): RuleEnd =>
+        e.cross < 0 ? e : { ...e, cross: at.number[e.cross], crossOf: at.of };
+      for (const piece of down2) {
+        piece.start = counted(piece.start);
+        piece.end = counted(piece.end);
+        wrapped.push(piece);
+      }
+      for (const piece of across2) {
+        if (all[i + piece.gap + 1].goesOn) continue;
+        across.push({ ...piece, gap: at.number[piece.gap], of: at.of });
+      }
     }
     i = j;
   }
@@ -705,8 +756,14 @@ function multicolSegments(box: Box): {
   // under `none`, a gap's rule so far: the rows' columns are the same ones,
   // so a gap is in one place in all of them
   const runsOf = new Map<number, RuleSegment>();
+  // and one past the container's edge runs on beside a spanner, which is no
+  // wider than the container (WPT's multicol-gap-decorations-027)
+  const runsOn = (at: number): boolean =>
+    rule.break === 'none' ||
+    at <= box.contentX ||
+    at >= box.contentX + box.contentWidth;
   for (const piece of pieces) {
-    const last = rule.break === 'none' ? runsOf.get(piece.gap) : undefined;
+    const last = runsOn(piece.at) ? runsOf.get(piece.gap) : undefined;
     if (last) {
       last.from = Math.min(last.from, piece.from);
       last.to = Math.max(last.to, piece.to);
@@ -721,7 +778,7 @@ function multicolSegments(box: Box): {
       gap: piece.gap,
       of: most,
     };
-    if (rule.break === 'none') runsOf.set(piece.gap, run);
+    if (runsOn(piece.at)) runsOf.set(piece.gap, run);
     columns.push(run);
   }
   if (rule.break !== 'none' || !wrapped.length) {
@@ -746,6 +803,23 @@ function multicolSegments(box: Box): {
     }
   }
   return downward(box, { columns: runs, rows: across });
+}
+
+/** Which row gap of a multicol container each one after row `from` is, of
+ *  those in its run of rows, and how many it has in all. */
+function runNumbers(
+  rows: readonly ColumnRow[],
+  from: number,
+): { number: number[]; of: number } {
+  const number: number[] = [];
+  let of = 0;
+  for (let i = 1; i < rows.length; i += 1) {
+    const { wrap, goesOn } = rows[i];
+    const gap = wrap && wrap === rows[i - 1].wrap && !goesOn;
+    if (i > from) number.push(gap ? of : Math.max(0, of - 1));
+    if (gap) of += 1;
+  }
+  return { number, of };
 }
 
 /** A multicol container's rules put back across a `vertical-lr` frame, as
@@ -802,6 +876,8 @@ export interface FlexFrame {
   contentWidth: number;
   contentHeight: number;
   place: (item: Box) => [number, number, number, number];
+  /** Where an item that ends at `end` does in the columns it is in. */
+  endsIn?: (item: Box, end: number) => number;
 }
 
 /** A piece of a grid lanes container columns broke. Of lanes down the page,
@@ -872,7 +948,7 @@ function flexRuleSegments(
             start: x - b.marginLeft,
             end: x + width + b.marginRight,
             at: x,
-            across: [y, y + height],
+            across: [y, frame.endsIn?.(b, y + height) ?? y + height],
           }
         : {
             start: y - b.marginTop,

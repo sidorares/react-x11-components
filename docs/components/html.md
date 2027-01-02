@@ -9136,6 +9136,16 @@ counts it: its height is not pushed on by what the break left at the column's
 foot, down to the height its content needs, and what follows it starts that
 much higher.
 A row flex box's items are not taken so yet.
+A grid's rows are set down the columns one at a time, as Blink sets them: each
+starts where the one before it ends, a row with a length for its height is as
+tall as that whatever a break left in it, one its content sizes grows by what
+a break pushed on in its items, and an item that fills its rows ends where
+they do.
+Grid lanes in rows break as a grid's rows do.
+What stands between two items of a flex box, the room `justify-content` or a
+gap leaves, is dropped where a break falls in it.
+An item a flex line stretches past its content is cut with the line.
+Balanced columns are as tall as lets in a row a break is avoided before.
 The columns balance, and CSS leaves how to the user agent; this does as Blink
 does — the content's height shared out between the columns, no less than the
 tallest thing that cannot break, then as much taller as lets the next line or
@@ -10020,6 +10030,8 @@ its left, as its rows are.
 A row of columns balanced shorter than its row, before a spanner, has rules as
 tall as its columns, and under `column-rule-break: none` a gap's rule runs on
 through the spanner and every row.
+The row gaps are counted on past a spanner, and a row the columns around the
+container cut has none inside it.
 
 A grid, a flex container or a multicol container that columns break has its
 rules drawn in each piece, as the whole box has them, where its pieces stand;
@@ -10028,6 +10040,8 @@ or ends with, since a break comes straight before or after it.
 A rule's end at a break is a cap.
 A grid's column rule runs on to the break through a gap the break falls in,
 and a flex container's ends where its line does.
+A grid's rules go as far down as its rows in every column, past the end of a
+height of its own.
 An empty grid, a grid's empty rows and a subgrid break between their rows, as
 rows with something in them do, and the gap at the break is dropped.
 A piece that clones its edges has its part of the rules inside them, where

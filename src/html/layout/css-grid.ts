@@ -125,7 +125,7 @@ import { gridLines, placement, subgridLines, withLead } from './grid-lines.js';
 import type { GridLines } from './grid-lines.js';
 import { sizeTracks } from './tracks.js';
 import type { SizingTrack, TrackItem, TrackMax, TrackMin } from './tracks.js';
-import { legendPlacedIn } from './fieldset.js';
+import { isFieldset, legendPlacedIn } from './fieldset.js';
 
 export interface Item {
   box: Box;
@@ -144,6 +144,11 @@ export interface Item {
    *  are sized on (`throughSubgrid`); none for an item of the grid. */
   before: number;
   after: number;
+  /** Whether it, or a subgrid it is in, has no line of its own in row or
+   *  column lanes, and stands for itself at each place it could have: it
+   *  has all the edges of the subgrids around it at every one (CSS Grid 3,
+   *  3.4). */
+  auto?: boolean;
   /** Which edges of a subgrid it is, where it is no box: `before` and `after`
    *  are all it makes of its track. */
   edge?: 'start' | 'end' | 'both';
@@ -714,9 +719,13 @@ function layoutGridDown(
   const fixedRows: (number | null)[] = [];
   /** The rows whose least size is their content's. */
   const contentRows: boolean[] = [];
+  // a subgrid whose rows its parent has yet to size has those of a length
+  // less its own edges, as it will have them (`fromParent`)
+  const rowsLess = sub?.rows ? edgesOff(box, sub.rows) : null;
   for (let r = 0; r < rowCount; r += 1) {
     const { min, max } = sizing(rowDefs[r], definite);
-    fixedRows.push(typeof max === 'number' ? max : null);
+    const less = rowsLess?.[r] ?? 0;
+    fixedRows.push(typeof max === 'number' ? Math.max(0, max - less) : null);
     contentRows.push(typeof min !== 'number');
   }
   // and once they are sized, what they came to
@@ -962,6 +971,7 @@ function layoutGridDown(
             : { min: kept!.heights[r], max: kept!.heights[r] },
         );
       }
+      if (rowsLess) lessEdges(rowTracks, rowsLess);
       let sizedItems = sizedBy(items, 'rows');
       if (cut < rowCount) sizedItems = sizedItems.filter((i) => i.row < cut);
       return sizeTracks(
@@ -1081,8 +1091,11 @@ function layoutGridDown(
   // ones add running past it.
   // — and an item of a subgrid of its columns, whose height is what the
   // subgrid's rows gave it (`subgridTakers`)
-  const takers = givenCols ? [] : subgridTakers(items, cut);
-  if (!givenCols && (items.some(takingHeight) || takers.length)) {
+  // — and not in a subgrid row lanes are measuring for their rows, which
+  // hands them its items at their content's heights
+  const unsized = !givenRows && inUnsizedLanes(box);
+  const takers = givenCols || unsized ? [] : subgridTakers(items, cut);
+  if (!givenCols && !unsized && (items.some(takingHeight) || takers.length)) {
     sizedRows = { heights, tops };
     const again: { item: Item; base: number; serial: number }[] = [];
     const heightOf = new Map<Item, number>();
@@ -1111,7 +1124,9 @@ function layoutGridDown(
       // twice as tall, and itself twice that (WPT's
       // grid-item-percentage-quirk-001)
       layOut(0, cut, true);
-      handOnRows();
+      // — but not a subgrid's the parent has yet to size, which would hand
+      // it back what its items made of the lengths it gave
+      if (givenRows) handOnRows();
       if (!givenRows) ({ heights, tops } = placeSizedRows());
     } else {
       // nothing moved: as the rows found it, and kept as a layout keeps it
@@ -1162,6 +1177,7 @@ function layoutGridDown(
       rows: heights.map((h, i) => [tops[i], tops[i] + Math.max(0, h)]),
       areas: items.map((item) => [item.col, item.cols, item.row, item.rows]),
       items: items.map((item) => item.box),
+      heldRows: fixedRows.map((fixed) => fixed !== null),
     },
   });
 
@@ -1482,6 +1498,8 @@ export interface SubgridAxis {
   /** The grid's track sizing functions over the span, which the subgrid
    *  sizes its tracks by until the grid has sized them. */
   defs: GridTrack[];
+  /** The first of the grid's tracks it spans. */
+  from: number;
   /** The grid's gap along the axis. */
   gap: number;
   /** Whether the subgrid's columns run the other way from its parent's,
@@ -1544,6 +1562,12 @@ export function measuresAgainAt(
  *  (`subgridTakers`). */
 const AREA_HEIGHT = new WeakMap<Box, number>();
 
+/** Note the height of the area an item of a subgrid of its parent's columns
+ *  is laid out in (`AREA_HEIGHT`). */
+export function noteAreaHeight(child: Box, tall: number): void {
+  AREA_HEIGHT.set(child, tall);
+}
+
 /**
  * The items of a grid's subgrids of its columns, at any depth, that may be
  * wider for the height their rows give them — an orthogonal flow, a ratio —
@@ -1562,6 +1586,9 @@ export function subgridTakers(
     const inner = SUBGRIDS.get(item.box)?.cols?.items;
     if (!inner) return;
     for (const it of inner) {
+      // one in column lanes that no line puts in them is measured for each
+      // it could be in, and not at the height it came to in the one it is
+      if (it.auto) continue;
       if (SUBGRIDS.get(it.box)?.cols) {
         into(it);
         continue;
@@ -1880,6 +1907,7 @@ export function laneSubgrid(
       flipped,
     ),
     defs: spanned(defs, from, span, flipped),
+    from,
     gap,
     flipped,
     placed: null,
@@ -1958,7 +1986,11 @@ export function lanesSubgridItems(
       height,
     });
     if (start !== null) out.push(at(start));
-    else for (let p = 0; p + span <= n; p += 1) out.push(at(p));
+    else {
+      for (let p = 0; p + span <= n; p += 1) {
+        out.push(span < n ? { ...at(p), auto: true } : at(p));
+      }
+    }
   }
   return out;
 }
@@ -1979,6 +2011,7 @@ export function laneSubgridItems(
   from: number,
   span: number,
   axis: 'cols' | 'rows',
+  loose = false,
 ): Item[] {
   const across = axis === 'cols';
   return throughSubgrid(
@@ -1996,6 +2029,7 @@ export function laneSubgridItems(
       height: NaN,
     },
     axis,
+    loose,
   );
 }
 
@@ -2100,6 +2134,7 @@ function subgridOf(
         flipped,
       ),
       defs: spanned(defs, from, span, flipped),
+      from,
       gap,
       flipped,
       placed: null,
@@ -2141,7 +2176,14 @@ function sizedBy(items: Item[], axis: 'cols' | 'rows'): Item[] {
  * as an empty item's (`Item.edge`), which takes no part of a gap. The other
  * axis is the subgrid's, and none of the parent's.
  */
-function throughSubgrid(item: Item, axis: 'cols' | 'rows'): Item[] {
+function throughSubgrid(
+  item: Item,
+  axis: 'cols' | 'rows',
+  /** Whether it has no line of its own in the lanes, or is in a subgrid that
+   *  has none: each track it could be in is as large as the largest of its
+   *  own, its gaps' share of an empty one among them (CSS Grid 3, 3.4.1). */
+  loose = false,
+): Item[] {
   const box = item.box;
   const sub = SUBGRIDS.get(box)?.[axis];
   if (!sub?.items) return [];
@@ -2149,7 +2191,9 @@ function throughSubgrid(item: Item, axis: 'cols' | 'rows'): Item[] {
   const inner: Item[] = [];
   for (const child of sub.items) {
     if (SUBGRIDS.get(child.box)?.[axis]) {
-      inner.push(...throughSubgrid(child, axis));
+      for (const it of throughSubgrid(child, axis, loose || child.auto)) {
+        inner.push(child.auto ? { ...it, auto: true } : it);
+      }
     } else inner.push(child);
   }
   const startOf = (it: Item) => (across ? it.col : it.row);
@@ -2175,9 +2219,19 @@ function throughSubgrid(item: Item, axis: 'cols' | 'rows'): Item[] {
       min: -1,
       max: -1,
       before:
-        it.before + (it.edge === 'end' ? 0 : start === 0 ? edgeBefore : half),
+        it.before +
+        (it.edge === 'end' && !loose
+          ? 0
+          : start === 0 || it.auto
+            ? edgeBefore
+            : half),
       after:
-        it.after + (it.edge === 'start' ? 0 : end === n ? edgeAfter : half),
+        it.after +
+        (it.edge === 'start' && !loose
+          ? 0
+          : end === n || it.auto
+            ? edgeAfter
+            : half),
     };
     if (across) {
       // in the parent's columns, the other way round where they run the
@@ -2204,6 +2258,7 @@ function throughSubgrid(item: Item, axis: 'cols' | 'rows'): Item[] {
   };
   if (n > 1) {
     add(edge('start'), 0, 1);
+    if (loose && n > 2) add(edge('both'), 1, 1);
     add(edge('end'), n - 1, 1);
   } else add(edge('both'), 0, 1);
   return out;
@@ -2220,6 +2275,52 @@ function subgridRowEdges(
   const style = box.style;
   const gap = style.rowGapNormal ? sub.gap : gapOf(style.rowGap, NaN);
   return [...blockEdges(box), (gap - sub.gap) / 2];
+}
+
+/** Forget what a subgrid of its parent's rows, and those in it, measured of
+ *  their widths, which were at other rows. */
+export function forgetWidthsAtRows(box: Box): void {
+  box.intrinsicMinContent = -1;
+  box.intrinsicMaxContent = -1;
+  for (const child of box.children) {
+    if (SUBGRIDS.get(child)?.rows) forgetWidthsAtRows(child);
+  }
+}
+
+/** Whether a grid is a subgrid of row lanes that have yet to size it, or of
+ *  the rows of one. */
+function inUnsizedLanes(box: Box): boolean {
+  const rows = SUBGRIDS.get(box)?.rows;
+  if (!rows || rows.placed) return false;
+  const around = box.parent;
+  return !!around && (around.style.gridLanes || inUnsizedLanes(around));
+}
+
+/** What the edges of a subgrid of its parent's rows take off each of them:
+ *  what is before its first and after its last, its half of a gap either side
+ *  of the rest, and what the subgrids around it take off them. */
+function edgesOff(box: Box, sub: SubgridAxis): number[] {
+  const [before, after, half] = subgridRowEdges(box, sub);
+  const last = sub.defs.length - 1;
+  const around = box.parent && SUBGRIDS.get(box.parent)?.rows;
+  const outer = around
+    ? edgesOff(box.parent!, around).slice(sub.from, sub.from + last + 1)
+    : [];
+  if (sub.flipped) outer.reverse();
+  return sub.defs.map(
+    (_, t) =>
+      (t === 0 ? before : half) + (t === last ? after : half) + (outer[t] ?? 0),
+  );
+}
+
+/** Take a subgrid's edges off its tracks of a length (`edgesOff`). */
+function lessEdges(tracks: SizingTrack[], off: number[]): void {
+  tracks.forEach((track, t) => {
+    const less = off[t] ?? 0;
+    const { min, max } = track;
+    if (typeof min === 'number') track.min = Math.max(0, min - less);
+    if (typeof max === 'number') track.max = Math.max(0, max - less);
+  });
 }
 
 /** A subgrid's margin, border and padding at the start and at the end of
@@ -2710,7 +2811,7 @@ export function extent(
  * contain-size-grid-003, whose items size an `auto` column the grid is no
  * wider for).
  */
-function emptyGrid(
+export function emptyGrid(
   box: Box,
   contentWidth: number,
   definite: number,
@@ -2850,7 +2951,7 @@ export function layoutItem(
   const keyword = style.widthKeyword;
   const tall = subgrid?.rows
     ? null
-    : heightInArea(child, rows, stretchesDownOnly(child));
+    : heightInArea(child, rows, fit || stretchesDownOnly(child));
   // Its content's widths, border box: measured once in its life, with the
   // percentages in its padding of nothing, as they are while the columns
   // are sized, and here with what those come to of its area. Measuring
@@ -3584,7 +3685,9 @@ export function greatestHeight(box: Box): number | null {
  *  `min-height`, a length or a percentage of a height. */
 export function leastHeight(box: Box): number {
   const style = box.style;
-  if (style.minHeight === AUTO) return 0;
+  // a fieldset's is its own, and not the box's in it that its rows are laid
+  // out in (HTML 15.3.13)
+  if (style.minHeight === AUTO || isFieldset(box)) return 0;
   if (style.aspectRatio !== null && isPct(style.minHeight)) {
     // through its ratio it is a width too, which a `repeat()` is counted by
     // (WPT's grid-auto-repeat-dynamic-003)
@@ -3657,7 +3760,7 @@ export function autoMargins(box: Box, axis: 'x' | 'y'): [boolean, boolean] {
 
 /** Whether a track's least or greatest size is a percentage. */
 /** What the flex factors of some tracks come to, or 1 where none has one. */
-function fractionOf(defs: readonly GridTrack[]): number {
+export function fractionOf(defs: readonly GridTrack[]): number {
   let sum = 0;
   for (const { max } of defs) {
     if (typeof max === 'object' && 'fr' in max) sum += max.fr;

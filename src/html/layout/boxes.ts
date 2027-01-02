@@ -1077,6 +1077,9 @@ export interface GridTracks {
     cols: [number, number][];
     rows: [number, number][];
     areas: [number, number, number, number][];
+    /** Whether each row's greatest size is a length, which a break in it
+     *  makes no taller. */
+    heldRows?: boolean[];
     /** The item each area is, which `grid-rows` and `grid-columns` read in
      *  the order their areas are (`inReadingOrder`). */
     items: Box[];
@@ -1147,6 +1150,9 @@ export interface ColumnRow {
    *  columns are as many as hold something, which `every` may count past,
    *  and a container whose columns are filled has all it asks for. */
   exists?: number;
+  /** Whether it is the rest of the row before, which a column about the
+   *  container ended in the middle of: no gap is between the two. */
+  goesOn?: boolean;
 }
 export const COLUMN_BOXES = new WeakMap<Box, ColumnRow[]>();
 
