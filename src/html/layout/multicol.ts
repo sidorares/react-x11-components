@@ -157,6 +157,10 @@ interface Unit {
    *  what runs past it is cut into the columns the item's own height
    *  reaches, and does not end with the rows after it. */
   area?: true;
+  /** Of the first of an item in a column flex box or a lane down the page,
+   *  that another comes before in it: where its margin box starts, which
+   *  the next column starts at where a break comes between the two. */
+  after?: true;
   /** Whether a forced break comes before it (CSS Fragmentation 3, 3.1),
    *  and where the column after it starts: above the margin it keeps. */
   forced?: number;
@@ -1310,7 +1314,15 @@ function gather(
   ) {
     // the room before the items, where there is any, is what the box
     // starts with, which its start edges go with
-    const lead = flexRoom(into, unitsFrom, box);
+    const lead = flexRoom(
+      into,
+      unitsFrom,
+      box,
+      // — nor is what stands between two items of a column, which a break
+      // there drops whole, a gap, a margin and what `justify-content` shares
+      // out alike
+      flexColumns(box) ? children : null,
+    );
     if (lead && first) first = lead;
   }
   // — and grid lanes down the page, whose items stand one under another
@@ -1349,7 +1361,12 @@ function gather(
 
 /** Room for the stretches of a flex container's strip, from its first unit
  *  to its last, that none of its units cover. */
-function flexRoom(into: Gathered, from: number, box: Box): Unit | null {
+function flexRoom(
+  into: Gathered,
+  from: number,
+  box: Box,
+  items: Box[] | null,
+): Unit | null {
   const units = into.units
     .slice(from)
     .filter((u) => u.bottom > u.top + EPS)
@@ -1369,6 +1386,9 @@ function flexRoom(into: Gathered, from: number, box: Box): Unit | null {
   }
   let lead: Unit | null = null;
   for (const [top, bottom] of gaps) {
+    if (items?.some((c) => flows(c) && Math.abs(c.y + c.height - top) <= EPS)) {
+      continue;
+    }
     const unit = space(top, bottom, box, into);
     if (top <= box.contentY + EPS) lead = unit;
   }
@@ -1600,6 +1620,8 @@ function laneSets(
           const first = item.units.reduce((a, b) => (b.top < a.top ? b : a));
           held.set(first, before);
         }
+        if (i > 0)
+          item.units.reduce((a, b) => (b.top < a.top ? b : a)).after = true;
         for (const unit of item.units) {
           units.push(unit);
           top = Math.min(top, unit.top);
@@ -2642,6 +2664,11 @@ function fill(
           ) {
             return { own, column, top, bottom, instead: instead(n) };
           }
+          // and the gap before an item, and the margin under the one before
+          // it, are dropped at a break that falls in them, as a grid's are
+          // (CSS Box Alignment 3, 8.5; WPT's css-gaps/flex/fragmentation/
+          // flex-gap-decorations-fragmentation-025)
+          if (unit.after && unit.top >= top + tall(column) - EPS) on(unit.top);
           while (unit.top >= top + tall(column) - EPS) {
             const foot = top + tall(column);
             const gap = set.gaps?.find(
