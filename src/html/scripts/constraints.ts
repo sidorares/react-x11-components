@@ -657,62 +657,64 @@ export function selectSettings(
   return best;
 }
 
+/** A page's constraint sets: its basic one, then its advanced ones. */
+export const constraintSets = (c: ConstraintSet): ConstraintSet[] => [
+  c,
+  ...(Array.isArray(c.advanced) ? (c.advanced as ConstraintSet[]) : []).filter(
+    (set) => !!set && typeof set === 'object',
+  ),
+];
+
 /** The settings of a camera's controls that constraints name, of those they
  *  came to: a control no constraint names is left as it is. */
 export function photoAsked(
   settings: SelectedSettings,
   constraints: ConstraintSet,
 ): PhotoState['settings'] | null {
-  const sets = [
-    constraints,
-    ...(Array.isArray(constraints.advanced) ? constraints.advanced : []),
-  ];
+  const sets = constraintSets(constraints);
   const s = settings as Record<string, unknown>;
-  const out: Record<string, unknown> = {};
-  for (const name of PHOTO) {
-    if (s[name] === undefined) continue;
-    if (sets.some((set) => set?.[name] !== undefined)) out[name] = s[name];
-  }
-  return Object.keys(out).length ? out : null;
+  const named = PHOTO.filter(
+    (name) => s[name] !== undefined && sets.some((c) => c[name] !== undefined),
+  );
+  return named.length
+    ? Object.fromEntries(named.map((name) => [name, s[name]]))
+    : null;
 }
 
-/** A page's settings less those of a camera's controls, which its source is
- *  not opened or set with. */
-export function sourceSettings(settings: SelectedSettings): MediaSettings {
-  const out = { ...settings } as Record<string, unknown>;
-  for (const name of [...PHOTO, 'deviceId', 'groupId']) delete out[name];
-  return out;
+/** Settings, or a constraint set, less those of a camera's controls, which
+ *  no source is chosen, opened or set by. */
+function less<T extends object>(of: T, ...names: string[]): T {
+  const out = { ...of } as Record<string, unknown>;
+  for (const name of [...PHOTO, ...names]) delete out[name];
+  return out as T;
+}
+export const sourceSettings = (settings: SelectedSettings): MediaSettings =>
+  less(settings, 'deviceId', 'groupId');
+export function sourceConstraints(constraints: ConstraintSet): ConstraintSet {
+  const [basic, ...advanced] = constraintSets(constraints);
+  return { ...less(basic), advanced: advanced.map((set) => less(set)) };
 }
 
 /** The settings a `getUserMedia`'s constraints ask of the controls of the
- *  camera it chose, which chose none by them: one the camera has not got,
- *  or cannot be set to, is left out. */
+ *  camera it chose: one the camera has not got, or cannot be set to, is left
+ *  out. */
 export function photoOpened(
   photo: PhotoState,
   constraints: ConstraintSet,
 ): PhotoState['settings'] | null {
-  const camera: Constrainable = {
-    kind: 'video',
-    capabilities: {},
-    defaults: {},
-    fixed: {},
-    photo,
-  };
-  const kept = (set: ConstraintSet): ConstraintSet =>
+  const camera: Constrainable[] = [
+    { kind: 'video', capabilities: {}, defaults: {}, fixed: {}, photo },
+  ];
+  const [basic, ...advanced] = constraintSets(constraints).map((set) =>
     Object.fromEntries(
-      PHOTO.filter((name) => set?.[name] !== undefined)
-        .map((name) => [name, set[name]] as const)
-        .filter(
-          ([name, v]) => 'settings' in selectSettings([camera], { [name]: v }),
-        ),
-    );
-  const wanted = {
-    ...kept(constraints),
-    advanced: (Array.isArray(constraints.advanced)
-      ? constraints.advanced
-      : []
-    ).map(kept),
-  };
-  const fitted = selectSettings([camera], wanted);
+      PHOTO.filter(
+        (name) =>
+          set[name] !== undefined &&
+          'settings' in selectSettings(camera, { [name]: set[name] }),
+      ).map((name) => [name, set[name]]),
+    ),
+  );
+  const wanted = { ...basic, advanced };
+  const fitted = selectSettings(camera, wanted);
   return 'settings' in fitted ? photoAsked(fitted.settings, wanted) : null;
 }

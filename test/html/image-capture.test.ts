@@ -212,6 +212,13 @@ test("a camera's controls are a track's constraints, and its photos are the host
   ]);
   assert.deepEqual(taken, [{ fillLightMode: 'flash', imageWidth: 1 }]);
   assert.equal(asked[0].panTiltZoom, true);
+  // a constraint on a control chooses no camera, and refuses none
+  camera.torch = false;
+  assert.deepEqual(
+    await said(`const s = (await open({ width: 320, torch: { exact: true }, iso: { exact: 1 } })).getSettings();
+      return [s.width, s.torch];`),
+    [320, true],
+  );
   moves = 'denied';
   assert.equal(
     await said(`return 'zoom' in (await open(true)).getCapabilities();`),

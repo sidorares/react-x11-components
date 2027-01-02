@@ -34,9 +34,11 @@ import type {
 } from '../media-devices.js';
 import type { CanvasPixels } from './host.js';
 import {
+  constraintSets,
   photoAsked,
   photoOpened,
   selectSettings,
+  sourceConstraints,
   sourceSettings,
 } from './constraints.js';
 import { frameFromText, frameToText, pushSource } from './track-frames.js';
@@ -937,6 +939,17 @@ export class PageSources {
     return { ...state, capabilities, settings };
   }
 
+  /** What they are at once they are set, `state` where nothing is asked. */
+  private async _setPhoto(
+    controls: PhotoControls | null,
+    state: PhotoState | null,
+    set: PhotoState['settings'] | null,
+  ): Promise<PhotoState | null> {
+    if (!controls || !set) return state;
+    await controls.set(set);
+    return this._photoState(controls);
+  }
+
   /** What an `ImageCapture` asks of its track's camera: null where it has
    *  none, and the page takes the track's frame. */
   private async _photo(req: number, json: string): Promise<void> {
@@ -1145,7 +1158,7 @@ export class PageSources {
             : denied();
         }
         const views = of.map((d) => this._view(d));
-        const selected = selectSettings(views, constraints);
+        const selected = selectSettings(views, sourceConstraints(constraints));
         if ('failed' in selected) {
           throw this._specific(kinds)
             ? mediaError(
@@ -1185,14 +1198,12 @@ export class PageSources {
           // a camera's controls are known once it is open, and what the
           // constraints ask of them set then
           const controls = this._controls(source, device.deviceId);
-          let photo = await this._photoState(controls);
-          if (controls && photo) {
-            const set = photoOpened(photo, asConstraints(asked.video));
-            if (set) {
-              await controls.set(set);
-              photo = await this._photoState(controls);
-            }
-          }
+          const now = await this._photoState(controls);
+          const photo = await this._setPhoto(
+            controls,
+            now,
+            now && photoOpened(now, asConstraints(asked.video)),
+          );
           tracks.push({
             source: 0,
             kind,
@@ -1278,9 +1289,9 @@ export class PageSources {
           fixed: source.settings(),
         };
         const controls = this._controls(source, this._opened.get(id)?.deviceId);
-        let photo = await this._photoState(controls);
+        const now = await this._photoState(controls);
         const asked = asConstraints(constraints);
-        const selected = selectSettings([{ ...view, photo }], asked);
+        const selected = selectSettings([{ ...view, photo: now }], asked);
         if ('failed' in selected) {
           throw mediaError(
             'OverconstrainedError',
@@ -1290,11 +1301,11 @@ export class PageSources {
         }
         const settings = sourceSettings(selected.settings);
         if (device) await source.reconfigure(settings);
-        const set = photo && photoAsked(selected.settings, asked);
-        if (controls && set) {
-          await controls.set(set);
-          photo = await this._photoState(controls);
-        }
+        const photo = await this._setPhoto(
+          controls,
+          now,
+          photoAsked(selected.settings, asked),
+        );
         const ids =
           device?.deviceId !== undefined
             ? { deviceId: device.deviceId, groupId: device.groupId }
@@ -1477,10 +1488,8 @@ type Constraint = Record<string, unknown>;
 
 /** Whether a `getUserMedia`'s video asks for pan, tilt or zoom. */
 function asksPanTiltZoom(video: unknown): boolean {
-  const c = asConstraints(video);
-  const sets = [c, ...(Array.isArray(c.advanced) ? c.advanced : [])];
-  return ['pan', 'tilt', 'zoom'].some((name) =>
-    sets.some((set) => set?.[name] !== undefined && set[name] !== false),
+  return constraintSets(asConstraints(video)).some((set) =>
+    ['pan', 'tilt', 'zoom'].some((name) => !!set[name] || set[name] === 0),
   );
 }
 
