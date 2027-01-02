@@ -5,8 +5,9 @@
 // that have the alternates; here the faces have none, so what is checked
 // is which characters are asked for them.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { afterEach, test } from 'node:test';
-import { cleanup } from 'react-x11/test';
+import { cleanup, waitFor } from 'react-x11/test';
 
 import {
   drawnText,
@@ -254,16 +255,28 @@ metric(
 );
 
 metric('a hyphen the font does not have is its hyphen-minus', async () => {
+  // a face known to have no U+2010: a machine's sans-serif may have one
+  const bytes = new Uint8Array(
+    readFileSync('node_modules/katex/dist/fonts/KaTeX_Main-Regular.ttf'),
+  );
   const { node } = await render(
-    `${PAGE}<p id="p">co\u2010op 1\u20102</p><p id="q">co-op</p>`,
+    '<style>@font-face{font-family:F;src:url(f.ttf)}' +
+      'body{margin:0} p{font:20px/1 F,sans-serif;margin:0}</style>' +
+      '<p id="p">co\u2010op 1\u20102</p><p id="q">co-op</p>',
     400,
+    {
+      onResource: ({ kind }: { kind: string }) =>
+        kind === 'font' ? { kind: 'font', bytes } : null,
+    },
   );
   const el = view(node);
   const text = (id: string) => linesOf(el, id)[0].texts[0];
-  const runs = (
-    text('p').layout.lines[0] as unknown as { runs: { span: Run }[] }
-  ).runs;
-  assert.match(runs[0].span.text, /^co-op 1\u20102/);
+  await waitFor(() => {
+    const runs = (
+      text('p').layout.lines[0] as unknown as { runs: { span: Run }[] }
+    ).runs;
+    assert.match(runs[0].span.text, /^co-op 1\u20102/, 'drawn as its own');
+  });
   // and the document's text keeps it
   assert.match(drawnText(el), /co\u2010op/);
 });
