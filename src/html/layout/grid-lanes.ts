@@ -821,7 +821,6 @@ export function layoutGridLanes(
       ? child.width + child.marginLeft + child.marginRight
       : child.height + child.marginTop + child.marginBottom;
     let pos = highest(start, span);
-    let moved = false;
     if (dense) {
       // a hole above it, in tracks as wide as its own, that it fits
       const hole = holeFor(
@@ -840,17 +839,19 @@ export function layoutGridLanes(
         },
       );
       if (hole) {
-        // the running positions and the cursor as they were before it
+        // the cursor as it was before it
         start = hole.start;
         pos = hole.pos;
-        moved = true;
         cursor = cursorWas;
       }
     }
     const end = Math.max(pos, pos + outer + stackGap);
     for (let t = start; t < start + span; t += 1) {
       insertHeld(held[t], [pos, end]);
-      if (!moved) running[t] = Math.max(running[t], end);
+      // — which a hole's own tracks are past already, and one open beside it
+      // is not (WPT's css-break/grid/grid-lanes/
+      // row-multi-lane-fragmentation-018)
+      running[t] = Math.max(running[t], end);
     }
     if (rows) {
       item.row = physical(start, span);

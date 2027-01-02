@@ -276,7 +276,14 @@ interface GridRows {
    *  null where it is as tall as it says. */
   /** Whether they are row lanes. */
   lanes: boolean;
-  items: { from: number; to: number; grows: boolean; under: number | null }[];
+  items: {
+    from: number;
+    to: number;
+    grows: boolean;
+    under: number | null;
+    /** Whether no break is to fall in it. */
+    keeps: boolean;
+  }[];
 }
 
 interface Group {
@@ -489,6 +496,11 @@ function sliceable(box: Box, avoiding = true): boolean {
   }
   const style = box.style;
   if ((avoiding && style.breakInside === 'avoid') || scrolls(style)) {
+    return false;
+  }
+  // an orthogonal flow goes whole, with nothing in it too (WPT's css-break/
+  // grid/grid-lanes/row-breaks-008)
+  if (box.parent && style.writingMode !== box.parent.style.writingMode) {
     return false;
   }
   // a multicol container whose rows the columns about it cut is cut where
@@ -1527,6 +1539,8 @@ function rowsFill(
   };
   // rows a break goes before for one after them it is avoided before
   const sooner = new Set<number>();
+  // and rows one before which holds together an item their growing broke
+  const kept = new Set<number>();
   for (let pass = 0; pass <= tracks.length; pass += 1) {
     const starts: RowEnd[] = [];
     const ends: RowEnd[] = [];
@@ -1569,12 +1583,17 @@ function rowsFill(
         at = { column: at.column + 1, offset: 0 };
         had = false;
       };
-      if (had && (sooner.has(r) || units.some((u) => u.forced !== undefined))) {
+      if (
+        had &&
+        (sooner.has(r) ||
+          kept.has(r) ||
+          units.some((u) => u.forced !== undefined))
+      ) {
         if (r === 0) return null;
         moveOn();
       }
       let laid: ReturnType<typeof lay>[] = [];
-      for (let turn = 0; turn < 2; turn += 1) {
+      for (let turn = kept.has(r) ? 1 : 0; turn < 2; turn += 1) {
         const columnAt = from - at.offset;
         laid = mine.map((i) =>
           lay(set.lanes[i], i, {
@@ -1624,6 +1643,23 @@ function rowsFill(
         cameTo[i] = { column: done.column, offset: done.bottom - done.top };
         if (past(came, end) > EPS) end = came;
       });
+      // an item no break is to fall in that its row grew past the column's
+      // foot takes the row on to the next (WPT's css-break/grid/grid-lanes/
+      // row-expansion-007)
+      if (
+        r > 0 &&
+        had &&
+        !kept.has(r) &&
+        end.column > at.column &&
+        mine.some((i) => {
+          const { keeps: whole, to: until, under } = items[i];
+          return whole && until === r && under !== null;
+        })
+      ) {
+        kept.add(r);
+        again = true;
+        break;
+      }
       grown.push(past(end, natural));
       // and a row is as tall as what goes on across the gap before it, which
       // a break dropped, leaves it (WPT's css-gaps/grid/subgrid/fragmentation/
@@ -1645,6 +1681,14 @@ function rowsFill(
         // under its margin, but for one whose own content made the row as
         // tall, which takes none of it
         const own = item.from === item.to ? cameTo[i] : undefined;
+        // — and what hangs out of a column beside it uses up its height
+        // there, and none of it is in this one
+        if (
+          stop.offset > tall(stop.column) + EPS &&
+          !set.lanes[i].some((unit) => !unit.sliced)
+        ) {
+          stop = { column: stop.column + 1, offset: item.under };
+        }
         const offset = Math.max(
           stop.offset - item.under,
           own?.column === stop.column ? own.offset : -Infinity,
@@ -1731,6 +1775,7 @@ function rowsAmong(grid: Box, among: Box[]): GridRows | undefined {
         to: row + span - 1 - first,
         grows: auto && span === 1 && !heldRows?.[row],
         under: stretched ? Math.max(0, box.marginBottom) : null,
+        keeps: box.style.breakInside === 'avoid',
       };
     }),
   };
