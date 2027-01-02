@@ -92,6 +92,13 @@ test('a response is signed by the keys its signatures verify with, and one that 
     [],
   );
   assert.deepEqual(await keysOf(but('signature-input', 'signature=(((')), []);
+  // it signed a header that did not come
+  assert.equal(
+    await keysOf(
+      but('signature-input', INPUT.replace('(', '("x-extra-header" ')),
+    ),
+    null,
+  );
   // what it signed is not what came, or another key did
   assert.equal(await keysOf(but('unencoded-digest', 'sha-256=:AA==:')), null);
   assert.equal(

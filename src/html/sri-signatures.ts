@@ -105,17 +105,19 @@ function parametersOf(text: string): Map<string, string | true> {
 }
 
 /** What a component named in a signature is of an exchange (RFC 9421, 2), or
- *  null for one this does not know. */
+ *  null for one this does not know, or `'missing'` for a header that did not
+ *  come. */
 function componentOf(
   name: string,
   given: Map<string, string | true>,
   exchange: SignedExchange,
-): string | null {
-  const of = (key: string): string | null => {
+): { value: string } | 'missing' | null {
+  const said = (value: string) => ({ value });
+  const of = (key: string): { value: string } | 'missing' => {
     const values = exchange.headers
       .filter(([k]) => k.toLowerCase() === key)
       .map(([, v]) => v.trim());
-    return values.length ? values.join(', ') : null;
+    return values.length ? said(values.join(', ')) : 'missing';
   };
   const flags = [...given.keys()].join();
   if (!name.startsWith('@')) {
@@ -125,22 +127,22 @@ function componentOf(
       ? of(name)
       : null;
   }
-  if (name === '@status') return flags ? null : String(exchange.status);
+  if (name === '@status') return flags ? null : said(String(exchange.status));
   if (flags !== 'req') return null;
   const url = new URL(exchange.url);
   switch (name) {
     case '@method':
-      return exchange.method;
+      return said(exchange.method);
     case '@authority':
-      return url.host;
+      return said(url.host);
     case '@scheme':
-      return url.protocol.slice(0, -1);
+      return said(url.protocol.slice(0, -1));
     case '@path':
-      return url.pathname;
+      return said(url.pathname);
     case '@query':
-      return url.search || '?';
+      return said(url.search || '?');
     case '@target-uri':
-      return url.href.replace(/#.*$/, '');
+      return said(url.href.replace(/#.*$/, ''));
     default:
       return null;
   }
@@ -182,13 +184,15 @@ export async function signedKeys(
     for (const m of list[1].matchAll(
       new RegExp(`${STRING}${PARAMETERS}`, 'g'),
     )) {
-      const value = componentOf(m[1], parametersOf(m[2]), exchange);
-      if (value === null || seen.has(m[0])) {
+      const part = componentOf(m[1], parametersOf(m[2]), exchange);
+      // one that signs a header the response has not is not the response's
+      if (part === 'missing' && m[1] !== 'unencoded-digest') return null;
+      if (part === null || part === 'missing' || seen.has(m[0])) {
         lines.length = 0;
         break;
       }
       seen.add(m[0]);
-      lines.push(`${m[0].replace(/\s/g, '')}: ${value}`);
+      lines.push(`${m[0].replace(/\s/g, '')}: ${part.value}`);
     }
     // one that does not sign the digest signs nothing of the body
     if (!lines.some((line) => line.startsWith('"unencoded-digest";sf:'))) {
