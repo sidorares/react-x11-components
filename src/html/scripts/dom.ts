@@ -48108,6 +48108,18 @@ export function installDom(
     }
     return init;
   };
+  /** A `URLPatternComponent`: the name of one of a pattern's parts. */
+  const patternPart = (
+    v: Any,
+    what: string,
+  ): (typeof URL_PATTERN_PARTS)[number] => {
+    const name = patternString(v, what);
+    const part = URL_PATTERN_PARTS.find((p) => p === name);
+    if (part) return part;
+    throw new TypeError(
+      `Failed to ${what} on 'URLPattern': The provided value '${name}' is not a valid enum value of type URLPatternComponent.`,
+    );
+  };
   /** What the host answered, or the page's own `TypeError` of its message. */
   const patternAnswer = (op: string, json: string, what: string): Any => {
     const answer = JSON.parse(str(call('urlPattern', op, json)));
@@ -48218,11 +48230,50 @@ export function installDom(
       }
       return result;
     }
+    /** A component written from its groups, which Chromium has and the
+     *  specification not yet. */
+    generate(component: Any, groups: Any = undefined): string {
+      const what = "execute 'generate'";
+      const part = patternPart(component, what);
+      const given: Record<string, string> = Object.create(null);
+      if (groups !== undefined && groups !== null) {
+        for (const key of Object.keys(groups)) {
+          given[key] = patternString(groups[key], what);
+        }
+      }
+      const made = patternAnswer(
+        'generate',
+        JSON.stringify([part, this[part], this.protocol, given]),
+        what,
+      );
+      if (made === null) {
+        throw new TypeError(
+          `Failed to ${what} on 'URLPattern': The component cannot be written from the groups given.`,
+        );
+      }
+      return made;
+    }
+    /** Which of two patterns holds a URL's component to more. */
+    static compareComponent(component: Any, left: Any, right: Any): number {
+      const what = "execute 'compareComponent'";
+      const part = patternPart(component, what);
+      if (!(left instanceof URLPattern) || !(right instanceof URLPattern)) {
+        throw new TypeError(
+          `Failed to ${what} on 'URLPattern': The value is not of type 'URLPattern'.`,
+        );
+      }
+      return patternAnswer(
+        'compare',
+        JSON.stringify([part, left[part], right[part]]),
+        what,
+      );
+    }
   }
   idlAttributes(URLPattern);
-  for (const name of ['test', 'exec']) {
+  for (const name of ['test', 'exec', 'generate']) {
     Object.defineProperty(URLPattern.prototype, name, { enumerable: true });
   }
+  Object.defineProperty(URLPattern, 'compareComponent', { enumerable: true });
 
   /** A value as Web IDL's `USVString` converts it (3.2.12), which a symbol
    *  is not: a `TypeError`, as `ToString` throws. */

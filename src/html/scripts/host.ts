@@ -19,6 +19,7 @@
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
 import type { LongFrames } from './long-frames.js';
+import { comparePatterns, generateComponent } from './url-pattern-parts.js';
 import { GAP_RULE_SHORTHANDS } from '../css/gap-rule-specified.js';
 import { CORNER_SIDE_NAMES, cornerSideNames } from '../css/corner-sides.js';
 import { clampLonghands, collapseClamps } from '../css/line-clamp.js';
@@ -31479,6 +31480,29 @@ export class DomHost {
         return JSON.stringify({
           r: { parts, regExp: pattern.hasRegExpGroups },
         });
+      }
+      if (op === 'generate') {
+        const [part, text, protocol, groups] = JSON.parse(json) as [
+          string,
+          string,
+          string,
+          Record<string, string>,
+        ];
+        const scheme = new Pattern({ protocol });
+        const special = ['https', 'http', 'ws', 'wss', 'ftp', 'file'].some(
+          (name) => scheme.test({ protocol: name }),
+        );
+        return JSON.stringify({
+          r: generateComponent(part, text, groups, special),
+        });
+      }
+      if (op === 'compare') {
+        const [part, left, right] = JSON.parse(json) as [
+          string,
+          string,
+          string,
+        ];
+        return JSON.stringify({ r: comparePatterns(part, left, right) });
       }
       const [made, input, base] = JSON.parse(json) as [
         string,
