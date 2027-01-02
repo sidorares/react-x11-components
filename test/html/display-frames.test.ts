@@ -146,3 +146,37 @@ test('a field keeps the focus as a script changes its type, whatever its widget 
     ['lost ', 'done'],
   );
 });
+
+test('an animation of an element put in as the one before it ended tells its start', async () => {
+  // the frame the ended one left comes with the new element's build owed to
+  // the window's frame, and dropped its animation as one of no element
+  const logs = await onDisplay(
+    16,
+    `<style>@keyframes fade { from { opacity: 1 } to { opacity: 0 } }</style>
+     <script>
+       addEventListener('load', async function () {
+         var lost = 0;
+         var on = function (e, type, then) {
+           return Promise.race([
+             new Promise(function (r) { e.addEventListener(type, function () { if (then) e.style.animationDelay = then; r(0); }); }),
+             new Promise(function (r) { setTimeout(r, 400, 1); }),
+           ]);
+         };
+         for (var k = 0; k < 24; k++) {
+           var e = document.createElement(['button', 'input', 'select', 'textarea', 'fieldset'][k % 5]);
+           document.body.append(e);
+           var all = [on(e, 'animationstart', '-100s'), on(e, 'animationiteration', '-200s'), on(e, 'animationend')];
+           e.style.animation = 'fade 100s 2';
+           lost += (await Promise.all(all))[0];
+           e.remove();
+         }
+         console.log('lost ' + lost); console.log('done');
+       });
+     </script>`,
+    0,
+  );
+  assert.deepEqual(
+    logs.filter((l) => l !== 'paint'),
+    ['lost 0', 'done'],
+  );
+});

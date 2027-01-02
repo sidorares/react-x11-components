@@ -2628,6 +2628,12 @@ export class HtmlViewNode extends Node {
     if (this._compared) this._settleCompared();
     this._staleness = stale;
   }
+  /** The tree, where nothing is owed it. `_stale` first: reading it makes a
+   *  compared build, and a tree taken before that is the one it replaced, in
+   *  which an element just put in has no box and no style. */
+  private _settledTree(): BoxTree | null {
+    return this._stale === Stale.Nothing ? this._tree : null;
+  }
   /** The tree a build owed to the frame is compared with, and where each of
    *  its boxes was (`_buildCompared`); null where none is owed. */
   private _compared: PendingCompare | null = null;
@@ -4191,8 +4197,8 @@ export class HtmlViewNode extends Node {
     reason: InvalidateReason = 'content',
   ): void {
     const width = this._laidOutWidth;
-    const tree = this._tree;
-    if (this._stale !== Stale.Nothing || !tree || width < 0) {
+    const tree = this._settledTree();
+    if (!tree || width < 0) {
       this._invalidate(Stale.Layout);
       return;
     }
@@ -6120,8 +6126,8 @@ export class HtmlViewNode extends Node {
    * laid out as the document stands, which a later paint answers.
    */
   lazyNear(element: Element): boolean | null {
-    const tree = this._tree;
-    if (!tree || this._stale !== Stale.Nothing || this._partial) return null;
+    const tree = this._settledTree();
+    if (!tree || this._partial) return null;
     const box = this._boxOf(tree, element);
     if (!box) return false;
     // where what the last frame asked of the pane has landed
@@ -6935,8 +6941,8 @@ export class HtmlViewNode extends Node {
       this._filterDocuments.delete(url);
       if (this._takeFilterDocument(url, element)) news = true;
     }
-    const tree = this._tree;
-    if (news && tree && this._stale === Stale.Nothing) {
+    const tree = news ? this._settledTree() : null;
+    if (tree) {
       computePaintBounds(tree.root, tree.movedInline);
     }
   }
@@ -7073,8 +7079,8 @@ export class HtmlViewNode extends Node {
    * `backdrop-filter` over it.
    */
   private _paintedFor(painters: ReadonlySet<Element>, exact: boolean): boolean {
-    const tree = this._tree;
-    if (!tree || this._stale !== Stale.Nothing || !painters.size) return false;
+    const tree = this._settledTree();
+    if (!tree || !painters.size) return false;
     if (exact && (this._vt || this._scopedVts.size)) return false;
     const found = this._boxesShowing(tree, painters, exact);
     if (!found) return false;
@@ -20890,10 +20896,10 @@ export class HtmlViewNode extends Node {
     this._geometry += 1;
     this._resizedInPlace = [];
     const cascade = this._cascade;
-    const tree = this._tree;
+    const tree = this._settledTree();
     const layouts = this._layouts;
     if (!cascade || !tree || !layouts) return false;
-    if (this._stale !== Stale.Nothing || this._laidOutWidth < 0) return false;
+    if (this._laidOutWidth < 0) return false;
     if ((from ?? given).size > limit) return false;
     // what a `<foreignObject>` holds is a tree of its own, which nothing
     // here restyles: a change in it builds the boxes
@@ -22417,8 +22423,8 @@ export class HtmlViewNode extends Node {
    */
   updateContentVisibility(): void {
     if (!this._autoElements.size) return;
-    const tree = this._tree;
-    if (!tree || this._stale !== Stale.Nothing) return;
+    const tree = this._settledTree();
+    if (!tree) return;
     const moved = this._relevanceMoved(tree, false);
     if (!moved) return;
     this.touchDocument(
@@ -26501,9 +26507,9 @@ export class HtmlViewNode extends Node {
     ) {
       this._timeline.startPending(now);
     }
-    const tree = this._tree;
-    // a build is coming, and styles every animated element at its time
-    if (!this._cascade || !tree || this._stale !== Stale.Nothing) return;
+    // a build that is coming styles every animated element at its time
+    const tree = this._settledTree();
+    if (!this._cascade || !tree) return;
     // A repaint a frame asked for two frames ago is not painted yet: the
     // window is drawing slower than the clock, and a frame made now would
     // be made again before anyone saw it. On a slow server most frames were
