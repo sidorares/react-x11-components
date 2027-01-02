@@ -65345,14 +65345,14 @@ export function installDom(
   /**
    * HTML's "normalize protocol handler parameters" (8.9.1.3), which both
    * `registerProtocolHandler` and `unregisterProtocolHandler` run, and then
-   * the host is told, with a `title` for one registered. The scheme is checked before
+   * the host is told, and which of the two it was. The scheme is checked before
    * the URL, as the steps have it, and the URL against the document's base.
    */
   const protocolHandler = (
     nav: object,
     scheme: unknown,
     url: unknown,
-    title: string | null,
+    registers: boolean,
   ) => {
     const name = String(scheme).replace(/[A-Z]/g, (c) => c.toLowerCase());
     if (!SAFELISTED_SCHEMES.has(name) && !/^web\+[a-z]+$/.test(name)) {
@@ -65392,7 +65392,7 @@ export function installDom(
         'SecurityError',
       );
     }
-    call('protocolHandler', name, parsed.href, title);
+    call('protocolHandler', name, parsed.href, registers);
   };
   const navigator = {
     userAgent,
@@ -65441,13 +65441,13 @@ export function installDom(
     // a page asks for them with `in`, and takes one that is there for one
     // it can use
     javaEnabled: () => false,
-    registerProtocolHandler(scheme: string, url: string, title: string) {
-      if (arguments.length < 3) {
+    registerProtocolHandler(scheme: string, url: string) {
+      if (arguments.length < 2) {
         throw new TypeError(
-          `Failed to execute 'registerProtocolHandler' on 'Navigator': 3 arguments required, but only ${arguments.length} present.`,
+          `Failed to execute 'registerProtocolHandler' on 'Navigator': 2 arguments required, but only ${arguments.length} present.`,
         );
       }
-      protocolHandler(this, scheme, url, str(title));
+      protocolHandler(this, scheme, url, true);
     },
     unregisterProtocolHandler(scheme: string, url: string) {
       if (arguments.length < 2) {
@@ -65455,7 +65455,7 @@ export function installDom(
           `Failed to execute 'unregisterProtocolHandler' on 'Navigator': 2 arguments required, but only ${arguments.length} present.`,
         );
       }
-      protocolHandler(this, scheme, url, null);
+      protocolHandler(this, scheme, url, false);
     },
     userActivation: new UserActivation(ACTIVATION_KEY),
     windowControlsOverlay,
