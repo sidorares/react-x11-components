@@ -538,6 +538,10 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
   const BOUND_BY: Record<number, string> = {};
   for (const [target, binding] of BINDINGS) BOUND_BY[K[target]] = binding;
 
+  const UNIT_BINDINGS = BINDINGS.map(([, binding]) => binding).filter((name) =>
+    name.startsWith('TEXTURE_BINDING'),
+  );
+
   /** The state a context starts with that `getParameter` reads back. */
   const initialState = (
     width: number,
@@ -871,7 +875,18 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
       p[name] = typeof p[name] === 'boolean' ? !!param : Number(param);
     },
     activeTexture(unit: Any) {
-      own(this).params.ACTIVE_TEXTURE = unit;
+      const s = own(this);
+      const p = s.params;
+      // a texture is bound to the unit that is active, each with its own
+      const units: Any = (s.units ??= {});
+      const left: Any = (units[p.ACTIVE_TEXTURE] = {});
+      const now = units[unit] ?? {};
+      for (const name of UNIT_BINDINGS) {
+        left[name] = p[name];
+        const held = now[name];
+        p[name] = held && !held._deleted ? held : null;
+      }
+      p.ACTIVE_TEXTURE = unit;
     },
 
     // objects: made, bound, told apart, and deleted
@@ -1894,7 +1909,11 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
       if (name === 'getUniformLocation') {
         return answer === null
           ? null
-          : make(WebGLUniformLocation, { _live: answer });
+          : make(WebGLUniformLocation, {
+              _live: answer,
+              _name: `${args[1]}`,
+              _of: args[0],
+            });
       }
       if (name === 'getActiveAttrib' || name === 'getActiveUniform') {
         return answer && holding(WebGLActiveInfo, answer);
@@ -2104,7 +2123,11 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
       }
       case 'texSubImage2D':
         if (!typeTaken(s, n(args.length >= 9 ? 7 : 5))) return K.INVALID_ENUM;
-        return host.isClosed(args[args.length - 1]) ? K.INVALID_OPERATION : 0;
+        return host.isClosed(args[args.length - 1]) || !updateTaken(s, args)
+          ? K.INVALID_OPERATION
+          : 0;
+      case 'copyTexImage2D':
+        return copyTaken(s, n(2)) ? 0 : K.INVALID_OPERATION;
       case 'texImage3D': {
         if (!typeTaken(s, n(8))) return K.INVALID_ENUM;
         const [level, width, height, depth] = [n(1), n(3), n(4), n(5)];
@@ -2143,8 +2166,229 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
     }
     return 0;
   };
-  /** What a call that went through attached, for `readPixels` to ask. */
+  // --- the formats images have, and the values uniforms were set to ----------
+  //
+  // A driver's own GL takes some of what ES 3 turns down, and the binding has
+  // no way to read a uniform back, so both are kept as the calls that decide
+  // them go through.
+
+  /** Each texture's images' formats, by level, and a renderbuffer's at 0. */
+  const formatsOf = new WeakMap<object, Map<number, number>>();
+  /** What each framebuffer has for its first colour: an object and a level. */
+  const firstColour = new WeakMap<object, [object, number]>();
+  /** The sized format an upload to an unsized one comes to. */
+  const effective = (format: number, type: number): number => {
+    if (format === K.RGBA) {
+      if (type === K.UNSIGNED_BYTE) return K.RGBA8;
+      if (type === K.UNSIGNED_SHORT_4_4_4_4) return K.RGBA4;
+      if (type === K.UNSIGNED_SHORT_5_5_5_1) return K.RGB5_A1;
+    } else if (format === K.RGB) {
+      if (type === K.UNSIGNED_BYTE) return K.RGB8;
+      if (type === K.UNSIGNED_SHORT_5_6_5) return K.RGB565;
+    }
+    return format;
+  };
+  /** The bits of red, green, blue and alpha of the formats a copy is held
+   *  to (ES 3, 3.8.5: a sized copy's are its source's). */
+  const BITS = new Map<number, number[]>([
+    [K.RGBA8, [8, 8, 8, 8]],
+    [K.RGBA4, [4, 4, 4, 4]],
+    [K.RGB5_A1, [5, 5, 5, 1]],
+    [K.RGB10_A2, [10, 10, 10, 2]],
+    [K.RGB8, [8, 8, 8, 0]],
+    [K.RGB565, [5, 6, 5, 0]],
+    [K.RG8, [8, 8, 0, 0]],
+    [K.R8, [8, 0, 0, 0]],
+  ]);
+  /** The format and the types an image of a sized format is updated with
+   *  (ES 3, table 3.2), for those with one format and few types. */
+  const UPDATES = new Map<number, [number, number[]]>();
+  for (const [suffix, format] of [
+    ['R', K.RED],
+    ['RG', K.RG],
+    ['RGB', K.RGB],
+    ['RGBA', K.RGBA],
+  ] as [string, number][]) {
+    const whole = (K as Any)[
+      `${suffix === 'R' ? 'RED' : suffix}_INTEGER`
+    ] as number;
+    const of = K as Any;
+    for (const [name, as, types] of [
+      ['16F', format, [K.HALF_FLOAT, K.FLOAT]],
+      ['32F', format, [K.FLOAT]],
+      ['8I', whole, [K.BYTE]],
+      ['8UI', whole, [K.UNSIGNED_BYTE]],
+      ['16I', whole, [K.SHORT]],
+      ['16UI', whole, [K.UNSIGNED_SHORT]],
+      ['32I', whole, [K.INT]],
+      ['32UI', whole, [K.UNSIGNED_INT]],
+    ] as [string, number, number[]][]) {
+      const sized = of[suffix + name];
+      if (sized !== undefined && as !== undefined) {
+        UPDATES.set(sized, [as, types]);
+      }
+    }
+  }
+  const boundTo = (s: Any, target: number): Any =>
+    s.params[
+      CUBE_FACES.has(target) ? 'TEXTURE_BINDING_CUBE_MAP' : BOUND_BY[target]
+    ];
+  /** The format of what a copy reads, or undefined where it is not known:
+   *  the drawing buffer, and any but the first colour. */
+  const sourceFormat = (s: Any): number | undefined => {
+    const fb = s.params.READ_FRAMEBUFFER_BINDING;
+    if (!fb || !s.two) return undefined;
+    const from = s.params.READ_BUFFER;
+    if (from !== K.BACK && from !== K.COLOR_ATTACHMENT0) return undefined;
+    const at = firstColour.get(fb);
+    return at && formatsOf.get(at[0])?.get(at[1]);
+  };
+  const copyTaken = (s: Any, format: number): boolean => {
+    const from = BITS.get(sourceFormat(s) ?? 0);
+    const to = BITS.get(format);
+    return !from || !to || to.every((bits, i) => !bits || bits === from[i]);
+  };
+  const updateTaken = (s: Any, args: Any[]): boolean => {
+    if (!s.two) return true;
+    const held = formatsOf.get(boundTo(s, Number(args[0])))?.get(+args[1]);
+    const takes = held === undefined ? undefined : UPDATES.get(held);
+    if (!takes) return true;
+    const long = args.length >= 9;
+    const format = Number(args[long ? 6 : 4]);
+    return format === takes[0] && takes[1].includes(+args[long ? 7 : 5]);
+  };
+  /** The formats a call that went through gives an image. */
+  const formatted = (s: Any, name: string, args: Any[]): void => {
+    const target = Number(args[0]);
+    const object =
+      name === 'renderbufferStorage'
+        ? s.params.RENDERBUFFER_BINDING
+        : boundTo(s, target);
+    if (!object) return;
+    let levels = formatsOf.get(object);
+    if (!levels) formatsOf.set(object, (levels = new Map()));
+    const level = Number(args[1]);
+    const internal = Number(args[2]);
+    switch (name) {
+      case 'renderbufferStorage':
+        levels.set(0, level);
+        break;
+      case 'texStorage2D':
+        // a texture's storage is made once, and a second call is an error
+        if (levels.size) break;
+        for (let i = 0; i < level; i += 1) levels.set(i, internal);
+        break;
+      case 'texImage2D':
+        levels.set(level, effective(internal, +args[args.length >= 8 ? 7 : 4]));
+        break;
+      case 'copyTexImage2D': {
+        const bits = BITS.get(sourceFormat(s) ?? 0);
+        const count = internal === K.RGBA ? 4 : internal === K.RGB ? 3 : 0;
+        const same =
+          bits &&
+          count &&
+          [...BITS].find(([, b]) =>
+            b.every((n, i) => n === (i < count ? bits[i] : 0)),
+          );
+        levels.set(level, same ? same[0] : internal);
+        break;
+      }
+    }
+  };
+
+  /** How many values a uniform of a type holds, and what a page is handed
+   *  them as: floats, whole numbers, unsigned ones or booleans. */
+  const uniformShape = (type: number): [number, 'f' | 'i' | 'u' | 'b'] => {
+    const name = NAMES[type] ?? '';
+    const sized = /(?:VEC|MAT)(\d)(?:x(\d))?$/.exec(name);
+    const n = sized ? Number(sized[1]) : 1;
+    const count = name.includes('MAT') ? n * Number(sized?.[2] ?? n) : n;
+    const kind = name.startsWith('FLOAT')
+      ? 'f'
+      : name.startsWith('BOOL')
+        ? 'b'
+        : /^UNSIGNED_INT(?:_VEC\d)?$/.test(name)
+          ? 'u'
+          : 'i';
+    return [count, kind];
+  };
+  /** A uniform's value, which a page set through the context it asks. */
+  const uniformValue = (gl: Any, s: Any, program: Any, at: Any): Any => {
+    if (at?._of !== program) {
+      s.error ||= K.INVALID_OPERATION;
+      return null;
+    }
+    const plain = (name: string) => name.replace(/\[0\]$/, '');
+    const whole = plain(at._name).replace(/\[\d+\]$/, '');
+    const active = Number(
+      gl.getProgramParameter(program, K.ACTIVE_UNIFORMS) ?? 0,
+    );
+    for (let i = 0; i < active; i += 1) {
+      const info = gl.getActiveUniform(program, i);
+      if (!info || plain(info.name) !== whole) continue;
+      const [count, kind] = uniformShape(info.type);
+      const set = program._uniforms?.get(at._live) ?? [];
+      const out = Array.from({ length: count }, (_, k) =>
+        kind === 'b' ? !!set[k] : Number(set[k] ?? 0),
+      );
+      if (count === 1)
+        return kind === 'f' ? Math.fround(out[0] as number) : out[0];
+      if (kind === 'b') return out;
+      return kind === 'f'
+        ? new Float32Array(out as number[])
+        : kind === 'u'
+          ? new Uint32Array(out as number[])
+          : new Int32Array(out as number[]);
+    }
+    return null;
+  };
+  const UNIFORM = /^uniform(Matrix)?([1-4])(?:x([1-4]))?(f|i|ui)(v?)$/;
+  /** The value a `uniform…` call sets, one for each element of an array. */
+  const uniformSet = (s: Any, name: string, args: Any[]): void => {
+    const m = UNIFORM.exec(name);
+    const at = args[0];
+    const program = s.params.CURRENT_PROGRAM;
+    if (!m || !at || !program || at._of !== program) return;
+    const kept = (program._uniforms ??= new Map<number, number[]>());
+    const n = Number(m[2]);
+    const count = m[1] ? n * Number(m[3] ?? n) : n;
+    const from = m[1] ? args[2] : args[1];
+    if (!m[5]) {
+      kept.set(at._live, args.slice(1, 1 + count));
+      return;
+    }
+    if (!from) return;
+    const offset = Number(args[m[1] ? 3 : 2] ?? 0);
+    const end = Number(args[m[1] ? 4 : 3]) || from.length - offset;
+    for (let k = 0; (k + 1) * count <= end; k += 1) {
+      const start = offset + k * count;
+      const one: number[] = [];
+      for (let i = 0; i < count; i += 1) one[i] = Number(from[start + i]);
+      kept.set(at._live + k, one);
+    }
+  };
+
+  /** What a call that went through attached, for `readPixels` to ask, the
+   *  formats it gave an image and the uniform it set. */
   const noted = (s: Any, name: string, args: Any[]): void => {
+    if (s.live && name.startsWith('uniform')) {
+      if (name !== 'uniformBlockBinding') uniformSet(s, name, args);
+      return;
+    }
+    if (name === 'linkProgram') {
+      if (args[0]) args[0]._uniforms = undefined;
+      return;
+    }
+    if (
+      s.two &&
+      (name === 'texImage2D' ||
+        name === 'texStorage2D' ||
+        name === 'copyTexImage2D' ||
+        name === 'renderbufferStorage')
+    ) {
+      formatted(s, name, args);
+      return;
+    }
     if (
       name !== 'framebufferRenderbuffer' &&
       name !== 'framebufferTexture2D' &&
@@ -2161,6 +2405,11 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
     if (!points) attachedTo.set(fb, (points = new Set()));
     const object = name === 'framebufferTextureLayer' ? args[2] : args[3];
     const at = Number(args[1]);
+    if (at === K.COLOR_ATTACHMENT0) {
+      if (object && name !== 'framebufferTextureLayer') {
+        firstColour.set(fb, [object, Number(args[4] ?? 0)]);
+      } else firstColour.delete(fb);
+    }
     for (const point of at === K.DEPTH_STENCIL_ATTACHMENT
       ? [K.DEPTH_ATTACHMENT, K.STENCIL_ATTACHMENT, at]
       : [at]) {
@@ -2329,6 +2578,9 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
                   ? K.FRAMEBUFFER_COMPLETE
                   : K.FRAMEBUFFER_UNSUPPORTED;
               }
+            }
+            if (name === 'getUniform' && s.live) {
+              return uniformValue(this, s, args[0], args[1]);
             }
             if (name === 'getError' && s.error) {
               const error = s.error;

@@ -1224,6 +1224,10 @@ test('an ImageDecoder takes the buffers it is transferred, and a context holds i
       'r.push(gl.drawingBufferToneMapping().mode, gl.drawingBufferToneMapping({ mode: "extended" }).mode,' +
       '  threw(function () { gl.drawingBufferToneMapping({ mode: "no" }) }), gl.drawingBufferToneMapping().mode,' +
       '  gl.drawingBufferToneMapping({}).mode);' +
+      // and a texture is bound to the unit that is active
+      'var tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex); gl.activeTexture(gl.TEXTURE1);' +
+      'r.push(gl.getParameter(gl.TEXTURE_BINDING_2D)); gl.activeTexture(gl.TEXTURE0);' +
+      'r.push(gl.getParameter(gl.TEXTURE_BINDING_2D) === tex);' +
       'out(r);',
   );
   assert.deepEqual(await said(doc), [
@@ -1236,5 +1240,7 @@ test('an ImageDecoder takes the buffers it is transferred, and a context holds i
     'TypeError',
     'extended',
     'standard',
+    null,
+    true,
   ]);
 });
