@@ -4,9 +4,14 @@
 // hands out (`mdKeep`, `mdPixels`), here a canvas's `captureStream()`.
 import assert from 'node:assert/strict';
 import { afterEach, test as nodeTest } from 'node:test';
-import { cleanup } from 'react-x11/test';
+import { cleanup, waitFor } from 'react-x11/test';
 
-import { preloadHtmlScripts } from '../../src/html/index.js';
+import { fakeMediaDevices, preloadHtmlScripts } from '../../src/html/index.js';
+import type {
+  HtmlMediaDevices,
+  PhotoControlSettings,
+  PhotoSettings,
+} from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import { scriptedPage } from './harness.js';
 
@@ -104,4 +109,119 @@ test("ImageCapture grabs a canvas track's frame and makes a still of it, and ref
     stoppedWhile: 'OperationError',
     ranges: ['TypeError', 'TypeError'],
   });
+});
+
+test("a camera's controls are a track's constraints, and its photos are the host's", async () => {
+  const camera = { zoom: 1, torch: false, points: [{ x: 0.5, y: 0.5 }] };
+  const taken: unknown[] = [];
+  const asked: { panTiltZoom?: boolean }[] = [];
+  let moves: 'granted' | 'denied' = 'granted';
+  const step = 1;
+  const controls = {
+    state: async () => ({
+      capabilities: { zoom: { min: 1, max: 10, step }, torch: true },
+      settings: {
+        zoom: camera.zoom,
+        torch: camera.torch,
+        pointsOfInterest: camera.points,
+      },
+      photo: {
+        redEyeReduction: 'never' as const,
+        imageWidth: { min: 100, max: 4000, step },
+        fillLightMode: ['flash' as const],
+      },
+      photoSettings: { imageWidth: 2000 },
+    }),
+    set: async (s: PhotoControlSettings) => {
+      camera.zoom = s.zoom ?? camera.zoom;
+      camera.torch = s.torch ?? camera.torch;
+      camera.points = s.pointsOfInterest ?? camera.points;
+    },
+    take: async (s: PhotoSettings) => {
+      taken.push(s);
+      return { type: 'image/jpeg', bytes: new Uint8Array(3) };
+    },
+  };
+  const mediaDevices: HtmlMediaDevices = {
+    ...fakeMediaDevices(),
+    request: async (ask) => {
+      asked.push(ask);
+      return true;
+    },
+    panTiltZoom: () => moves,
+    photo: (_source, deviceId) => (deviceId === undefined ? null : controls),
+  };
+  /** What `code` comes to on a page whose camera has these controls. */
+  const said = async (code: string): Promise<unknown> => {
+    const logs: string[] = [];
+    const log = (_level: string, text: string) => void logs.push(text);
+    const page = await scriptedPage(
+      `<script>(async function () {
+        const name = (p) => p.then(() => 'ok', (e) => e.name + ' ' + (e.constraint ?? ''));
+        const open = async (video) => (await navigator.mediaDevices.getUserMedia({ video })).getVideoTracks()[0];
+        ${code}
+      })().catch((e) => String(e)).then((v) => console.log('out ' + JSON.stringify(v)))</script>`,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { scripts: { log, mediaDevices } },
+    );
+    const line = await waitFor(() => {
+      const found = logs.find((l) => l.startsWith('out '));
+      assert.ok(found, 'the page has said nothing yet');
+      return found;
+    });
+    page.result.unmount();
+    return JSON.parse(line.slice(4));
+  };
+  const out = await said(`
+    const track = await open({ zoom: 2, width: 320 });
+    const first = track.getSettings();
+    const caps = track.getCapabilities();
+    const out = [first.zoom, first.width, caps.zoom, caps.torch, 'iso' in caps];
+    await track.applyConstraints({ advanced: [{ torch: true, pointsOfInterest: [{ x: 2, y: 0.1 }] }] });
+    const set = track.getSettings();
+    out.push(set.torch, set.zoom, set.pointsOfInterest);
+    out.push(await name(track.applyConstraints({ zoom: { exact: 20 } })));
+    out.push(await name(track.applyConstraints({ iso: { exact: 100 } })));
+    const capture = new ImageCapture(track);
+    const photo = await capture.takePhoto({ imageWidth: 1, fillLightMode: 'flash' });
+    out.push(photo.type, photo.size, (await capture.getPhotoCapabilities()).imageWidth.max);
+    out.push(await name(capture.takePhoto({ imageWidth: 1 })), (await capture.getPhotoSettings()).imageWidth);
+    out.push((await navigator.permissions.query({ name: 'camera', panTiltZoom: true })).state);
+    return out;`);
+  assert.deepEqual(out, [
+    2,
+    320,
+    { min: 1, max: 10, step },
+    true,
+    false,
+    true,
+    2,
+    [{ x: 1, y: 0.1 }],
+    'OverconstrainedError zoom',
+    'OverconstrainedError iso',
+    'image/jpeg',
+    3,
+    4000,
+    'NotSupportedError ',
+    2000,
+    'granted',
+  ]);
+  assert.deepEqual(taken, [{ fillLightMode: 'flash', imageWidth: 1 }]);
+  assert.equal(asked[0].panTiltZoom, true);
+  // a constraint on a control chooses no camera, and refuses none
+  camera.torch = false;
+  assert.deepEqual(
+    await said(`const s = (await open({ width: 320, torch: { exact: true }, iso: { exact: 1 } })).getSettings();
+      return [s.width, s.torch];`),
+    [320, true],
+  );
+  moves = 'denied';
+  assert.equal(
+    await said(`return 'zoom' in (await open(true)).getCapabilities();`),
+    false,
+  );
 });

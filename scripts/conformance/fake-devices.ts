@@ -15,17 +15,29 @@ import type {
   HtmlDevices,
   HtmlIdleState,
   HtmlLocalFont,
+  HtmlShapeImage,
+  HtmlShapes,
   HtmlUsbDevice,
   HtmlUsbDeviceDescriptor,
   HtmlUsbRequest,
+  MeteringMode,
+  PhotoControlCapabilities,
+  PhotoControls,
+  PhotoControlSettings,
+  PhotoPoint,
+  PhotoRange,
+  PhotoSettings,
+  PhotoState,
 } from '../../src/html/index.js';
+import { mediaError } from '../../src/html/media-devices.js';
 import { FakeUsb } from '../../test/fake-usb.js';
 
 /** What a line of a mock's starts with. */
 export const FAKE = '\u0001FAKE';
 
 /** The tests whose mocks are here, by their directory. */
-const MOCKED = /^\/(?:battery-status|idle-detection|contacts|managed|webusb)\//;
+const MOCKED =
+  /^\/(?:battery-status|idle-detection|contacts|managed|webusb|shape-detection|mediacapture-image)\//;
 
 /** WebOTP's mock, which its tests ask a browser to bring: what each request
  *  is to be answered with, in order. */
@@ -88,6 +100,56 @@ const MOCKS: Record<string, string> = {
         }))).then((contacts) => say({ contacts }));
       }
     };`,
+  // each detector's mock, whose answers are the ones Chromium's have: what the
+  // page's detector was handed is told to the page as its mock waits for it
+  ...Object.fromEntries(
+    (
+      [
+        ['mock-facedetection.js', 'faces', 'FaceDetection', 'Provider'],
+        [
+          'mock-barcodedetection.js',
+          'barcodes',
+          'BarcodeDetection',
+          'Provider',
+        ],
+        ['mock-textdetection.js', 'text', 'TextDetection', ''],
+      ] as const
+    ).map(([file, kind, name, suffix]) => [
+      file,
+      `${SAY}
+    self.${name}Test = (() => {
+      let mock = null;
+      class Mock {
+        ask = null;
+        getFrameData() { return this.ask.pixels; }
+        getMaxDetectedFaces() { return this.ask.options.maxDetectedFaces; }
+        getFastMode() { return this.ask.options.fastMode; }
+        getFormats() { return this.ask.options.formats; }
+        setIsReady(ready) { say({ shapes: '${kind}', ready }); }
+        simulateNoImplementation() { say({ shapes: '${kind}', none: true }); }
+      }
+      (async () => {
+        for (;;) {
+          const r = await fetch('/__testdriver__/shapes-${kind}', { method: 'POST', body: '{}' });
+          const ask = await r.json();
+          const bytes = Uint8Array.from(atob(ask.data), (c) => c.charCodeAt(0));
+          ask.pixels = new Uint32Array(bytes.buffer);
+          if (mock) mock.ask = ask;
+          say({ shapes: '${kind}', answered: ask.id });
+        }
+      })().catch(() => {});
+      return class {
+        async initialize() { mock = new Mock(); say({ shapes: '${kind}', mocked: true }); }
+        async reset() {
+          mock = null;
+          say({ shapes: '${kind}', mocked: false });
+          await new Promise((go) => setTimeout(go, 0));
+        }
+        Mock${name}${suffix}() { return mock; }
+      };
+    })();`,
+    ]),
+  ),
   // WebUSB's test API (https://wicg.github.io/webusb/test/), whose devices
   // are the runner's: a chooser and a closed connection are told to the page
   // as it asks for the next
@@ -163,11 +225,54 @@ const MOCKS: Record<string, string> = {
     };`,
 };
 
+/**
+ * What Chromium's own `mock-imagecapture.js`, used as it is, imports and asks
+ * of Mojo: the enums by number, and a receiver whose mock is asked what the
+ * page's camera is asked (`FakePhotos`).
+ */
+const IMAGE_CAPTURE_MOJOM = `${SAY}
+  export const MeteringMode = { NONE: 0, MANUAL: 1, SINGLE_SHOT: 2, CONTINUOUS: 3 };
+  export const RedEyeReduction = { NEVER: 0, ALWAYS: 1, CONTROLLABLE: 2 };
+  export const FillLightMode = { OFF: 0, AUTO: 1, FLASH: 2 };
+  export const BackgroundBlurMode = { OFF: 0, BLUR: 1 };
+  export const ImageCapture = { $interfaceName: 'media.mojom.ImageCapture' };
+  let mock = null;
+  export class ImageCaptureReceiver {
+    constructor(of) {
+      this.$ = {
+        bindHandle() { mock = of; say({ photo: 'mocked' }); },
+        close() { mock = null; say({ photo: 'gone' }); },
+      };
+    }
+  }
+  self.MojoInterfaceInterceptor = class {
+    // asked for the interface later, once the mock has its receiver
+    start() { queueMicrotask(() => this.oninterfacerequest({})); }
+    stop() {}
+  };
+  (async () => {
+    for (;;) {
+      const r = await fetch('/__testdriver__/photo', { method: 'POST', body: '{}' });
+      const { id, ask, settings } = await r.json();
+      let answer = null;
+      if (mock && ask === 'state') answer = (await mock.getPhotoState('')).state;
+      if (mock && ask === 'set') answer = await mock.setPhotoOptions('', settings);
+      if (mock && ask === 'take') {
+        const { blob } = await mock.takePhoto('');
+        answer = { type: blob.mimeType, size: blob.data.length };
+      }
+      say({ photo: id, answer });
+    }
+  })().catch(() => {});`;
+
 /** What a script's address is answered with for a page at `page`, or null
  *  for what WPT's server answers. */
 export function mockAt(path: string, page: string): string | null {
   if (path === OTP_HELPER) return OTP_MOCK;
   if (!MOCKED.test(new URL(page).pathname)) return null;
+  if (path === '/gen/media/capture/mojom/image_capture.mojom.m.js') {
+    return IMAGE_CAPTURE_MOJOM;
+  }
   const mock = /^\/resources\/chromium\/([\w-]+\.js)$/.exec(path)?.[1];
   return (mock && MOCKS[mock]) || null;
 }
@@ -318,9 +423,307 @@ class RunnerUsb extends FakeUsb {
   }
 }
 
+type ShapeKind = 'faces' | 'barcodes' | 'text';
+
+const box = (at: number, size: number) => ({
+  boundingBox: { x: at, y: at, width: size, height: size },
+});
+const textAt = (rawValue: string, at: number, size: number) => ({
+  rawValue,
+  ...box(at, size),
+  cornerPoints: [
+    { x: at, y: at },
+    { x: at + size, y: at },
+    { x: at + size, y: at + size },
+    { x: at, y: at + size },
+  ],
+});
+const at = (...xy: [number, number][]) => xy.map(([x, y]) => ({ x, y }));
+
+/** What Chromium's mocks find in any picture. */
+const FOUND = {
+  faces: [
+    {
+      ...box(1, 100),
+      landmarks: [
+        { type: 'eye', locations: at([4, 5]) },
+        {
+          type: 'eye',
+          locations: at(
+            [4, 5],
+            [5, 4],
+            [6, 3],
+            [7, 4],
+            [8, 5],
+            [7, 6],
+            [6, 7],
+            [5, 6],
+          ),
+        },
+      ],
+    },
+    {
+      ...box(2, 200),
+      landmarks: [
+        { type: 'nose', locations: at([100, 50]) },
+        {
+          type: 'nose',
+          locations: at(
+            [80, 50],
+            [70, 60],
+            [60, 70],
+            [70, 60],
+            [80, 70],
+            [90, 80],
+            [100, 70],
+            [90, 60],
+            [80, 50],
+          ),
+        },
+      ],
+    },
+    { ...box(3, 300), landmarks: [] },
+  ],
+  barcodes: [
+    { ...textAt('cats', 1, 100), format: 'qr_code' },
+    { ...textAt('dogs', 2, 50), format: 'code_128' },
+  ],
+  text: [textAt('cats', 1, 100), textAt('dogs', 2, 50)],
+};
+
+/** The detectors of a test: nothing found, but where its mock is on. */
+class FakeShapes {
+  private readonly _mocked = new Set<ShapeKind>();
+  private _none = false;
+  private _ready = true;
+  private _next = 1;
+  private readonly _asked = new Map<number, () => void>();
+  private readonly _events = new Map<ShapeKind, object[]>();
+  private readonly _waiting = new Map<ShapeKind, (event: object) => void>();
+
+  said(said: {
+    shapes: ShapeKind;
+    mocked?: boolean;
+    none?: boolean;
+    ready?: boolean;
+    answered?: number;
+  }): void {
+    if (said.answered !== undefined) this._asked.get(said.answered)?.();
+    if (said.none) this._none = true;
+    if (said.ready !== undefined) this._ready = said.ready;
+    if (said.mocked === undefined) return;
+    this._none = false;
+    this._ready = true;
+    if (said.mocked) this._mocked.add(said.shapes);
+    else this._mocked.delete(said.shapes);
+  }
+
+  /** The next picture a detector is handed, for its mock. */
+  nextAsk(kind: ShapeKind): Promise<object> {
+    const event = this._events.get(kind)?.shift();
+    if (event) return Promise.resolve(event);
+    return new Promise((resolve) => this._waiting.set(kind, resolve));
+  }
+
+  private async _detect<K extends ShapeKind>(
+    kind: K,
+    image: HtmlShapeImage,
+    options?: unknown,
+  ): Promise<never> {
+    if (!this._mocked.has(kind)) return [] as never;
+    const id = this._next++;
+    const event = {
+      id,
+      options,
+      data: Buffer.from(image.data).toString('base64'),
+    };
+    const waiting = this._waiting.get(kind);
+    if (waiting) {
+      this._waiting.delete(kind);
+      waiting(event);
+    } else {
+      this._events.set(kind, [...(this._events.get(kind) ?? []), event]);
+    }
+    await new Promise<void>((go) => this._asked.set(id, go));
+    this._asked.delete(id);
+    return FOUND[kind] as never;
+  }
+
+  readonly shapes: HtmlShapes = {
+    faces: {
+      detect: (image, options) => this._detect('faces', image, options),
+    },
+    barcodes: {
+      formats: async () =>
+        this._none ? [] : ['aztec', 'data_matrix', 'qr_code'],
+      detect: (image, options) => this._detect('barcodes', image, options),
+    },
+    text: {
+      ready: async () => this._ready,
+      detect: (image) => this._detect('text', image),
+    },
+  };
+}
+
+const METERING: MeteringMode[] = [
+  'none',
+  'manual',
+  'single-shot',
+  'continuous',
+];
+const LIGHTS = ['off', 'auto', 'flash'] as const;
+const RED_EYE = ['never', 'always', 'controllable'] as const;
+const MODES = [
+  ['whiteBalanceMode', 'WhiteBalanceMode'],
+  ['exposureMode', 'ExposureMode'],
+  ['focusMode', 'FocusMode'],
+] as const;
+const RANGES = [
+  'exposureCompensation',
+  'exposureTime',
+  'colorTemperature',
+  'iso',
+  'brightness',
+  'contrast',
+  'saturation',
+  'sharpness',
+  'focusDistance',
+  'pan',
+  'tilt',
+  'zoom',
+] as const;
+
+/** The controls of every picture's source while a test's
+ *  `mock-imagecapture.js` stands for them, and none otherwise. */
+class FakePhotos {
+  private _mocked = false;
+  private _next = 1;
+  private readonly _asked = new Map<number, (answer: unknown) => void>();
+  private readonly _events: object[] = [];
+  private _waiting: ((event: object) => void) | null = null;
+
+  said(said: { photo: 'mocked' | 'gone' | number; answer?: unknown }): void {
+    if (typeof said.photo === 'number') {
+      this._asked.get(said.photo)?.(said.answer);
+      this._asked.delete(said.photo);
+    } else this._mocked = said.photo === 'mocked';
+  }
+
+  /** What the mock is asked next. */
+  nextAsk(): Promise<object> {
+    const event = this._events.shift();
+    if (event) return Promise.resolve(event);
+    return new Promise((resolve) => (this._waiting = resolve));
+  }
+
+  private async _ask(
+    ask: 'state' | 'set' | 'take',
+    settings?: object,
+  ): Promise<Record<string, unknown>> {
+    const event = { id: this._next++, ask, settings };
+    const answer = new Promise((go) => this._asked.set(event.id, go));
+    if (this._waiting) this._waiting(event);
+    else this._events.push(event);
+    this._waiting = null;
+    const said = (await answer) as Record<string, unknown> | null;
+    if (!said || said.success === false) {
+      throw mediaError('NotReadableError', 'The camera did not answer.');
+    }
+    return said;
+  }
+
+  /** Mojo's `PhotoSettings`: each member with a `has` of its own. */
+  private async _set(
+    settings: PhotoControlSettings & PhotoSettings,
+  ): Promise<void> {
+    const out: Record<string, unknown> = { pointsOfInterest: [] };
+    for (const [name, v] of Object.entries(settings)) {
+      if (name === 'pointsOfInterest') {
+        out[name] = v;
+        continue;
+      }
+      const as =
+        name === 'imageWidth'
+          ? 'width'
+          : name === 'imageHeight'
+            ? 'height'
+            : name;
+      out[`has${as[0].toUpperCase()}${as.slice(1)}`] = true;
+      out[as] = name.endsWith('Mode')
+        ? name === 'fillLightMode'
+          ? LIGHTS.indexOf(v as 'off')
+          : METERING.indexOf(v as MeteringMode)
+        : v;
+    }
+    await this._ask('set', out);
+  }
+
+  private async _state(): Promise<PhotoState> {
+    const s = (await this._ask('state')) as Record<
+      string,
+      PhotoRange & { current: number }
+    >;
+    const of = s as Record<string, unknown>;
+    const range = ({ min, max, step }: PhotoRange): PhotoRange => ({
+      min,
+      max,
+      step,
+    });
+    const capabilities: PhotoControlCapabilities = {};
+    const settings: PhotoControlSettings = {
+      pointsOfInterest: of.pointsOfInterest as PhotoPoint[],
+    };
+    for (const [name, key] of MODES) {
+      capabilities[name] = (of[`supported${key}s`] as number[]).map(
+        (i) => METERING[i],
+      );
+      settings[name] = METERING[of[`current${key}`] as number];
+    }
+    for (const name of RANGES) {
+      // empty where the mock's page may not have it
+      if (s[name]?.min === undefined) continue;
+      capabilities[name] = range(s[name]);
+      settings[name] = s[name].current;
+    }
+    if (of.supportsTorch) {
+      capabilities.torch = true;
+      settings.torch = !!of.torch;
+    }
+    return {
+      capabilities,
+      settings,
+      photo: {
+        redEyeReduction: RED_EYE[Number(of.redEyeReduction)],
+        imageHeight: range(s.height),
+        imageWidth: range(s.width),
+        fillLightMode: (of.fillLightMode as number[]).map((i) => LIGHTS[i]),
+      },
+      photoSettings: {
+        imageHeight: s.height.current,
+        imageWidth: s.width.current,
+      },
+    };
+  }
+
+  private readonly _controls: PhotoControls = {
+    state: () => this._state(),
+    set: (settings) => this._set(settings),
+    take: async (settings) => {
+      await this._set(settings);
+      const { type, size } = await this._ask('take');
+      return { type: String(type), bytes: new Uint8Array(Number(size)) };
+    },
+  };
+
+  readonly photo = (): PhotoControls | null =>
+    this._mocked ? this._controls : null;
+}
+
 /** The machine one test is shown on. */
 export class FakeDevices {
   readonly usb = new RunnerUsb();
+  readonly shapes = new FakeShapes();
+  readonly photos = new FakePhotos();
 
   private _battery: HtmlBatteryStatus | null = null;
   private _idle: 'here' | 'mocked' = 'here';
@@ -364,9 +767,15 @@ export class FakeDevices {
           })[];
       managed?: Record<string, unknown> | null;
       otp?: string | null;
+      shapes?: ShapeKind;
+      photo?: 'mocked' | 'gone' | number;
     };
     if (said.otp !== undefined) this._codes.push(said.otp);
-    else if (said.usb !== undefined) {
+    else if (said.photo !== undefined) {
+      this.photos.said(said as Parameters<FakePhotos['said']>[0]);
+    } else if (said.shapes !== undefined) {
+      this.shapes.said(said as Parameters<FakeShapes['said']>[0]);
+    } else if (said.usb !== undefined) {
       void this.usb.said(said as Parameters<RunnerUsb['said']>[0]);
     } else if (said.battery !== undefined) {
       this._battery = said.battery;
@@ -409,6 +818,7 @@ export class FakeDevices {
     | 'managed'
     | 'wallet'
     | 'oneTimeCode'
+    | 'shapes'
   > = {
     wallet: {
       request: async () => {
@@ -422,6 +832,7 @@ export class FakeDevices {
       const code = this._codes.shift();
       return code === undefined ? new Promise(() => {}) : Promise.resolve(code);
     },
+    shapes: this.shapes.shapes,
     battery: () => this._battery,
     // the user who runs a test is there, but where one makes up another
     idle: {

@@ -11177,6 +11177,11 @@ connection meets that first.
   `homeOf` in `mediastream.ts`), whatever thread it is on. So anything new a
   track asks of its source goes through `retain`, `release` or its home's
   port, never `call` with its source's number, which is another host's.
+  **A camera's controls go through the same place** (`PHOTO` in
+  `constraints.ts`, over `HtmlMediaDevices.photo`), in every candidate of its
+  source: a new one joins `PHOTO` and its kind's list, and
+  `getSupportedConstraints()`. They never choose a camera, and a source is
+  never opened or reconfigured with them (`sourceSettings`).
 - **A source is listened to once, and asked for frames only while
   something reads them** (`PageSources.read`): the host listens again with
   `video` or `audio` in the events as the first reader comes and without as
