@@ -79794,7 +79794,7 @@ export function installDom(
       if (!doc) return undefined;
       // a child navigable by its target name first, which its document's
       // own script may have set: the first of a name decides, and one of
-      // another origin-domain, whatever its container calls it, answers
+      // another origin-domain its container does not name so answers
       // nothing, the frames after it shadowed (HTML 7.2.3.3, "document-tree
       // child navigable target name property set")
       const frames = framesOf();

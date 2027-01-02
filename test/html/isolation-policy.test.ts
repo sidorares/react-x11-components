@@ -345,7 +345,7 @@ test('a window asked for as a split view is a tab, unless it is a popup as well'
   );
 });
 
-test('a frame of another origin is no name of the window’s, and the window controls overlay is never visible', async () => {
+test('a frame of another origin is a name of the window’s where its page gave it, and the window controls overlay is never visible', async () => {
   const s = await page(
     `<iframe name="far" src="https://other.test/"></iframe><iframe name="near" src="${APP}near"></iframe><script>
       onload = () => {
@@ -358,7 +358,7 @@ test('a frame of another origin is no name of the window’s, and the window con
       [`${APP}near`]: { body: 'near' },
     },
   );
-  assert.equal(await s.until('names'), 'undefined,true,false,false,true,0,');
+  assert.equal(await s.until('names'), 'object,true,true,false,true,0,');
 });
 
 test('a worker’s frame callbacks each have their microtasks run before the next', async () => {

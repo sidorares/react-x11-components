@@ -179,7 +179,9 @@ test("a page's callbacks, their order and its transitions are the same observed 
     return out;
   };
   const alone = await run('');
-  assert.match(alone, /raf resize raf-micro .*transitionend/);
+  // a callback's microtasks before the observers' steps, as HTML's "clean up
+  // after running script" runs them (8.1.4.4)
+  assert.match(alone, /raf raf-micro resize .*transitionend/);
   assert.equal(
     await run(
       "new PerformanceObserver(function () {}).observe({ type: 'long-animation-frame' });",
