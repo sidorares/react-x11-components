@@ -25,6 +25,7 @@ export interface BluetoothApiDeps {
   Promise: unknown;
   Map: unknown;
   Set: unknown;
+  DataView: unknown;
   parse: unknown;
   stringify: unknown;
   idl: DeviceIdl;
@@ -40,6 +41,7 @@ export interface BluetoothApiDeps {
   docId(doc: unknown): number | undefined;
   hasTransientActivation(): boolean;
   base64OfBytes(bytes: Uint8Array): string;
+  bytesOfBase64(text: string): Uint8Array;
 }
 
 export interface BluetoothApiInternals {
@@ -64,6 +66,7 @@ export function installBluetoothApis(
   const P: Any = D.Promise;
   const M: Any = D.Map;
   const S: Any = D.Set;
+  const DV: Any = D.DataView;
 
   const {
     slots,
@@ -114,7 +117,7 @@ export function installBluetoothApis(
   const nameOf = (value: Any): Any =>
     typeof value === 'number' ? value >>> 0 : `${value}`;
   /** The UUID of a name (Web Bluetooth 7.1, "resolve a UUID name"). */
-  const resolve = (name: Any, names: Any, kind: string): string => {
+  const resolve = (name: Any, names: Any, kind: string, where = ''): string => {
     if (typeof name === 'number') return canonical(name);
     if (
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
@@ -126,7 +129,7 @@ export function installBluetoothApis(
     const alias = names.get(name);
     if (alias !== undefined) return canonical(alias);
     throw new TypeError(
-      `Invalid ${kind} name: '${name}'. It must be a valid UUID alias (e.g. 0x1234), UUID (lowercase hex characters e.g. '00001234-0000-1000-8000-00805f9b34fb'), or recognized standard name from https://www.bluetooth.com/specifications/assigned-numbers/.`,
+      `${where}Invalid ${kind} name: '${name}'. It must be a valid UUID alias (e.g. 0x1234), UUID (lowercase hex characters e.g. '00001234-0000-1000-8000-00805f9b34fb'), or recognized standard name from https://www.bluetooth.com/specifications/gatt/${kind.toLowerCase()}s e.g. '${kind === 'Service' ? 'alert_notification' : kind === 'Descriptor' ? 'gatt.characteristic_extended_properties' : 'aerobic_heart_rate_lower_limit'}'.`,
     );
   };
   class BluetoothUUID {
@@ -327,6 +330,10 @@ export function installBluetoothApis(
         /** What waits for the one on its way. */
         waiting: [],
         mtu: 23,
+        /** What the page was told the connected device has. */
+        attributes: new M(),
+        /** The calls a disconnection fails. */
+        active: new S(),
       };
       make(BluetoothDevice, s);
       s.gatt = make(BluetoothRemoteGATTServer, { kind: 'gatt', device: s });
@@ -340,6 +347,7 @@ export function installBluetoothApis(
    *  "clean up the disconnected device"). */
   const disconnected = (s: Any): void => {
     s.connected = false;
+    for (const end of [...s.active]) end();
     D.fireAt(
       [s.self, s.owner.self],
       new Event('gattserverdisconnected', { bubbles: true }),
@@ -355,6 +363,332 @@ export function installBluetoothApis(
     }
     if (s.connected) disconnected(s);
   };
+
+  // --- what a connected device has ------------------------------------------
+
+  /** A call on a connected device's GATT server: `what` it was to do, for the
+   *  error of one that is not connected. */
+  const gatt = (s: Any, doing: string, what: string, args: Any): Any => {
+    checkActive(s.owner.nav);
+    const ended = (): Any =>
+      new DOMException(
+        `GATT Server is disconnected. Cannot ${doing}. (Re)connect first with \`device.gatt.connect\`.`,
+        'NetworkError',
+      );
+    if (!s.connected) throw ended();
+    return new P((go: Any, fail: Any) => {
+      const end = (): void => fail(ended());
+      s.active.add(end);
+      ask(s.owner, what, { d: s.d, c: s.c, ...args }).then(
+        (value: Any) => {
+          s.active.delete(end);
+          go(value);
+        },
+        (error: Any) => {
+          s.active.delete(end);
+          fail(error);
+        },
+      );
+    });
+  };
+  /** The same on a service, a characteristic or a descriptor, which goes with
+   *  the connection it was had over. */
+  const KINDS: Any = { service: 'Service', characteristic: 'Characteristic' };
+  const onAttribute = (
+    at: Any,
+    doing: string,
+    what: string,
+    args: Any,
+  ): Any => {
+    const s = at.device;
+    if (s.connected && at.c !== s.c) {
+      const kind = KINDS[at.kind] ?? 'Descriptor';
+      throw new DOMException(
+        `${kind} with UUID ${at.uuid} is no longer valid. Remember to retrieve the ${kind.toLowerCase()} again after reconnecting.`,
+        'InvalidStateError',
+      );
+    }
+    return gatt(s, doing, what, { a: at.a, ...args });
+  };
+  const OPERATE = 'perform GATT operations';
+
+  /** The object for something a device has, the same for as long as it is
+   *  connected. */
+  const attributeOf =
+    (Kind: Any, kind: string, s: Any, parent: Any) =>
+    (told: Any): Any => {
+      let at = s.attributes.get(told.a);
+      if (!at) {
+        at = { kind, a: told.a, uuid: told.uuid, device: s, parent, c: s.c };
+        make(Kind, at);
+        if (kind === 'characteristic') {
+          at.value = null;
+          at.properties = make(BluetoothCharacteristicProperties, {
+            kind: 'properties',
+            has: told.properties,
+          });
+        }
+        if (kind === 'descriptor') at.value = null;
+        s.attributes.set(told.a, at);
+      }
+      return at.self;
+    };
+
+  /** A value that came, as its page is told it: `value` first, then the
+   *  event, which bubbles through the Bluetooth tree. */
+  const valued = (at: Any, bytes: Uint8Array): Any => {
+    at.value = new DV(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (at.kind === 'characteristic') {
+      const s = at.device;
+      D.fireAt(
+        [at.self, at.parent.self, s.self, s.owner.self],
+        new Event('characteristicvaluechanged', { bubbles: true }),
+      );
+    }
+    return at.value;
+  };
+  const read = (self: Any, kind: string): Any =>
+    rejecting(() => {
+      const at = slot(self, kind);
+      return onAttribute(at, OPERATE, 'read', {}).then((text: string) =>
+        valued(at, D.bytesOfBase64(text)),
+      );
+    });
+  const write = (
+    self: Any,
+    kind: string,
+    given: number,
+    value: Any,
+    response?: boolean,
+  ): Any =>
+    rejecting(() => {
+      const at = slot(self, kind);
+      required(given);
+      const bytes = copyOf(value);
+      if (bytes.length > 512) {
+        throw new DOMException(
+          "Value can't exceed 512 bytes.",
+          'InvalidModificationError',
+        );
+      }
+      return onAttribute(at, OPERATE, 'write', {
+        value: D.base64OfBytes(bytes),
+        response,
+      }).then(() => {
+        at.value = new DV(bytes.buffer);
+      });
+    });
+
+  class BluetoothRemoteGATTService extends EventTarget {
+    constructor() {
+      illegal();
+      super();
+    }
+    get device(): Any {
+      return slot(this, 'service').device.self;
+    }
+    get uuid(): string {
+      return slot(this, 'service').uuid;
+    }
+    get isPrimary(): boolean {
+      slot(this, 'service');
+      return true;
+    }
+    getCharacteristic(characteristic: Any): Any {
+      const given = arguments.length;
+      return characteristics(this, 'getCharacteristic', given, characteristic);
+    }
+    getCharacteristics(...args: Any[]): Any {
+      return characteristics(this, 'getCharacteristics', -1, args[0]);
+    }
+  }
+  /** What a device has of one kind: the first of a name where `given` says
+   *  the name has to be there, and otherwise all. */
+  const named = (
+    given: number,
+    name: Any,
+    names: Any,
+    kind: string,
+    method: string,
+    on: string,
+  ): Any => {
+    if (given >= 0) required(given);
+    return given < 0 && name === undefined
+      ? {}
+      : {
+          uuid: resolve(
+            nameOf(name),
+            names,
+            kind,
+            `Failed to execute '${method}' on '${on}': `,
+          ),
+        };
+  };
+  const characteristics = (
+    self: Any,
+    method: string,
+    given: number,
+    name: Any,
+  ): Any =>
+    rejecting(() => {
+      const at = slot(self, 'service');
+      const on = 'BluetoothRemoteGATTService';
+      return onAttribute(
+        at,
+        'retrieve characteristics',
+        'characteristics',
+        named(given, name, CHARACTERISTICS, 'Characteristic', method, on),
+      ).then((list: Any[]) => {
+        const all = list.map(
+          attributeOf(
+            BluetoothRemoteGATTCharacteristic,
+            'characteristic',
+            at.device,
+            at,
+          ),
+        );
+        return given < 0 ? all : all[0];
+      });
+    });
+
+  class BluetoothCharacteristicProperties {
+    constructor() {
+      illegal();
+    }
+  }
+  for (const name of [
+    'broadcast',
+    'read',
+    'writeWithoutResponse',
+    'write',
+    'notify',
+    'indicate',
+    'authenticatedSignedWrites',
+    'reliableWrite',
+    'writableAuxiliaries',
+  ]) {
+    const get = function (this: Any): boolean {
+      return slot(this, 'properties').has.includes(name);
+    };
+    Object.defineProperty(get, 'name', { value: `get ${name}` });
+    Object.defineProperty(BluetoothCharacteristicProperties.prototype, name, {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+
+  class BluetoothRemoteGATTCharacteristic extends EventTarget {
+    constructor() {
+      illegal();
+      super();
+    }
+    get service(): Any {
+      return slot(this, 'characteristic').parent.self;
+    }
+    get uuid(): string {
+      return slot(this, 'characteristic').uuid;
+    }
+    get properties(): Any {
+      return slot(this, 'characteristic').properties;
+    }
+    get value(): Any {
+      return slot(this, 'characteristic').value;
+    }
+    getDescriptor(descriptor: Any): Any {
+      return descriptors(this, 'getDescriptor', arguments.length, descriptor);
+    }
+    getDescriptors(...args: Any[]): Any {
+      return descriptors(this, 'getDescriptors', -1, args[0]);
+    }
+    readValue(): Any {
+      return read(this, 'characteristic');
+    }
+    writeValue(value: Any): Any {
+      return write(this, 'characteristic', arguments.length, value);
+    }
+    writeValueWithResponse(value: Any): Any {
+      return write(this, 'characteristic', arguments.length, value, true);
+    }
+    writeValueWithoutResponse(value: Any): Any {
+      return write(this, 'characteristic', arguments.length, value, false);
+    }
+    startNotifications(): Any {
+      return notifications(this, true);
+    }
+    stopNotifications(): Any {
+      return notifications(this, false);
+    }
+  }
+  const notifications = (self: Any, on: boolean): Any =>
+    rejecting(() => {
+      const at = slot(self, 'characteristic');
+      return onAttribute(at, OPERATE, 'notify', { on }).then(() => self);
+    });
+  const descriptors = (
+    self: Any,
+    method: string,
+    given: number,
+    name: Any,
+  ): Any =>
+    rejecting(() => {
+      const at = slot(self, 'characteristic');
+      const on = 'BluetoothRemoteGATTCharacteristic';
+      return onAttribute(
+        at,
+        'retrieve descriptors',
+        'descriptors',
+        named(given, name, DESCRIPTORS, 'Descriptor', method, on),
+      ).then((list: Any[]) => {
+        const all = list.map(
+          attributeOf(
+            BluetoothRemoteGATTDescriptor,
+            'descriptor',
+            at.device,
+            at,
+          ),
+        );
+        return given < 0 ? all : all[0];
+      });
+    });
+
+  class BluetoothRemoteGATTDescriptor {
+    constructor() {
+      illegal();
+    }
+    get characteristic(): Any {
+      return slot(this, 'descriptor').parent.self;
+    }
+    get uuid(): string {
+      return slot(this, 'descriptor').uuid;
+    }
+    get value(): Any {
+      return slot(this, 'descriptor').value;
+    }
+    readValue(): Any {
+      return read(this, 'descriptor');
+    }
+    writeValue(value: Any): Any {
+      return write(this, 'descriptor', arguments.length, value, true);
+    }
+  }
+
+  const services = (self: Any, method: string, given: number, name: Any): Any =>
+    rejecting(() => {
+      const s = slot(self, 'gatt').device;
+      const on = 'BluetoothRemoteGATTServer';
+      const args = named(given, name, SERVICES, 'Service', method, on);
+      return gatt(s, 'retrieve services', 'services', args).then(
+        (list: Any[]) => {
+          const all = list.map(
+            attributeOf(BluetoothRemoteGATTService, 'service', s, null),
+          );
+          return given < 0 ? all : all[0];
+        },
+      );
+    });
+
+  // --- a device and its server -----------------------------------------------
 
   class BluetoothDevice extends EventTarget {
     constructor() {
@@ -419,6 +753,7 @@ export function installBluetoothApis(
           if (s.waiting.length > 1) return;
           const c = ++s.c;
           s.mtu = 23;
+          s.attributes = new M();
           const settle = (how: (w: Any) => void): void => {
             // one let go of has told its page already
             if (s.c === c) s.waiting.splice(0).forEach(how);
@@ -436,6 +771,12 @@ export function installBluetoothApis(
     }
     disconnect(): void {
       letGo(slot(this, 'gatt').device);
+    }
+    getPrimaryService(service: Any): Any {
+      return services(this, 'getPrimaryService', arguments.length, service);
+    }
+    getPrimaryServices(...args: Any[]): Any {
+      return services(this, 'getPrimaryServices', -1, args[0]);
     }
   }
 
@@ -519,19 +860,22 @@ export function installBluetoothApis(
     Bluetooth,
     BluetoothDevice,
     BluetoothRemoteGATTServer,
+    BluetoothRemoteGATTService,
+    BluetoothRemoteGATTCharacteristic,
+    BluetoothRemoteGATTDescriptor,
+    BluetoothCharacteristicProperties,
     BluetoothUUID,
   };
-  for (const Kind of [Bluetooth, BluetoothDevice]) {
-    for (const type of [
-      'advertisementreceived',
-      'gattserverdisconnected',
-      'characteristicvaluechanged',
-      'serviceadded',
-      'servicechanged',
-      'serviceremoved',
-    ]) {
-      D.handlerProperty(Kind.prototype, type);
-    }
+  const VALUE = ['characteristicvaluechanged'];
+  const SERVICE = ['serviceadded', 'servicechanged', 'serviceremoved'];
+  const DEVICE = ['advertisementreceived', 'gattserverdisconnected'];
+  for (const [Kind, types] of [
+    [Bluetooth, [...DEVICE, ...VALUE, ...SERVICE]],
+    [BluetoothDevice, [...DEVICE, ...VALUE, ...SERVICE]],
+    [BluetoothRemoteGATTService, [...VALUE, ...SERVICE]],
+    [BluetoothRemoteGATTCharacteristic, VALUE],
+  ] as [Any, string[]][]) {
+    for (const type of types) D.handlerProperty(Kind.prototype, type);
   }
   D.handlerProperty(Bluetooth.prototype, 'availabilitychanged');
   D.handlerProperty(
@@ -569,7 +913,10 @@ export function installBluetoothApis(
         );
         const s = owner?.devices.get(message.d);
         if (!s || s.c !== message.c) return;
-        if (message.event === 'mtu') {
+        if (message.event === 'value') {
+          const at = s.attributes.get(message.a);
+          if (at && s.connected) valued(at, D.bytesOfBase64(message.value));
+        } else if (message.event === 'mtu') {
           if (s.mtu === message.mtu) return;
           s.mtu = message.mtu;
           if (s.connected) {

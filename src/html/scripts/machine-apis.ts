@@ -67,6 +67,9 @@ export interface MachineApiDeps {
     image: unknown,
   ): Promise<{ width: number; height: number; data: string } | null>;
   rect(box: unknown): unknown;
+  /** A handle to what the user picked, and what the host knows one by. */
+  pickedHandle(told: unknown): unknown;
+  placeOf(handle: unknown): unknown;
 }
 
 /** What `installDom` has of this, once a page has touched some of it. */
@@ -81,6 +84,10 @@ export interface MachineApiInternals {
   /** `queryLocalFonts()` and `getScreenDetails()`, asked in a document. */
   localFonts(doc: unknown, options: unknown): unknown;
   screenDetails(doc: unknown): unknown;
+  /** `showOpenFilePicker()` and its kin, asked in a document, and what a
+   *  handle to what was picked asks of the host. */
+  showPicker(doc: unknown, kind: string, options: unknown): unknown;
+  picked(what: string, given: unknown): Promise<unknown>;
   /** What the host's `__machine` entry was told. */
   told(message: unknown): void;
 }
@@ -871,6 +878,83 @@ export function installMachineApis(deps: MachineApiDeps): MachineApiInternals {
     );
   };
 
+  // --- the file pickers (File System Access, 3.3 to 3.6) -----------------------
+
+  const TOKEN = "[!#$%&'*+.^_`|~0-9A-Za-z-]+";
+  const MIME = new RegExp(`^${TOKEN}/${TOKEN}$`);
+  /** A suffix of letters and digits, sixteen long at most with its dot. */
+  const SUFFIX = /^\.(?!.*\.$)[0-9A-Za-z+.]{1,15}$/;
+  const PLACES = 'desktop documents downloads music pictures videos'.split(' ');
+  const acceptType = (type: Any): Any => {
+    const t = dictionary(type, 'FilePickerAcceptType');
+    const accept: Record<string, string[]> = {};
+    const given = dictionary(t.accept, 'record');
+    for (const mime of Object.keys(given)) {
+      if (!MIME.test(mime.trim())) {
+        throw new TypeError(`Invalid type: ${mime}`);
+      }
+      const value = given[mime];
+      const suffixes =
+        typeof value === 'object' ? strings(value) : [`${value}`];
+      for (const suffix of suffixes) {
+        if (!SUFFIX.test(suffix)) {
+          throw new TypeError(`Extension '${suffix}' is not allowed.`);
+        }
+      }
+      accept[mime.trim()] = suffixes;
+    }
+    return { description: `${t.description ?? ''}`, accept };
+  };
+  const showPicker = (doc: Any, kind: string, options: Any): Any => {
+    const o = dictionary(options, 'FilePickerOptions');
+    const asked: Any = { kind };
+    if (kind !== 'directory') {
+      asked.excludeAcceptAllOption = !!o.excludeAcceptAllOption;
+      if (o.types !== undefined) {
+        asked.types = Array.from(o.types as Iterable<Any>, acceptType);
+      }
+      if (asked.excludeAcceptAllOption && !asked.types?.length) {
+        throw new TypeError('Need at least one accepted type');
+      }
+      if (kind === 'open') asked.multiple = !!o.multiple;
+      if (kind === 'save' && o.suggestedName != null) {
+        asked.suggestedName = `${o.suggestedName}`;
+      }
+    } else {
+      asked.mode = o.mode === undefined ? 'read' : `${o.mode}`;
+      if (asked.mode !== 'read' && asked.mode !== 'readwrite') {
+        throw new TypeError(`'${asked.mode}' is not a valid mode.`);
+      }
+    }
+    if (o.id !== undefined) {
+      asked.id = `${o.id}`;
+      if (!/^[\w-]{0,32}$/.test(asked.id)) {
+        throw new TypeError(`ID '${asked.id}' is not valid.`);
+      }
+    }
+    if (o.startIn !== undefined) {
+      const place = D.placeOf(o.startIn);
+      // one of the private file system's is nowhere a picker can start
+      if (place?.r !== undefined) asked.startIn = place;
+      else if (!place) {
+        asked.startIn = `${o.startIn}`;
+        if (!PLACES.includes(asked.startIn)) {
+          throw new TypeError(`'${asked.startIn}' is not a valid directory.`);
+        }
+      }
+    }
+    if (!doc || !active(doc) || !D.hasTransientActivation()) {
+      refuse(
+        'SecurityError',
+        'Must be handling a user gesture to show a file picker.',
+      );
+    }
+    return ask('picked-show', asked).then((entries: Any[]) => {
+      const handles = entries.map((entry) => D.pickedHandle(entry));
+      return kind === 'open' ? handles : handles[0];
+    });
+  };
+
   // --- where each is ---------------------------------------------------------
 
   /** One object a navigator and document, for `[SameObject]`. */
@@ -924,6 +1008,9 @@ export function installMachineApis(deps: MachineApiDeps): MachineApiInternals {
     clearBadge: (nav) => promised(() => badge(nav, null)),
     localFonts: (doc, options) => promised(() => localFonts(doc, options)),
     screenDetails: (doc) => promised(() => screenDetails(doc)),
+    showPicker: (doc, kind, options) =>
+      promised(() => showPicker(doc, kind, options)),
+    picked: (what, given) => ask(`picked-${what}`, given),
     told,
   };
 }

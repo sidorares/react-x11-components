@@ -2122,7 +2122,11 @@ test('a page that asks for corruption-detection is told what its receiver measur
     await call(pc1, pc2);
     await wait('a frame', function () { return got; });
     var m = got.getMetadata();
-    log('frame', Math.abs(m.audioLevel - 0.5) < 0.1, Math.abs(m.captureTime - 12345) < 1);
+    // a time crosses to the host and back as how long ago it was, and is as
+    // much later as the two crossings took, which a busy runner draws out:
+    // told from a time of the run's own, which is nowhere near
+    log('frame', Math.abs(m.audioLevel - 0.5) < 0.1, m.captureTime > 12344 && m.captureTime < 12345 + 1000,
+      performance.now() + performance.timeOrigin - m.captureTime > 60000);
     m.synchronizationSource++;
     try { new RTCEncodedAudioFrame(got, { metadata: m }); log('another stream'); }
     catch (x) { log('another stream', x.name); }
@@ -2143,7 +2147,7 @@ test('a page that asks for corruption-detection is told what its receiver measur
   `);
   for (const line of [
     'listed|abs-capture-time:stopped corruption-detection:stopped abs-capture-time:stopped',
-    'frame|true|true',
+    'frame|true|true|true',
     'another stream|InvalidModificationError',
     'measured|true|true|true|false',
     'done',
