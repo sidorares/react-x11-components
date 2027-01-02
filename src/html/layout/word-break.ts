@@ -26,6 +26,10 @@ export interface BreakRule {
    *  and `loose` break before U+301C and U+30A0 in, and `loose` before the
    *  centred punctuation and the postfixes (`LOOSE_CJK`). */
   cjk?: boolean;
+  /** Whether its content language is Chinese, whose quotation marks are
+   *  brackets: a line breaks before one that opens and after one that
+   *  closes, whatever is on the other side (`CHINESE_QUOTE`). */
+  chinese?: boolean;
   /** Whether it keeps them as `break-spaces` does, a place to break after
    *  each (CSS Text 3, 4.1.3). */
   breakSpaces?: boolean;
@@ -111,6 +115,8 @@ let classes: {
   letters: Set<number>;
   ideographs: Set<number>;
   ID: number;
+  OP: number;
+  CL: number;
   AL: number;
 } | null = null;
 function classesOf() {
@@ -122,9 +128,20 @@ function classesOf() {
       ['\u4e2d', '\uac00', '\uac01', '\u1100', '\u1161', '\u11a8'].map(classOf),
     ),
     ID: classOf('\u4e2d'),
+    OP: classOf('('),
+    CL: classOf('\u3009'),
     AL: classOf('a'),
   });
 }
+
+const OPENS_QUOTE = /[\u2018\u201c]/;
+const CLOSES_QUOTE = /[\u2019\u201d]/;
+/** A quotation mark between an ideograph and what is none, or nothing: UAX
+ *  #14 glues it to the ideograph (LB19a), and read as a bracket, as ICU reads
+ *  one in Chinese, it parts from it. Between two ideographs both say so. One
+ *  at a text's start is taken for such, as it may follow another text. */
+export const CHINESE_QUOTE =
+  /(?:^|[\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef])[\u2018\u201c](?![\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef])|(?:^|[^\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef\s])[\u2019\u201d](?=[\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff])/;
 
 /** Whether any rule moves the places UAX #14 gives. */
 export function movesBreaks(
@@ -143,6 +160,7 @@ export function movesBreaks(
           r.wordBreak === 'break-all' ||
           r.wordBreak === 'keep-all' ||
           r.lineBreak === 'loose' ||
+          r.chinese ||
           (r.lineBreak !== 'strict' &&
             SMALL_KANA.test(text.slice(r.start, r.end))) ||
           DICTIONARY_LETTERS.test(text.slice(r.start, r.end)))),
@@ -296,6 +314,7 @@ export function breakOpportunities(
     (r) =>
       r.wordBreak === 'break-all' ||
       r.wordBreak === 'keep-all' ||
+      r.chinese ||
       r.lineBreak !== 'strict',
   );
   const c = moved ? classesOf() : null;
@@ -310,6 +329,10 @@ export function breakOpportunities(
     while (k < rules.length - 1 && rules[k].end <= at) k += 1;
     const r = rules[k];
     if (!r || !r.wraps || at < r.start) return cls;
+    if (r.chinese) {
+      if (OPENS_QUOTE.test(text[at])) return c.OP;
+      if (CLOSES_QUOTE.test(text[at])) return c.CL;
+    }
     if (r.lineBreak !== 'strict') {
       const ch = text[at];
       if (CJK_HYPHENS.test(ch) && !r.cjk) return cls;

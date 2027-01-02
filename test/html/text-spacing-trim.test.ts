@@ -238,3 +238,32 @@ metric(
     assert.deepEqual(at(3.4, 'p'), whole);
   },
 );
+
+metric(
+  'a Chinese quotation mark opens a line by itself, trimmed where the start of one is',
+  async () => {
+    const quoted = (lang: string, trim: string) =>
+      marked(
+        `${PAGE}<p id="p" lang="${lang}" style="width:1px;text-spacing-trim:${trim}">国“</p>`,
+      );
+    assert.deepEqual(await quoted('zh-hans', 'normal'), ['国', '“']);
+    assert.deepEqual(await quoted('zh-hans', 'trim-start'), ['国', '“[“]']);
+    // it is glued to the ideograph anywhere else (UAX #14, LB19a)
+    assert.deepEqual(await quoted('ja', 'trim-start'), ['国“']);
+  },
+);
+
+metric('a hyphen the font does not have is its hyphen-minus', async () => {
+  const { node } = await render(
+    `${PAGE}<p id="p">co\u2010op 1\u20102</p><p id="q">co-op</p>`,
+    400,
+  );
+  const el = view(node);
+  const text = (id: string) => linesOf(el, id)[0].texts[0];
+  const runs = (
+    text('p').layout.lines[0] as unknown as { runs: { span: Run }[] }
+  ).runs;
+  assert.match(runs[0].span.text, /^co-op 1\u20102/);
+  // and the document's text keeps it
+  assert.match(drawnText(el), /co\u2010op/);
+});

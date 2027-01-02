@@ -149,6 +149,7 @@ import {
   breakOpportunities,
   engineBreaks,
   movesBreaks,
+  CHINESE_QUOTE,
 } from './word-break.js';
 import { WRAP_INSIDE } from './wrap-inside.js';
 import { JAPANESE } from './phrases.js';
@@ -2339,6 +2340,7 @@ function layLinesOf(
   const vertical =
     framed.any && block.style.writingMode !== 'horizontal-tb' && inFrame(block);
   synthesizeSmallCaps(items, fonts, vertical);
+  hyphensOfFace(items, fonts);
   // a `::first-line`'s own word spacing goes on its spaces, runs of their own
   if (options.firstLineStyle) {
     spacesApart(items, block, options.firstLineStyle);
@@ -4804,6 +4806,34 @@ function keptRun(run: TextRun): TextRun {
   } as DocumentRun;
 }
 
+/**
+ * A hyphen, U+2010, in a font that has a hyphen-minus and not it: drawn as
+ * the hyphen-minus, as Firefox draws it, where its letter would be found in
+ * another font, of another width and weight than the text's — and than the
+ * hyphen a line that ends inside a word gets, which is this same
+ * substitution (`hyphens: auto`). Only what the engine is handed changes, and
+ * not before a digit, which no line breaks a hyphen-minus from.
+ */
+function hyphensOfFace(items: Item[], fonts: FontsLike): void {
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (item.kind !== 'text' || !item.run.text.includes('\u2010')) continue;
+    const face = fonts.match(
+      item.run.family ?? 'sans-serif',
+      item.run as never,
+    ) as {
+      hasGlyph?(point: number): boolean;
+    } | null;
+    if (!face?.hasGlyph || face.hasGlyph(0x2010) || !face.hasGlyph(0x2d)) {
+      continue;
+    }
+    items[i] = {
+      ...item,
+      run: { ...item.run, text: item.run.text.replace(/\u2010(?!\d)/g, '-') },
+    };
+  }
+}
+
 /** Whether a text of a paragraph breaks where UAX #14 does not say: the
  *  question every paragraph is asked, so it allocates nothing. */
 function breaksOwnWay(items: readonly Item[]): boolean {
@@ -4818,6 +4848,7 @@ function breaksOwnWay(items: readonly Item[]): boolean {
       (WRAP_INSIDE.seen && avoidsOf(item.box)) ||
       style.lineBreak === 'loose' ||
       (style.lineBreak !== 'strict' && SMALL_KANA.test(item.run.text)) ||
+      quotesInChinese(item) ||
       DICTIONARY_LETTERS.test(item.run.text)
     ) {
       return true;
@@ -4838,6 +4869,15 @@ function phrasesOf(
     return 'japanese';
   }
   return text.includes('\u00ad') ? 'hyphens' : undefined;
+}
+
+/** Whether a text has a quotation mark Chinese breaks beside and UAX #14 does
+ *  not (`CHINESE_QUOTE`), in Chinese. */
+function quotesInChinese(item: Extract<Item, { kind: 'text' }>): boolean {
+  return (
+    CHINESE_QUOTE.test(item.run.text) &&
+    /^zh(?:-|$)/i.test(contentLanguage(item.box))
+  );
 }
 
 /** Whether a box's text is in the Chinese or Japanese writing system, by
@@ -4893,6 +4933,7 @@ function breakRulesOf(
         (CJK_HYPHENS.test(item.run.text) ||
           (style.lineBreak === 'loose' && LOOSE_CJK.test(item.run.text))) &&
         writtenInCjk(item.box),
+      chinese: quotesInChinese(item) || undefined,
       keepsSpaces: style.whiteSpace === 'pre-wrap',
       breakSpaces: keepsBreakSpaces(item),
       phrases: phrasesOf(item),
@@ -5066,6 +5107,7 @@ function layoutOwnBreaks(
         !r.cuts &&
         !r.cutsBefore &&
         !r.avoids &&
+        !r.chinese &&
         r.wordBreak !== 'break-all' &&
         r.wordBreak !== 'keep-all' &&
         r.lineBreak !== 'loose',
@@ -11088,10 +11130,11 @@ function startTrimmedLines(
       first = before?.run.text[at - 1 - before.start] === '\n';
     }
     if (!trimsLineStart(value, first)) continue;
-    // the punctuation's class: an opening one is of the same class in
-    // every language and across a line or down it
+    // the punctuation's class: a bracket is of the same class in every
+    // language, and a quotation mark an opening one in Chinese alone
     const cp = item.run.text.codePointAt(at - item.start)!;
-    if (trimClass(cp, 'ja', false) !== TrimClass.Open) continue;
+    const language = trimLanguage(contentLanguage(item.box));
+    if (trimClass(cp, language, false) !== TrimClass.Open) continue;
     out.push(at);
   }
   return out;

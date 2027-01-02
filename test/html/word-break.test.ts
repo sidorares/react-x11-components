@@ -511,3 +511,14 @@ metric(
     }
   },
 );
+
+test('a Chinese quotation mark is a bracket to what is beside it', () => {
+  const text = '国国“A”国';
+  assert.deepEqual(places(text, [rule(text, { chinese: true })]), [
+    1,
+    2,
+    5,
+    text.length,
+  ]);
+  assert.deepEqual(places(text, [rule(text, {})]), [1, text.length]);
+});
