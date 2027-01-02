@@ -997,6 +997,25 @@ test('a lock is the page’s: the mouse’s events go to the element at the poin
   assert.deepEqual(p.log, ['over b']);
 });
 
+test('a lock is let go of as its element leaves the document, and is told at the document alone', async () => {
+  const p = await page(
+    `<style>body{margin:0}</style>
+    <div id="a" style="width:100px;height:100px"></div>
+    <script>
+    const a = document.getElementById('a');
+    addEventListener('pointerlockchange', () => console.log('window'));
+    document.addEventListener('pointerlockchange', (e) =>
+      console.log('change', document.pointerLockElement?.id ?? null, e.bubbles));
+    a.addEventListener('pointerdown', () => a.requestPointerLock().then(() => a.remove()));
+  </script>`,
+  );
+  await p.step();
+  await p.move(10, 10);
+  await p.press();
+  await p.step();
+  assert.deepEqual(p.log, ['change a false', 'change null false']);
+});
+
 test('a selection the reader drags is told as it goes, and a page can turn one down as it starts', async () => {
   const text =
     '<p id="p" style="margin:0;font:20px monospace">hello world again</p>';

@@ -26,6 +26,67 @@ async function inPage(code: string): Promise<unknown> {
   return out;
 }
 
+test('a selection’s text and a search find what the same task put in the document', async () => {
+  const page = await scriptedPage(
+    `<div id="d">some text</div><script>onload = () => {
+      const sel = getSelection(), range = document.createRange();
+      range.selectNode(d);
+      sel.addRange(range);
+      const before = sel.toString(), made = document.createElement('div');
+      made.append('new text');
+      d.append(made);
+      const after = sel.toString();
+      sel.removeAllRanges();
+      made.append(' again');
+      console.log('out ' + JSON.stringify([before, after, find('text again'), find('text again')]));
+    };</script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    'some text',
+    'some text\nnew text',
+    true,
+    false,
+  ]);
+});
+
+test('what only an installed app’s window or a page on a screen may do is refused', async () => {
+  const page = await scriptedPage(
+    `<script>
+      const why = (p) => p.then(() => 'ok', (e) => e.name);
+      onload = async () => {
+        const said = [];
+        for (const name of ['maximize', 'minimize', 'restore']) said.push(await why(window[name]()));
+        said.push(await why(setResizable(true)), await why(setResizable()), setResizable.length);
+        said.push(await why(navigator.permissions.query({ name: 'whatever' })));
+        const url = URL.createObjectURL(new Blob(['navigator.wakeLock.request("screen").catch((e) => postMessage([e.name, typeof WakeLock].join(" ")))']));
+        new Worker(url).onmessage = (e) => console.log('out ' + [...said, e.data].join());
+      };
+    </script>`,
+  );
+  assert.equal(
+    await page.until('out '),
+    [
+      ...Array(4).fill('InvalidStateError'),
+      'TypeError',
+      1,
+      'TypeError',
+      'NotAllowedError undefined',
+    ].join(),
+  );
+});
+
+test('a permission asked about by a page that is gone is refused for that, whatever it names', async () => {
+  const page = await scriptedPage(
+    `<iframe id="f" srcdoc="<script>parent.held = navigator.permissions;<\/script>"></iframe><script>
+      onload = () => {
+        f.remove();
+        held.query({ name: 'whatever' }).catch((e) => console.log('out ' + e.name));
+      };
+    </script>`,
+  );
+  assert.equal(await page.until('out '), 'InvalidStateError');
+});
+
 test('a title is set only where the document element is HTML’s and has a head', async () => {
   const out = await inPage(
     `var xml = document.implementation.createDocument(null, 'foo', null);

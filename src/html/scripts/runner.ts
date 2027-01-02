@@ -1867,7 +1867,13 @@ export class ScriptRunner {
         const at = line.indexOf(to);
         const below = to !== this && at >= 0;
         const above = up(to).includes(this);
-        const held = below ? (same ? this : line[at + 1])._link!.frame : null;
+        // the frame it ran in, which one beside it is told of as well
+        const beside = same && to !== this && !above;
+        const held = below
+          ? (same ? this : line[at + 1])._link!.frame
+          : beside
+            ? (this._link?.frame ?? null)
+            : null;
         const attr = (name: string): string => held?.attribs[name] ?? '';
         const origin = same ? 'same-origin' : 'cross-origin';
         to.engine.call('__longTask', {

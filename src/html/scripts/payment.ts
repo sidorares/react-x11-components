@@ -36,6 +36,7 @@ export interface PaymentDeps {
   allowed(feature: string): boolean;
   /** Whether the realm's document is fully active. */
   active(): boolean;
+  hidden(): boolean;
   hasTransientActivation(): boolean;
   consumeActivation(): void;
   /** A new UUID, for a request's id. */
@@ -588,11 +589,13 @@ export function installPayment(deps: PaymentDeps): PaymentInternals {
           ),
         );
       }
-      if (showing) {
+      if (showing || D.hidden()) {
         s.state = 'closed';
         return P.reject(
           new DOMException(
-            'Another PaymentRequest UI is already showing.',
+            showing
+              ? 'Another PaymentRequest UI is already showing.'
+              : 'The page is hidden, which shows no payment.',
             'AbortError',
           ),
         );

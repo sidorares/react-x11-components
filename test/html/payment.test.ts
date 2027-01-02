@@ -31,6 +31,7 @@ async function page(
   markup: string,
   url = 'https://example.test/page.html',
   devices?: HtmlDevices,
+  hidden = false,
 ) {
   const logs: string[] = [];
   await renderX11(
@@ -41,6 +42,9 @@ async function page(
       'data-testname': 'doc',
       scripts: {
         devices,
+        ...(hidden && {
+          visibility: { hidden: () => true, watch: () => () => {} },
+        }),
         log: (level: string, text: string) =>
           void logs.push(`${level}: ${text}`),
       },
@@ -122,6 +126,19 @@ test('show() needs the user, and no method is supported once it is through', asy
   assert.equal(await shown.until('abort'), 'InvalidStateError');
   assert.equal(await shown.until('events'), 'null m');
   assert.equal(await shown.until('update'), 'InvalidStateError');
+});
+
+pressing('a page no window shows has no payment shown', async () => {
+  const shown = await page(
+    `<script>${SETUP}
+    addEventListener('click', () => new PaymentRequest(methods, total('1')).show().catch((e) => console.log('show', document.visibilityState, e.name)));
+  </script>`,
+    undefined,
+    {},
+    true,
+  );
+  await shown.press();
+  assert.equal(await shown.until('show'), 'hidden AbortError');
 });
 
 test('a secure payment confirmation is checked, and must be the only method', async () => {

@@ -398,6 +398,7 @@ const HTML_ROLES: Record<string, string> = {
   mark: 'mark',
   math: 'math',
   menu: 'list',
+  dir: 'list',
   meter: 'meter',
   nav: 'navigation',
   ol: 'list',

@@ -410,7 +410,8 @@ test('a document left is kept, and a step back shows it again as it was, told pa
     {
       'a.html': page(
         'a',
-        'addEventListener("unload", function () { say("unload"); });',
+        'addEventListener("unload", function () { say("unload"); });' +
+          'document.onfreeze = document.onresume = function (e) { say(e.type + " " + e.bubbles + " " + document.wasDiscarded); };',
       ),
       'b.html': page('b'),
     },
@@ -432,6 +433,8 @@ test('a document left is kept, and a step back shows it again as it was, told pa
       'a pageshow false 1',
       'a pagehide true',
       'a visibility hidden',
+      'a freeze false false',
+      'a resume false false',
       'a visibility visible',
       'a pageshow true 41',
     ],

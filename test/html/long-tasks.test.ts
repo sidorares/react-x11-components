@@ -64,7 +64,7 @@ test("a frame's long task is told to the documents around it, by whose it was", 
   );
   assert.equal(
     await page.until('out '),
-    'page same-origin-descendant,iframe,i,n | sibling same-origin,window,,',
+    'page same-origin-descendant,iframe,i,n | sibling same-origin,iframe,i,n',
   );
 });
 
