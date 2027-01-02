@@ -144,6 +144,11 @@ export interface Item {
    *  are sized on (`throughSubgrid`); none for an item of the grid. */
   before: number;
   after: number;
+  /** Whether it, or a subgrid it is in, has no line of its own in row or
+   *  column lanes, and stands for itself at each place it could have: it
+   *  has all the edges of the subgrids around it at every one (CSS Grid 3,
+   *  3.4). */
+  auto?: boolean;
   /** Which edges of a subgrid it is, where it is no box: `before` and `after`
    *  are all it makes of its track. */
   edge?: 'start' | 'end' | 'both';
@@ -962,6 +967,9 @@ function layoutGridDown(
             : { min: kept!.heights[r], max: kept!.heights[r] },
         );
       }
+      // a subgrid its parent is measuring, with its rows yet to be sized, has
+      // those of a length less its own edges, as it will have them (`fromParent`)
+      if (sub?.rows) lessEdges(rowTracks, edgesOff(box, sub.rows));
       let sizedItems = sizedBy(items, 'rows');
       if (cut < rowCount) sizedItems = sizedItems.filter((i) => i.row < cut);
       return sizeTracks(
@@ -1482,6 +1490,8 @@ export interface SubgridAxis {
   /** The grid's track sizing functions over the span, which the subgrid
    *  sizes its tracks by until the grid has sized them. */
   defs: GridTrack[];
+  /** The first of the grid's tracks it spans. */
+  from: number;
   /** The grid's gap along the axis. */
   gap: number;
   /** Whether the subgrid's columns run the other way from its parent's,
@@ -1880,6 +1890,7 @@ export function laneSubgrid(
       flipped,
     ),
     defs: spanned(defs, from, span, flipped),
+    from,
     gap,
     flipped,
     placed: null,
@@ -1958,7 +1969,11 @@ export function lanesSubgridItems(
       height,
     });
     if (start !== null) out.push(at(start));
-    else for (let p = 0; p + span <= n; p += 1) out.push(at(p));
+    else {
+      for (let p = 0; p + span <= n; p += 1) {
+        out.push({ ...at(p), auto: true });
+      }
+    }
   }
   return out;
 }
@@ -2100,6 +2115,7 @@ function subgridOf(
         flipped,
       ),
       defs: spanned(defs, from, span, flipped),
+      from,
       gap,
       flipped,
       placed: null,
@@ -2149,7 +2165,9 @@ function throughSubgrid(item: Item, axis: 'cols' | 'rows'): Item[] {
   const inner: Item[] = [];
   for (const child of sub.items) {
     if (SUBGRIDS.get(child.box)?.[axis]) {
-      inner.push(...throughSubgrid(child, axis));
+      for (const it of throughSubgrid(child, axis)) {
+        inner.push(child.auto ? { ...it, auto: true } : it);
+      }
     } else inner.push(child);
   }
   const startOf = (it: Item) => (across ? it.col : it.row);
@@ -2175,9 +2193,11 @@ function throughSubgrid(item: Item, axis: 'cols' | 'rows'): Item[] {
       min: -1,
       max: -1,
       before:
-        it.before + (it.edge === 'end' ? 0 : start === 0 ? edgeBefore : half),
+        it.before +
+        (it.edge === 'end' ? 0 : start === 0 || it.auto ? edgeBefore : half),
       after:
-        it.after + (it.edge === 'start' ? 0 : end === n ? edgeAfter : half),
+        it.after +
+        (it.edge === 'start' ? 0 : end === n || it.auto ? edgeAfter : half),
     };
     if (across) {
       // in the parent's columns, the other way round where they run the
@@ -2220,6 +2240,33 @@ function subgridRowEdges(
   const style = box.style;
   const gap = style.rowGapNormal ? sub.gap : gapOf(style.rowGap, NaN);
   return [...blockEdges(box), (gap - sub.gap) / 2];
+}
+
+/** What the edges of a subgrid of its parent's rows take off each of them:
+ *  what is before its first and after its last, its half of a gap either side
+ *  of the rest, and what the subgrids around it take off them. */
+function edgesOff(box: Box, sub: SubgridAxis): number[] {
+  const [before, after, half] = subgridRowEdges(box, sub);
+  const last = sub.defs.length - 1;
+  const around = box.parent && SUBGRIDS.get(box.parent)?.rows;
+  const outer = around
+    ? edgesOff(box.parent!, around).slice(sub.from, sub.from + last + 1)
+    : [];
+  if (sub.flipped) outer.reverse();
+  return sub.defs.map(
+    (_, t) =>
+      (t === 0 ? before : half) + (t === last ? after : half) + (outer[t] ?? 0),
+  );
+}
+
+/** Take a subgrid's edges off its tracks of a length (`edgesOff`). */
+function lessEdges(tracks: SizingTrack[], off: number[]): void {
+  tracks.forEach((track, t) => {
+    const less = off[t] ?? 0;
+    const { min, max } = track;
+    if (typeof min === 'number') track.min = Math.max(0, min - less);
+    if (typeof max === 'number') track.max = Math.max(0, max - less);
+  });
 }
 
 /** A subgrid's margin, border and padding at the start and at the end of
@@ -2850,7 +2897,7 @@ export function layoutItem(
   const keyword = style.widthKeyword;
   const tall = subgrid?.rows
     ? null
-    : heightInArea(child, rows, stretchesDownOnly(child));
+    : heightInArea(child, rows, fit || stretchesDownOnly(child));
   // Its content's widths, border box: measured once in its life, with the
   // percentages in its padding of nothing, as they are while the columns
   // are sized, and here with what those come to of its area. Measuring

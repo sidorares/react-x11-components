@@ -52,6 +52,7 @@ import {
   centreButton,
   clampHeight,
   clampWidth,
+  heightInArea,
   itemsTakeHeight,
   moveTo,
   percentBaseInside,
@@ -640,6 +641,10 @@ export function layoutGridLanes(
     for (let t = start; t < start + span; t += 1) at = Math.max(at, running[t]);
     return at;
   };
+  // A subgrid of row lanes its parent has yet to size is being measured for
+  // them: what it holds is as tall as its content makes it, and stretched in
+  // no lane, which would hand the rows back what they gave
+  const unsized = rows && !!sub && !fromAbove;
   const placeOne = (item: Item, i: number) => {
     const span = Math.min(spanOf(item), n);
     const own = given[i];
@@ -689,14 +694,17 @@ export function layoutGridLanes(
         child.intrinsicMinContent = -1;
         child.intrinsicMaxContent = -1;
         layoutItem(item, contentWidth, ctx, NaN, true);
-      } else if (subgridded[i] && Number.isFinite(contentWidth)) {
+      } else if (unsized) {
+        // as measured, across them
+      } else if (subgridded[i]) {
         // A subgrid of the lanes is laid out across them before it is
         // placed, in the lanes it was measured against, the first where it
         // has no line of its own; it is laid out again in the lanes it was
         // placed in, sized, which its rows are (CSS Grid 3, 3.2). An item of
         // it `height: 100%` with a ratio was as wide as the first lane made
         // it, in a lane twice as tall (WPT's
-        // row-auto-placed-subgrid-inherited-tracks-001)
+        // row-auto-placed-subgrid-inherited-tracks-001). While the container's
+        // own width is being found as well, and then at its widest there
         laneSubgridPlaced(
           child,
           'rows',
@@ -708,10 +716,28 @@ export function layoutGridLanes(
           gridGap,
         );
         child.percentHeightBase = area;
-        layoutItem(item, contentWidth, ctx, NaN, true);
+        // what it measured of its own widths was in the lanes before
+        child.intrinsicMinContent = -1;
+        child.intrinsicMaxContent = -1;
+        layoutItem(
+          item,
+          Number.isFinite(contentWidth)
+            ? contentWidth
+            : trackContributions(child, ctx)[1],
+          ctx,
+          NaN,
+          true,
+        );
       } else if (
-        percentOwn(child) &&
-        (child.kind === 'replaced' || child.style.aspectRatio !== null)
+        percentOwn(child)
+          ? child.kind === 'replaced' || child.style.aspectRatio !== null
+          : // and one with a ratio that stretches down its lane is as wide as
+            // that height makes it, under `normal` too: nothing stretches it
+            // along the lane
+            child.kind !== 'replaced' &&
+            child.style.aspectRatio !== null &&
+            child.style.width === AUTO &&
+            heightInArea(child, area, true) !== null
       ) {
         // a percentage of its lane's height is a width along it, through
         // its ratio, which places what comes after it: an image `height:
