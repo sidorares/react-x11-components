@@ -1412,10 +1412,16 @@ function gridRooms(box: Box, from: number, into: Gathered): Unit[] {
   return rooms;
 }
 
+/** Whether what a grid lanes container stacks goes down the page, in column
+ *  lanes: row lanes are rows, as a grid's are. */
+function stacksDown(stack: { rows: boolean } | undefined): boolean {
+  return !!stack && !stack.rows;
+}
+
 /** The gaps between a grid's rows, down the strip (`Parallel.gaps`). */
 function rowGaps(box: Box): [number, number][] | undefined {
   const tracks = GRID_TRACKS.get(box);
-  if (!tracks || tracks.lanes.stack) return undefined;
+  if (!tracks || stacksDown(tracks.lanes.stack)) return undefined;
   const { rows } = tracks.lanes;
   return rows
     .slice(1)
@@ -1426,12 +1432,11 @@ function rowGaps(box: Box): [number, number][] | undefined {
 }
 
 /** Where each item of a grid starts and ends its area down the strip, the
- *  start of the first row it spans and the end of the last: none for a grid
- *  lanes container, whose items are placed down their lanes rather than in
- *  rows. */
+ *  start of the first row it spans and the end of the last: none for column
+ *  lanes, whose items are placed down their lanes rather than in rows. */
 function gridAreaSpans(box: Box): Map<Box, [number, number]> | null {
   const tracks = GRID_TRACKS.get(box);
-  if (!tracks || tracks.lanes.stack) return null;
+  if (!tracks || stacksDown(tracks.lanes.stack)) return null;
   const { rows, areas, items } = tracks.lanes;
   let spans: Map<Box, [number, number]> | null = null;
   for (let i = 0; i < items.length; i += 1) {
@@ -1490,7 +1495,8 @@ function laneSets(
     // lanes, which its lane weighs itself (`laneFill`; WPT's css-break/
     // grid/grid-lanes/column-early-breaks-001)
     const rules = box.style.passive;
-    const lanesOwn = lines || (box.parent?.style.gridLanes ?? false);
+    const around = box.parent?.style;
+    const lanesOwn = lines || (!!around?.gridLanes && !lanesAreRows(around));
     for (const side of ['break-before', 'break-after'] as const) {
       const v = rules[side];
       if (lines) continue;
