@@ -319,7 +319,7 @@ import {
   svgShapeSubpaths,
 } from '../css/motion.js';
 import type { TextRun } from '../../richtext/index.js';
-import { forgetGridItem, subgridsColumns } from './css-grid.js';
+import { forgetGridItem, lanesAreRows, subgridsColumns } from './css-grid.js';
 import {
   balancedWidest,
   columnLines,
@@ -9173,6 +9173,10 @@ function stretchedDown(box: Box, normalStretches: boolean): boolean {
   const style = box.style;
   if (style.marginTop === AUTO || style.marginBottom === AUTO) return false;
   if (style.heightKeyword === 'stretch') return true;
+  // and no alignment stretches an item down the lanes it stacks in (CSS Grid
+  // 3, 6.4)
+  const around = box.parent?.style;
+  if (around?.gridLanes && !lanesAreRows(around)) return false;
   const align =
     style.alignSelf === AUTO ? box.parent?.style.alignItems : style.alignSelf;
   return (

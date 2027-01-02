@@ -810,7 +810,7 @@ export function layoutGridLanes(
           gridGap,
         );
       }
-      layoutItem(item, area, ctx, NaN);
+      layoutItem(item, area, ctx, definite);
     }
     // Its margin box's length down the lanes, which a negative margin can
     // make less than nothing: the running position of a track never goes

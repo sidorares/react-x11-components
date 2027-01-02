@@ -1987,7 +1987,7 @@ export function lanesSubgridItems(
     if (start !== null) out.push(at(start));
     else {
       for (let p = 0; p + span <= n; p += 1) {
-        out.push({ ...at(p), auto: true });
+        out.push(span < n ? { ...at(p), auto: true } : at(p));
       }
     }
   }
