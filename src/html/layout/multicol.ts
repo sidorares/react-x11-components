@@ -251,6 +251,9 @@ interface LanePlace {
    *  subgrid in it do (`Parallel.subgrid`). */
   reach?: number;
   within?: number;
+  /** How far down the strip what cannot break hangs out of each column of
+   *  the lane's own. */
+  hang?: number[];
 }
 
 interface Group {
@@ -2832,8 +2835,27 @@ function fill(
     // where that is its own: what a break left at a column's foot is of that
     // height, and an item it pushed on runs past the box's end (WPT's
     // css-break/flexbox/single-line-row-flex-fragmentation-043)
+    // — and past a foot where what cannot break hangs out of a column, which
+    // takes the box it is in on with it, and uses up as much of its height
+    // (WPT's css-gaps/flex/fragmentation/flex-gap-decorations-
+    // fragmentation-014)
+    const past: number[] = [];
+    const hangsOf = new Map<Map<Unit, LanePlace>, number[]>();
+    for (const own of placed) {
+      for (const [unit, { first: c, last, tops: at }] of own) {
+        if (unit.sliced || c === end || c !== last) continue;
+        const by = unit.bottom - at.get(c)! - tall(c);
+        if (!(by > EPS)) continue;
+        past[c] = Math.max(past[c] ?? 0, by);
+        const hangs = (hangsOf.get(own) ?? hangsOf.set(own, []).get(own))!;
+        hangs[c] = Math.max(hangs[c] ?? -Infinity, unit.bottom);
+      }
+    }
     let used = columnTop;
-    for (let c = k; c < end; c += 1) used += tall(c);
+    for (let c = k; c < end; c += 1) {
+      used += tall(c) + (past[c] ?? 0);
+      if (past[c]) hang[c] = Math.max(hang[c] ?? -Infinity, used);
+    }
     const within = reach;
     if (set.subgrid) reach = Math.max(reach, set.bottom - used);
     for (const own of placed) {
@@ -2841,6 +2863,7 @@ function fill(
         place.end = end;
         place.reach = reach;
         place.within = within;
+        place.hang = hangsOf.get(own);
         lanes.set(unit, place);
       }
     }
@@ -6320,6 +6343,7 @@ function lanePlacing(to: Placing, lane: LanePlace): Placing {
     dy: (c) => base.dy(c) + (base.tops[c] ?? 0) - (tops[c] ?? 0),
     room: (c) => base.room(c) - (base.tops[c] ?? 0) + (tops[c] ?? 0),
     lane: lane.tops,
+    hang: lane.hang,
     base,
   };
 }
