@@ -200,6 +200,8 @@ export function installUIEvents(deps: UIEventDeps): UIEventInternals {
      *  mouse's: neither is there on most. */
     declare _source?: Any;
     declare _fromTouch?: boolean;
+    /** Whether a focus event is of a focus the user moved. */
+    declare _byUser?: boolean;
     constructor(type: string, init: Any = {}) {
       need(arguments.length, 'UIEvent');
       const d = dict(init, 'UIEvent');
@@ -222,7 +224,8 @@ export function installUIEvents(deps: UIEventDeps): UIEventInternals {
         this.isTrusted &&
         (this instanceof MouseEvent ||
           this instanceof KeyboardEvent ||
-          this instanceof TouchEvent);
+          this instanceof TouchEvent ||
+          this._byUser === true);
       if (!user) return null;
       const touch =
         this._fromTouch ||

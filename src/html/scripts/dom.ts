@@ -42625,6 +42625,8 @@ export function installDom(
         // a credentialless iframe (HTML's anonymous iframes), whose document
         // loads under any embedder policy (`_embedderRefuses`)
         credentialless: FLAG,
+        // what its document is required to have (Document Policy)
+        policy: TEXT,
         width: TEXT,
         height: TEXT,
         referrerPolicy: REFERRER,
@@ -82494,6 +82496,11 @@ export function installDom(
       return ev;
     };
     const related = e.relatedTarget ? wrap(e.relatedTarget) : null;
+    /** A focus's event, which says what device moved it where one did. */
+    const byUser = (ev: Any): Any => {
+      if (e.user) ev._byUser = true;
+      return trusted(ev);
+    };
     switch (e.type) {
       case 'click':
       case 'auxclick':
@@ -82876,11 +82883,11 @@ export function installDom(
         caretForFocus(target);
         dispatchTask(
           target,
-          trusted(focusEvent('focus', target, { relatedTarget: related })),
+          byUser(focusEvent('focus', target, { relatedTarget: related })),
         );
         const go = dispatchTask(
           target,
-          trusted(
+          byUser(
             focusEvent('focusin', target, {
               bubbles: true,
               relatedTarget: related,
@@ -82893,11 +82900,11 @@ export function installDom(
       case 'focusout': {
         dispatchTask(
           target,
-          trusted(focusEvent('blur', target, { relatedTarget: related })),
+          byUser(focusEvent('blur', target, { relatedTarget: related })),
         );
         const go = dispatchTask(
           target,
-          trusted(
+          byUser(
             focusEvent('focusout', target, {
               bubbles: true,
               relatedTarget: related,

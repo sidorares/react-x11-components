@@ -742,6 +742,14 @@ import {
   parsePermissionsPolicy,
   supportedFeatures,
 } from '../permissions-policy.js';
+import {
+  bothRequired,
+  documentPolicyOf,
+  meetsRequired,
+  parseDocumentPolicy,
+  policyText,
+  type DocumentPolicy,
+} from './document-policy.js';
 import type {
   ContainerAttributes,
   PolicyDirective,
@@ -5760,6 +5768,12 @@ export class DomShared {
    *  changes nothing of it. */
   readonly startedFramePolicies = new WeakMap<Element, string>();
   readonly framePolicies = new WeakMap<Document, string>();
+  /** The Document Policy a frame's document is required to have
+   *  (`Sec-Required-Document-Policy`), as its navigation began, and as the
+   *  document it brought was loaded under, which the frames in that document
+   *  are held to as well. Nothing is here of a frame with no such policy. */
+  readonly startedRequired = new WeakMap<Element, DocumentPolicy>();
+  readonly requiredPolicies = new WeakMap<Document, DocumentPolicy>();
   /** The `fetchLater()` requests not yet sent, by number, whichever realm of
    *  the tree asked: the documents of an origin share a quota
    *  (`DomHost._deferredQuota`). */
@@ -6779,6 +6793,7 @@ export class DomHost {
       metaKey: event.metaKey,
       submitter: event.submitter ? this.idOf(event.submitter) : 0,
       relatedTarget: event.relatedTarget ? this.idOf(event.relatedTarget) : 0,
+      user: event.user,
       pseudo: event.pseudo,
       scrolls: event.scrolls,
       oldState: event.oldState,
@@ -26585,6 +26600,9 @@ export class DomHost {
     this._s.startedContainers.set(frame, attributes);
     this._potentialViolations(frame, attributes);
     this._s.startedFramePolicies.set(frame, iframePolicyOf(frame));
+    const required = this._requiredPolicy(frame);
+    if (required.size) this._s.startedRequired.set(frame, required);
+    else this._s.startedRequired.delete(frame);
     this._startedPolicies.delete(frame);
     // and so are its sandboxing flags (HTML 7.4.2.2, "navigate": the
     // container's flags as the navigation begins), which a `sandbox` set
@@ -26974,6 +26992,10 @@ export class DomHost {
     const coep =
       this._embedderPolicyOfDoc(container) !== 'unsafe-none' ||
       !!this._embedderReportingOfDoc(container);
+    // what its document has to have for the frame to show it
+    const requires: [string, string][] = required.size
+      ? [['Sec-Required-Document-Policy', policyText(required)]]
+      : [];
     const landed = /^blob:/i.test(src)
       ? blob
         ? Promise.resolve(blob)
@@ -26989,12 +27011,12 @@ export class DomHost {
                 ? {
                     url: src,
                     method: 'POST',
-                    headers: [['content-type', post.contentType]],
+                    headers: [['content-type', post.contentType], ...requires],
                     ...(typeof post.body === 'string'
                       ? { body: post.body }
                       : { body: null, bytes: post.body }),
                   }
-                : { url: src, method: 'GET', headers: [], body: null }),
+                : { url: src, method: 'GET', headers: requires, body: null }),
               // a nested navigation, which says what holds it, and carries
               // the cookies of wherever it goes (Fetch 4.2, a navigation
               // request's credentials mode is `include`): left `same-origin`,
@@ -27669,7 +27691,12 @@ export class DomHost {
     /** The way it came, whose redirects are held to the embedder policy as
      *  it is. */
     hops: RedirectHop[] = [],
-  ): 'frame-ancestors' | 'x-frame-options' | 'embedder policy' | null {
+  ):
+    | 'frame-ancestors'
+    | 'x-frame-options'
+    | 'embedder policy'
+    | 'document policy'
+    | null {
     if (this._embedderRefuses(frame, response, url, 'corp', hops)) {
       return 'embedder policy';
     }
@@ -27704,6 +27731,20 @@ export class DomHost {
       this._embedderRefuses(frame, response, url, 'navigation')
     ) {
       return 'embedder policy';
+    }
+    // one that has not the Document Policy it is required to have is not
+    // shown; what came over no network said nothing and is asked nothing
+    const required = this._s.startedRequired.get(frame);
+    if (
+      !refused &&
+      required &&
+      /^https?:/i.test(url) &&
+      !meetsRequired(
+        documentPolicyOf(response.headers, 'document-policy'),
+        required,
+      )
+    ) {
+      return 'document policy';
     }
     return refused;
   }
@@ -33605,6 +33646,7 @@ export class DomHost {
     feature: string,
     doc: Document = this.document,
   ): boolean {
+    if (feature === 'sync-xhr' && !this._syncAllowed(doc)) return false;
     const allowed = this._featureAllowed(feature, doc);
     // a worker's features are its owner's, whose endpoints it has not
     if (this.workerScope) return allowed;
@@ -33617,6 +33659,89 @@ export class DomHost {
       }
     }
     return allowed;
+  }
+
+  /** What a document's response says of one kind of Document Policy, read
+   *  once: a worker's has none. */
+  private _documentPolicy(
+    doc: Document,
+    kind:
+      | 'document-policy'
+      | 'document-policy-report-only'
+      | 'require-document-policy',
+  ): DocumentPolicy {
+    let kept = this._documentPolicies.get(doc);
+    if (!kept) this._documentPolicies.set(doc, (kept = {}));
+    return (kept[kind] ??= documentPolicyOf(
+      this.workerScope ? [] : this._headersOfDoc(doc),
+      kind,
+    ));
+  }
+  private readonly _documentPolicies = new WeakMap<
+    Document,
+    Record<string, DocumentPolicy>
+  >();
+
+  /** What the document a frame is sent to is required to have: what the
+   *  frame's `policy` says, what the document it is in requires of its
+   *  frames, and what that one was itself required to have. */
+  private _requiredPolicy(frame: Element): DocumentPolicy {
+    const owner = this._ownerOf(frame);
+    const own = parseDocumentPolicy(
+      frame.name === 'iframe' ? (frame.attribs.policy ?? '') : '',
+    );
+    const around = this._documentPolicy(owner, 'require-document-policy');
+    const held = this._s.requiredPolicies.get(owner);
+    if (!around.size && !held) return own;
+    const both = bothRequired(own, around);
+    return held ? bothRequired(both, held) : both;
+  }
+
+  /** Whether a document's own policy lets it make a synchronous request,
+   *  a violation reported either way. */
+  private _syncAllowed(doc: Document): boolean {
+    for (const [kind, disposition] of [
+      ['document-policy', 'enforce'],
+      ['document-policy-report-only', 'report'],
+    ] as const) {
+      const setting = this._documentPolicy(doc, kind).get('sync-xhr');
+      if (!setting || setting.value) continue;
+      this._policyReport(doc, 'sync-xhr', disposition, undefined, {
+        reportTo: setting.reportTo,
+      });
+      if (disposition === 'enforce') return false;
+    }
+    return true;
+  }
+
+  /** A document that asks for its network's guardrails is told of a
+   *  stylesheet or a JSON response that came uncompressed. */
+  private _guardNetwork(doc: Document, record: ResourceEntryRecord): void {
+    if (
+      !record.decodedBodySize ||
+      record.contentEncoding ||
+      !/^(?:text\/css|(?:application|text)\/(?:\w+\+)?json)$/.test(
+        record.contentType,
+      )
+    ) {
+      return;
+    }
+    for (const [kind, disposition] of [
+      ['document-policy', 'enforce'],
+      ['document-policy-report-only', 'report'],
+    ] as const) {
+      const setting = this._documentPolicy(doc, kind).get(
+        'network-efficiency-guardrails',
+      );
+      if (!setting?.value) continue;
+      this._policyReport(
+        doc,
+        'network-efficiency-guardrails',
+        disposition,
+        undefined,
+        { reportTo: setting.reportTo, resource: record.name },
+      );
+    }
   }
 
   /** The features a frame's `allow` hands its document that the document it
@@ -33690,16 +33815,26 @@ export class DomHost {
     featureId: string,
     disposition: 'enforce' | 'report',
     container?: ContainerAttributes,
+    /** Where it is a Document Policy's: the group the policy names, and the
+     *  resource it is of. */
+    ofDocument?: { reportTo?: string; resource?: string },
   ): void {
     const own = doc === this.document;
     const url = own ? this.url : this._documentUrl(doc);
-    const type = container
-      ? 'potential-permissions-policy-violation'
-      : 'permissions-policy-violation';
-    const at = !container && this.entries?.running ? runningScriptAt() : null;
+    const type = ofDocument
+      ? 'document-policy-violation'
+      : container
+        ? 'potential-permissions-policy-violation'
+        : 'permissions-policy-violation';
+    const resource = ofDocument?.resource;
+    const at =
+      !container && !resource && this.entries?.running
+        ? runningScriptAt()
+        : null;
+    const source = resource ?? at?.sourceFile;
     const body = {
       featureId,
-      sourceFile: at?.sourceFile ? reportedUrl(at.sourceFile) : null,
+      sourceFile: source ? reportedUrl(source) : null,
       lineNumber: at?.lineNumber ?? null,
       columnNumber: at?.columnNumber ?? null,
       disposition,
@@ -33709,14 +33844,14 @@ export class DomHost {
       }),
     };
     if (own) this._observeReport(type, reportedUrl(url), JSON.stringify(body));
-    const declared = this._declaredPolicy(doc, disposition === 'report');
+    const group = ofDocument
+      ? ofDocument.reportTo
+      : this._declaredPolicy(doc, disposition === 'report').get(featureId)
+          ?.reportTo;
     const endpoints = own
       ? this.reportEndpoints
       : reportEndpointsOf(this.responseHeadersOf(doc));
-    const endpoint = endpointUrl(
-      endpoints.get(declared.get(featureId)?.reportTo ?? 'default'),
-      url,
-    );
+    const endpoint = endpointUrl(endpoints.get(group ?? 'default'), url);
     if (!endpoint) return;
     this._sendReport(
       endpoint,
@@ -33997,21 +34132,22 @@ export class DomHost {
       : this._s.declaredPolicies;
     const kept = all.get(doc);
     if (kept) return kept;
-    const own = this._s.runs.get(doc) as DomHost | undefined;
-    const parent = this._frameParent(doc);
-    const headers =
-      own && own.document === doc
-        ? own.documentHeaders
-        : parent
-          ? (this._realmOf(parent)?.responseHeadersOf(doc) ?? [])
-          : [];
     const policy = parsePermissionsPolicy(
-      headers,
+      this._headersOfDoc(doc),
       this._docOrigin(doc),
       reportOnly ? 'permissions-policy-report-only' : undefined,
     );
     all.set(doc, policy);
     return policy;
+  }
+
+  /** The headers of a document of this tree's response, whichever realm
+   *  runs it. */
+  private _headersOfDoc(doc: Document): [string, string][] {
+    const own = this._s.runs.get(doc) as DomHost | undefined;
+    if (own && own.document === doc) return own.documentHeaders;
+    const parent = this._frameParent(doc);
+    return parent ? (this._realmOf(parent)?.responseHeadersOf(doc) ?? []) : [];
   }
 
   /** The origin of a document of this tree's, as the realm that runs it
@@ -34036,6 +34172,9 @@ export class DomHost {
     const policy = this._s.startedFramePolicies.get(frame);
     this._s.startedFramePolicies.delete(frame);
     this._s.framePolicies.set(doc, policy ?? iframePolicyOf(frame));
+    const required = this._s.startedRequired.get(frame);
+    this._s.startedRequired.delete(frame);
+    if (required) this._s.requiredPolicies.set(doc, required);
     const policies = this._startedPolicies.get(frame);
     this._startedPolicies.delete(frame);
     if (policies) this._s.policyContainers.set(doc, policies);
@@ -35076,7 +35215,10 @@ export class DomHost {
         initiatorUrl: context.initiatorUrl ?? this._documentUrl(doc),
         origin: this._originOfDocument(doc),
       });
-      if (record) this._entryMade(record, 0, doc);
+      if (record) {
+        this._entryMade(record, 0, doc);
+        this._guardNetwork(doc, record);
+      }
     } catch (error) {
       this._seams.log('warn', `A resource timing entry was not made: ${error}`);
     }

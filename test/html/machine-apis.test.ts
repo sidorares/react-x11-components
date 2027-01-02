@@ -3,7 +3,14 @@
 // browser's refusal where the host says nothing.
 import assert from 'node:assert/strict';
 import { afterEach, test as nodeTest } from 'node:test';
-import { act, cleanup, fireEvent, renderX11, screen } from 'react-x11/test';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  renderX11,
+  screen,
+  userEvent,
+} from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 
 import { Html, preloadHtmlScripts } from '../../src/html/index.js';
@@ -380,6 +387,29 @@ test('what made an event of the user’s, and a code that never comes', async ()
   assert.equal(await shown.until('transport'), 'TypeError');
   await shown.press();
   assert.equal(await shown.until('mouse'), 'true false');
+});
+
+test('a focus event says what device moved the focus, and nothing where a script did', async () => {
+  const shown = await page(
+    `const [first, second] = ['first', 'second'].map((id) => {
+      const field = document.body.appendChild(document.createElement('input'));
+      for (const type of ['focus', 'blur']) {
+        field.addEventListener(type, (e) =>
+          log(type + '-' + id, String(e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents)));
+      }
+      return field;
+    });
+    first.focus();
+    // asked of what has the focus already, which moves nothing
+    first.focus();`,
+  );
+  assert.equal(await shown.until('focus-first'), 'null');
+  await userEvent.tab();
+  assert.equal(await shown.until('blur-first'), 'false');
+  assert.equal(await shown.until('focus-second'), 'false');
+  shown.logs.length = 0;
+  await userEvent.tab({ shift: true });
+  assert.equal(await shown.until('focus-first'), 'false');
 });
 
 test('a dedicated worker’s detector and badge are its page’s', async () => {

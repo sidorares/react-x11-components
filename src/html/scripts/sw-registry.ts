@@ -283,6 +283,9 @@ interface Registration {
   /** Its cookie change subscription list (Cookie Store API): the changes
    *  its worker is woken for, each a name or null and a URL. */
   cookies: CookieSubscription[];
+  /** What its site says can be read with no network (Content Index), each
+   *  entry's text by its id. */
+  index: Map<string, string>;
   lastCheck: number;
   installing: Version | null;
   waiting: Version | null;
@@ -900,6 +903,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       updateViaCache: record.updateViaCache,
       preload: record.preload,
       cookies: record.cookies ?? [],
+      index: new Map(),
       lastCheck: record.lastCheck,
       installing: null,
       waiting: null,
@@ -910,6 +914,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     };
     registration.preload = record.preload;
     registration.cookies = record.cookies ?? [];
+    registration.index = new Map(record.index ?? []);
     this._watchCookies(registration);
     registration.lastCheck = record.lastCheck;
     if (record.active) {
@@ -1010,6 +1015,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       updateViaCache: registration.updateViaCache,
       preload: registration.preload,
       ...(registration.cookies.length ? { cookies: registration.cookies } : {}),
+      ...(registration.index.size ? { index: [...registration.index] } : {}),
       lastCheck: registration.lastCheck,
       active: record(active),
       waiting: record(waiting),
@@ -1713,6 +1719,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         updateViaCache: job.updateViaCache,
         preload: { enabled: false, header: 'true' },
         cookies: [],
+        index: new Map(),
         lastCheck: 0,
         installing: null,
         waiting: null,
@@ -2928,6 +2935,19 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         answer({ list: registration.cookies });
         return null;
       }
+      // `registration.index`: the realm checked the entry, and it is kept
+      // as the text it is handed back as
+      case 'contentIndex': {
+        const registration = this._byId(m.registration, origin);
+        if (registration && m.what !== 'get') {
+          const id = String(m.id);
+          if (m.what === 'add') registration.index.set(id, String(m.entry));
+          else registration.index.delete(id);
+          this._persist(registration);
+        }
+        answer({ list: [...(registration?.index.values() ?? [])] });
+        return null;
+      }
     }
     return null;
   }
@@ -3266,6 +3286,14 @@ type CommonAsk =
       registration: string;
       what: 'get' | 'subscribe' | 'unsubscribe';
       list: { name: string | null; url: string }[];
+    }
+  | {
+      op: 'contentIndex';
+      n: number;
+      registration: string;
+      what: 'get' | 'add' | 'delete';
+      id: string;
+      entry?: string;
     };
 
 type ClientAsk =

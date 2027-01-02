@@ -74,6 +74,9 @@ export interface HtmlServiceWorkerRecord {
   /** `registration.cookies`' subscriptions (Cookie Store API), where it has
    *  any. */
   cookies?: CookieSubscription[];
+  /** `registration.index`'s entries (Content Index), where it has any: each
+   *  one's id and its text. */
+  index?: [string, string][];
   /** When its script was last asked about, in milliseconds. */
   lastCheck: number;
   active: HtmlServiceWorkerVersion | null;

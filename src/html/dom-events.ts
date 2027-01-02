@@ -176,6 +176,9 @@ export interface HtmlDomEvent {
   /** For `focusin` the element losing the focus, for `focusout` the one
    *  taking it, where it is the document's. */
   relatedTarget?: Element | null;
+  /** For `focusin` and `focusout`, whether a key or a press of the user's
+   *  moved the focus, where a script's moves it with no device. */
+  user?: boolean;
   /** The pseudo-element of the target's a press, a release or a click is
    *  on, as `pseudo()` names it with no `::` — `after`,
    *  `scroll-button(inline-end)` — which a page reads as its
