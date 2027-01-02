@@ -7,7 +7,10 @@ import { act, cleanup, renderX11, screen, userEvent } from 'react-x11/test';
 
 import { CookieJar, Html, preloadHtmlScripts } from '../../src/html/index.js';
 import type { HtmlScripts } from '../../src/html/index.js';
-import { agentClusterOf } from '../../src/html/scripts/agent-cluster.js';
+import {
+  agentClusterOf,
+  markIsolated,
+} from '../../src/html/scripts/agent-cluster.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import type {
   FetchRequest,
@@ -112,6 +115,13 @@ test('a document under an isolation policy is a cluster of its own, keyed by its
   assert.notEqual(
     agentClusterOf(group, 'https://a.test', null, false, 'credentialless').key,
     isolated.key,
+  );
+  // but not in a group its top-level document isolated already
+  const whole = {};
+  markIsolated(whole);
+  assert.equal(
+    agentClusterOf(whole, 'https://a.test', null, false, 'require-corp').key,
+    agentClusterOf(whole, 'https://a.test', null, false).key,
   );
 });
 
@@ -357,4 +367,22 @@ test('a worker’s frame callbacks each have their microtasks run before the nex
     {},
   );
   assert.equal(await s.until('ran', 20_000), '1,m1,2,m2');
+});
+
+test('an iframe a page puts into the document of a frame with a realm of its own loads there', async () => {
+  for (const body of ['<script>1</script>', '']) {
+    const s = await page(
+      `<iframe id="f" src="${APP}f"></iframe><script>
+        const child = document.createElement('iframe');
+        child.onload = () => console.log('child ' + child.contentDocument.body.textContent);
+        f.onload = () => {
+          child.src = '/child';
+          f.contentDocument.body.appendChild(child);
+        };
+      </script>`,
+      { [`${APP}f`]: { body }, [`${APP}child`]: { body: 'loaded' } },
+    );
+    assert.equal(await s.until('child'), 'loaded');
+    cleanup();
+  }
 });

@@ -136,6 +136,7 @@ import {
   type OpenerReporting,
 } from './coop.js';
 import {
+  clusterPolicy,
   agentClusterOf,
   markIsolated,
   requestsOriginKeying,
@@ -790,7 +791,11 @@ export class ScriptRunner {
     } else if (local && popup && slot?.auxiliary) {
       this.host.isolationPolicy = popup.creatorIsolation;
     } else {
-      const own = isolationReportingOf(headers, trustworthy(url));
+      // a frame's in a secure context alone, whatever it is in
+      const own = isolationReportingOf(
+        headers,
+        trustworthy(url) && _link?.parent.host.secure !== false,
+      );
       this.host.isolationPolicy = own.value;
       this.host.isolationReporting = own;
     }
@@ -860,7 +865,8 @@ export class ScriptRunner {
                 originOf(url) !== _link.parent.host.origin)) ||
           this.host.domain !== _link.parent.host.domain ||
           // or is under another isolation policy, in a cluster of its own
-          this.host.isolationPolicy !== _link.parent.host.isolationPolicy);
+          clusterPolicy(this.host.shared, this.host.isolationPolicy) !==
+            clusterPolicy(this.host.shared, _link.parent.host.isolationPolicy));
     this.host.foreignParent = foreign;
     this.engine = new ScriptEngine(this.host.bridge, {
       timeout: _options.timeout ?? SCRIPT_TIMEOUT_MS,
@@ -2900,6 +2906,16 @@ export class ScriptRunner {
   ): boolean {
     if (this._disposed || this._ready !== 'complete') return false;
     if (hiding ? this.host.heldBeside : this.host.connected) return false;
+    // one whose response is not to be stored is loaded again
+    if (
+      this.host.documentHeaders.some(
+        ([name, value]) =>
+          name.toLowerCase() === 'cache-control' &&
+          /(?:^|,)\s*no-store\s*(?:,|$)/i.test(value),
+      )
+    ) {
+      return false;
+    }
     // a window another reaches stays where it can be reached, as Chrome
     // keeps such a page out of its cache
     if ((this.slot?.group.slots.size ?? 0) > 1) return false;

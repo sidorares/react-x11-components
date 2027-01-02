@@ -960,7 +960,7 @@ export function useScripts(
       if (outcome === 'none') runner.current?.host.imageNone(element);
       else if (runner.current) {
         void fireDomEvent(onDomEvent, outcome, element);
-        runner.current.host.imageCameElsewhere(element, outcome);
+        runner.current.host.cameElsewhere(element, outcome);
       } else if (early.current.document) {
         early.current.images.push([element, outcome]);
       }

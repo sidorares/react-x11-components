@@ -485,6 +485,7 @@ import {
 } from '../selectedcontent.js';
 import { RenderBlocking } from './render-blocking.js';
 import {
+  clusterPolicy,
   agentClusterOf,
   isolationModeOf,
   type IsolationMode,
@@ -5899,7 +5900,7 @@ export class DomShared {
    *  of its own the realm of the document its frame is in. */
   readonly runs = new WeakMap<Document, DomHost>();
   /** The images a page moved to a document another realm runs, by the
-   *  realm that moved each (`DomHost.imageCameElsewhere`): held weakly, since
+   *  realm that moved each (`DomHost.cameElsewhere`): held weakly, since
    *  the image outlives a frame whose realm it came from. */
   readonly imagesFrom = new WeakMap<Element, WeakRef<DomHost>>();
 
@@ -9190,6 +9191,7 @@ export class DomHost {
     if (doc) this._s.loadsFiring.add(doc);
     try {
       this.entries?.call('__fire', [this.idOf(frame), 'load']);
+      this.cameElsewhere(frame, 'load');
     } finally {
       if (doc) this._s.loadsFiring.delete(doc);
     }
@@ -11545,9 +11547,9 @@ export class DomHost {
     if (old !== doc) {
       // one that goes to a document another realm runs is loaded by that
       // document's view, which tells its own realm: this one's wrapper of
-      // it has the listeners a page here put on it (`imageCameElsewhere`)
+      // it has the listeners a page here put on it (`cameElsewhere`)
       const there = this._s.runs.get(doc);
-      if (there && there !== this) there._imagesTaken(node, this);
+      if (there && there !== this) there._loadsTaken(node, this);
       this._imagesMade([node]);
     }
   }
@@ -21503,7 +21505,7 @@ export class DomHost {
             "A node of another origin's is none of this document's.",
           );
         }
-        if (handed.host !== this) this._imagesTaken(handed.node, handed.host);
+        if (handed.host !== this) this._loadsTaken(handed.node, handed.host);
         return this.idOf(handed.node);
       },
     ],
@@ -24864,17 +24866,20 @@ export class DomHost {
     this.entries.call('__imageUpdate', [this.idOf(el), now, pictured]);
   }
 
-  /** A node another realm made came to this one: what its images come to is
-   *  that realm's to hear as well. */
-  private _imagesTaken(node: AnyNode, from: DomHost): void {
-    for (const el of DomUtils.findAll(isImage, [node])) {
+  /** A node another realm made came to this one: what its images come to,
+   *  and its frames' `load`, is that realm's to hear as well. */
+  private _loadsTaken(node: AnyNode, from: DomHost): void {
+    for (const el of DomUtils.findAll(
+      (e) => FRAME_TAGS.has(e.name) || isImage(e),
+      [node],
+    )) {
       this._s.imagesFrom.set(el, new WeakRef(from));
     }
   }
 
-  /** An image this realm's document shows came to `outcome`: told in the
+  /** An image or a frame this realm's document shows came to `outcome`: told in the
    *  realm that put it here as well, where that is another. */
-  imageCameElsewhere(el: Element, outcome: 'load' | 'error'): void {
+  cameElsewhere(el: Element, outcome: 'load' | 'error'): void {
     const from = this._s.imagesFrom.get(el)?.deref();
     if (!from || from === this || from._disposed) return;
     from.entries?.call('__fire', [from.idOf(el), outcome]);
@@ -26223,7 +26228,7 @@ export class DomHost {
    */
   sameOriginDomainWith(other: DomHost): boolean {
     // and of one agent cluster, which is its isolation policy's too
-    if (this.isolationPolicy !== other.isolationPolicy) return false;
+    if (this._clusterPolicy() !== other._clusterPolicy()) return false;
     const a = this._origin();
     const b = other._origin();
     const mine = this.domain;
@@ -26518,7 +26523,12 @@ export class DomHost {
     if (!this._reaches(frame)) return false;
     const doc = this._frames.get(frame);
     if (!doc || this._originWalk(doc).initiated) return true;
-    if (this._isolationPolicyOfDoc(doc) !== this.isolationPolicy) return false;
+    if (
+      this._clusterPolicy(this._isolationPolicyOfDoc(doc)) !==
+      this._clusterPolicy()
+    ) {
+      return false;
+    }
     return this._domainOf(this.document) === this._domainOf(doc);
   }
 
@@ -27851,6 +27861,11 @@ export class DomHost {
     };
   }
 
+  /** What parts this document's cluster, or one of `policy` in its group,
+   *  from others of its origin (`clusterPolicy`). */
+  private _clusterPolicy(policy = this.isolationPolicy): string {
+    return clusterPolicy(this._s, policy);
+  }
   /** The embedder policy of a document this realm holds (HTML 7.1.4): its
    *  own response's, or, for a document of no response of its own, that of
    *  the one around its frame; the realm's own document's is the host's. */
@@ -27869,7 +27884,11 @@ export class DomHost {
       if (!holder) break;
       const address = this._frameAt.get(holder) ?? 'about:blank';
       if (!/^(about:(blank|srcdoc)\b|blob:|data:)/i.test(address)) {
-        return read(this.responseHeadersOf(at), trustworthy(address));
+        return read(
+          this.responseHeadersOf(at),
+          trustworthy(address) &&
+            (read !== isolationPolicyOf || this._secureContext()),
+        );
       }
       at = this._ownerOf(holder);
     }
@@ -28241,7 +28260,7 @@ export class DomHost {
           !/^(about:(blank|srcdoc)\b|blob:|data:)/i.test(address) &&
           isolationPolicyOf(
             this.responseHeadersOf(doc),
-            trustworthy(address),
+            this._secureContext() && trustworthy(address),
           ) !== this.isolationPolicy) ||
         (!(sandbox & SB_ORIGIN) &&
           address !== 'about:srcdoc' &&
@@ -32759,7 +32778,11 @@ export class DomHost {
   private _crossOriginIsolated(doc: Document = this.document): boolean {
     if (this._isolationMode() !== 'concrete') return false;
     if (this._seams.workerIsolation?.().incapable) return false;
-    return this._featureAllowed('cross-origin-isolated', doc);
+    // what its own isolation policy gives it no policy around it takes away
+    return (
+      this._isolationPolicyOfDoc(doc) !== 'unsafe-none' ||
+      this._featureAllowed('cross-origin-isolated', doc)
+    );
   }
 
   /** What a dedicated worker is started with of it, and a shared one. */

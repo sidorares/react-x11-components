@@ -59,6 +59,16 @@ export function markIsolated(group: object): void {
   ISOLATED.add(group);
 }
 
+/** The isolation policy that parts a document's cluster from others of its
+ *  origin in a group: none in one its top-level document isolated, where
+ *  every document is isolated already. */
+export function clusterPolicy<T extends string>(
+  group: object,
+  policy: T,
+): T | 'unsafe-none' {
+  return ISOLATED.has(group) ? 'unsafe-none' : policy;
+}
+
 /** The cross-origin isolation mode of a group (HTML 7.1.2.1): `none` unless
  *  its top-level document asked for isolation (`markIsolated`), where no realm
  *  of the group has the `SharedArrayBuffer` constructor. One that asked is
@@ -106,6 +116,7 @@ export function agentClusterOf(
    *  decides nor remembers. */
   isolation = 'unsafe-none',
 ): AgentCluster {
+  isolation = clusterPolicy(group, isolation);
   const prefix =
     `g${numberOf(group)} ` +
     (isolation === 'unsafe-none' ? '' : `${isolation} `);

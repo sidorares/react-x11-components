@@ -8238,7 +8238,8 @@ closes a way out a DOM binding opens by accident:
   request"), and one adopted into another document is asked for there
   (`_adopt` through `_imagesMade`). Where another realm runs that document,
   its view loads the image and its realm is told, so the realm that moved it,
-  whose wrapper has the listeners, is told as well (`imageCameElsewhere`). And
+  whose wrapper has the listeners, is told as well (`cameElsewhere`), and so for a
+  frame's `load`. And
   one a page makes in a frame's first `about:blank` is the page's own view's
   to load (`_imagesApart`): the frame's view of that document goes with it.
 - **An image asked for before its document has a view is asked for again as

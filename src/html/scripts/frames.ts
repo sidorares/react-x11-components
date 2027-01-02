@@ -742,7 +742,7 @@ function FrameDocument({
             const go = context.parent.dispatch(event);
             // an image another realm of the page moved here is its to hear of
             if (event.type === 'load' || event.type === 'error') {
-              host.imageCameElsewhere(event.target, event.type);
+              host.cameElsewhere(event.target, event.type);
             }
             return go ? undefined : false;
           },
