@@ -19,6 +19,7 @@
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
 import type { LongFrames } from './long-frames.js';
+import { SoftPaints } from './soft-paints.js';
 import { comparePatterns, generateComponent } from './url-pattern-parts.js';
 import { GAP_RULE_SHORTHANDS } from '../css/gap-rule-specified.js';
 import { CORNER_SIDE_NAMES, cornerSideNames } from '../css/corner-sides.js';
@@ -5372,6 +5373,8 @@ export interface Entries {
   /** How long the task under way may still wait on an op, in ms
    *  (`ScriptEngine.waitLeft`). */
   readonly waitLeft?: number;
+  /** The user's interaction the page's code runs for (`ScriptEngine`). */
+  interaction?(): number;
   /** How long the page's tasks have taken, in ms (`ScriptEngine.busy`). */
   readonly busy?: number;
   /** Whether an entry has timed out since last asked (`ScriptEngine`): the
@@ -9500,14 +9503,69 @@ export class DomHost {
     return found;
   }
 
+  /** Whose the page's changes are, where it observes soft navigations or
+   *  what its interactions paint, and null where it does not. */
+  soft: SoftPaints | null = null;
+
+  /** A change of the page's, marked as the interaction's it was made for
+   *  (Soft Navigations, 6.1.1): a node put in, and one whose class, style,
+   *  source or text is another. */
+  private _softMarked(change: HtmlChange): void {
+    const by = this.entries?.interaction?.();
+    if (!by) return;
+    if (change.type === 'childList') {
+      for (const node of change.addedNodes ?? []) {
+        this.soft!.mark(node as AnyNode, by);
+      }
+    } else if (
+      change.type === 'characterData' ||
+      (change.type === 'attributes' &&
+        (change.attributeName === 'class' ||
+          change.attributeName === 'style' ||
+          change.attributeName === 'value' ||
+          NAMES_SOURCE.has(change.attributeName ?? '')))
+    ) {
+      this.soft!.mark(change.target as AnyNode, by);
+    }
+  }
+
+  /** The element whose lines a text is on: the nearest up that is no inline
+   *  box. */
+  private _blockOfText(text: Text): Element | null {
+    let at: AnyNode | null = text.parent;
+    while (at instanceof Element) {
+      const display = this._handle.computedStyle(at)?.display;
+      if (display !== 'inline' && display !== 'contents') return at;
+      const up: AnyNode | null = at.parent;
+      at = up instanceof ShadowRoot ? up.host : up;
+    }
+    return null;
+  }
+
+  /** What each interaction painted this frame, as `_lcpTake` says the
+   *  document's, the interaction's number first. */
+  private _softTake(): [number, number, number, string, number][] | null {
+    if (!this.soft) return null;
+    const taken = this.soft.take(this._lcpWalk());
+    if (!taken.length) return null;
+    return taken.map(([by, c]) => [
+      by,
+      this.idOf(c.el),
+      c.size,
+      c.url,
+      c.url ? this.local(this._foundAt(c)) : 0,
+    ]);
+  }
+
   /** Whether a candidate not yet considered paints larger than the largest
    *  reported, which a frame reports (`lcp`). */
   private _lcpWaiting(): boolean {
-    if (!this._lcpOn && !this._timesElements) return false;
+    if (!this._lcpOn && !this._timesElements && !this.soft) return false;
     // a candidate is something painted, and a layout owed is a paint to
     // come, which asks again (`painted`): walked now, the boxes are laid
     // out from a timer while the page is still changing them
     if (this._handle.layoutPending?.()) return false;
+    if (this.soft?.owed(this._lcpWalk())) return true;
     for (const c of this._lcpWalk()) {
       if (c.timed && this._elementOwed(c)) return true;
       if (c.timed && this._containerOwed(c)) return true;
@@ -18860,9 +18918,26 @@ export class DomHost {
         const taken = this._lcpTake();
         const elements = this._elementsTake();
         const containers = this._containersTake();
-        return taken || elements || containers
-          ? JSON.stringify([taken, elements, containers])
+        const soft = this._softTake();
+        return taken || elements || containers || soft
+          ? JSON.stringify([taken, elements, containers, soft])
           : null;
+      },
+    ],
+    // a page observes soft navigations, or what an interaction paints: its
+    // changes are marked with the interaction's from now
+    [
+      'watchSoft',
+      function (op, a, b, c, d) {
+        this.soft ??= new SoftPaints((text) => this._blockOfText(text));
+        return null;
+      },
+    ],
+    // the interaction an element's source was set for
+    [
+      'softSource',
+      function (op, a, b, c, d) {
+        return this.soft?.sourceOf(this._element(a)) ?? 0;
       },
     ],
     // a page observes Element Timing or Container Timing: its elements are
@@ -25623,6 +25698,7 @@ export class DomHost {
     // again, three seconds, at every page of messages a scroll loaded.
     if (!this._isDocument(at)) return;
     const doc = at as Document;
+    if (this.soft && doc === this.document) this._softMarked(change);
     if (doc === this.document) {
       this._changes.push(change);
       return;

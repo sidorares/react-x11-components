@@ -46,6 +46,15 @@ export interface ResourceTimingDeps {
   error(message: string, name: string): unknown;
 }
 
+/** An interaction as its entries read it (`soft-navigation.ts`). */
+export interface SoftContext {
+  id: number;
+  start: number;
+  url: string | null;
+  type: string;
+  largest: unknown;
+}
+
 import type { LongFrame } from './long-frames.js';
 export function installResourceTiming(D: ResourceTimingDeps): {
   interfaces: Record<string, unknown>;
@@ -85,6 +94,11 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       url: string;
       element: () => unknown;
     }): unknown;
+    /** What an interaction painted that is larger than what it had (Soft
+     *  Navigations), `lcp` the entry that says what. */
+    interactionPaint(context: SoftContext, lcp: unknown, at: number): unknown;
+    /** A same-document navigation an interaction made and painted for. */
+    softNavigation(context: SoftContext, at: number): unknown;
     /** An Event Timing entry, `event` or `first-input`: `target` answers
      *  the event's target while it is connected in its document, outside
      *  any shadow tree, and null after; `interactionId` reads what it holds
@@ -815,6 +829,47 @@ export function installResourceTiming(D: ResourceTimingDeps): {
   Object.defineProperty(LayoutShiftAttribution, 'length', { value: 0 });
   /** Long Animation Frames: what a page's tasks since its last rendering
    *  update took, with the update they came before, and the scripts in it. */
+  /** Soft Navigations (WICG), 4.1: a paint of an interaction's. */
+  class InteractionContentfulPaint extends PerformanceEntry {
+    constructor(token?: Any) {
+      super(token);
+    }
+    override toJSON(this: Any): Any {
+      const json = super.toJSON();
+      return withFields(InteractionContentfulPaint.prototype, this, json);
+    }
+  }
+  entryInterface(InteractionContentfulPaint, 'InteractionContentfulPaint', [
+    'largestContentfulPaint',
+    'interactionId',
+    'paintTime',
+    'presentationTime',
+  ]);
+  /** 5.1: a soft navigation, from its interaction to its first paint. */
+  class PerformanceSoftNavigation extends PerformanceEntry {
+    constructor(token?: Any) {
+      super(token);
+    }
+    getLargestInteractionContentfulPaint(): Any {
+      return slotOf(this, 'context').context.largest;
+    }
+    override toJSON(this: Any): Any {
+      const json = super.toJSON();
+      return withFields(PerformanceSoftNavigation.prototype, this, json);
+    }
+  }
+  entryInterface(PerformanceSoftNavigation, 'PerformanceSoftNavigation', [
+    'navigationType',
+    'interactionId',
+    'paintTime',
+    'presentationTime',
+  ]);
+  Object.defineProperty(
+    PerformanceSoftNavigation.prototype,
+    'getLargestInteractionContentfulPaint',
+    { enumerable: true },
+  );
+
   /** When a document came back from the back-forward cache, and how long
    *  its `pageshow` took. */
   class BackForwardCacheRestoration extends PerformanceEntry {
@@ -1174,6 +1229,8 @@ export function installResourceTiming(D: ResourceTimingDeps): {
   return {
     interfaces: {
       BackForwardCacheRestoration,
+      InteractionContentfulPaint,
+      PerformanceSoftNavigation,
       Performance,
       PerformanceEntry,
       PerformanceMark,
@@ -1246,6 +1303,35 @@ export function installResourceTiming(D: ResourceTimingDeps): {
           startTime: paintTime,
           duration: 0,
           paintTime,
+          presentationTime: null,
+        });
+        return entry;
+      },
+      interactionPaint(context, lcp, at) {
+        const entry = new InteractionContentfulPaint(KEY);
+        slots.set(entry, {
+          name: '',
+          entryType: 'interaction-contentful-paint',
+          startTime: context.start,
+          duration: at - context.start,
+          largestContentfulPaint: lcp,
+          interactionId: context.id,
+          paintTime: at,
+          presentationTime: null,
+        });
+        return entry;
+      },
+      softNavigation(context, at) {
+        const entry = new PerformanceSoftNavigation(KEY);
+        slots.set(entry, {
+          name: context.url,
+          entryType: 'soft-navigation',
+          startTime: context.start,
+          duration: at - context.start,
+          context,
+          navigationType: context.type,
+          interactionId: context.id,
+          paintTime: at,
           presentationTime: null,
         });
         return entry;

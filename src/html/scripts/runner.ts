@@ -3295,6 +3295,8 @@ export class ScriptRunner {
     // one from a file writes nothing that would replace the document
     // (HTML's ignore-destructive-writes counter)
     if (request.src) this.host.ignoreWrites++;
+    this.engine.nextInteraction =
+      this.host.soft?.sourceOf(request.element) ?? 0;
     try {
       // an inline one the parser met at its place in the document, as a
       // browser numbers its lines and columns

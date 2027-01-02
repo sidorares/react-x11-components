@@ -82,6 +82,7 @@ import type { installCsp } from './csp-page.js';
 import type { installPaintImages } from './paint-images.js';
 import type { installWorklets } from './worklets.js';
 import type { installTrustedTypes } from './trusted-types.js';
+import type { installSoftNavigation } from './soft-navigation.js';
 import type { installSanitizer } from './sanitizer.js';
 import type { installClipboard } from './clipboard.js';
 import type { installNotifications } from './notifications.js';
@@ -145,6 +146,7 @@ export function installDom(
   workletsApi: typeof installWorklets,
   paintImagesApi: typeof installPaintImages,
   trustedTypesApi: typeof installTrustedTypes,
+  softNavigationApi: typeof installSoftNavigation,
   sanitizerApi: typeof installSanitizer,
   resourceTimingApi: typeof installResourceTiming,
   webgpuApi: typeof installWebGPU,
@@ -3603,6 +3605,17 @@ export function installDom(
     // a user's event of a kind Event Timing times is timed as it runs
     if (event._trusted && TIMED_EVENTS.has(event._type)) {
       return timedDispatch(target, event);
+    }
+    if (softNav && event._trusted) {
+      if (event._type === 'wheel') softNav.scrolled();
+      // what a source an interaction set came to is the interaction's
+      else if (
+        (event._type === 'load' || event._type === 'error') &&
+        target instanceof Element
+      ) {
+        const by = Number(call('softSource', target._id));
+        if (by) return softNav.within(by, () => dispatchNow(target, event));
+      }
     }
     return dispatchNow(target, event);
   };
@@ -9510,25 +9523,49 @@ export function installDom(
   /** Layout Instability 1's entries since a page first observed them, 150
    *  kept: before that nothing looks for one. */
   const layoutShifts: Any[] = [];
-  const noteLargestPaint = (paintTime: number): void => {
-    let taken: unknown;
-    try {
-      taken = call('lcp');
-    } catch {
-      return;
-    }
-    if (typeof taken !== 'string') return;
-    const [largest, elements, containers] = JSON.parse(taken) as [
-      [number, number, string, number] | null,
-      Any[] | null,
-      Any[] | null,
-    ];
-    if (elements) noteElements(elements, paintTime);
-    if (containers) noteContainers(containers, paintTime);
-    if (!largest) return;
-    const [id, size, url, loadTime] = largest;
+  /** What a user's interactions bring about, from when the page observes
+   *  `soft-navigation` or `interaction-contentful-paint`, and null before:
+   *  each of what asks it is a look at this. */
+  let softNav: ReturnType<typeof installSoftNavigation> | null = null;
+  const softEntries: Any[] = [];
+  const interactionPaints: Any[] = [];
+  const watchSoft = (): void => {
+    if (softNav || workerGlobal) return;
+    call('watchSoft');
+    const told = (buffer: Any[], entry: Any): Any => {
+      keepEntry(buffer, buffer === softEntries ? 50 : 150, entry);
+      queueEntry(entry);
+      return entry;
+    };
+    softNav = softNavigationApi(
+      {
+        bridge,
+        now,
+        paint: (context: Any, largest, at) =>
+          told(
+            interactionPaints,
+            resourceTiming.internals.interactionPaint(context, largest, at),
+          ),
+        navigation: (context: Any, at) =>
+          told(
+            softEntries,
+            resourceTiming.internals.softNavigation(context, at),
+          ),
+        navigated: () => {
+          navigationId += 1;
+        },
+      },
+      currentOf(pageSession.session).url,
+    );
+  };
+  /** An entry of a paint as the host told it: an element, its size, its
+   *  image's URL and when that was in. */
+  const largestEntry = (
+    [id, size, url, loadTime]: [number, number, string, number],
+    paintTime: number,
+  ): Any => {
     const el = wrap(id);
-    const entry = resourceTiming.internals.largestPaint({
+    return resourceTiming.internals.largestPaint({
       paintTime,
       // found by the walk this update asked for, a moment after its time
       loadTime: Math.min(loadTime, paintTime),
@@ -9541,6 +9578,34 @@ export function installDom(
           ? el
           : null,
     });
+  };
+  const noteLargestPaint = (paintTime: number): void => {
+    let taken: unknown;
+    try {
+      taken = call('lcp');
+    } catch {
+      return;
+    }
+    if (typeof taken !== 'string') return;
+    const [largest, elements, containers, soft] = JSON.parse(taken) as [
+      [number, number, string, number] | null,
+      Any[] | null,
+      Any[] | null,
+      [number, number, number, string, number][] | null,
+    ];
+    if (elements) noteElements(elements, paintTime);
+    if (containers) noteContainers(containers, paintTime);
+    if (soft) {
+      softNav?.painted(
+        soft.map(([by, ...record]) => [
+          by,
+          () => largestEntry(record, paintTime),
+        ]),
+        paintTime,
+      );
+    }
+    if (!largest) return;
+    const entry = largestEntry(largest, paintTime);
     lcpEntries.push(entry);
     queueEntry(entry);
   };
@@ -9572,6 +9637,8 @@ export function installDom(
     // in the frame: a frame its steps ask for is the next one
     // (`nextFrame`), and not one more beside this
     frameTimer = -1;
+    // the document's, whoever asked for it
+    if (softNav) bridge('enterInteraction', 0);
     renderingOwed = false;
     // render-blocking resources hold every rendering opportunity —
     // including animation frame callbacks — until they settle
@@ -9885,7 +9952,7 @@ export function installDom(
       );
     }
     const id = ++frameSeq;
-    frameCallbacks.set(id, fn);
+    frameCallbacks.set(id, softNav ? softNav.bound(fn) : fn);
     wantFrame();
     return id;
   };
@@ -47591,6 +47658,8 @@ export function installDom(
        *  an idle period ends before (`idlePeriod`). */
       ms: number;
       due: number;
+      /** The user's interaction it was set for (`softNav`), or 0. */
+      by: number;
     }
   >();
   /**
@@ -47634,6 +47703,7 @@ export function installDom(
       owner,
       ms: timeout,
       due: now() + timeout,
+      by: softNav ? softNav.current() : 0,
     });
     // the host's bits: 1 urgent, 4 urgent only ahead of the page's
     // timers, 2 one of the page's
@@ -53436,6 +53506,7 @@ export function installDom(
       'element',
       'event',
       'first-input',
+      'interaction-contentful-paint',
       'largest-contentful-paint',
       'layout-shift',
       'long-animation-frame',
@@ -53445,6 +53516,7 @@ export function installDom(
       'navigation',
       'paint',
       'resource',
+      'soft-navigation',
       'visibility-state',
     ];
     _fn: Any;
@@ -53515,6 +53587,12 @@ export function installDom(
         }
         if (types.includes('layout-shift')) call('watchShifts');
         if (types.includes('long-animation-frame')) watchFrames();
+        if (
+          types.includes('soft-navigation') ||
+          types.includes('interaction-contentful-paint')
+        ) {
+          watchSoft();
+        }
         this._mode = mode;
         this._owesDropped = true;
         this._types = new Set(types);
@@ -53530,6 +53608,12 @@ export function installDom(
       if (type === 'element' || type === 'container') call('timeElements');
       if (type === 'layout-shift') call('watchShifts');
       if (type === 'long-animation-frame') watchFrames();
+      if (
+        type === 'soft-navigation' ||
+        type === 'interaction-contentful-paint'
+      ) {
+        watchSoft();
+      }
       if (type === 'event' && options.durationThreshold !== undefined) {
         this._threshold = Math.max(16, Number(options.durationThreshold) || 0);
       }
@@ -53551,6 +53635,8 @@ export function installDom(
           ...containerEntries,
           ...longTasks,
           ...longFrames,
+          ...softEntries,
+          ...interactionPaints,
           ...layoutShifts,
           ...resourceTiming.internals.buffer(),
         ];
@@ -53726,28 +53812,39 @@ export function installDom(
   const timedDispatch = (target: Any, event: Any): boolean => {
     const type = event._type as string;
     eventCounts.set(type, (eventCounts.get(type) ?? 0) + 1);
-    const processingStart = now();
+    const timed: EventTimed = {
+      name: type,
+      target,
+      startTime: event._timeStamp,
+      processingStart: now(),
+      processingEnd: 0,
+      cancelable: !!event._cancelable,
+      duration: 0,
+      paintTime: 0,
+      interactionId: 0,
+      held: false,
+      pointerId: Number(event.pointerId ?? 1),
+    };
+    // which interaction's it is, said ahead of its listeners where what they
+    // do is to be known by it
+    const soft = softNav;
+    if (soft) {
+      interactionOf(timed, event);
+      if (timed.interactionId) soft.began(timed.interactionId, timed.startTime);
+    }
     let result: boolean;
     try {
-      result = dispatchNow(target, event);
+      result =
+        soft && timed.interactionId
+          ? soft.within(timed.interactionId, () => dispatchNow(target, event))
+          : dispatchNow(target, event);
     } finally {
-      const timed: EventTimed = {
-        name: type,
-        // the event's target as its dispatch left it: none where all it
-        // reached was in a shadow tree, which DOM clears (2.9,
-        // "clearTargets"), as a pointer moving within a closed one does
-        target: event._target === null ? null : target,
-        startTime: event._timeStamp,
-        processingStart,
-        processingEnd: now(),
-        cancelable: !!event._cancelable,
-        duration: 0,
-        paintTime: 0,
-        interactionId: 0,
-        held: false,
-        pointerId: Number(event.pointerId ?? 1),
-      };
-      interactionOf(timed, event);
+      // the event's target as its dispatch left it: none where all it
+      // reached was in a shadow tree, which DOM clears (2.9,
+      // "clearTargets"), as a pointer moving within a closed one does
+      if (event._target === null) timed.target = null;
+      timed.processingEnd = now();
+      if (!soft) interactionOf(timed, event);
       eventsTimed.push(timed);
       wantFrame();
     }
@@ -56878,6 +56975,8 @@ export function installDom(
     // and the page's visibility (HTML 6.2)
     'VisibilityStateEntry',
     'BackForwardCacheRestoration',
+    'InteractionContentfulPaint',
+    'PerformanceSoftNavigation',
     // Event Timing 1's (`[Exposed=Window]`)
     'PerformanceEventTiming',
     'EventCounts',
@@ -62272,6 +62371,7 @@ export function installDom(
         const priority = (): string =>
           fixed ?? (isTaskSignal(signal) ? signal._priority : 'user-visible');
         const owner = this._owner;
+        if (softNav) callback = softNav.bound(callback);
         const state: SchedulingState = {
           scheduler: this,
           priority,
@@ -67344,6 +67444,9 @@ export function installDom(
   };
 
   const entryChanged = (s: Session, type: string | null, from: Any): void => {
+    if (softNav && type && s === pageSession.session) {
+      softNav.committed(type, currentOf(s).url);
+    }
     const committing = s.committing;
     s.committing = null;
     committing?.();
@@ -83334,7 +83437,8 @@ export function installDom(
     if (timer.repeat && timer.page) timer.level += 1;
     const from = noteFrom();
     try {
-      runTimer(timer);
+      if (timer.by && softNav) softNav.within(timer.by, () => runTimer(timer));
+      else runTimer(timer);
     } finally {
       timerLevel = outer;
       if (noting && timer.page) {
