@@ -2382,6 +2382,9 @@ function forMatcher(selector: string): string {
   return out;
 }
 
+/** `:not()` of an `:is()` or a `:where()` that holds nothing. */
+export const NOT_NOTHING = /^:not\(\s*:(?:is|where|matches)\(\s*\)\s*\)/i;
+
 /**
  * Whether a selector parses as one: compounds of type, universal, class,
  * id, attribute and pseudo selectors, each name a CSS identifier, joined by
@@ -2424,6 +2427,15 @@ function isSelector(s: string, supports = false): boolean {
     const from = i;
     while (i < n && !isSpace(s[i]) && !'>+~'.includes(s[i])) {
       const d = s[i];
+      // and by `:not(:is())`, which is true of anything: what `:is()`
+      // forgives may come to nothing (Selectors 4, 4.2)
+      if (ended && !supports) {
+        const all = NOT_NOTHING.exec(s.slice(i));
+        if (all) {
+          i += all[0].length;
+          continue;
+        }
+      }
       if (
         ended &&
         !(

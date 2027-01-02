@@ -1521,6 +1521,11 @@ test("an oblique sets a face's slnt axis at its angle held to the rule, an itali
   );
   assert.strictEqual(variationsOf(slanted, 400, 100, 'normal', null), null);
   assert.deepStrictEqual(
+    variationsOf(face('', { slnt: true, ital: true }), 400, 100, 'oblique', 10),
+    { slnt: -10, ital: 0 },
+    'an oblique is no italic, in a file with both axes',
+  );
+  assert.deepStrictEqual(
     variationsOf(
       face('font-style: oblique 5deg 10deg', { slnt: true }),
       400,
