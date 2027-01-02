@@ -3111,8 +3111,11 @@ route of it. A hard reload asks past the worker (`network.document`'s
 `serviceWorkers: 'bypass'`), and what it brings is uncontrolled.
 A secure response of the page's own site that says `Clear-Site-Data:
 "storage"`, or `"*"`, unregisters its origin's workers at once, those that
-control a page among them, and empties the `caches` kept with them. The
-pages' own `localStorage` and IndexedDB stay.
+control a page among them, and empties the `caches` kept with them.
+What the origin's pages keep, `localStorage`, `sessionStorage`, IndexedDB and
+`caches`, goes as well where the network is handed the storage
+(`HtmlNetwork({ storage })`), and stays where it is not. A response another
+site's page asked for clears only what the origin keeps under that page.
 A worker's
 requests go to the network the host gave it and no worker hears them.
 

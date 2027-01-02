@@ -59182,7 +59182,17 @@ export function installDom(
         return;
       }
       const fresh = idbFromHost(data.name);
-      if (!fresh) return;
+      if (!fresh) {
+        // one that was there is gone with its origin's storage: what was
+        // open on it closes abnormally (IndexedDB 3, 5.2, "forced")
+        if (!data.stamp) return;
+        idbDatabases.delete(data.name);
+        for (const db of [...data.connections] as Any[]) {
+          db.close();
+          setTimer(() => dispatchTask(db, new Event('close')), 0, [], false);
+        }
+        return;
+      }
       if (fresh.version === data.version) {
         data.stores = fresh.stores;
         data.stamp = fresh.stamp;
@@ -59636,6 +59646,12 @@ export function installDom(
       // what another document committed since, where nothing of this
       // realm's is under way
       idbRefresh(this._data);
+      if (this._closed) {
+        throw new DOMException(
+          'The database connection is closed.',
+          'InvalidStateError',
+        );
+      }
       const tx = new IDBTransaction(this, [...new Set(list)], mode);
       tx._durability = durability;
       return tx;
