@@ -172,16 +172,16 @@ export function layoutGridLanes(
   let definite = percentBaseInside(box);
   // under size containment, what its rows come to with nothing in them, or
   // its `contain-intrinsic-height`, as a grid's (CSS Containment 2, 3.2)
-  if (rows && !Number.isFinite(definite) && contained(box, CONTAIN_SIZE)) {
+  const sized = rows && contained(box, CONTAIN_SIZE);
+  const nothing = sized
+    ? emptyGrid(box, contentWidth, definite, ctx)
+    : undefined;
+  if (nothing && !Number.isFinite(definite)) {
     const held =
-      (intrinsicContained(box, 'height') ??
-        emptyGrid(box, contentWidth, definite, ctx).height) + box.verticalExtra;
+      (intrinsicContained(box, 'height') ?? nothing.height) + box.verticalExtra;
     definite = Math.max(0, clampHeight(box, held, held) - box.verticalExtra);
   }
-  const bare =
-    rows && !subgridAxisOf(box, 'rows') && contained(box, CONTAIN_SIZE)
-      ? emptyGrid(box, contentWidth, definite, ctx)
-      : undefined;
+  const bare = subgridAxisOf(box, 'rows') ? undefined : nothing;
   const own = Number.isFinite(definite);
   const least = own ? 0 : Math.max(leastHeight(box), USED_HEIGHT.get(box) ?? 0);
   // A subgrid's lanes are its parent's tracks over its span, the parent's

@@ -15591,16 +15591,18 @@ function positionedIn(
     columned.any &&
     room &&
     at &&
-    top === null &&
-    bottom === null &&
+    ((top === null && bottom === null) || (left === null && right === null)) &&
     (COLUMN_PIECES.get(at.from)?.length ?? 0) > 1 &&
     !inColumns(box, containing)
   ) {
     const strip = stripOf(at.from);
     const held = strip && heldStrip(at.from, strip);
     if (held) {
-      const c = columnIn(held.geometry, y);
-      y += held.geometry.dy(c);
+      // the position is the point it is aligned by: one at the end of the
+      // room has its foot there
+      const point = room.y + room.height * room.down;
+      const c = columnIn(held.geometry, point, room.down > 0);
+      if (top === null && bottom === null) y += held.geometry.dy(c);
       if (left === null && right === null) x += held.geometry.dx(c);
     }
   }
