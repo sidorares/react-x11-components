@@ -48,6 +48,14 @@ import type {
   VideoDecoderLike,
   VideoEncoderLike,
 } from './media-codecs.js';
+import {
+  CORRUPTION_DETECTION,
+  CorruptionJudge,
+  type CorruptionMessage,
+  CorruptionSampler,
+  corruptionOf,
+  readCorruption,
+} from './corruption-detection.js';
 import { toI420 } from './media-devices.js';
 import type {
   MediaAudioData,
@@ -393,6 +401,8 @@ export interface SendEncoding {
  *  packetizer, the SSRC and sequence numbers it sends with, and what it
  *  encoded and sent, which its outbound-rtp reports. */
 interface VideoLayer {
+  /** What samples its frames for a receiver to compare. */
+  readonly sampler: CorruptionSampler;
   encoding: SendEncoding;
   /** Null for the first, which werift's sender sends with its own. */
   ssrc: number | null;
@@ -438,6 +448,7 @@ interface VideoLayer {
 }
 
 const newLayer = (encoding: SendEncoding): VideoLayer => ({
+  sampler: new CorruptionSampler(),
   encoding,
   ssrc: null,
   seq: randomStart() & 0xffff,
@@ -1096,6 +1107,11 @@ export class MediaSender {
     if (!encoder || !this._sendable() || !this._layers.includes(layer)) return;
     layer.implementation = encoder.implementation ?? 'libvpx';
     layer.powerEfficient = !!encoder.powerEfficient;
+    const sampled =
+      !this._transform &&
+      this._t.headerExtensions.some((e) => e.uri === CORRUPTION_DETECTION)
+        ? layer.sampler.keep(frame, key)
+        : null;
     const began = performance.now();
     const chunks = await encoder.encode(
       frame,
@@ -1154,7 +1170,19 @@ export class MediaSender {
       return;
     }
     for (const chunk of chunks) {
-      this._sendVideo(layer, codec, bytes(chunk.data), time, captured, false);
+      const samples =
+        sampled && chunk === chunks[0]
+          ? layer.sampler.message(sampled, chunk.key, layer.codec!, chunk.qp)
+          : undefined;
+      this._sendVideo(
+        layer,
+        codec,
+        bytes(chunk.data),
+        time,
+        captured,
+        false,
+        samples,
+      );
     }
     c.framesSent += 1;
     recent(c.sent).push(performance.now());
@@ -1169,6 +1197,7 @@ export class MediaSender {
     time: number,
     captured: number,
     counted = true,
+    samples?: Uint8Array,
   ): void {
     const packetizer = this._layerPacketizer(layer, codec);
     if (!packetizer || !this._track) return;
@@ -1178,13 +1207,21 @@ export class MediaSender {
     // a sender of one stream sends no rid, whatever its one encoding's
     const rid = this._layers.length > 1 ? layer.encoding.rid : undefined;
     const text = new TextEncoder();
-    for (const packet of this._stamped(
+    const packets = this._stamped(
       // VP9's is told which frames are key frames, which its descriptor says
       // and VP8's and H.264's own bytes do: told none was, a far side
       // waited for one for as long as the call went on
       packetizer.packetize(data, time, { isKeyframe: isVp9Key(data) }),
       captured,
-    )) {
+    );
+    const samplesId = exts.find((e) => e.uri === CORRUPTION_DETECTION)?.id;
+    if (samples && samplesId !== undefined) {
+      packets[packets.length - 1]?.header.extensions.push({
+        id: samplesId,
+        payload: bytes(samples),
+      });
+    }
+    for (const packet of packets) {
       if (rid !== undefined && ridId !== undefined) {
         packet.header.extensions.push({
           id: ridId,
@@ -1366,6 +1403,11 @@ export class MediaSender {
 // --- receiving ----------------------------------------------------------------
 
 /** One RTP frame of video being put together: its packets, by timestamp. */
+interface FrameSamples {
+  message: CorruptionMessage;
+  index: number;
+}
+
 interface Assembling {
   timestamp: number;
   packets: WRtpPacket[];
@@ -1413,6 +1455,7 @@ export class MediaReceiver implements MediaSourceLike {
   private _queued = 0;
   private _size = { width: 0, height: 0 };
   private _firstTimestamp: number | null = null;
+  private readonly _judge = new CorruptionJudge();
 
   // audio
   private _audioCodec: AudioCodecName | null = null;
@@ -1429,6 +1472,9 @@ export class MediaReceiver implements MediaSourceLike {
     framesAssembledFromMultiplePackets: 0,
     totalAssemblyTime: 0,
     totalDecodeTime: 0,
+    corruptionMeasurements: 0,
+    totalCorruptionProbability: 0,
+    totalSquaredCorruptionProbability: 0,
     totalInterFrameDelay: 0,
     totalSquaredInterFrameDelay: 0,
     lastDecoded: 0,
@@ -1549,6 +1595,15 @@ export class MediaReceiver implements MediaSourceLike {
       totalFreezesDuration: 0,
       decoderImplementation: this._decoderImplementation ?? 'libvpx',
       powerEfficientDecoder: this._decoderPowerEfficient,
+      // only once a frame came with samples to compare
+      ...(c.corruptionMeasurements
+        ? {
+            corruptionMeasurements: c.corruptionMeasurements,
+            totalCorruptionProbability: c.totalCorruptionProbability,
+            totalSquaredCorruptionProbability:
+              c.totalSquaredCorruptionProbability,
+          }
+        : {}),
       ...(this._size.width
         ? { frameWidth: this._size.width, frameHeight: this._size.height }
         : {}),
@@ -1950,7 +2005,26 @@ export class MediaReceiver implements MediaSourceLike {
       frame.timestamp,
       frame.first,
       whole.isKeyframe,
+      this._samplesOf(packets),
     );
+  }
+
+  /** The samples a frame's packets carry of it, and their place in the
+   *  sequence: asked of every frame, in order, which is how the place is
+   *  kept. */
+  private _samplesOf(packets: WRtpPacket[]): FrameSamples | undefined {
+    const id = this._t.headerExtensions.find(
+      (e) => e.uri === CORRUPTION_DETECTION,
+    )?.id;
+    if (id === undefined) return undefined;
+    for (const { header } of packets) {
+      const raw = header.extensions.find((e) => e.id === id);
+      const message = raw && readCorruption(raw.payload);
+      if (!message) continue;
+      const index = this._judge.take(message);
+      return index === null ? undefined : { message, index };
+    }
+    return undefined;
   }
 
   /** A frame put together, decoded where a decoder can start at it. */
@@ -1960,6 +2034,7 @@ export class MediaReceiver implements MediaSourceLike {
     timestamp: number,
     arrived: number,
     key: boolean,
+    samples?: FrameSamples,
   ): void {
     if (this._needKey && !key) {
       this._count.framesDropped += 1;
@@ -1967,7 +2042,7 @@ export class MediaReceiver implements MediaSourceLike {
       return;
     }
     this._needKey = false;
-    this._decode(codec, data, timestamp, arrived, key);
+    this._decode(codec, data, timestamp, arrived, key, samples);
   }
 
   private _decode(
@@ -1976,6 +2051,7 @@ export class MediaReceiver implements MediaSourceLike {
     timestamp: number,
     arrived: number,
     key: boolean,
+    samples?: FrameSamples,
   ): void {
     if (codec !== this._videoCodec || !this._videoDecoder) {
       void this._videoDecoder?.then((d) => d?.close());
@@ -2007,6 +2083,12 @@ export class MediaReceiver implements MediaSourceLike {
           if (key) c.keyFramesDecoded += 1;
           c.totalDecodeTime += (done - began) / 1000;
           c.totalProcessingDelay += (done - arrived) / 1000;
+          if (samples) {
+            const p = corruptionOf(frames[0], samples.message, samples.index);
+            c.corruptionMeasurements += 1;
+            c.totalCorruptionProbability += p;
+            c.totalSquaredCorruptionProbability += p * p;
+          }
           if (c.lastDecoded) {
             const gap = (done - c.lastDecoded) / 1000;
             c.totalInterFrameDelay += gap;
