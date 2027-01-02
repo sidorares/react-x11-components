@@ -115,7 +115,7 @@ scripted(
 );
 
 scripted(
-  'a submission is heard as far as the tree its button is in',
+  'a submission is heard as far as the tree its button is in, and a shadow root answers the selection',
   async () => {
     const page = await scriptedPage(
       `<div id="h"></div><script>
@@ -128,12 +128,13 @@ scripted(
        root.addEventListener('submit', hear);
        h.addEventListener('submit', hear);
        root.querySelector('button').click();
-       console.log('out ' + heard.join());
+       console.log('out ' + (root.getSelection() === getSelection()) + ' ' +
+         heard.join());
        </script>`,
     );
     const out = await page.until('out');
     page.result.unmount();
-    assert.match(out, /FORM,#document-fragment$/);
+    assert.match(out, /true FORM,#document-fragment$/);
   },
 );
 

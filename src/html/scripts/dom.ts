@@ -14259,6 +14259,12 @@ export function installDom(
     get delegatesFocus(): boolean {
       return call('shadowDelegates', this._id) === true;
     }
+    /** The selection of the document the tree is in, as Chromium answers it:
+     *  an editor asks its root for one before its document. */
+    getSelection(): Any {
+      const doc = this.ownerDocument;
+      return documentRuns(doc) ? selectionOf(doc) : null;
+    }
     get referenceTarget(): string | null {
       const id = call('shadowReference', this._id);
       return id === null || id === undefined ? null : str(id);
