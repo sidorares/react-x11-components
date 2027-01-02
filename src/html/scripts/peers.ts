@@ -104,9 +104,9 @@ interface FrameWire {
   y: 'key' | 'delta' | 'empty';
   d: string;
   m: Record<string, unknown>;
-  /** When the host sent it, as `performance.timeOrigin +
-   *  performance.now()` reads it: what `m`'s times are made the
-   *  receiving realm's from. */
+  /** When it was sent, on the sender's own clock, the host's
+   *  `performance.timeOrigin + performance.now()` or a realm's: what `m`'s
+   *  times are made the receiver's from. */
   t?: number;
 }
 const frameWire = (f: RTCEncodedFrameLike): FrameWire => ({
@@ -123,11 +123,18 @@ function frameOfWire(v: unknown): RTCEncodedFrameLike | null {
   if (!w || (w.k !== 'audio' && w.k !== 'video') || typeof w.d !== 'string') {
     return null;
   }
+  const metadata = w.m && typeof w.m === 'object' ? { ...w.m } : {};
+  // the realm's time of its capture, as long ago here as it was there
+  const captured = metadata.captureTime;
+  if (typeof captured === 'number' && Number.isFinite(w.t)) {
+    metadata.captureTime =
+      performance.timeOrigin + performance.now() - (w.t! - captured);
+  } else delete metadata.captureTime;
   return {
     kind: w.k,
     type: w.y === 'delta' || w.y === 'empty' ? w.y : 'key',
     data: bytesOf(w.d),
-    metadata: w.m && typeof w.m === 'object' ? w.m : {},
+    metadata,
   };
 }
 

@@ -746,7 +746,10 @@ export class MediaSender {
     const codec = this._t.sender.codec;
     if (!codec || !this._track) return;
     const time = Number(frame.metadata.rtpTimestamp) >>> 0;
-    const captured = pageTime();
+    const captured =
+      typeof frame.metadata.captureTime === 'number'
+        ? frame.metadata.captureTime
+        : pageTime();
     if (this._t.kind === 'video') {
       const ssrc = Number(frame.metadata.synchronizationSource) >>> 0;
       const layer =
