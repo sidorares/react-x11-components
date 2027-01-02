@@ -545,11 +545,12 @@ export class PageCsp<T = unknown> {
   }
 
   /** Whether a navigation, or anything else no directive names, may go to a
-   *  URL: what a `Connection-Allowlist` holds as it does a request. */
-  connects(url: string): boolean {
+   *  URL: what a `Connection-Allowlist` holds as it does a request, and with
+   *  `through` a redirect of it. */
+  connects(url: string, through: readonly string[] = []): boolean {
     let allowed = true;
     for (const policy of this.policies) {
-      if (!policy.allowlist || this._connects(policy, url, [])) continue;
+      if (!policy.allowlist || this._connects(policy, url, through)) continue;
       if (policy.disposition === 'enforce') allowed = false;
     }
     return allowed;

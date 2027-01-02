@@ -5257,6 +5257,30 @@ test('a worker runs in a thread of its own, started from a blob URL as Parcel st
   );
 });
 
+test('an array of plain values posted to a worker comes back as it was, holes, -0, NaN and undefined included', async () => {
+  // a dense array of plain values crosses as JSON of itself; anything else
+  // of an array goes element by element, and the two must read alike
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var w = new Worker(URL.createObjectURL(new Blob(["onmessage = function (e) { postMessage(e.data) }"])));' +
+      'var sparse = [1, , 3]; sparse.x = "y";' +
+      'var read = 0; var got = [1, 2]; Object.defineProperty(got, 1, { enumerable: true, get: function () { read++; return 2; } });' +
+      'var sent = { plain: [1, 2.5, -1e300, true, false, null, "s"], odd: [-0, NaN, Infinity, undefined],' +
+      '  sparse: sparse, nested: [[1, 2], [3, "4"]], mixed: [1, { a: 1 }, 2], empty: [], got: got };' +
+      'function show(v) { return JSON.stringify(v, function (k, x) {' +
+      '  return Object.is(x, -0) ? "-0" : x === undefined ? "U" : Number.isNaN(x) ? "NaN" : x === Infinity ? "Inf" : x; }) +' +
+      '  (Array.isArray(v) ? Object.keys(v).join() : ""); }' +
+      'w.onmessage = function (e) { var back = e.data;' +
+      '  var wrong = Object.keys(sent).filter(function (k) { return k !== "got" && show(sent[k]) !== show(back[k]); });' +
+      '  document.getElementById("out").textContent = [wrong.join(), back.got.join(), read].join("|"); };' +
+      'w.postMessage(sent);' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 15000);
+  // the getter was run once, by the serializer
+  assert.equal(text, '|1,2|1', doc.logs.join('\n'));
+});
+
 /** A page's workers with nothing behind them, to hold what becomes of their
  *  threads: what their scripts post and what is warned of is counted, and
  *  each wait ends with its test. */

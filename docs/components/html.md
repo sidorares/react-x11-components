@@ -5596,8 +5596,12 @@ A pattern is the runtime's `URLPattern`: where there is none (Node before
 23.8), one that is a plain origin still holds, and any other lets nothing
 through.
 Where the host's own network follows a top-level navigation's redirects, they
-are not held to it, and an `<iframe>`'s `connectionallowlist` attribute is not
-read.
+are not held to it.
+An `<iframe>`'s `connectionallowlist` is the most its document may connect to.
+It goes with the frame's request as `Sec-Required-Connection-Allowlist`, and the
+response is shown only where its own list lets through no more, or where its
+`Allow-Connection-Allowlist-From` names the document around it, which then holds
+it to the frame's.
 
 ### Sandboxes and framing
 
@@ -5938,6 +5942,9 @@ alone, `HttpOnly` never shown to a script nor set by one, `SameSite` held to
 in every context, the `__Secure-`, `__Host-`, `__Http-` and `__Host-Http-`
 prefixes — a `__Host-` cookie says `Path=/` itself, and an `__Http-` one is
 `HttpOnly` and `Secure`, so HTTP's alone — and Chrome's caps.
+A `Partitioned` cookie goes only under the top-level site it was set under, and
+apart for a frame with another site's document around it, and is kept where
+another site's other cookies are blocked.
 A cookie that names no `SameSite` is `None`'s, as Firefox and Safari have
 it, or `Lax` with `laxByDefault: true`, as Chrome has it.
 `thirdParty: false` sends none on another site's request. The Public

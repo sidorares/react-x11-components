@@ -10004,6 +10004,11 @@ closes a way out a DOM binding opens by accident:
   peer connection is `PagePeers`' (`Peer.refused`): it is handed no server
   and no candidate, a description's among them, so **anything new that hands
   a stack an address goes through that check**, or the refusal is only said.
+- **What a frame's script declares in this realm is its window's, by the name
+  the code gives it** (`runAtWindow`, `DECLARED`): a `var` or a function of a
+  name the page has as well is written over the page's, so the page's is put
+  back. Only what the code declares is, since a function of the page's it calls
+  may set the page's own globals.
 - **A string a sink compiles or loads as script goes through `comply`**
   (`trusted-types.ts`), the one check Trusted Types have: a timer's string
   handler, `Function` and its async and generator kin (`guardConstructor`

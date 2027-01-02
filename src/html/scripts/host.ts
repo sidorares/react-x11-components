@@ -441,6 +441,7 @@ import {
   requestLock,
 } from './page-channels.js';
 import type { ChannelEnd } from './page-channels.js';
+import { meetsAllowlist, requiredAllowlist } from '../connection-allowlist.js';
 import { FsError, opfsOp, releaseOwner } from './opfs.js';
 import {
   ANIMATED,
@@ -954,6 +955,10 @@ export interface FetchRequest {
    *  top-level `about:blank`'s creator's (`DomHost.top`). Absent, the
    *  page's. */
   site?: string;
+  /** Whether the document it is made for, or one around it, is of another
+   *  site than the top-level one, by which the cookies it set as
+   *  `Partitioned` are kept. */
+  crossAncestor?: boolean;
   /** `none` for a shared worker's that has the `SameSite=None` cookies alone
    *  (`WorkerOptions`' `sameSiteCookies`): it carries, and may set, what
    *  another site's request would. */
@@ -3854,139 +3859,7 @@ function declarationsIn(
   if (!block) return [];
   const out = parseDeclarations(block).flatMap((d) => {
     if (takes && !takes(d.prop)) return [];
-    d = legacyNamed(d);
-    // a property no browser has is no declaration of the block's, whatever
-    // its value (CSS Syntax 3, 5.4.6; WPT's variable-cssText)
-    if (!d.custom && !styleNameSet().has(d.prop.toLowerCase())) return [];
-    // a custom property's value is serialized exactly as it was written
-    // (CSS Variables 1, 2.4): its `url()` tokens, numbers and strings too
-    const value = d.custom ? d.value : wideKeyword(tidyValue(d.value));
-    // `font` and `font-variant` are their longhands, as `cssText` and the
-    // attribute write them back (`collapseFonts`)
-    if (d.prop === 'font' || d.prop === 'font-variant') {
-      const specified = specifiedValue(d.prop, value);
-      if (specified === null) return [];
-      const longhands =
-        specified === undefined
-          ? CSS_WIDE_VALUE.test(value)
-            ? fontLonghands(d.prop, value)
-            : null
-          : fontLonghands(d.prop, specified);
-      if (longhands) {
-        return longhands.map(([prop, v]) => ({ ...d, prop, value: v }));
-      }
-    }
-    // a legacy page break is its longhand, but where a substitution is to
-    // say which
-    if (PAGE_BREAKS[d.prop]) {
-      const longhand = CSS_WIDE_VALUE.test(value)
-        ? [PAGE_BREAKS[d.prop].of, value]
-        : pageBreakLonghand(d.prop, value);
-      if (longhand) return [{ ...d, prop: longhand[0], value: longhand[1] }];
-    }
-    // a border shorthand is its longhands, as `cssText` and the attribute
-    // write them back (`collapseBorders`)
-    const border = borderDeclared(d.prop, value, borderImageSource);
-    if (border) {
-      return border.map(([prop, v]) => ({ ...d, prop, value: v }));
-    }
-    // and so is `background`, where the layers' grammar reads it
-    // (`collapseBackgrounds`)
-    if (d.prop === 'background') {
-      const specified = specifiedValue('background', value);
-      if (specified === null) return [];
-      const background =
-        specified === undefined && !CSS_WIDE_VALUE.test(value)
-          ? null
-          : backgroundLonghands(specified ?? value);
-      if (background) {
-        return background.map(([prop, v]) => ({ ...d, prop, value: v }));
-      }
-    }
-    // and a position its two axes, where it says one
-    if (d.prop === 'background-position') {
-      const position = positionLonghands(value);
-      if (position) {
-        return position.map(([prop, v]) => ({ ...d, prop, value: v }));
-      }
-    }
-    // and `mask`, where the layers' grammar reads it (`collapseMasks`)
-    if (d.prop === 'mask') {
-      const specified = specifiedValue('mask', value);
-      if (specified === null) return [];
-      const mask =
-        specified === undefined && !CSS_WIDE_VALUE.test(value)
-          ? null
-          : maskLonghands(specified ?? value);
-      if (mask) return mask.map(([prop, v]) => ({ ...d, prop, value: v }));
-    }
-    // and a line clamp's (`collapseClamps`)
-    if (d.prop === 'line-clamp' || d.prop === '-webkit-line-clamp') {
-      const specified = specifiedValue(d.prop, value);
-      if (specified === null) return [];
-      if (specified === undefined && !CSS_WIDE_VALUE.test(value)) return [d];
-      const clamp = clampLonghands(d.prop, specified ?? value);
-      if (clamp) return clamp.map(([prop, v]) => ({ ...d, prop, value: v }));
-    }
-    // and each shorthand of `LISTED_SHORTHANDS`, read the same way
-    if (LISTED_SHORTHANDS[d.prop] !== undefined) {
-      const longhands = listedLonghands(d.prop, value);
-      if (longhands === null) return [];
-      if (longhands) {
-        return longhands.map(([prop, v]) => ({ ...d, prop, value: v }));
-      }
-    }
-    // a colour and a family's name are kept in their canonical form, a hex
-    // as the `rgb()` it is, a name in quotes that needs none without them,
-    // as `el.style` keeps one it is set to (`specifiedValue`), so a rule
-    // and a `style` attribute read back as Chrome and WebKit have them
-    if (!d.custom && /(?:^|-)color$|^font-family$/.test(d.prop)) {
-      const specified = specifiedValue(d.prop, value);
-      if (specified === null) return [];
-      if (typeof specified === 'string' && specified !== value) {
-        return [{ ...d, value: specified }];
-      }
-    }
-    // and so is a box's size, margin, padding or inset: `width: 0` is
-    // `0px`, as `el.style` keeps it (WPT's css-conditional/js/001)
-    if (!d.custom && BOX_LENGTH.test(d.prop)) {
-      const specified = specifiedValue(d.prop, value);
-      if (specified === null) return [];
-      if (typeof specified === 'string' && specified !== value) {
-        return [{ ...d, value: specified }];
-      }
-    }
-    const decl = value === d.value ? d : { ...d, value };
-    // a value its property does not take is no declaration of the block's
-    // (CSS Syntax 3, 5.4.6; CSSOM 6.7.1, "parse a CSS declaration block")
-    if (
-      !ALIGN_SPECIFIED.has(decl.prop) &&
-      declarationTaken(decl.prop, value) === false
-    ) {
-      return [];
-    }
-    // what a block says of box alignment, the gaps and flex layout is
-    // held to their grammars and its shorthands read as their longhands,
-    // as `el.style` sets them (`align-specified.ts`)
-    if (
-      !ALIGN_SPECIFIED.has(decl.prop) &&
-      !(decl.prop in STORED_SHORTHANDS) &&
-      !SIZE_PAIRS.has(decl.prop)
-    ) {
-      return [decl];
-    }
-    const specified = specifiedValue(decl.prop, value);
-    if (specified === null) return [];
-    if (specified === undefined && !CSS_WIDE_VALUE.test(value)) return [decl];
-    const kept = specified ?? value;
-    const longhands = expandShorthand(decl.prop, kept);
-    return longhands
-      ? longhands.map(([prop, v]) => ({
-          prop,
-          value: v,
-          important: decl.important,
-        }))
-      : [{ ...decl, value: kept }];
+    return readDeclaration(d);
   });
   // and of those, only a longhand's last declaration stands, as a block
   // that parses one again keeps it (CSSOM 6.7, "set a CSS declaration")
@@ -4016,6 +3889,165 @@ function declarationsIn(
       ? out
       : out.filter((d, i) => stands.get(d.prop) === i);
   return supersededBackgrounds(once);
+}
+
+/** What `readOne` made of each declaration, by what it was written as. */
+const READ_DECLARATIONS = new Map<string, ReturnType<typeof readOne>>();
+const READ_DECLARATIONS_KEPT = 4096;
+
+/**
+ * One declaration of a block, as `declarationsIn` reads it. The grammars
+ * are a pure function of the declaration, and a page that writes one
+ * property of `element.style` a frame has every other declaration of the
+ * block read again with it: a fifth of MotionMark's Multiply.
+ */
+function readDeclaration(d: Parameters<typeof readOne>[0]) {
+  const key = `${d.prop}\0${d.important ? '!' : ''}${d.escaped ? 'e' : ''}\0${d.value}`;
+  let read = READ_DECLARATIONS.get(key);
+  if (!read) {
+    if (READ_DECLARATIONS.size >= READ_DECLARATIONS_KEPT) {
+      READ_DECLARATIONS.clear();
+    }
+    READ_DECLARATIONS.set(key, (read = readOne(d)));
+  }
+  // copies, since a caller may keep or change what it is handed
+  return read.map((x) => ({ ...x }));
+}
+
+function readOne(d: ReturnType<typeof parseDeclarations>[number]) {
+  d = legacyNamed(d);
+  // a property no browser has is no declaration of the block's, whatever
+  // its value (CSS Syntax 3, 5.4.6; WPT's variable-cssText)
+  if (!d.custom && !styleNameSet().has(d.prop.toLowerCase())) return [];
+  // a custom property's value is serialized exactly as it was written
+  // (CSS Variables 1, 2.4): its `url()` tokens, numbers and strings too
+  const value = d.custom ? d.value : wideKeyword(tidyValue(d.value));
+  // `font` and `font-variant` are their longhands, as `cssText` and the
+  // attribute write them back (`collapseFonts`)
+  if (d.prop === 'font' || d.prop === 'font-variant') {
+    const specified = specifiedValue(d.prop, value);
+    if (specified === null) return [];
+    const longhands =
+      specified === undefined
+        ? CSS_WIDE_VALUE.test(value)
+          ? fontLonghands(d.prop, value)
+          : null
+        : fontLonghands(d.prop, specified);
+    if (longhands) {
+      return longhands.map(([prop, v]) => ({ ...d, prop, value: v }));
+    }
+  }
+  // a legacy page break is its longhand, but where a substitution is to
+  // say which
+  if (PAGE_BREAKS[d.prop]) {
+    const longhand = CSS_WIDE_VALUE.test(value)
+      ? [PAGE_BREAKS[d.prop].of, value]
+      : pageBreakLonghand(d.prop, value);
+    if (longhand) return [{ ...d, prop: longhand[0], value: longhand[1] }];
+  }
+  // a border shorthand is its longhands, as `cssText` and the attribute
+  // write them back (`collapseBorders`)
+  const border = borderDeclared(d.prop, value, borderImageSource);
+  if (border) {
+    return border.map(([prop, v]) => ({ ...d, prop, value: v }));
+  }
+  // and so is `background`, where the layers' grammar reads it
+  // (`collapseBackgrounds`)
+  if (d.prop === 'background') {
+    const specified = specifiedValue('background', value);
+    if (specified === null) return [];
+    const background =
+      specified === undefined && !CSS_WIDE_VALUE.test(value)
+        ? null
+        : backgroundLonghands(specified ?? value);
+    if (background) {
+      return background.map(([prop, v]) => ({ ...d, prop, value: v }));
+    }
+  }
+  // and a position its two axes, where it says one
+  if (d.prop === 'background-position') {
+    const position = positionLonghands(value);
+    if (position) {
+      return position.map(([prop, v]) => ({ ...d, prop, value: v }));
+    }
+  }
+  // and `mask`, where the layers' grammar reads it (`collapseMasks`)
+  if (d.prop === 'mask') {
+    const specified = specifiedValue('mask', value);
+    if (specified === null) return [];
+    const mask =
+      specified === undefined && !CSS_WIDE_VALUE.test(value)
+        ? null
+        : maskLonghands(specified ?? value);
+    if (mask) return mask.map(([prop, v]) => ({ ...d, prop, value: v }));
+  }
+  // and a line clamp's (`collapseClamps`)
+  if (d.prop === 'line-clamp' || d.prop === '-webkit-line-clamp') {
+    const specified = specifiedValue(d.prop, value);
+    if (specified === null) return [];
+    if (specified === undefined && !CSS_WIDE_VALUE.test(value)) return [d];
+    const clamp = clampLonghands(d.prop, specified ?? value);
+    if (clamp) return clamp.map(([prop, v]) => ({ ...d, prop, value: v }));
+  }
+  // and each shorthand of `LISTED_SHORTHANDS`, read the same way
+  if (LISTED_SHORTHANDS[d.prop] !== undefined) {
+    const longhands = listedLonghands(d.prop, value);
+    if (longhands === null) return [];
+    if (longhands) {
+      return longhands.map(([prop, v]) => ({ ...d, prop, value: v }));
+    }
+  }
+  // a colour and a family's name are kept in their canonical form, a hex
+  // as the `rgb()` it is, a name in quotes that needs none without them,
+  // as `el.style` keeps one it is set to (`specifiedValue`), so a rule
+  // and a `style` attribute read back as Chrome and WebKit have them
+  if (!d.custom && /(?:^|-)color$|^font-family$/.test(d.prop)) {
+    const specified = specifiedValue(d.prop, value);
+    if (specified === null) return [];
+    if (typeof specified === 'string' && specified !== value) {
+      return [{ ...d, value: specified }];
+    }
+  }
+  // and so is a box's size, margin, padding or inset: `width: 0` is
+  // `0px`, as `el.style` keeps it (WPT's css-conditional/js/001)
+  if (!d.custom && BOX_LENGTH.test(d.prop)) {
+    const specified = specifiedValue(d.prop, value);
+    if (specified === null) return [];
+    if (typeof specified === 'string' && specified !== value) {
+      return [{ ...d, value: specified }];
+    }
+  }
+  const decl = value === d.value ? d : { ...d, value };
+  // a value its property does not take is no declaration of the block's
+  // (CSS Syntax 3, 5.4.6; CSSOM 6.7.1, "parse a CSS declaration block")
+  if (
+    !ALIGN_SPECIFIED.has(decl.prop) &&
+    declarationTaken(decl.prop, value) === false
+  ) {
+    return [];
+  }
+  // what a block says of box alignment, the gaps and flex layout is
+  // held to their grammars and its shorthands read as their longhands,
+  // as `el.style` sets them (`align-specified.ts`)
+  if (
+    !ALIGN_SPECIFIED.has(decl.prop) &&
+    !(decl.prop in STORED_SHORTHANDS) &&
+    !SIZE_PAIRS.has(decl.prop)
+  ) {
+    return [decl];
+  }
+  const specified = specifiedValue(decl.prop, value);
+  if (specified === null) return [];
+  if (specified === undefined && !CSS_WIDE_VALUE.test(value)) return [decl];
+  const kept = specified ?? value;
+  const longhands = expandShorthand(decl.prop, kept);
+  return longhands
+    ? longhands.map(([prop, v]) => ({
+        prop,
+        value: v,
+        important: decl.important,
+      }))
+    : [{ ...decl, value: kept }];
 }
 
 /** A block's declarations with what a later one of `background` takes the
@@ -4155,6 +4187,26 @@ function listedLonghands(
     : (expandShorthand(name, specified) ?? undefined);
 }
 
+/** The shorthands of `table` that `prop` is a longhand of, the one with the
+ *  most longhands first, worked out once a property: a page that sets a
+ *  style a frame asks it of every declaration in every block. */
+function shorthandsOf(
+  table: Record<string, readonly string[]>,
+  prop: string,
+): readonly string[] {
+  let known = shorthandsByLonghand.get(table);
+  if (!known) shorthandsByLonghand.set(table, (known = new Map()));
+  let found = known.get(prop);
+  if (!found) {
+    found = Object.keys(table)
+      .filter((s) => table[s].includes(prop))
+      .sort((a, b) => table[b].length - table[a].length);
+    known.set(prop, found);
+  }
+  return found;
+}
+const shorthandsByLonghand = new WeakMap<object, Map<string, string[]>>();
+
 /** The longhands of the shorthands a block writes back. */
 const SHORTHAND_LONGHAND = new Set(Object.values(READ_SHORTHANDS).flat());
 
@@ -4195,9 +4247,7 @@ function withAlignShorthands(
     // `align-content: last baseline`. Of the shorthands a longhand is in,
     // the one with the most longhands is tried first, and the next where
     // its value makes none: `grid`, then `grid-template` (CSSOM 6.7.2)
-    const shorthands = Object.keys(table)
-      .filter((s) => table[s].includes(d.prop))
-      .sort((a, b) => table[b].length - table[a].length);
+    const shorthands = shorthandsOf(table, d.prop);
     const composed = shorthands.find((shorthand) => {
       const names = table[shorthand];
       const parts = names.map((n) => decls.find((e) => e.prop === n));
@@ -7302,6 +7352,16 @@ export class DomHost {
       ? this.creator
       : this._top;
   }
+  /** Whether this document, or one around it, is of another site than the
+   *  top-level one's (`CookieContext.crossAncestor`). */
+  private get _crossAncestor(): boolean {
+    const top = originSite(originOf(this.top) || 'null');
+    for (let host: DomHost | null = this; host; host = host.frameParent) {
+      const origin = host._origin();
+      if (origin === 'null' || originSite(origin) !== top) return true;
+    }
+    return false;
+  }
   /** What a request says is its site for cookies, where the fetcher's page
    *  cannot say it: a top-level `about:blank`'s, whose page is that
    *  address (`FetchRequest.site`). */
@@ -7321,6 +7381,9 @@ export class DomHost {
   ): Promise<FetchResponse> {
     const site = this._requestSite;
     let sent = site.site ? { ...request, ...site } : request;
+    if (this.frameParent && this._crossAncestor) {
+      sent = { ...sent, crossAncestor: true };
+    }
     // a navigation's storage access is the document it brings's, which the
     // frame's navigation says itself
     if (this._hasStorageAccess && request.mode !== 'navigate') {
@@ -8400,6 +8463,9 @@ export class DomHost {
       initiator: from,
       noVarySearchHint: rule.noVarySearchHint,
       tags: speculationTags(tags),
+      ...(this.csp.policies.some((p) => p.allowlist) && {
+        nextHop: (to: string) => (this.csp.connects(url, [to]) ? to : null),
+      }),
     });
     return typeof answer === 'number' ? answer : null;
   }
@@ -15848,7 +15914,9 @@ export class DomHost {
       'canvasPut',
       function (op, a, b, c, d) {
         const canvas = this._element(a);
-        const [width, height, x, y, w, h] = text(b).split(',').map(Number);
+        const [width, height, x, y, w, h, wide] = text(b)
+          .split(',')
+          .map(Number);
         if (![width, height, x, y, w, h].every(Number.isInteger)) return null;
         if (placeholderSize(canvas)) {
           this._placeholderSized(canvas, width, height);
@@ -15863,7 +15931,7 @@ export class DomHost {
           };
           this._s.canvases.set(canvas, pixels);
         }
-        const rows = Buffer.from(text(c), 'base64');
+        const rows = Buffer.from(text(c), wide === 1 ? 'utf16le' : 'base64');
         let alphaMoved = pixels.alphaVersion === undefined;
         for (let row = 0; row < h && y + row < height; row += 1) {
           const line = rows.subarray(row * w * 4, (row + 1) * w * 4);
@@ -26898,7 +26966,8 @@ export class DomHost {
     const raw = (
       (frame.name === 'object' ? frame.attribs.data : frame.attribs.src) ?? ''
     ).trim();
-    if (!raw || raw === 'about:blank' || /^javascript:/i.test(raw)) {
+    // `about:` with nothing after it is a blank one, as in Chromium
+    if (!raw || /^(?:about:(?:blank)?$|javascript:)/i.test(raw)) {
       return null;
     }
     // against the document the frame is in, a frame's of this realm's as
@@ -27462,6 +27531,13 @@ export class DomHost {
       ? [['Sec-Required-Document-Policy', policyText(required)]]
       : [];
     if (embedding) requires.push(['Sec-Required-CSP', embedding]);
+    const allowlist =
+      frame.name === 'iframe'
+        ? requiredAllowlist(frame.attribs.connectionallowlist)
+        : null;
+    if (allowlist) {
+      requires.push(['Sec-Required-Connection-Allowlist', allowlist]);
+    }
     const landed = /^blob:/i.test(src)
       ? blob
         ? Promise.resolve(blob)
@@ -27634,6 +27710,7 @@ export class DomHost {
           response.url || src!,
           sandbox,
           redirects,
+          allowlist,
         );
         if (refused) {
           release(response);
@@ -28163,7 +28240,10 @@ export class DomHost {
     /** The way it came, whose redirects are held to the embedder policy as
      *  it is. */
     hops: RedirectHop[] = [],
+    /** What the frame's `connectionallowlist` requires of it. */
+    allowlist: string | null = null,
   ):
+    | 'connection allowlist'
     | 'frame-ancestors'
     | 'x-frame-options'
     | 'embedder policy'
@@ -28221,6 +28301,20 @@ export class DomHost {
     }
     if (!refused && !this._takesRequiredCsp(frame, response, url, sandbox)) {
       return 'required policy';
+    }
+    // nor one without the `Connection-Allowlist` its frame requires, which
+    // one that lets its embedder say so is held to
+    if (!refused && allowlist && /^https?:/i.test(url)) {
+      const met = meetsAllowlist(
+        allowlist,
+        response.headers,
+        originOf(url),
+        this._docOrigin(this._ownerOf(frame)),
+      );
+      if (!met) return 'connection allowlist';
+      if (met === 'allowed') {
+        response.headers.push(['connection-allowlist', allowlist]);
+      }
     }
     return refused;
   }
@@ -30274,6 +30368,18 @@ export class DomHost {
       // One whose URL does not parse asks for nothing and is told nothing
       const url = this._resolve(href, null, true);
       if (!url || !asks('prefetch', url)) return;
+      // and a frame's document of this realm's to its own, its response's
+      // among them
+      const doc = shadowIncludingRoot(el);
+      const held = doc instanceof Document && this.frameStylePolicies(doc);
+      if (
+        held &&
+        held.ownPolicies() &&
+        !held.csp.request({ url, destination: '' }, el)
+      ) {
+        setTimeout(() => tell('error'), 0);
+        return;
+      }
       const cors = el.attribs.crossorigin;
       this._timedFetch({
         url,
@@ -32409,6 +32515,8 @@ export class DomHost {
           ? held.csp.inline('navigation', text(a), '', doc as never, where)
           : held.csp.compile(text(a), where);
       }
+      case 'connects':
+        return this.mayConnect(text(a));
       case 'nav': {
         // no element where the document itself was sent there
         const node = b ? this._node(b) : null;
@@ -35393,28 +35501,32 @@ export class DomHost {
     // a document with storage access reads and writes its unpartitioned
     // cookies where another site's are blocked (Storage Access API 3.1)
     const access = this._hasStorageAccess;
+    const apart = this._crossAncestor;
     switch (op) {
       case 'get':
-        return averse ? '' : jar.documentCookie(url, top, access);
+        return averse ? '' : jar.documentCookie(url, top, access, apart);
       case 'set':
-        if (!averse) jar.setDocumentCookie(url, arg, top, access);
+        if (!averse) jar.setDocumentCookie(url, arg, top, access, apart);
         return null;
       case 'list': {
         if (averse) return '[]';
         const name = arg ? (JSON.parse(arg) as string) : undefined;
-        return JSON.stringify(jar.list(url, top, name, access));
+        return JSON.stringify(jar.list(url, top, name, access, apart));
       }
       case 'store':
         return averse
           ? false
-          : jar.setFromInit(url, JSON.parse(arg), top, access);
+          : jar.setFromInit(url, JSON.parse(arg), top, access, apart);
       // `cookieStore`'s `change` events, for the cookies a document at
       // `url` can read, whoever changed them: watched once, from the
       // document's creation URL, and let go as the host goes
       case 'watch':
         if (averse || this._unwatchCookies || !jar.watchFor) return false;
-        this._unwatchCookies = jar.watchFor(url, top, (changed, deleted) =>
-          this._cookiesChanged(changed, deleted),
+        this._unwatchCookies = jar.watchFor(
+          url,
+          top,
+          (changed, deleted) => this._cookiesChanged(changed, deleted),
+          apart,
         );
         return true;
       default:

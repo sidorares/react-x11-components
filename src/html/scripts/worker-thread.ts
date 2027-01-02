@@ -18,7 +18,7 @@ import type {
   HtmlPressureState,
 } from '../devices.js';
 import type { HtmlHandle } from '../index.js';
-import { ScriptEngine } from './engine.js';
+import { ScriptEngine, useFacadeCache } from './engine.js';
 import { DomHost } from './host.js';
 import type { FetchRequest, FetchResponse, HostSeams } from './host.js';
 import type { Primitive } from './dom.js';
@@ -121,7 +121,9 @@ const {
   gpuInflight,
   webnn,
   born,
+  facade,
 } = threadData;
+useFacadeCache(facade);
 const word = new Int32Array(flag);
 
 /** A worker has no `<Html>`: what a script could ask of a layout answers

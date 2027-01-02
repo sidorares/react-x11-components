@@ -1915,6 +1915,16 @@ export function installServiceWorkers(
         );
       }
       // after its URL is read (Service Workers 1, 4.2.8, steps 1 to 4)
+      // held to the worker's `Connection-Allowlist` before it is asked
+      // whether it may open one at all, as Chromium asks
+      if (call('csp', 'connects', target.href) !== true) {
+        return rejected(
+          new DOMException(
+            `Failed to open '${target.href}': a Connection-Allowlist refuses it.`,
+            'SecurityError',
+          ),
+        );
+      }
       if (windowAllowed < 1) {
         return rejected(
           new DOMException(
