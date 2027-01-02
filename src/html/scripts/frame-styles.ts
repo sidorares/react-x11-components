@@ -73,6 +73,10 @@ export class FrameStylePolicies {
     );
   }
 
+  nonceOf(el: Element): string {
+    return this._seams.nonceOf(el);
+  }
+
   /** `policed` for a fetch of an element's, which a `<meta>` a page's script
    *  put in since the document was last told of a change holds as well. */
   policesFetch(el: Element): boolean {

@@ -703,6 +703,12 @@ function FrameDocument({
               !realm && /^(about:|blob:|data:)/i.test(url)
                 ? context.parent.host
                 : null,
+              // but for what a document made to show an image or a media
+              // file shows, which was let through as the document (HTML
+              // 7.5.5; WPT's image-document-ignores-csp-for-loading-main-image)
+              realm || request.url.split('#')[0] === url.split('#')[0]
+                ? null
+                : host.frameStylePolicies(document),
             ),
           view,
         ),

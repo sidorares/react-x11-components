@@ -308,6 +308,43 @@ test('a compression dictionary is asked for once the page has loaded, as what it
   );
 });
 
+test("a frame's document with no script has its images held to its own policies, and tells what they refuse", async () => {
+  const p = await page(
+    `<!doctype html><body><iframe id="inherits" srcdoc="<!doctype html>"></iframe>
+    <iframe id="own" src="/own"></iframe><script>
+    const image = (doc, src) => new Promise((resolve) => {
+      const img = doc.createElement('img');
+      img.onload = img.onerror = (e) => resolve(e.type);
+      img.src = src;
+      doc.body.append(img);
+    });
+    onload = async () => {
+      for (const frame of document.querySelectorAll('iframe')) {
+        const doc = frame.contentDocument;
+        const told = new Promise((resolve) => {
+          doc.addEventListener('securitypolicyviolation', (e) => resolve(new URL(e.blockedURI).pathname));
+        });
+        if (frame.id === 'inherits') {
+          const meta = doc.createElement('meta');
+          meta.httpEquiv = 'content-security-policy';
+          meta.content = "img-src 'none'";
+          doc.head.append(meta);
+        }
+        console.log(frame.id + ': ' + await image(doc, '/' + frame.id + '.png') + ' ' + await told);
+      }
+    };
+  <\/script>`,
+    {
+      '/own': {
+        headers: [['content-security-policy', "img-src 'none'"]],
+        body: '<!doctype html><body>own',
+      },
+    },
+  );
+  assert.equal(await p.said('inherits'), 'error /inherits.png');
+  assert.equal(await p.said('own'), 'error /own.png');
+});
+
 test('a dangling attribute fetches nothing, and a form its text area was never closed in sends nothing', async () => {
   const p = await page(`<!doctype html><body>
     <script>
