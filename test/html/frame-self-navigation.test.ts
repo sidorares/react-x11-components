@@ -138,6 +138,57 @@ test('a frame a page sends to the address about:srcdoc does not show its srcdoc 
   assert.deepEqual(logs, ['after null']);
 });
 
+test('a srcdoc frame sent to about:srcdoc by a page of its origin loads its srcdoc again, and by any other shows an error', async () => {
+  // WPT's grandparent_location_aboutsrcdoc
+  const logs: string[] = [];
+  const child =
+    '<!doctype html><iframe srcdoc="<p>made</p><script>window.n = 1</' +
+    'script>"></iframe><script>' +
+    'document.querySelector("iframe").onload = function () {' +
+    '  var at; try { at = this.contentWindow.location.href; } catch (e) { at = e.name; }' +
+    '  top.postMessage(at, "*"); };</' +
+    'script>';
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><html><body><script>' +
+        'const heard = () => new Promise((r) => (onmessage = (e) => r(e.data)));' +
+        '(async () => { for (const host of ["example.test", "other.test"]) {' +
+        '  const f = document.createElement("iframe"); f.src = "https://" + host + "/child.html";' +
+        '  let next = heard(); document.body.append(f); const first = await next;' +
+        '  next = heard(); f.contentWindow.frames[0].location = "about:srcdoc";' +
+        '  console.log(host + " " + first + " " + (await next)); f.remove();' +
+        '} })();</script></body></html>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+        fetch: async (request: FetchRequest): Promise<FetchResponse> => {
+          if (!/^https?:/.test(request.url)) throw new TypeError('failed');
+          return {
+            url: request.url,
+            status: 200,
+            statusText: 'OK',
+            redirected: false,
+            headers: [['content-type', 'text/html']],
+            body: child,
+          };
+        },
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 8000;
+  while (logs.length < 2 && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.deepEqual(logs, [
+    'example.test about:srcdoc about:srcdoc',
+    'other.test about:srcdoc SecurityError',
+  ]);
+});
+
 test("a frame's controls hold what they did once its history steps back to them, as a page's do", async () => {
   // HTML 7.4.1, persisted user state (WPT's selectedcontent-restore)
   const logs: string[] = [];

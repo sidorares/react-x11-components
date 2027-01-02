@@ -10178,7 +10178,8 @@ scroll at a document's load does not yet.
   could read. **But a page's own navigation to it is that error page**:
   only the attribute, a traversal and a reload make a srcdoc document, and
   a `location` or a `window.open()` of `about:srcdoc` is a network error
-  (WPT's about-srcdoc-navigation-blocked).
+  (WPT's about-srcdoc-navigation-blocked) — but from a document of its
+  container's origin while the frame shows its srcdoc, which loads it again.
   An entry of a frame's own session is at that address of the parent's, so
   what loads one again goes by `entryAddress`, or a srcdoc frame that reloads
   shows the page it is in.

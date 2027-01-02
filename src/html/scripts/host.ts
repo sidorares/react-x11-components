@@ -26395,7 +26395,14 @@ export class DomHost {
     // address to fetch
     if (
       url === 'about:srcdoc' &&
-      (how === 'traverse' || how === 'reload') &&
+      // and so is the address of the document it shows, set again by one of
+      // its container's origin, as Chrome loads it (WPT's
+      // grandparent_location_aboutsrcdoc); from any other document it is a
+      // network error
+      (how === 'traverse' ||
+        how === 'reload' ||
+        (at?.split('#')[0] === url &&
+          this._frameAsked.get(frame)?.origin === this._origin())) &&
       frame.name === 'iframe'
     ) {
       // of what the attribute said for that document, which may say another
