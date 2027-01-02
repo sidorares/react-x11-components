@@ -389,6 +389,17 @@ when:
     A page that observes none has none of its boxes looked at, so `buffered`
     answers what came since a page first observed them, where a browser has
     them from the page's start.
+  - **A `Profiler`** (JS Self-Profiling) samples the page's own JavaScript, where
+    its response says `Document-Policy: js-profiling`, or `js-profiling-mode=eager`
+    or `lazy`.
+    Any other page is refused with a `NotAllowedError`, and a worker goes by its
+    own script's response.
+    A trace names only the page's own functions: nothing of the application's, of
+    another document's, or of another origin's script that came with no CORS.
+    The least interval is 10 ms, and a trace holds 60,000 samples at most.
+    It costs some 10 to 30 ms to start and 20 to stop, and nothing to a page that
+    makes none.
+    On Bun, whose inspector does not say whose a function is, it is always refused.
   - **Long animation frames** (`long-animation-frame`) are told of from the first
     observer on too: a rendering update and the tasks before it that took 50 ms
     or more, with each script of 5 ms or more, what called it, and the style and
