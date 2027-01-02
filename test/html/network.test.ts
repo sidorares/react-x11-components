@@ -1715,6 +1715,13 @@ test('an image a server answers with an error status is its body where that is a
     element: new Element('img', {}),
   });
   assert.equal(picture?.kind, 'image');
+  // an `<object>` shows its fallback there (HTML 4.8.7; Acid3's test 16)
+  const held = await resources({
+    url: `${site}/picture/object`,
+    kind: 'image',
+    element: new Element('object', {}),
+  });
+  assert.equal(held, null);
   const page = await resources({
     url: `${site}/page404`,
     kind: 'image',

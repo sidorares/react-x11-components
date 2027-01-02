@@ -2585,8 +2585,14 @@ export class HtmlNetwork {
           this._forget(key, mine);
           // an image is decoded from whatever body it came with, a 404's
           // among them, as every engine draws one (HTML 4.8.4.3.4): what is
-          // a picture by its signature is the image, kept by nothing
-          if (fetched && kind === 'image' && startsAsRaster(fetched.bytes)) {
+          // a picture by its signature is the image, kept by nothing. But an
+          // `<object>`'s, which shows its fallback for a 404 (HTML 4.8.7)
+          if (
+            fetched &&
+            kind === 'image' &&
+            tag !== 'object' &&
+            startsAsRaster(fetched.bytes)
+          ) {
             return { fetched };
           }
           return fetched ? { status: fetched.status } : { refused: true };
