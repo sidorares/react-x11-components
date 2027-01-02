@@ -10,6 +10,8 @@
 import type { MediaVideoFrame } from './media-devices.js';
 import { toI420 } from './media-devices.js';
 
+declare const performance: { now(): number };
+
 export const CORRUPTION_DETECTION =
   'http://www.webrtc.org/experiments/rtp-hdrext/corruption-detection';
 
