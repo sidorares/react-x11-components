@@ -208,16 +208,18 @@ const take = (
   LOCKS.set(token, lock);
   return lock;
 };
-const lockOf = (token: string): Lock => {
+/** A lock by its token, which is a count anybody can guess: only who took it
+ *  may use it. */
+const lockOf = (token: string, owner: string): Lock => {
   const lock = LOCKS.get(token);
-  if (!lock) {
+  if (!lock || lock.owner !== owner) {
     throw new FsError('InvalidStateError', 'The handle is closed.');
   }
   return lock;
 };
-const release = (token: string): void => {
+const release = (token: string, owner: string): void => {
   const lock = LOCKS.get(token);
-  if (!lock) return;
+  if (!lock || lock.owner !== owner) return;
   LOCKS.delete(token);
   lock.file.locks.delete(token);
 };
@@ -225,9 +227,25 @@ const release = (token: string): void => {
 /** Every lock an owner holds let go, and what it observes: a worker that
  *  ended, a document that went. */
 export function releaseOwner(owner: string): void {
-  for (const [token, lock] of LOCKS) if (lock.owner === owner) release(token);
+  for (const [token, lock] of LOCKS)
+    if (lock.owner === owner) {
+      release(token, owner);
+    }
   WATCHES.delete(owner);
   DUE.delete(owner);
+}
+
+/** A writable stream over bytes that are in no tree, which the ops write to
+ *  as to any (`PickedFiles`), and what it came to, its lock let go. */
+export function openLoose(owner: string, bytes: Uint8Array): string {
+  const lock = take(newFile(), [], 'wfs:siloed', owner);
+  lock.swap = { bytes: bytes.slice(), size: bytes.length };
+  return lock.token;
+}
+export function takeLoose(token: string, owner: string): Uint8Array {
+  const { swap } = lockOf(token, owner);
+  release(token, owner);
+  return swap!.bytes.slice(0, swap!.size);
 }
 
 // --- `FileSystemObserver` ------------------------------------------------------------
@@ -458,18 +476,18 @@ export function opfsOp(
       return lock.token;
     }
     case 'wwrite': {
-      const lock = lockOf(a);
+      const lock = lockOf(a, owner);
       writeInto(lock.swap!, Number(b) || 0, fromBase64(c));
       return lock.swap!.size;
     }
     case 'wtruncate': {
-      const lock = lockOf(a);
+      const lock = lockOf(a, owner);
       truncateTo(lock.swap!, Number(b) || 0);
       return true;
     }
     case 'wclose': {
-      const lock = lockOf(a);
-      release(a);
+      const lock = lockOf(a, owner);
+      release(a, owner);
       const file = lock.file;
       const swap = lock.swap!;
       file.bytes = swap.bytes;
@@ -479,7 +497,7 @@ export function opfsOp(
       return true;
     }
     case 'wabort':
-      release(a);
+      release(a, owner);
       return true;
     // an access handle in `b`'s mode
     case 'sopen': {
@@ -488,7 +506,7 @@ export function opfsOp(
       return lock.token;
     }
     case 'sread': {
-      const file = lockOf(a).file;
+      const file = lockOf(a, owner).file;
       const at = Number(b) || 0;
       const length = Number(c) || 0;
       if (at >= file.size) return '';
@@ -497,7 +515,7 @@ export function opfsOp(
       );
     }
     case 'swrite': {
-      const { file, path } = lockOf(a);
+      const { file, path } = lockOf(a, owner);
       const data = fromBase64(c);
       writeInto(file, Number(b) || 0, data);
       touched(file);
@@ -505,16 +523,16 @@ export function opfsOp(
       return data.length;
     }
     case 'ssize':
-      return lockOf(a).file.size;
+      return lockOf(a, owner).file.size;
     case 'struncate': {
-      const { file, path } = lockOf(a);
+      const { file, path } = lockOf(a, owner);
       truncateTo(file, Number(b) || 0);
       touched(file);
       changed(root, 'modified', 'file', path);
       return true;
     }
     case 'sclose':
-      release(a);
+      release(a, owner);
       return true;
     case 'usage':
       return fileSystemUsage(origin);

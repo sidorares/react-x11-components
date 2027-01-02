@@ -315,6 +315,11 @@ export type {
   HtmlWalletRequest,
   HtmlLocalFont,
   HtmlContacts,
+  HtmlFilePickers,
+  HtmlPickedDirectory,
+  HtmlPickedEntry,
+  HtmlPickedFile,
+  HtmlPickerRequest,
   HtmlContact,
   HtmlContactAddress,
   HtmlContactProperty,
@@ -323,9 +328,12 @@ export type {
 export type {
   HtmlBluetooth,
   HtmlBluetoothAdvertisement,
+  HtmlBluetoothAttribute,
+  HtmlBluetoothCharacteristic,
   HtmlBluetoothConnection,
   HtmlBluetoothConnectionEvents,
   HtmlBluetoothDevice,
+  HtmlBluetoothProperty,
   HtmlBluetoothRequest,
 } from './bluetooth.js';
 export type {

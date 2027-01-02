@@ -467,6 +467,8 @@ interface CookieRequest {
   /** Whether it is held to be of another site whatever its site is: a shared
    *  worker's that has `SameSite=None` cookies alone. */
   crossSite?: boolean;
+  /** `CookieContext.crossAncestor`. */
+  crossAncestor?: boolean;
 }
 
 /** The header fields that make a request conditional: a page that sends
@@ -859,6 +861,9 @@ export interface HtmlPrefetchRequest {
   noVarySearchHint?: string | null;
   /** Its `Sec-Speculation-Tags`, where a rule set or a rule has a tag. */
   tags?: string | null;
+  /** Where a redirect is followed to, or null where the document that asked
+   *  may not connect there (`Connection-Allowlist`). */
+  nextHop?: (url: string) => string | null;
 }
 
 /** How long a prefetch is kept for a navigation to use: Chrome's five
@@ -1839,6 +1844,7 @@ export class HtmlNetwork {
                 topLevel: carrying.cookies.topLevel,
                 method,
                 top: carrying.cookies.site,
+                crossAncestor: carrying.cookies.crossAncestor,
                 storageAccess:
                   !!carrying.cookies.storageAccess &&
                   [...before, at].every(
@@ -3100,7 +3106,11 @@ export class HtmlNetwork {
       prefetched?: readonly number[];
       /** It is a prefetch (`prefetch`): its `Referer`, and the tags of the
        *  rules that asked for it. */
-      prefetch?: { referrer: string | null; tags: string | null };
+      prefetch?: {
+        referrer: string | null;
+        tags: string | null;
+        nextHop?: (url: string) => string | null;
+      };
       /** What a `blob:` URL named as the navigation began
        *  (`HtmlNavigationSource.blob`), which answers it. */
       blob?: { type: string; bytes: Uint8Array };
@@ -3315,6 +3325,7 @@ export class HtmlNetwork {
             }),
           ...clientHints,
         },
+        options.prefetch?.nextHop,
       );
     } catch (error) {
       stall.stop();
@@ -3395,6 +3406,7 @@ export class HtmlNetwork {
             prefetch: {
               referrer: request.referrer,
               tags: request.tags ?? null,
+              nextHop: request.nextHop,
             },
           })
       )
@@ -3591,6 +3603,8 @@ export class HtmlNetwork {
       /** The address whose site is its site for cookies, where `page` is
        *  not it (`FetchRequest.site`). */
       site?: string;
+      /** `FetchRequest.crossAncestor`. */
+      crossAncestor?: boolean;
       /** Whether its document has storage access
        *  (`FetchRequest.storageAccess`). */
       storageAccess?: boolean;
@@ -3854,6 +3868,7 @@ export class HtmlNetwork {
             // top-level `about:blank`'s site is its creator's, which the host
             // says (`FetchRequest.site`)
             site: request.opaqueOrigin ? null : (request.site ?? page),
+            crossAncestor: request.crossAncestor,
             topLevel: false,
             initiator: null,
             // a frame's navigation is same-site only where what started it is
