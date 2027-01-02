@@ -1469,6 +1469,49 @@ const LANE_BOXES = new WeakSet<Box>();
  *  follows, by the groups they are rooms in: taken after the last group. */
 const TRAILING_ROOMS = new WeakMap<Group[], Room[]>();
 
+/** Whether a break before or after an item of a box is its row's: a grid's,
+ *  or a flex box's of rows (CSS Grid 1, 12; CSS Flexbox 1, 10). */
+function ruledByRow(box: Box): boolean {
+  const { style } = box;
+  return style.grid ? !style.gridLanes || lanesAreRows(style) : flexRows(box);
+}
+
+/**
+ * Hand the breaks forced or avoided before the items that start a row to the
+ * row: to the first unit of each of them, so that they go together, whichever
+ * of them asked. Whether a break after the row is avoided.
+ */
+function rowRules(
+  row: { box: Box; units: Unit[] }[],
+  startOf: (item: { box: Box }) => number,
+  shunned: boolean,
+): boolean {
+  const starts = new Map<number, { box: Box; units: Unit[] }[]>();
+  for (const item of row) {
+    const at = Math.round(startOf(item) * 8);
+    const list = starts.get(at);
+    if (list) list.push(item);
+    else starts.set(at, [item]);
+  }
+  let avoided = shunned;
+  for (const at of [...starts.keys()].sort((a, b) => a - b)) {
+    const items = starts.get(at)!;
+    let forced = Infinity;
+    for (const { box, units } of items) {
+      avoided ||=
+        avoids(box.style.passive['break-before']) ||
+        (keeps(box) && startsWithBreak(box, avoids));
+      forced = Math.min(forced, units[0].forced ?? Infinity);
+    }
+    for (const { units } of items) {
+      units[0].avoid = avoided || undefined;
+      if (Number.isFinite(forced)) units[0].forced = forced;
+    }
+    avoided = false;
+  }
+  return row.some(({ box }) => avoids(box.style.passive['break-after']));
+}
+
 /**
  * The rows of a box whose items stand side by side, each item a lane of
  * the units it made: items whose extents overlap down the strip are one
@@ -1489,28 +1532,24 @@ function laneSets(
     const [box, from] = made[i];
     const to = i + 1 < made.length ? made[i + 1][1] : into.units.length;
     if (!flows(box) || to <= from) continue;
-    // an item a break is forced or avoided before or after has the rows
-    // go as their units do, where `fill` weighs those rules
-    // — but for one a break is only avoided before or after in a grid's
-    // lanes, which its lane weighs itself (`laneFill`; WPT's css-break/
-    // grid/grid-lanes/column-early-breaks-001)
-    const rules = box.style.passive;
+    // the rules of a grid's item or a wrapped flex box's are its row's
+    // (`rowRules`). A table row's cells' have the rows go as their units do,
+    // where `fill` weighs those rules, and so do column lanes' — but for a
+    // break only avoided there, which a lane weighs itself (`laneFill`; WPT's
+    // css-break/grid/grid-lanes/column-early-breaks-001)
     const around = box.parent?.style;
+    const ruled = !lines && !!box.parent && ruledByRow(box.parent);
     const lanesOwn = lines || (!!around?.gridLanes && !lanesAreRows(around));
     for (const side of ['break-before', 'break-after'] as const) {
-      const v = rules[side];
-      if (lines) continue;
-      // and but for one forced before or after a flex box's item, which is
-      // its line's (CSS Flexbox 1, 10): its first unit has it, which the
-      // row takes, and the line after it
-      if (box.parent && flexRows(box.parent) && forces(v)) continue;
+      const v = box.style.passive[side];
+      if (lines || ruled) continue;
       if (v !== undefined && v !== 'auto' && !(lanesOwn && avoids(v))) return;
     }
     // and so does one whose content starts with a forced break, which is
     // the row's to take (CSS Fragmentation 3, 3.1: a forced break at an
     // item's start goes out to the row; WPT's css-break/table/
     // break-before-table-cell-child). One later in it is its lane's own
-    if (!lines && startsWithForcedBreak(box)) return;
+    if (!lines && !ruled && startsWithForcedBreak(box)) return;
     items.push({ box, units: into.units.slice(from, to) });
   }
   if (lines) {
@@ -1563,7 +1602,12 @@ function laneSets(
   items.sort((a, b) => startOf(a) - startOf(b));
   let row: { box: Box; units: Unit[] }[] = [];
   let bottom = -Infinity;
+  /** Whether a break after the row before is avoided. */
+  let shunned = false;
   const close = (): void => {
+    if (row.length && row[0].box.parent && ruledByRow(row[0].box.parent)) {
+      shunned = rowRules(row, startOf, shunned);
+    }
     if (row.length > 1) {
       for (const item of row) LANE_BOXES.add(item.box);
       let top = Infinity;
