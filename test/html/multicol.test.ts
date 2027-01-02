@@ -8872,3 +8872,15 @@ test('an offset down a containing block counts a whole column for each it is in'
     cases.map(([, , said]) => said),
   );
 });
+
+test('a fieldset that is the columns has its legend over them, so a break before what comes first in them is none', async () => {
+  // WPT's css-overflow/scroll-markers/scroll-marker-group-014
+  const { node } = await render(
+    '<style>body{margin:0}fieldset{margin:0;border:0;padding:0;columns:2;' +
+      'column-fill:auto;gap:0;width:400px;height:100px}legend{height:16px}' +
+      'fieldset>div{break-before:column;height:20px}</style>' +
+      '<fieldset><legend>l</legend><div id="a"></div><div id="b"></div></fieldset>',
+  );
+  const el = view(node);
+  assert.deepStrictEqual([boxOf(el, 'a').x, boxOf(el, 'b').x], [0, 200]);
+});

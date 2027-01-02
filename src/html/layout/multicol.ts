@@ -359,6 +359,8 @@ interface Taken {
 }
 
 interface Gathered {
+  /** The multicol container whose content it is. */
+  root: Box;
   /** Where what is gathered starts down the strip: under the rows of columns
    *  before it, where spanners part them (`layoutRows`). */
   start: number;
@@ -977,7 +979,10 @@ function gather(
   // a fieldset's rendered legend, which is in its border (`placeLegend`)
   const placed = legendsPlaced.any ? LEGEND_PLACE.get(box) : undefined;
   const legend = placed?.legend;
-  if (placed && !placed.flipped) {
+  // — but not that of the columns' own fieldset, which is over them: a break
+  // before what comes first in them is none (WPT's css-overflow/
+  // scroll-markers/scroll-marker-group-014)
+  if (placed && !placed.flipped && box !== into.root) {
     const rest = children.some((c) => c !== legend && (flows(c) || c.isFloat));
     // no break falls in the border, nor in the legend: both go whole, ahead
     // of what the fieldset holds (WPT's css-break/fieldset-003, -004, -006)
@@ -3956,6 +3961,7 @@ export function layoutColumns(
   ROWS_CUT.delete(box);
   const gatherAll = (tall?: Set<Box>): Gathered => {
     const into: Gathered = {
+      root: box,
       start: from,
       units: [],
       lines: new Map(),
