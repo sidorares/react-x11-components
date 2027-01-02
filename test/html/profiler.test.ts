@@ -113,7 +113,8 @@ test('a trace has the page’s own frames and no name, place or path of anything
   );
   // another page's turn, while it samples
   b.engine.exec('shared(theirs);', 'https://b.test/run.js', 0);
-  a.engine.exec(STOP, 'https://a.test/stop.js', 0);
+  // sampled in itself every time, and not only where a runner is slow
+  a.engine.exec(`spin(30); ${STOP}`, 'https://a.test/stop.js', 0);
   a.engine.call('__drain', null);
   const text = logs.find((l) => l.startsWith('trace '))?.slice(6);
   assert.ok(text, logs.join('\n'));
@@ -131,7 +132,7 @@ test('a trace has the page’s own frames and no name, place or path of anything
   for (const resource of trace.resources) {
     assert.match(
       resource,
-      /^https:\/\/(a\.test\/(a|start|run)|cdn\.test\/lib)\.js$/,
+      /^https:\/\/(a\.test\/(a|start|run|stop)|cdn\.test\/lib)\.js$/,
     );
   }
   // a built-in is a name alone
