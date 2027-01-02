@@ -57,6 +57,7 @@ import {
 import type { ResourceKind } from '../network.js';
 import type { ResourceResult } from '../resources.js';
 import type { CorsMode } from '../url.js';
+import { trustworthy } from '../fetch-metadata.js';
 import { joinBytes, wholeBytes } from './host.js';
 import {
   corpBlocked,
@@ -191,6 +192,8 @@ export interface ServiceClientSeams {
   /** Its storage key (`DomHost.storageKey`). Absent, its origin. */
   storageKey?(): string;
   focused(): boolean;
+  /** When it last had the focus, a later one the larger; 0 for never. */
+  focusedSince?(): number;
   visibility(): string;
   /** Whether it is in the back-forward cache: no client a worker can reach. */
   frozen(): boolean;
@@ -223,6 +226,16 @@ export interface ServiceClientSeams {
   /** Whether another origin's `no-cors` response is kept from it
    *  (`DomHost.corpRefuses`). */
   corpRefuses?(corp: OpaqueCorp, destination: string, asked: string): boolean;
+}
+
+/** What a job comes to whose registration its origin's `Clear-Site-Data`
+ *  took meanwhile (Clear Site Data 4.2.3), an `unregister()` being a job of
+ *  its own, after it. */
+function clearedError(registration: Registration): JobError {
+  return new JobError(
+    'AbortError',
+    `Failed to register a ServiceWorker for scope ('${registration.scope}'): its origin's storage was cleared.`,
+  );
 }
 
 interface Version {
@@ -1801,6 +1814,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       if (job.kind === 'register') this._dropEmpty(registration);
       throw error;
     }
+    if (registration.uninstalling) throw clearedError(registration);
     registration.lastCheck = Date.now();
     if (
       newest &&
@@ -1828,6 +1842,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     if (!ran) {
       this._forget(version);
       this._dropEmpty(registration);
+      if (registration.uninstalling) throw clearedError(registration);
       throw new JobError(
         'TypeError',
         `Failed to register a ServiceWorker for scope ('${registration.scope}') with script ('${job.script}'): ServiceWorker script evaluation failed`,
@@ -2223,6 +2238,17 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         if (version) this._redundant(version);
       }
     }
+    // and one whose script is still to run is no worker of a registration
+    // yet: its thread ends, and the job that made it with it
+    for (const version of [...this._versions.values()]) {
+      if (!going.has(version.registration) || version.state !== 'parsed') {
+        continue;
+      }
+      const { started } = version;
+      version.started = null;
+      this._stop(version);
+      started?.(false);
+    }
   }
 
   /** Service Workers 1, "Soft Update": a navigation asks about its worker's
@@ -2268,7 +2294,10 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     const { resultingId, ...asked } = request;
     const resulting = request.prefetch ? '' : (resultingId ?? uuid());
     if (resulting) this.reserve(request.url, resulting);
-    const answered = await this._dispatch(
+    // and its worker's script is asked about after, one that answered with an
+    // error above all: a worker that breaks its pages is mended so (Service
+    // Workers 1, "Handle Fetch", its soft update)
+    return this._dispatch(
       version,
       // a navigation follows its redirects itself, so its request's mode is
       // `manual` (HTML 7.4.5, "create navigation params by fetching"), and a
@@ -2288,9 +2317,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       signal,
       resulting,
       registration.preload.enabled,
-    );
-    this._softUpdate(registration);
-    return answered;
+    ).finally(() => this._softUpdate(registration));
   }
 
   /** A subresource of a controlled client, or a worker's own script
@@ -3067,6 +3094,11 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
             (type === 'all' || client.seams.type === type) &&
             (m.includeUncontrolled || client.controller === version),
         );
+        // the windows that had the focus first, the last to have it ahead,
+        // and the rest in the order they were made (4.3.2, step 2.5)
+        const since = (client: ServiceClient): number =>
+          client.seams.focusedSince?.() ?? 0;
+        list.sort((a, b) => since(b) - since(a));
         answer({ clients: list.map((c) => this._clientView(c)) });
         return;
       }
@@ -3117,14 +3149,27 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           });
           return;
         }
-        let to: string;
+        // against the worker's own address, and nowhere a navigation would
+        // fail: `about:blank`, what no network has, and for a frame what its
+        // secure page may not hold (Service Workers 1, 4.2.10; Mixed
+        // Content 2, 4.3)
+        let to = '';
         try {
-          to = new URL(m.url!, client.url).href;
+          to = new URL(m.url!, version.url).href;
         } catch {
+          // no URL
+        }
+        if (
+          !/^https?:/i.test(to) ||
+          (client.seams.frameType() === 'nested' &&
+            /^http:/i.test(to) &&
+            !trustworthy(to) &&
+            trustworthy(client.url))
+        ) {
           answer({
             error: {
               name: 'TypeError',
-              message: 'The URL provided is invalid.',
+              message: `The client cannot be navigated to '${m.url}'.`,
             },
           });
           return;

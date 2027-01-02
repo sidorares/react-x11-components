@@ -2398,6 +2398,110 @@ test("a waiting worker's matchAll lists none of the clients the active one contr
   );
 });
 
+test("a worker's matchAll lists the windows in the order they last had the focus, navigate() goes nowhere a navigation would fail, and a container's method acts in its own realm", async (t) => {
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': `<!doctype html><iframe src="/sub/a"></iframe><iframe src="/sub/b"></iframe><iframe src="/sub/c"></iframe>
+        <p id="out"></p><script>
+        onload = function () {
+          var said = [];
+          [0, 2, 1].forEach(function (i) { frames[i].focus(); });
+          var channel = new MessageChannel();
+          navigator.serviceWorker.controller.postMessage({ port: channel.port2 }, [channel.port2]);
+          channel.port1.onmessage = function (e) {
+            said.push(e.data);
+            var theirs = frames[0].navigator.serviceWorker;
+            navigator.serviceWorker.register.call(theirs, 'own.js').then(function (r) {
+              said.push(new URL(r.scope).pathname);
+              return navigator.serviceWorker.getRegistration.call(theirs, 'deep');
+            }).then(function (r) {
+              said.push(new URL(r.scope).pathname);
+              return navigator.serviceWorker.register.call({}, 'own.js');
+            }).catch(function (e) { said.push(e.name); }).then(function () {
+              document.getElementById('out').textContent = said.join(', ');
+            });
+          };
+        };
+        </script>`,
+      '/sub/a': '<!doctype html><script>1</script>a',
+      '/sub/b': '<!doctype html><script>1</script>b',
+      '/sub/c': '<!doctype html><script>1</script>c',
+      '/sub/own.js': '',
+      '/sw.js': `self.onmessage = function (e) {
+        var port = e.data.port;
+        e.waitUntil(clients.matchAll().then(function (all) {
+          var text = all.map(function (c) { return c.url.split('/').pop(); }).join(' ');
+          return Promise.all(['about:blank', 'file:///', 'view-source://x'].map(function (to) {
+            return all[0].navigate(to).then(
+              function () { return 'went'; }, function (err) { return err.name; });
+          })).then(function (went) { port.postMessage(text + ': ' + went.join(' ')); });
+        }));
+      };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper, {}, false);
+  assert.equal(
+    await page.text('out'),
+    'b c a page: TypeError TypeError TypeError, /sub/, /sub/, TypeError',
+    page.logs.join('\n'),
+  );
+});
+
+test("a registration whose origin's storage is cleared as its script runs is aborted, and a worker that breaks its pages is asked about again", async (t) => {
+  const site = await serve(
+    {
+      '/page': `<!doctype html><p id="out"></p><script>
+        var sw = navigator.serviceWorker;
+        Promise.all([
+          sw.register('/loops.js').then(String, function (e) { return e.name; }),
+          fetch('/clear'),
+        ]).then(function (all) {
+          return sw.getRegistrations().then(function (left) {
+            document.getElementById('out').textContent = all[0] + ' ' + left.length;
+          });
+        });
+        </script>`,
+      '/loops.js': 'for (;;);',
+      '/clear': ['text/plain', '', { 'clear-site-data': '"storage"' }],
+      '/register': REGISTER,
+      '/broken': '<!doctype html><p id="out">shown</p>',
+      '/sw.js':
+        'onfetch = function (e) { e.respondWith(Promise.reject(new Error())); };',
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(await page.text('out'), 'AbortError 0', page.logs.join('\n'));
+  cleanup();
+  await installed(site, keeper, network);
+  site.pages.set('/sw.js', '');
+  await assert.rejects(show(site.url('/broken'), network, keeper));
+  const mended = async (): Promise<Shown> => {
+    for (const end = Date.now() + 15000; ;) {
+      try {
+        return await show(site.url('/broken'), network, keeper);
+      } catch (error) {
+        if (Date.now() > end) throw error;
+        await new Promise((go) => setTimeout(go, 20));
+      }
+    }
+  };
+  // asked about once, by the navigation that failed
+  for (const end = Date.now() + 15000; ;) {
+    if (site.asked.filter((path) => path === '/sw.js').length > 1) break;
+    assert.ok(Date.now() < end, 'its script was never asked for again');
+    await new Promise((go) => setTimeout(go, 10));
+  }
+  assert.equal(await (await mended()).text('out'), 'shown');
+});
+
 test("a frame the scope of a worker holds is that worker's client", async (t) => {
   const site = await serve(
     {

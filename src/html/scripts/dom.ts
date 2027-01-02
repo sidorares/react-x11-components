@@ -8768,6 +8768,8 @@ export function installDom(
       const get = d.get;
       const checked = function (this: Any): Any {
         if (!(this instanceof Interface)) {
+          const theirs = memberElsewhere(this, Interface.name, key, 'get');
+          if (theirs) return reflectApply(theirs, this, []);
           throw new TypeError('Illegal invocation');
         }
         return get.call(this);
@@ -8778,6 +8780,11 @@ export function installDom(
         const own = set;
         set = function (this: Any, v: Any): void {
           if (!(this instanceof Interface)) {
+            const theirs = memberElsewhere(this, Interface.name, key, 'set');
+            if (theirs) {
+              reflectApply(theirs, this, [v]);
+              return;
+            }
             throw new TypeError('Illegal invocation');
           }
           own.call(this, v);
@@ -8791,6 +8798,31 @@ export function installDom(
         set,
       });
     }
+  };
+  /** The member of the realm that made an object, where it is another realm's
+   *  of the page's: an interface's member called on a platform object is
+   *  that object's relevant realm's to run (Web IDL 3.7.6 and 3.7.7, whose
+   *  brand check any realm's object passes), and its class here is none of
+   *  its. Null for anything that is no such object. */
+  const memberElsewhere = (
+    self: Any,
+    named: string,
+    key: string,
+    kind: 'get' | 'set' | 'value',
+  ): Any => {
+    if (self === null || typeof self !== 'object') return null;
+    try {
+      let proto = Object.getPrototypeOf(self);
+      for (; proto; proto = Object.getPrototypeOf(proto)) {
+        const tag = Object.getOwnPropertyDescriptor(proto, Symbol.toStringTag);
+        if (tag?.value !== named) continue;
+        const member = Object.getOwnPropertyDescriptor(proto, key)?.[kind];
+        return typeof member === 'function' ? member : null;
+      }
+    } catch {
+      // a proxy's trap
+    }
+    return null;
   };
   /** An interface's operations as Web IDL has them: enumerable, and those
    *  `required` names throwing a `TypeError` where they are called with
@@ -8820,6 +8852,8 @@ export function installDom(
       // is called with to its arguments (Web IDL 3.7.6)
       const held = function (self: Any, args: Any[]): Any {
         if (!(self instanceof Interface)) {
+          const theirs = memberElsewhere(self, named, key, 'value');
+          if (theirs) return reflectApply(theirs, self, args);
           throw new TypeError(
             `Failed to execute '${key}' on '${named}': Illegal invocation`,
           );

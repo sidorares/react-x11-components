@@ -6052,6 +6052,9 @@ export class DomShared {
   /** The document each top-level document had the focus in last, which a
    *  window that closes gives it back to (`windowGoes`). */
   readonly lastIn = new WeakMap<Document, Document>();
+  /** When each document last came to have the focus, as a count. */
+  readonly focusTurns = new WeakMap<Document, number>();
+  focusTurn = 0;
   /** The host of each realm, by the document it is the realm of: where a
    *  window's events are dispatched, for a frame's document with no realm
    *  of its own the realm of the document its frame is in. */
@@ -12278,6 +12281,13 @@ export class DomHost {
     return this._s.focused ?? this._topOf(doc);
   }
 
+  /** When `doc` last came to have the focus, a later one the larger: 0 for
+   *  a frame's that never had it, and a top-level document has it as its
+   *  window opens. */
+  focusedSince(doc: Document): number {
+    return this._s.focusTurns.get(doc) ?? (this._topOf(doc) === doc ? 0.5 : 0);
+  }
+
   /**
    * The focus came to something in `doc`, or to `doc` itself. Where it was
    * in another document, that one's window hears `blur` and this one's
@@ -12299,6 +12309,7 @@ export class DomHost {
     this._s.focused = doc;
     this._s.lastIn.set(top, doc);
     if (was === doc) return;
+    this._s.focusTurns.set(doc, (this._s.focusTurn += 1));
     // what a document the focus goes down from had focused is its frame's
     // now (the focusing steps of a navigable set each ancestor's focused
     // area to its navigable container): it lets it go

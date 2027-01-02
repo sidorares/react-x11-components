@@ -1296,6 +1296,7 @@ export class ScriptRunner {
           this._link
             ? this._link.parent.host.focusedFrame === this._link.frame
             : !this.engine.frozen && !this._disposed,
+        focusedSince: () => this.host.focusedSince(this.host.document),
         visibility: () => (this.engine.frozen ? 'hidden' : 'visible'),
         frozen: () => this.engine.frozen,
         evict: () => this._letGo(),
