@@ -622,7 +622,6 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       'firstRenderTime',
       'rootElement',
       'lastPaintedElement',
-      'renderTime',
       'paintTime',
       'presentationTime',
     ],

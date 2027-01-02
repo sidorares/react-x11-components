@@ -68,6 +68,16 @@ test("a frame's long task is told to the documents around it, by whose it was", 
   );
 });
 
+test("a frame's own long task names the frame, to a document its parent shares an origin with", async () => {
+  const page = await scriptedPage(
+    `<iframe id="i" name="n" srcdoc="<script>${BUSY}
+      new PerformanceObserver(function (list) { var e = list.getEntries().find(function (e) { return e.name === 'self' && e.duration >= 90; });
+        if (!e) return; var a = e.attribution[0]; parent.console.log('out ' + [a.containerType, a.containerId, a.containerName].join()); }).observe({ type: 'longtask' });
+      setTimeout(function () { busy(95); }, 50);</script>"></iframe>`,
+  );
+  assert.equal(await page.until('out '), 'iframe,i,n');
+});
+
 drawn(
   'an element with an elementtiming is timed as it first shows its image and its text, and no other is',
   async () => {

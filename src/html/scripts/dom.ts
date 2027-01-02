@@ -34024,7 +34024,10 @@ export function installDom(
       const name = kind === 'v' ? 'video' : 'audio';
       const source = call('mdElement', name, `${ask.width}x${ask.height}`);
       if (typeof source !== 'number') continue;
-      c.tracks.push(streamsOf.track(name, source, '', false));
+      // another origin's video gives its capture no frame, and the track of
+      // it says so (Media Capture from DOM Elements, 2.1)
+      const opaque = !ask.stream && call('image', el._id, 'clean') === false;
+      c.tracks.push(streamsOf.track(name, source, '', opaque));
     }
     // the streams change at once where nothing ended, and where tracks
     // did, in a task of their own after each has told it
@@ -75944,6 +75947,8 @@ export function installDom(
     unlock(): void {}
   }
   handlers(ScreenOrientation, ['change']);
+  idlAttributes(ScreenOrientation);
+  idlOperations(ScreenOrientation, { lock: 1 }, ['lock']);
   const screenOrientation = new ScreenOrientation();
   // read once as the realm is made: how the screen is turned now, which a
   // turn is told against (`DomHost.screenTurned`), whether or not the page

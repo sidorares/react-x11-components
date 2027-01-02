@@ -1866,13 +1866,15 @@ export class ScriptRunner {
           to === this || (ours !== 'null' && ours === to.host.origin);
         const at = line.indexOf(to);
         const below = to !== this && at >= 0;
-        const above = up(to).includes(this);
-        // the frame it ran in, which one beside it is told of as well
-        const beside = same && to !== this && !above;
+        const above = to !== this && up(to).includes(this);
+        // the frame it ran in, which that document and one beside it are told
+        // of as well where the frame's own document is of their origin
+        const beside =
+          same && !above && this._link?.parent.host.origin === ours;
         const held = below
           ? (same ? this : line[at + 1])._link!.frame
           : beside
-            ? (this._link?.frame ?? null)
+            ? this._link!.frame
             : null;
         const attr = (name: string): string => held?.attribs[name] ?? '';
         const origin = same ? 'same-origin' : 'cross-origin';
