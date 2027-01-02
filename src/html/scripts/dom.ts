@@ -85949,7 +85949,13 @@ export function installDom(
     from: string,
     nested: boolean,
   ): void => {
-    const left = forgottenEntries.get(frame) ?? [];
+    // but what it had past where it was, which the push clears (HTML
+    // 7.4.2.3.3): kept, the next step back counted one entry too many, found
+    // none that far in the frame's session, and loaded a `srcdoc` entry's
+    // address, which is the page's
+    const left = (forgottenEntries.get(frame) ?? []).filter(
+      (e) => (e.step ?? 0) <= jointStep,
+    );
     const leftStep = unseenSteps.get(frame)?.at(-1) ?? childStartStep(frame);
     const shown =
       !left.length && from

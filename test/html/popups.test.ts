@@ -3266,6 +3266,10 @@ test("a srcdoc document keeps the base the document around it had as it was made
           next = heard(); f.contentWindow.postMessage('go', '*'); await next;
           next = heard(); history.back(); await next;
           next = heard(); f.contentWindow.postMessage('ask', '*'); console.log('again ' + await next);
+          // and a second time, past the entry the first step back left
+          next = heard(); f.contentWindow.postMessage('go', '*'); await next;
+          next = heard(); history.back(); await next;
+          next = heard(); f.contentWindow.postMessage('ask', '*'); console.log('twice ' + await next);
         })();
       `),
     { [`${APP}other`]: page("parent.postMessage('other', '*');") },
@@ -3279,6 +3283,7 @@ test("a srcdoc document keeps the base the document around it had as it was made
   assert.equal(await s.until('page '), 'true');
   assert.equal(await s.until('made '), 'base https://victim.test/');
   assert.equal(await s.until('again '), 'base https://victim.test/');
+  assert.equal(await s.until('twice '), 'base https://victim.test/');
 });
 
 test("a popup another window sends to about:blank is that window's origin and base: its opener of another origin gets nothing of it, whatever it replaces, where the window that sent it there scripts it", async () => {
