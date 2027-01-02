@@ -1645,12 +1645,6 @@ async function show(element: React.ReactElement | null): Promise<void> {
           });
     const { windowNode } = harness as { windowNode?: unknown };
     if (windowNode) oneFrameAtATime(windowNode as FrameNode);
-    // a display at 60Hz, as the browsers wpt.fyi runs have: the 16 ms a window
-    // that knows none takes makes fifteen frames 240 ms, and a test that
-    // waits them for a wheel's gesture to be over found it under way
-    const paced = (windowNode as { window?: { frameInterval?: number } } | null)
-      ?.window;
-    if (paced?.frameInterval === 16) paced.frameInterval = 1000 / 60;
     // the in-process server has no platform codecs, so a page's peer
     // connections would offer no H.264, which WPT's WebRTC tests and Interop
     // 2026 count: react-x11/test's codecs stand in for VideoToolbox, Annex-B
@@ -2507,6 +2501,12 @@ async function perform(
     server.injectPointerMove(Math.round(px), Math.round(py));
   };
   tagInput(harness?.window);
+  // a command's scroll is a gesture of its own, as chromedriver's begins and
+  // ends one: a wheel says neither, and core latches turns 250 ms apart
+  const { events } = ((harness as { windowNode?: unknown })?.windowNode ??
+    {}) as { events?: { _wheelGesture?: unknown } };
+  if (events && actions.some((s) => s.actions.some((a) => a.type === 'scroll')))
+    events._wheelGesture = null;
   for (let tick = 0; tick < ticks; tick++) {
     let lifted = false;
     // a tick takes as long as its longest pause, counted from its start and

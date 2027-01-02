@@ -2018,18 +2018,12 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     controlOf: forms.controlOf,
     onDropFiles: props.onDropFiles,
   });
-  // Whether a report's widgets are still to come, which a page's frame waits
-  // for as it waits for a paint (`paintOwed`): the render that mounts them is
-  // a task on, and core lays them out in the window's frame after it, before
-  // which a text area has nothing to scroll.
-  const mounting = React.useRef(false);
   live.current = {
     forms,
     stops,
     onLink: followed,
     onDownload,
     drag: drag.external,
-    mounting,
   };
   // what a script focused before anything could take it takes it from the
   // render that mounts a widget or a stop for it, however long that is: no
@@ -2057,26 +2051,8 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
   // is. Same split as `<Flow onNodeBodies>`, and for the same reason — a
   // painted control is a picture of a control.
   const handleControls = React.useCallback((rects: ControlRect[]) => {
-    mounting.current = true;
     setControls(rects);
   }, []);
-  const onPaint = React.useRef(props._onPaint);
-  onPaint.current = props._onPaint;
-  React.useLayoutEffect(() => {
-    if (!mounting.current) return;
-    const window = (
-      viewNode.current?.root as {
-        window?: { requestAnimationFrame?(step: () => void): unknown };
-      } | null
-    )?.window;
-    const mounted = () => {
-      mounting.current = false;
-      onPaint.current?.();
-    };
-    if (!onPaint.current || !window?.requestAnimationFrame) {
-      mounting.current = false;
-    } else window.requestAnimationFrame(mounted);
-  }, [controls]);
 
   // a `<link>`'s sheet applied, or not to be had, and what an `<img>` came
   // to: told as the page's `load` or `error` at the element, after the fact
@@ -2558,9 +2534,7 @@ export function makeHtmlHandle(
     rememberSizes: () => nodeRef.current?.rememberSizes(),
     paintTiming: () => nodeRef.current?.paintTiming() ?? null,
     framePeriod: () => nodeRef.current?.framePeriod() ?? null,
-    paintOwed: () =>
-      !!nodeRef.current?.paintOwed() ||
-      !!nodeRef.current?.interactive?.mounting(),
+    paintOwed: () => nodeRef.current?.paintOwed() ?? false,
     layoutShift: () => nodeRef.current?.layoutShift() ?? null,
     timeWork: (told) => nodeRef.current?.timeWork(told),
     contentCandidates: () => nodeRef.current?.contentCandidates() ?? [],
@@ -2969,7 +2943,6 @@ interface Live {
   onLink?: (href: string, ev: X11MouseEvent<DrawnNode>) => void;
   onDownload?: HtmlDownloadHandler;
   drag: ReturnType<typeof useDocumentDrag>['external'];
-  mounting: React.RefObject<boolean>;
 }
 
 /** The node core's window has focused, where the element is in a window. */
@@ -3201,7 +3174,6 @@ function documentInteraction(
     activeElement: () =>
       activeOf(live.current?.forms.owed() ?? owner(focusedNode(view.current))),
     focusLost: () => live.current?.forms.lost() ?? null,
-    mounting: () => !!live.current?.mounting.current,
     focusOwed: () => live.current?.forms.owed() ?? null,
     // a stop's element, where the page's focus is the stop's: not the
     // stand-in's, whose element is a focus owed, nor a widget's

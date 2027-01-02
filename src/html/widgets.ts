@@ -390,14 +390,14 @@ export const CLICK_SLOP = 4;
 
 /** Whether core's window has a node focused, where the element is in one:
  *  its event manager is on its `root`, which core's declarations leave out. */
-function coreFocused(view: HtmlViewNode | null): boolean {
+function coreFocused(view: HtmlViewNode | null): DrawnNode | null {
   const root = (view as unknown as { root?: unknown } | null)?.root as
-    | { events?: { focused?: { destroyed?: boolean } | null } }
+    | { events?: { focused?: (DrawnNode & { destroyed?: boolean }) | null } }
     | null
     | undefined;
   // what it has just taken down is still said to have it
   const focused = root?.events?.focused;
-  return !!focused && !focused.destroyed;
+  return focused && !focused.destroyed ? focused : null;
 }
 
 /** How long a validation message stays, as a browser's bubble does. */
@@ -1616,10 +1616,21 @@ export function useForms(options: FormsOptions): Forms {
     // nothing of
     const field = widgets.fieldOf(el) as
       (TextInputNode & Pick<ElementNode, 'contentBox'>) | null;
-    if (!field) return null;
+    const area = tagOf(el) === 'textarea';
+    const owed = area ? scrollOwed.get(el) : undefined;
+    if (owed || !field) {
+      // where the widget will be put, no further than the text reaches
+      const box = owed && view.current?.clientBoxOf(el);
+      if (!box) return null;
+      const reach = (to = 0, far = 0): number =>
+        Math.max(0, Math.min(Math.abs(to), far));
+      return {
+        along: reach(owed.x, (box.scrollWidth ?? box.width) - box.width),
+        down: reach(owed.y, (box.scrollHeight ?? box.height) - box.height),
+      };
+    }
     // core keeps how far it has scrolled to itself, and says where it draws
     // what the field holds: past the start edge by as far as it scrolled
-    const area = tagOf(el) === 'textarea';
     const rects = field.textRangeRects(
       0,
       area ? 1 : (field.textContent() ?? '').length,
@@ -1631,8 +1642,27 @@ export function useForms(options: FormsOptions): Forms {
         ? Math.max(...rects.map((r) => r.x + r.width)) - x - width
         : x - Math.min(...rects.map((r) => r.x));
     const scale = field.scale || 1;
+    // and an `<input>` goes to its caret as it paints, and to its start once
+    // it has lost the focus: where that paint will have it is where it is to
+    // a page, whose frame may come before the window's
+    let chased = over;
+    const caret = selectingField(field);
+    if (!area && coreFocused(view.current) !== field) chased = 0;
+    else if (!area && caret) {
+      const { start, end, direction } = selectionOf(caret);
+      const value = field.textContent() ?? '';
+      const to = value.slice(0, direction === 'backward' ? start : end);
+      const at = field.textCaretRect([...to].length);
+      // core keeps two pixels for the caret itself
+      const room = width - 2 * scale;
+      const from = at && at.x - x;
+      if (from !== null && (from < 0 || from > room)) {
+        const by = from < 0 ? from : from - room;
+        chased += field.direction === 'rtl' ? -by : by;
+      }
+    }
     return {
-      along: Math.max(0, over / scale),
+      along: Math.max(0, chased / scale),
       down: area ? Math.max(0, (y - rects[0].y) / scale) : 0,
     };
   };
@@ -2586,7 +2616,11 @@ function renderControl(
 ): ReactNode {
   const { forms } = ctx;
   const el = rect.element;
-  const key = `${rect.kind}:${ctx.widgets.idOf(el)}`;
+  // a number's field has its spin buttons beside it, so one whose `type`
+  // comes to be a number's is another widget: one box for both kept the box
+  // and lost the field in it, and the focus with it, unheard (`gone`)
+  const spun = tagOf(el) === 'input' && inputType(el) === 'number';
+  const key = `${rect.kind}${spun ? '-spun' : ''}:${ctx.widgets.idOf(el)}`;
   const disabled = isDisabled(el);
   const readOnly = attr(el, 'readonly') !== undefined;
   // The element's, handed to each widget: core shows the deepest node's, and

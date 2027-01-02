@@ -128,7 +128,7 @@ test('a field keeps the focus as a script changes its type, whatever its widget 
        var tick = function () { return new Promise(function (r) { requestAnimationFrame(function () { requestAnimationFrame(r); }); }); };
        addEventListener('load', async function () {
          var lost = [];
-         for (var k = 0; k < 4; k++) for (var [from, to] of [['submit', 'text'], ['text', 'color'], ['image', 'text'], ['text', 'image']]) {
+         for (var k = 0; k < 4; k++) for (var [from, to] of [['submit', 'text'], ['text', 'color'], ['image', 'text'], ['text', 'image'], ['text', 'number'], ['number', 'text']]) {
            var i = document.createElement('input');
            i.type = from; document.body.append(i); i.focus();
            i.onblur = function () { lost.push('blur'); };
@@ -178,5 +178,32 @@ test('an animation of an element put in as the one before it ended tells its sta
   assert.deepEqual(
     logs.filter((l) => l !== 'paint'),
     ['lost 0', 'done'],
+  );
+});
+
+test('a text field and a text area say where they are scrolled to as a script asks, before any paint puts them there', async () => {
+  const logs = await onDisplay(
+    16,
+    `<input id="i" style="width:60px;font-family:monospace"><div id="d"></div>
+     <script>
+       addEventListener('load', function () { setTimeout(function () {
+         i.value = 'veryveryveryveryverylongvalue'; i.focus();
+         i.setSelectionRange(i.value.length, i.value.length);
+         var end = i.scrollLeft;
+         i.setSelectionRange(0, 0);
+         console.log('field ' + (end > 50) + ' ' + i.scrollLeft);
+         var t = document.createElement('textarea');
+         t.rows = 2; t.value = 'a\\nb\\nc\\nd\\ne\\nf\\ng\\nh';
+         d.append(t); t.scrollTop = 1000;
+         var far = t.scrollTop;
+         console.log('area ' + (far > 0) + ' ' + (Math.abs(far - (t.scrollHeight - t.clientHeight)) <= 1));
+         console.log('done');
+       }, 100); });
+     </script>`,
+    0,
+  );
+  assert.deepEqual(
+    logs.filter((l) => l !== 'paint'),
+    ['field true 0', 'area true true', 'done'],
   );
 });
