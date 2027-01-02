@@ -4736,6 +4736,8 @@ function withDeclaration(
   name: string,
   value: string,
   priority: Primitive,
+  /** Set where the block's declarations come out as they went in. */
+  unchanged?: { same: boolean },
 ): string | null {
   name = blockName(name);
   const closed = closeBrackets(value);
@@ -4789,6 +4791,18 @@ function withDeclaration(
       );
     });
   kept.splice(at < 0 || moves ? kept.length : at, 0, ...set);
+  if (unchanged) {
+    unchanged.same =
+      kept.length === decls.length &&
+      kept.every((d, i) => {
+        const was = decls[i];
+        return (
+          d.prop === was.prop &&
+          d.value === was.value &&
+          d.important === was.important
+        );
+      });
+  }
   return serializeDeclarations(kept);
 }
 
@@ -13726,22 +13740,19 @@ export class DomHost {
         const value = isQuirksDocument(this._ownerOf(el))
           ? quirkyLength(text(b), text(c))
           : text(c);
+        const unchanged = { same: false };
         const written = withDeclaration(
           this._inlineStyle(el) ?? null,
           text(b),
           value,
           d,
+          unchanged,
         );
         if (written === null) return null;
         // a declaration set as it was, or a property removed that was not
         // there, changes nothing, and no record says it did (CSSOM 6.7.2:
         // only an update runs "update style attribute")
-        if (
-          written ===
-          serializeDeclarations(declarationsIn(this._inlineStyle(el)))
-        ) {
-          return null;
-        }
+        if (unchanged.same) return null;
         // the attribute is the block serialized, the empty one included
         el.attribs.style = written;
         // what CSSOM wrote is no inline content a policy holds back (CSP
