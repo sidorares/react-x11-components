@@ -28,6 +28,7 @@ import { relayedUsb } from './usb.js';
 import { MLProxy } from './ml-relay.js';
 import { addKeySecret } from './subtle.js';
 import { remoteDatabases } from './idb-remote.js';
+import type { DatabasesAsk } from './idb-remote.js';
 import { FsError } from './opfs.js';
 import {
   MODULE_ACCEPT,
@@ -584,21 +585,31 @@ seams.blobMade = (url, type, base64) =>
   tell({ kind: 'blob', url, type, base64 });
 seams.blobRevoked = (url) => tell({ kind: 'blob', url });
 
+function askDatabases(ask: DatabasesAsk, bucket?: number): unknown {
+  const id = ++syncSeq;
+  sync.postMessage({ id, databases: ask, bucket });
+  const answer = waitFor(
+    (m): m is { id: number; value?: unknown; failed?: string; kind?: string } =>
+      (m as { id?: number }).id === id,
+    performance.now() + 60_000,
+  );
+  if (!answer) throw new Error('The databases did not answer.');
+  if (answer.failed !== undefined) {
+    throw answer.kind
+      ? new FsError(answer.kind, answer.failed)
+      : new Error(answer.failed);
+  }
+  return answer.value;
+}
 /** Its IndexedDB databases, where the page process keeps them. */
 if (threadData.databases) {
-  seams.databases = remoteDatabases((ask) => {
-    const id = ++syncSeq;
-    sync.postMessage({ id, databases: ask });
-    const answer = waitFor(
-      (m): m is { id: number; value?: unknown; failed?: string } =>
-        (m as { id?: number }).id === id,
-      performance.now() + 60_000,
-    );
-    if (!answer) throw new Error('The databases did not answer.');
-    if (answer.failed !== undefined) throw new Error(answer.failed);
-    return answer.value;
-  }, threadData.databases.blobs);
+  seams.databases = remoteDatabases(
+    (ask) => askDatabases(ask),
+    threadData.databases.blobs,
+  );
 }
+seams.bucketDatabases = (bucket) =>
+  remoteDatabases((ask) => askDatabases(ask, bucket), false);
 
 seams.opfs = (origin, op, a, b, c) => {
   const id = ++syncSeq;

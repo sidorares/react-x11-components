@@ -6184,9 +6184,24 @@ tell.
 `SecurityError`, and `estimate()`, `persisted()` and `persist()` reject with a
 `TypeError`.
 
-**What is not here.** Storage buckets (`navigator.storageBuckets`),
-`FileSystemObserver`, and a file system that survives the process, which a
-profile does not keep yet.
+**`navigator.storageBuckets` keeps stores apart by name** (Storage Buckets), in
+a window and in every kind of worker.
+`open(name, { quota, expires, durability })` answers a bucket with an
+`indexedDB`, a `caches`, a `locks` and a file system of its own, shared by every
+document and worker of the storage key that opens it.
+`delete(name)` takes all of it at once, and a bucket made again under the name
+is another.
+A bucket's quota holds what its files, its caches and its databases come to
+together, each file counting 150 bytes more, and what does not fit is a
+`QuotaExceededError`.
+A bucket past its `expires` is gone at the next ask of any bucket.
+Buckets last as long as the process, whatever a profile keeps, and `persist()`
+of one answers `false`.
+A deleted bucket's methods reject with an `UnknownError`, as Chrome's do, where
+the specification has an `InvalidStateError`.
+
+**What is not here.** A file system that survives the process, which a profile
+does not keep yet.
 
 ## Forms
 

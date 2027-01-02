@@ -50,10 +50,10 @@ export interface CachesInternals {
   caches: unknown;
   /** What the storage key's caches and service worker registrations hold, in
    *  bytes, for `navigator.storage.estimate()`. */
-  /** A storage access handle's: its origin's own. */
-  firstCaches(): unknown;
+  /** A storage access handle's: its origin's own. And a bucket's. */
+  firstCaches(mark?: string): unknown;
   usage(
-    first?: boolean,
+    first?: boolean | string,
   ): Promise<{ caches: number; serviceWorkerRegistrations?: number }>;
 }
 
@@ -85,7 +85,7 @@ export function installCaches(deps: CachesDeps): CachesInternals {
   /** Asks the host, and what it answers. */
   const pending = new Map<number, { resolve: Any; reject: Any }>();
   let nextAsk = 1;
-  const ask = (message: Any, first = false): Any =>
+  const ask = (message: Any, first: boolean | string = false): Any =>
     new P((resolve: Any, reject: Any) => {
       const n = nextAsk;
       nextAsk += 1;
@@ -216,8 +216,8 @@ export function installCaches(deps: CachesDeps): CachesInternals {
   class Cache {
     _name: string;
     /** Whether it is a storage access handle's: its origin's own. */
-    _first: boolean;
-    constructor(key?: Any, name?: Any, first = false) {
+    _first: boolean | string;
+    constructor(key?: Any, name?: Any, first: boolean | string = false) {
       if (key !== KEY) throw new TypeError('Illegal constructor');
       this._name = name;
       this._first = first;
@@ -402,8 +402,8 @@ export function installCaches(deps: CachesDeps): CachesInternals {
   }
 
   class CacheStorage {
-    _first: boolean;
-    constructor(key?: Any, first = false) {
+    _first: boolean | string;
+    constructor(key?: Any, first: boolean | string = false) {
       if (key !== KEY) throw new TypeError('Illegal constructor');
       this._first = first;
     }
@@ -485,7 +485,7 @@ export function installCaches(deps: CachesDeps): CachesInternals {
     CacheStorage,
     Cache,
     caches: new CacheStorage(KEY),
-    firstCaches: () => new CacheStorage(KEY, true),
+    firstCaches: (mark) => new CacheStorage(KEY, mark ?? true),
     usage: (first = false) =>
       ask({ op: 'usage' }, first).then((answer: Any) => answer.usage),
   };

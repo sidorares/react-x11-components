@@ -167,17 +167,19 @@ export function releaseLock(origin: string, id: number, client: string): void {
   }
   processQueues(table);
 }
-/** Everything a realm held and waited for, as it goes. */
-export function releaseClient(origin: string, client: string): void {
-  const table = TABLES.get(origin);
-  if (!table) return;
-  table.held = table.held.filter((r) => r.client !== client);
-  for (const [name, queue] of table.queues) {
-    const stays = queue.filter((r) => r.client !== client);
-    if (stays.length) table.queues.set(name, stays);
-    else table.queues.delete(name);
+/** Everything a realm held and waited for, as it goes: of its storage key,
+ *  and of each bucket and each storage access handle of it. */
+export function releaseClient(client: string): void {
+  const other = (r: LockRequest): boolean => r.client !== client;
+  for (const table of TABLES.values()) {
+    table.held = table.held.filter(other);
+    for (const [name, queue] of table.queues) {
+      const stays = queue.filter(other);
+      if (stays.length) table.queues.set(name, stays);
+      else table.queues.delete(name);
+    }
+    processQueues(table);
   }
-  processQueues(table);
 }
 /** What `query()` answers, as plain data. */
 export function queryLocks(origin: string): string {

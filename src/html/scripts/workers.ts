@@ -79,6 +79,7 @@ import type {
   HtmlPressureSource,
 } from '../devices.js';
 import type { ChannelRelay } from './peers.js';
+import { bucketDatabases, bucketKey } from './buckets.js';
 import { answerDatabases } from './idb-remote.js';
 import type { DatabasesAsk } from './idb-remote.js';
 import { FsError, opfsOp, releaseOwner } from './opfs.js';
@@ -436,7 +437,7 @@ type SyncAsk =
   | { id: number; opfs: [string, string, string, string, string] }
   /** An op on the store its IndexedDB databases are kept in
    *  (`PageWorkersSeams.databases`). */
-  | { id: number; databases: DatabasesAsk }
+  | { id: number; databases: DatabasesAsk; bucket?: number }
   /** A blob URL the worker's page made (`PageWorkersSeams.blob`). */
   | { id: number; blob: string }
   /** Whether the page's pressure source is supported (`pressure.ts`). */
@@ -535,7 +536,7 @@ interface Running {
    *  starts one: what each is known by there, and here. */
   /** The clients the worker's locks went by, and their origins: let go of
    *  as its thread ends. */
-  lockClients: Map<string, string>;
+  lockClients: Set<string>;
   /** Its `BroadcastChannel`s, closed as its thread ends. */
   channels: Map<number, { key: string; end: ChannelEnd }>;
   /** The platform's codecs the worker has open. */
@@ -993,7 +994,7 @@ export class PageWorkers implements PageWorkersLike {
       sockets: null,
       ml: null,
       nested: null,
-      lockClients: new Map(),
+      lockClients: new Set(),
       channels: new Map(),
       codecs: null,
       usb: new Map(),
@@ -1026,9 +1027,7 @@ export class PageWorkers implements PageWorkersLike {
         running.nested!.workers.end(sub);
       }
       releaseOwner(owner);
-      for (const [client, origin] of running.lockClients) {
-        releaseClient(origin, client);
-      }
+      for (const client of running.lockClients) releaseClient(client);
       for (const context of running.gl.values()) context.dispose();
       running.gl.clear();
       running.text?.destroy();
@@ -1085,20 +1084,18 @@ export class PageWorkers implements PageWorkersLike {
       }
       if ('databases' in m) {
         try {
+          const key = init.storage ?? init.origin;
+          const bucket = m.bucket ? bucketKey(key, m.bucket) : '';
+          const store = bucket ? bucketDatabases(bucket) : databases;
           answer({
             id: m.id,
-            value:
-              databases &&
-              answerDatabases(
-                databases,
-                init.storage ?? init.origin,
-                m.databases,
-              ),
+            value: store && answerDatabases(store, bucket || key, m.databases),
           });
         } catch (error) {
           answer({
             id: m.id,
             failed: String((error as Error)?.message ?? error),
+            ...(error instanceof FsError && { kind: error.kind }),
           });
         }
         return;
@@ -1777,7 +1774,7 @@ export class PageWorkers implements PageWorkersLike {
       releaseLock(origin, id, client);
       return null;
     }
-    running.lockClients.set(client, origin);
+    running.lockClients.add(client);
     const tell = (message: ToWorker): void => {
       if (this._running.get(worker) === running)
         running.thread.postMessage(message);

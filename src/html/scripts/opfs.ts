@@ -15,6 +15,8 @@
 // Every op is synchronous and answers a primitive, or throws an `FsError` the
 // host hands the page as a `DOMException` of its kind.
 
+import { bucketOp, bucketStands, holdToQuota } from './buckets.js';
+
 type Primitive = string | number | boolean | null | undefined;
 
 /** An error the page is handed as a `DOMException` of this kind. */
@@ -59,6 +61,10 @@ interface Lock {
   path: string[];
   /** A writable's swap file, which its close commits. */
   swap?: { bytes: Uint8Array; size: number };
+  /** The storage key whose quota it writes against, and its file system: an op
+   *  on a lock names the lock alone, which may be a storage bucket's. */
+  origin?: string;
+  root?: FsDir;
 }
 
 const SYSTEMS = new Map<string, FsDir>();
@@ -248,6 +254,27 @@ export function takeLoose(token: string, owner: string): Uint8Array {
   return swap!.bytes.slice(0, swap!.size);
 }
 
+/** An origin's file system let go of whole: a storage bucket deleted. */
+export const forgetFileSystem = (origin: string): void => {
+  SYSTEMS.delete(origin);
+};
+
+/** What each entry counts beside its bytes against a bucket's quota, as
+ *  Chrome counts one, or files of nothing are made without end. */
+const ENTRY_SIZE = 150;
+const entriesIn = (dir: FsDir): number => {
+  let count = 0;
+  for (const child of dir.children.values()) {
+    count += 1 + (child.kind === 'directory' ? entriesIn(child) : 0);
+  }
+  return count;
+};
+/** Throws where a storage bucket has no room for a file to grow by `more`. */
+const roomFor = ({ origin, root }: Lock, more: number): void => {
+  if (!origin || !root || more <= 0) return;
+  holdToQuota(origin, more + entriesIn(root) * ENTRY_SIZE);
+};
+
 // --- `FileSystemObserver` ------------------------------------------------------------
 
 /** A change as an observer's realm is told of it: which observation it is of,
@@ -343,6 +370,8 @@ export function opfsOp(
   c = '',
   tell?: (changes: string) => void,
 ): Primitive {
+  if (op === 'bucket') return bucketOp(origin, a, b, c);
+  bucketStands(origin);
   const root = rootOf(origin);
   switch (op) {
     // an entry of a directory, `c` its kind, made where `c` ends in `+`
@@ -469,6 +498,7 @@ export function opfsOp(
     case 'wopen': {
       const file = fileAt(root, pathOf(a));
       const lock = take(file, pathOf(a), `wfs:${b || 'siloed'}`, owner);
+      Object.assign(lock, { origin, root });
       lock.swap =
         c === 'keep'
           ? { bytes: file.bytes.slice(0, file.size), size: file.size }
@@ -490,10 +520,11 @@ export function opfsOp(
       release(a, owner);
       const file = lock.file;
       const swap = lock.swap!;
+      roomFor(lock, swap.size - file.size);
       file.bytes = swap.bytes;
       file.size = swap.size;
       touched(file);
-      changed(root, 'modified', 'file', lock.path);
+      changed(lock.root ?? root, 'modified', 'file', lock.path);
       return true;
     }
     case 'wabort':
@@ -503,6 +534,7 @@ export function opfsOp(
     case 'sopen': {
       const file = fileAt(root, pathOf(a));
       const lock = take(file, pathOf(a), `sah:${b || 'readwrite'}`, owner);
+      Object.assign(lock, { origin, root });
       return lock.token;
     }
     case 'sread': {
@@ -515,20 +547,24 @@ export function opfsOp(
       );
     }
     case 'swrite': {
-      const { file, path } = lockOf(a, owner);
+      const lock = lockOf(a, owner);
+      const { file, path } = lock;
       const data = fromBase64(c);
+      roomFor(lock, (Number(b) || 0) + data.length - file.size);
       writeInto(file, Number(b) || 0, data);
       touched(file);
-      changed(root, 'modified', 'file', path);
+      changed(lock.root ?? root, 'modified', 'file', path);
       return data.length;
     }
     case 'ssize':
       return lockOf(a, owner).file.size;
     case 'struncate': {
-      const { file, path } = lockOf(a, owner);
+      const lock = lockOf(a, owner);
+      const { file, path } = lock;
+      roomFor(lock, (Number(b) || 0) - file.size);
       truncateTo(file, Number(b) || 0);
       touched(file);
-      changed(root, 'modified', 'file', path);
+      changed(lock.root ?? root, 'modified', 'file', path);
       return true;
     }
     case 'sclose':

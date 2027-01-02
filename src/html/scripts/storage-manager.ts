@@ -54,11 +54,20 @@ export interface StorageManagerDeps {
   /** What else this storage key keeps, for `estimate()`: IndexedDB's bytes,
    *  and the Cache API's and the service worker registrations', which a
    *  worker's page process holds. */
-  idbUsage(first: boolean): number;
-  cacheUsage(first: boolean): Promise<{
+  idbUsage(first: boolean | string): number;
+  cacheUsage(first: boolean | string): Promise<{
     caches: number;
     serviceWorkerRegistrations?: number;
   }>;
+  /** The stores of the storage bucket `mark` names, and `gone`'s error where
+   *  it was deleted; and a navigator's document, and whether one is fully
+   *  active. */
+  bucketStores(
+    mark: string,
+    gone: () => unknown,
+  ): { indexedDB: unknown; caches: unknown; locks: unknown };
+  docOf(navigator: object): unknown;
+  active(document: unknown): boolean;
   /** What a callback of the page's threw, reported. */
   report(fn: unknown, error: unknown): void;
   /** `fn` in a task the user agent queues, which is no timer's. */
@@ -69,6 +78,8 @@ export function installStorageManager(D: StorageManagerDeps): {
   interfaces: Record<string, unknown>;
   /** The navigator's `storage`, made the first time it is asked for. */
   storage(): unknown;
+  /** And its `storageBuckets`, one a navigator. */
+  buckets(navigator: object): unknown;
   /** What only a dedicated worker has: the sync access handle. */
   dedicatedWorker(): Record<string, unknown>;
   /** What only a window has: `persist()`. */
@@ -318,7 +329,7 @@ export function installStorageManager(D: StorageManagerDeps): {
   /** An entry's name, which a root's path has none of. */
   const nameAt = (path: string[]): string => {
     const name = path[path.length - 1] ?? '';
-    return name === FIRST ? '' : name;
+    return name[0] === FIRST ? '' : name;
   };
   /** A UUID made from a kind and a path, as Chrome's `getUniqueId()` is the
    *  same for every handle to one entry and another for another kind. */
@@ -1298,10 +1309,15 @@ export function installStorageManager(D: StorageManagerDeps): {
   /** Whether the origin is opaque, which has no storage at all. */
   const opaque = (): boolean => opfs('opaque') === true;
   const QUOTA = 10 * 1024 ** 3;
-  /** What this storage key keeps, or its origin's own key (`first`). */
-  const estimated = (first: boolean): Promise<Any> => {
+  /** What this storage key keeps, its origin's own key (`first`), or the
+   *  storage bucket `first` marks. */
+  const estimated = (
+    first: boolean | string,
+    quota: number = QUOTA,
+  ): Promise<Any> => {
+    const root = typeof first === 'string' ? FIRST + first : FIRST;
     const fileSystem =
-      Number(opfs('usage', first ? pathText([FIRST]) : undefined)) || 0;
+      Number(opfs('usage', first ? pathText([root]) : undefined)) || 0;
     const indexedDB = D.idbUsage(first);
     return D.cacheUsage(first).then((kept) => {
       const caches = kept.caches || 0;
@@ -1312,7 +1328,7 @@ export function installStorageManager(D: StorageManagerDeps): {
       if (caches) usageDetails.caches = caches;
       if (workers) usageDetails.serviceWorkerRegistrations = workers;
       return {
-        quota: QUOTA,
+        quota,
         usage: fileSystem + indexedDB + caches + workers,
         usageDetails,
       };
@@ -1371,6 +1387,157 @@ export function installStorageManager(D: StorageManagerDeps): {
   };
   let manager: Any = null;
 
+  // --- storage buckets (Storage Buckets API) -----------------------------------------
+
+  /** A bucket's number at the host, which its stores are marked by. */
+  const BUCKETS = new WeakMap<object, { name: string; id: string; on: Any }>();
+  /** Each `storageBuckets`' navigator, and each navigator's. */
+  const BUCKET_MANAGERS = new WeakMap<object, object>();
+  const NAV_BUCKETS = new WeakMap<object, Any>();
+  const bucketOf = (self: Any): { name: string; id: string; on: Any } => {
+    const bucket = BUCKETS.get(self);
+    if (!bucket) throw typeError('Illegal invocation');
+    return bucket;
+  };
+  /** What a bucket is now; throws where it was deleted. */
+  const bucketNow = (self: Any): Any =>
+    JSONparse(opfs('bucket', 'info', bucketOf(self).id));
+  const time = (value: Any): number => {
+    const ms = Number(value);
+    if (ms - ms !== 0) throw typeError('The expiration is not finite.');
+    return ms;
+  };
+  const shelf = (self: Any, name?: Any): string => {
+    const nav = BUCKET_MANAGERS.get(self);
+    if (!nav) throw typeError('Illegal invocation');
+    const on = D.docOf(nav);
+    if (on && !D.active(on)) throw typeError('The document is not active.');
+    if (opaque()) throw dom('SecurityError', 'Access to storage is denied.');
+    const text = `${name}`;
+    if (name !== undefined && !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(text)) {
+      throw typeError(`The bucket name '${text}' is not a valid name.`);
+    }
+    return text;
+  };
+  class StorageBucketManager {
+    constructor(token: Any = undefined) {
+      if (token !== TOKEN) throw illegal();
+    }
+    open(name: Any, options: Any = {}): Promise<Any> {
+      return settle(() => {
+        if (!arguments.length) {
+          throw argumentsRequired('open', 'StorageBucketManager', 1, 0);
+        }
+        const named = shelf(this, `${name}`);
+        const asked: Any = {};
+        const given = options ?? {};
+        const { durability, expires, quota } = given;
+        if (durability !== undefined) {
+          const how = `${durability}`;
+          if (how !== 'strict' && how !== 'relaxed') {
+            throw typeError(`'${how}' is not a valid StorageBucketDurability.`);
+          }
+          asked.strict = how === 'strict';
+        }
+        if (expires !== undefined) {
+          asked.expires = time(expires);
+          if (asked.expires < Date.now()) {
+            throw typeError('The expiration is in the past.');
+          }
+        }
+        if (quota !== undefined) {
+          asked.quota = Math.trunc(Number(quota));
+          if (!(asked.quota > 0 && asked.quota <= Number.MAX_SAFE_INTEGER)) {
+            throw typeError('The quota is out of range.');
+          }
+        }
+        const id = opfs('bucket', 'open', named, JSONstringify(asked));
+        const bucket = new StorageBucket(TOKEN);
+        const gone = (): Any => {
+          try {
+            bucketNow(bucket);
+            return null;
+          } catch (error) {
+            return error;
+          }
+        };
+        const on = D.bucketStores(`b${id}`, gone);
+        BUCKETS.set(bucket, { name: named, id: `${id}`, on });
+        return bucket;
+      });
+    }
+    keys(): Promise<Any> {
+      return settle(() => {
+        shelf(this);
+        return JSONparse(opfs('bucket', 'keys'));
+      });
+    }
+    delete(name: Any): Promise<void> {
+      return settle(() => {
+        if (!arguments.length) {
+          throw argumentsRequired('delete', 'StorageBucketManager', 1, 0);
+        }
+        opfs('bucket', 'delete', shelf(this, `${name}`));
+      });
+    }
+  }
+  class StorageBucket {
+    constructor(token: Any = undefined) {
+      if (token !== TOKEN) throw illegal();
+    }
+    get name(): string {
+      return bucketOf(this).name;
+    }
+    get indexedDB(): Any {
+      return bucketOf(this).on.indexedDB;
+    }
+    get caches(): Any {
+      return bucketOf(this).on.caches;
+    }
+    get locks(): Any {
+      return bucketOf(this).on.locks;
+    }
+    // no origin's storage is kept from eviction here, as `persist()` of the
+    // default bucket says
+    persist(): Promise<boolean> {
+      return settle(() => !bucketNow(this));
+    }
+    persisted(): Promise<boolean> {
+      return settle(() => !bucketNow(this));
+    }
+    estimate(): Promise<Any> {
+      return settle(() => {
+        const { quota } = bucketNow(this);
+        return estimated(
+          `b${bucketOf(this).id}`,
+          quota === null ? QUOTA : Math.min(quota, QUOTA),
+        );
+      });
+    }
+    durability(): Promise<string> {
+      return settle(() => (bucketNow(this).strict ? 'strict' : 'relaxed'));
+    }
+    setExpires(expires: Any): Promise<void> {
+      return settle(() => {
+        if (!arguments.length) {
+          throw argumentsRequired('setExpires', 'StorageBucket', 1, 0);
+        }
+        opfs('bucket', 'expire', bucketOf(this).id, time(expires));
+      });
+    }
+    expires(): Promise<number | null> {
+      return settle(() => bucketNow(this).expires);
+    }
+    getDirectory(): Promise<Any> {
+      return settle(() => {
+        const root = [`${FIRST}b${bucketOf(this).id}`];
+        // rejects where the bucket was deleted
+        opfs('usage', pathText(root));
+        return handleOf('directory', root);
+      });
+    }
+  }
+
   // Web IDL's shape: an attribute an accessor, every member enumerable, and
   // the interfaces' names and lengths as their bindings have them
   const webIdl = (Kind: Any): void => {
@@ -1401,6 +1568,9 @@ export function installStorageManager(D: StorageManagerDeps): {
     [FileSystemSyncAccessHandle, 'read', 1],
     [FileSystemSyncAccessHandle, 'write', 1],
     [FileSystemSyncAccessHandle, 'truncate', 1],
+    [StorageBucketManager, 'open', 1],
+    [StorageBucketManager, 'delete', 1],
+    [StorageBucket, 'setExpires', 1],
   ];
   for (const [Kind, key, length] of lengths) {
     defineProperty(Kind.prototype[key], 'length', { value: length });
@@ -1413,6 +1583,8 @@ export function installStorageManager(D: StorageManagerDeps): {
     FileSystemSyncAccessHandle,
     FileSystemObserver,
     StorageManager,
+    StorageBucketManager,
+    StorageBucket,
   ]) {
     webIdl(Kind);
   }
@@ -1421,11 +1593,21 @@ export function installStorageManager(D: StorageManagerDeps): {
   return {
     interfaces: {
       StorageManager,
+      StorageBucketManager,
+      StorageBucket,
       FileSystemHandle,
       FileSystemFileHandle,
       FileSystemDirectoryHandle,
       FileSystemWritableFileStream,
       FileSystemObserver,
+    },
+    buckets(nav: object) {
+      let made = NAV_BUCKETS.get(nav);
+      if (!made) {
+        NAV_BUCKETS.set(nav, (made = new StorageBucketManager(TOKEN)));
+        BUCKET_MANAGERS.set(made, nav);
+      }
+      return made;
     },
     changed,
     storage() {
@@ -1450,6 +1632,7 @@ export function installStorageManager(D: StorageManagerDeps): {
     },
     worker() {
       delete (StorageManager.prototype as Any).persist;
+      delete (StorageBucket.prototype as Any).persist;
     },
     handles: {
       picked: ({ r, k, n }) =>
