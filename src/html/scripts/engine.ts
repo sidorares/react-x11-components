@@ -98,6 +98,7 @@ import { installPayment } from './payment.js';
 import { installPrivateTokens } from './private-tokens.js';
 import { installSpeech } from './speech.js';
 import { installWebNN } from './webnn.js';
+import { RealmProfiler } from './profiler.js';
 import { webnnOperations } from './webnn-ops.js';
 import { installMediaRecorder } from './mediarecorder.js';
 import { installCsp } from './csp-page.js';
@@ -2471,7 +2472,7 @@ export class ScriptEngine {
     if (compiled) {
       const mark = this._enter();
       const entered = began ? taskClock.now() : 0;
-      if (muted) this._ranMuted = true;
+      if (muted) this._noteMuted(url);
       if (muted) quiet(true);
       const outer = this.scriptUrl;
       this.scriptUrl = String(url);
@@ -2560,6 +2561,7 @@ export class ScriptEngine {
     }
     const initiating = this._initiating;
     if (initiator) this._initiating = initiator;
+    if (muted) this._noteMuted(url);
     if (muted) quiet(true);
     try {
       compiled.runInContext(this._context, UNDECORATED);
@@ -3342,6 +3344,32 @@ export class ScriptEngine {
     return this._ranMuted;
   }
   private _ranMuted = false;
+  /** The names such scripts were compiled under (`RealmProfiler`). */
+  private readonly _mutedScripts = new Set<string>();
+  private _noteMuted(url: string): void {
+    this._ranMuted = true;
+    this._mutedScripts.add(String(url).replace(/\s/g, '%20'));
+  }
+
+  /** A sampler of the realm's own functions, which a page's `Profiler` is;
+   *  null where there can be none. */
+  profiler(
+    interval: number,
+    most: number,
+    full: () => void,
+  ): RealmProfiler | null {
+    return RealmProfiler.start(
+      {
+        mark: (filename) =>
+          new vm.Script('(() => {})', { filename }).runInContext(this._context),
+        muted: (name) => this._mutedScripts.has(name),
+        ranMuted: () => this._ranMuted,
+      },
+      interval,
+      most,
+      full,
+    );
+  }
 
   /** Whether any of the first `upTo` rejections waits to be told. */
   rejectionsOwed(upTo: number): boolean {

@@ -572,6 +572,7 @@ import {
 } from './ranges.js';
 import type { CharacterData } from './ranges.js';
 import { linkOpener, linkTarget, navigableFor } from './target.js';
+import type { RealmProfiler } from './profiler.js';
 import { parseWindowFeatures } from '../popups.js';
 import type { HtmlNavigationSource, HtmlPopup, HtmlPopups } from '../popups.js';
 import type { PopupAsk, WindowGroup, windowOps } from './popups.js';
@@ -1082,6 +1083,9 @@ export interface WorkerInit {
    *  is a blob or `data:` URL takes, and which a dedicated worker's own
    *  response has to answer with a policy of its own. */
   embedder?: EmbedderPolicy;
+  /** Whether its owner may make a `Profiler` (`DomHost.profiles`), as a
+   *  worker whose script is a blob or `data:` URL then may. */
+  profiles?: boolean;
   /** The policy-controlled features a worker's realm can use that its
    *  owner's document may not: a dedicated worker's policy is its owner's
    *  (Permissions Policy, 9.10). */
@@ -5414,6 +5418,12 @@ export interface Entries {
   tellRejections?(upTo: number): boolean;
   /** Whether a script whose errors are muted has run (`ScriptEngine`). */
   ranMuted?(): boolean;
+  /** A sampler of the realm's functions (`ScriptEngine.profiler`). */
+  profiler?(
+    interval: number,
+    most: number,
+    full: () => void,
+  ): RealmProfiler | null;
   /** Whether any of the first `upTo` is yet to be told. */
   rejectionsOwed?(upTo: number): boolean;
   /** Whether the realm is in the back-forward cache (`ScriptEngine.frozen`). */
@@ -7553,6 +7563,10 @@ export class DomHost {
   /** The headers of the response this document came in, which its
    *  declared Permissions Policy is read from (`_declaredPolicy`). */
   documentHeaders: [string, string][] = [];
+  /** Whether its Document Policy lets it make a `Profiler`. */
+  profiles = false;
+  /** Those under way, or full and yet to be stopped, by number. */
+  private readonly _profilers = new Map<number, RealmProfiler>();
   /** The document's embedder policy (HTML 7.1.4): its response's
    *  `Cross-Origin-Embedder-Policy` over a secure context, or, for a
    *  document of no response of its own, that of the one that made it. A
@@ -11020,6 +11034,8 @@ export class DomHost {
     this._preloads.clear();
     // a page's own notifications go with it (Notifications API, 2.4)
     for (const shown of this._shown.values()) closeShown(shown);
+    for (const made of this._profilers.values()) made.stop();
+    this._profilers.clear();
     // and what it kept the screen on for (Screen Wake Lock, 8.3)
     this._wakeLetGo();
     this._shown.clear();
@@ -15511,6 +15527,7 @@ export class DomHost {
           ...(this.csp.upgrades && { upgrades: true }),
           ...(this.prohibitsMixedContent() && { mixed: true }),
           embedder: this.embedderPolicy,
+          ...(this.profiles && { profiles: true }),
           refused: init.shared
             ? handed.withheld
             : WORKER_FEATURES.filter(
@@ -21215,6 +21232,41 @@ export class DomHost {
     ],
     // and the cross-origin isolated capability of this realm's document, or
     // of one of its frames' it runs, or of a worker (HTML 8.1.3.2)
+    // a page's `Profiler`: made, its number and the interval it samples at,
+    // or nothing where the document may make none
+    [
+      'profilerStart',
+      function (op, a, b, c, d) {
+        if (!this.profiles) return null;
+        const id = Number(a);
+        const made = this.entries?.profiler?.(Number(b), Number(c), () => {
+          if (!this._disposed) this.entries?.call('__profilerFull', id);
+        });
+        if (!made) return null;
+        this._profilers.set(id, made);
+        return made.interval;
+      },
+    ],
+    // and stopped, its trace as JSON, on the page's clock
+    [
+      'profilerStop',
+      function (op, a, b, c, d) {
+        const made = this._profilers.get(Number(a));
+        this._profilers.delete(Number(a));
+        if (!made) return null;
+        const trace = made.stop();
+        const isolated = this._crossOriginIsolated();
+        // as coarse as its clock is (HR Time 3, 4.3)
+        const per = isolated ? 200 : 10;
+        for (const sample of trace.samples) {
+          sample.timestamp =
+            Math.floor((sample.timestamp - this.clockFrom) * per) / per;
+          // only an isolated page is told what the engine was at
+          if (!isolated) delete sample.marker;
+        }
+        return JSON.stringify(trace);
+      },
+    ],
     [
       'htmlInCanvas',
       function () {
