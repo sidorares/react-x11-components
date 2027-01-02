@@ -48,6 +48,7 @@ import type { installMachineApis } from './machine-apis.js';
 import type { installShapedText } from './shaped-text.js';
 import type { installPeripheralApis } from './peripheral-apis.js';
 import type { installBluetoothApis } from './bluetooth-apis.js';
+import type { DeviceIdl, installDeviceIdl } from './device-idl.js';
 import type { installUsbApis } from './usb-apis.js';
 import type { installSensors } from './sensors.js';
 import type { installPressure } from './pressure.js';
@@ -157,6 +158,7 @@ export function installDom(
   peripheralApisApi: typeof installPeripheralApis,
   machineApisApi: typeof installMachineApis,
   shapedTextApi: typeof installShapedText,
+  deviceIdlApi: typeof installDeviceIdl,
   usbApisApi: typeof installUsbApis,
   bluetoothApisApi: typeof installBluetoothApis,
   sensorsApi: typeof installSensors,
@@ -79990,6 +79992,7 @@ export function installDom(
   const usbIsView = ArrayBuffer.isView;
   const usbStringify = JSON.stringify;
   let usbMade: ReturnType<typeof installUsbApis> | null = null;
+  let deviceIdl: DeviceIdl | null = null;
   const usbDeps = () => ({
     call: call as Any,
     EventTarget,
@@ -79999,9 +80002,14 @@ export function installDom(
     Map,
     Uint8Array: UsbBytes,
     DataView: UsbView,
-    isView: usbIsView,
+
     stringify: usbStringify,
-    idlAttributes,
+    idl: (deviceIdl ??= deviceIdlApi({
+      Promise: UsbPromise,
+      Uint8Array: UsbBytes,
+      isView: usbIsView,
+      idlAttributes,
+    })),
     handlerProperty,
     fire: (target: Any, event: Any) => {
       dispatch(target, asTrusted(event));

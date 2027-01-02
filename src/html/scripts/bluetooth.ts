@@ -15,6 +15,7 @@ import type {
   HtmlBluetoothDevice,
 } from '../bluetooth.js';
 import type { HtmlAbortSignal } from '../devices.js';
+import { DeviceError, DeviceGrants, deviceFailure } from './device-grants.js';
 
 declare const AbortController: new () => {
   signal: HtmlAbortSignal;
@@ -81,24 +82,6 @@ export const BLUETOOTH_BLOCKLIST: ReadonlyMap<
  *  a device is. */
 const IBEACON = { companyIdentifier: 0x4c, prefix: [0x02], mask: [0xff] };
 
-/** An error a page is told by its name. */
-class BluetoothError extends Error {
-  constructor(name: string, message: string) {
-    super(message);
-    this.name = name;
-  }
-}
-
-const NAMES = new Set([
-  'AbortError',
-  'InvalidStateError',
-  'NetworkError',
-  'NotAllowedError',
-  'NotFoundError',
-  'NotSupportedError',
-  'SecurityError',
-]);
-
 const blocklisted = (uuid: string): boolean =>
   BLUETOOTH_BLOCKLIST.get(uuid) === 'all';
 
@@ -164,17 +147,7 @@ interface Grant {
   services: Set<string>;
 }
 
-/** The grants of each seam, by origin: every `<Html>` handed one seam shares
- *  what its user chose, as tabs of a browser do. In memory alone. */
-const GRANTS = new WeakMap<HtmlBluetooth, Map<string, Grant[]>>();
-
-const grantsOf = (seam: HtmlBluetooth, origin: string): Grant[] => {
-  let byOrigin = GRANTS.get(seam);
-  if (!byOrigin) GRANTS.set(seam, (byOrigin = new Map()));
-  let grants = byOrigin.get(origin);
-  if (!grants) byOrigin.set(origin, (grants = []));
-  return grants;
-};
+const GRANTS = new DeviceGrants<HtmlBluetooth, Grant>();
 
 /** A document's connection to a device, or one on its way. */
 interface Link {
@@ -231,14 +204,7 @@ export class PageBluetooth {
     }
     void this._answer(what, args).then(
       (value) => this._send({ id, value }),
-      (error: unknown) => {
-        const name = error instanceof Error ? error.name : '';
-        this._send({
-          id,
-          error: NAMES.has(name) ? name : 'NetworkError',
-          message: error instanceof Error ? error.message : String(error),
-        });
-      },
+      (error: unknown) => this._send({ id, ...deviceFailure(error) }),
     );
   }
 
@@ -256,7 +222,7 @@ export class PageBluetooth {
 
   private _grants(): Grant[] {
     const seam = this._seam();
-    return seam ? grantsOf(seam, this._origin) : [];
+    return seam ? GRANTS.of(seam, this._origin) : [];
   }
 
   private _described(grant: Grant): BluetoothDescribed {
@@ -286,7 +252,7 @@ export class PageBluetooth {
         return null;
       }
     }
-    throw new BluetoothError('NotSupportedError', 'Not supported.');
+    throw new DeviceError('NotSupportedError', 'Not supported.');
   }
 
   private async _request(
@@ -299,7 +265,7 @@ export class PageBluetooth {
         f.services?.some((s) => blocklisted(s)) ||
         f.manufacturerData?.some((m) => asksForBeacons(m, this._bytes))
       ) {
-        throw new BluetoothError(
+        throw new DeviceError(
           'SecurityError',
           'requestDevice() called with a filter containing a blocklisted UUID or manufacturer data. https://goo.gl/4NeimX',
         );
@@ -307,7 +273,7 @@ export class PageBluetooth {
     }
     const seam = this._seam();
     if (!seam || !(await this._available())) {
-      throw new BluetoothError(
+      throw new DeviceError(
         'NotFoundError',
         'Bluetooth adapter not available.',
       );
@@ -330,12 +296,12 @@ export class PageBluetooth {
     }
     // what the chooser answers has to be one it may give
     if (!chosen || this._disposed || !matches(chosen)) {
-      throw new BluetoothError(
+      throw new DeviceError(
         'NotFoundError',
         'User cancelled the requestDevice() chooser.',
       );
     }
-    const grants = grantsOf(seam, this._origin);
+    const grants = GRANTS.of(seam, this._origin);
     let grant = grants.find((g) => g.device.id === chosen.id);
     if (!grant) {
       grant = {
@@ -359,7 +325,7 @@ export class PageBluetooth {
   private async _connect(args: Record<string, unknown>): Promise<null> {
     const grant = this._grants().find((g) => g.d === args.d);
     if (!grant) {
-      throw new BluetoothError(
+      throw new DeviceError(
         'SecurityError',
         'The origin is not allowed to access the device.',
       );
@@ -387,7 +353,7 @@ export class PageBluetooth {
       if (!current()) {
         // let go of while it was on its way: it is nobody's
         connection.disconnect();
-        throw new BluetoothError(
+        throw new DeviceError(
           'NetworkError',
           'Bluetooth Device is no longer in range.',
         );
