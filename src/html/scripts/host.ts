@@ -33286,6 +33286,8 @@ export class DomHost {
     tell: (message) => {
       if (!this._disposed) this.entries?.call('__machine', message);
     },
+    owner: () => this._lockClient,
+    told: (file) => this._toldFile(file),
   });
   private _createCredential(
     authenticators: readonly VirtualAuthenticator[],
