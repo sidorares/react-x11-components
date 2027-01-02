@@ -25,6 +25,7 @@ import type {
 } from '../../src/html/index.js';
 import type { HtmlPermissionState } from '../../src/html/permissions.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { MemoryIndexedDB } from '../../src/html/scripts/idb-memory.js';
 import { framingRefused } from '../../src/html/scripts/framing.js';
 import { DomHost, DomShared } from '../../src/html/scripts/host.js';
 import type {
@@ -2273,6 +2274,13 @@ test("storage access is the host's to decide: a top-level or same-site document 
   assert.equal(other.bridge('storageAccess', 'request', 1, 2), 'denied');
   assert.equal(other.bridge('permission', 'storage-access'), 'prompt');
   assert.equal(other.bridge('storageAccess', 'has', 1, 0), false);
+  // nor is there anything to ask for where the jar holds no cookies back
+  const seams = (other as unknown as { _seams: { cookies?: CookieJar } })
+    ._seams;
+  seams.cookies = new CookieJar();
+  assert.equal(other.bridge('storageAccess', 'has', 1, 0), true);
+  seams.cookies = new CookieJar({ thirdParty: false });
+  assert.equal(other.bridge('storageAccess', 'has', 1, 0), false);
   // asked behind a press, and granted by the user
   delete states['storage-access'];
   assert.equal(other.bridge('storageAccess', 'request', 1, 3), 'asking');
@@ -3357,6 +3365,137 @@ test("a blob URL is read and revoked by the frames of its storage key, and not b
     'revoked',
     'gone',
   ]);
+});
+
+test("a frame the user lets in is handed its origin's own stores, each apart from its partition's, and one it did not ask for is refused", async () => {
+  // Extending the Storage Access API to Non-Cookie Storage; WPT's
+  // storage-access-api/storage-access-beyond-cookies.*
+  const page = await scene(
+    `<iframe src="${OTHER}around"></iframe>
+     <script>
+       onstorage = function (e) { if (e.key === 'back') console.log('page heard', e.newValue, e.storageArea === localStorage); };
+       (async function () {
+         localStorage.setItem('k', 'page'); sessionStorage.setItem('k', 'page');
+         await caches.open('box');
+         var root = await navigator.storage.getDirectory();
+         var file = await (await root.getFileHandle('f', { create: true })).createWritable();
+         await file.write('file'); await file.close();
+         await new Promise(function (go) {
+           var open = indexedDB.open('db', 3);
+           open.onupgradeneeded = function () { open.result.createObjectStore('s').put('kept', 1); };
+           open.onsuccess = function () { open.result.close(); go(); };
+         });
+         navigator.locks.request('lock', function () { return new Promise(function () {}); });
+         new BroadcastChannel('c').onmessage = function (e) { console.log('channel', e.data); };
+         var blob = URL.createObjectURL(new Blob(['blob']));
+         onmessage = function (e) {
+           if (e.data === 'ready') frames[0][0].postMessage(blob, '*');
+           else if (e.data === 'set') localStorage.setItem('sent', 'here');
+           else console.log(e.data);
+         };
+         frames[0].postMessage('go', '*');
+       })();
+     </script>`,
+    {
+      [`${OTHER}around`]: `<!doctype html><script>
+        onmessage = function () {
+          var f = document.createElement('iframe'); f.src = '${APP}inner'; document.body.append(f);
+        };</script><body>`,
+      [`${APP}inner`]: `<!doctype html><script>
+        var say = function () { top.postMessage([].join.call(arguments, ' '), '*'); };
+        var read = function (url) { return fetch(url).then(function (r) { return r.text(); }, function () { return 'none'; }); };
+        var fails = function (p) { return p.then(function () { return 'ok'; }, function (e) { return e.name; }); };
+        onmessage = async function (e) {
+          try {
+            say('blob before', await read(e.data));
+            say('empty', await fails(document.requestStorageAccess({})));
+            var some = await document.requestStorageAccess({ localStorage: true });
+            try { some.caches; } catch (e) { say('unasked', e.name); }
+            var all = await document.requestStorageAccess({ all: true });
+            say(all instanceof StorageAccessHandle, all.localStorage === some.localStorage);
+            say('local', all.localStorage.getItem('k'), localStorage.getItem('k'));
+            say('session', all.sessionStorage.getItem('k'), sessionStorage.getItem('k'));
+            say('caches', await all.caches.has('box'), await caches.has('box'));
+            var root = await all.getDirectory();
+            say('files', root.name === '', await (await (await root.getFileHandle('f')).getFile()).text(),
+              await fails(navigator.storage.getDirectory().then(function (d) { return d.getFileHandle('f'); })));
+            say('usage', (await all.estimate()).usage > 0, (await navigator.storage.estimate()).usage);
+            say('dbs', JSON.stringify(await all.indexedDB.databases()), (await indexedDB.databases()).length);
+            await new Promise(function (go) {
+              var open = all.indexedDB.open('db');
+              open.onsuccess = function () {
+                var db = open.result, get = db.transaction('s', 'readwrite').objectStore('s');
+                get.put('back', 2);
+                get.get(1).onsuccess = function (e) { say('db', db.name, e.target.result); };
+                get.transaction.oncomplete = function () { db.close(); go(); };
+              };
+            });
+            say('locks', (await all.locks.query()).held.map(function (l) { return l.name; }), (await navigator.locks.query()).held.length);
+            new BroadcastChannel('c').postMessage('partitioned');
+            all.BroadcastChannel('c').postMessage('own');
+            URL.revokeObjectURL(e.data);
+            var still = await read(e.data);
+            all.revokeObjectURL(e.data);
+            say('blob', still, await read(e.data));
+            onstorage = function (e) {
+              if (e.key !== 'sent') return;
+              say('heard', e.newValue, e.storageArea === all.localStorage);
+              all.localStorage.setItem('back', 'there');
+            };
+            top.postMessage('set', '*');
+          } catch (e) { say('threw', e.name, e.message); }
+        };
+        top.postMessage('ready', '*');</script>`,
+    },
+    {
+      storage: { ...memoryStorage(), indexedDB: new MemoryIndexedDB() },
+      permissions: { state: () => 'granted', request: async () => 'granted' },
+    },
+  );
+  const said = await logged(page, 17);
+  assert.deepEqual(
+    said.filter((l) => !l.startsWith('channel')),
+    [
+      'blob before none',
+      'empty InvalidStateError',
+      'unasked SecurityError',
+      'true true',
+      'local page ',
+      'session page ',
+      'caches true false',
+      'files true file NotFoundError',
+      'usage true 0',
+      'dbs [{"name":"db","version":3}] 0',
+      'db db kept',
+      'locks lock 0',
+      'blob blob none',
+      'heard here true',
+      'page heard there true',
+    ],
+  );
+  assert.deepEqual(
+    said.filter((l) => l.startsWith('channel')),
+    ['channel own'],
+  );
+});
+
+test("what a handle's stores ask is refused on the host without the grant, whatever the realm says", () => {
+  const top = hostOf('https://www.example.com/page');
+  const widget = hostOf('https://widgets.example.org/frame');
+  widget.frameParent = top;
+  for (const ask of [
+    ['storage', 'local!', 'get', 'k'],
+    ['bcOpen', 1, 'name', true],
+    ['lockQuery', true],
+    ['lockRequest', 1, 'name', true, 'f'],
+    ['idb', 'list', '\u0000first:'],
+    ['opfs', 'list', '["/"]'],
+    ['blobFirst', 'blob:https://widgets.example.org/1', true],
+  ] as Parameters<DomHost['bridge']>[]) {
+    assert.ok(refusal(widget.bridge(...ask)), ask[0]);
+  }
+  // its own are its to have without one
+  assert.equal(top.bridge('storage', 'local!', 'get', 'k'), null);
 });
 
 test("a blob URL a worker made is its page's to read until the worker ends, and a worker revokes one of its page's", async () => {
