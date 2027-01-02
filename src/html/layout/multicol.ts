@@ -5500,7 +5500,7 @@ function topIn({ tops, height }: ColumnGeometry, c: number): number {
 
 /** The column a place down a strip is in: where what starts there is, or
  *  what ends there. */
-function columnIn(g: ColumnGeometry, y: number, end = false): number {
+export function columnIn(g: ColumnGeometry, y: number, end = false): number {
   const slack = end ? -EPS : EPS;
   let c = 0;
   while (c + 1 < MOST_COLUMNS && topIn(g, c + 1) <= y + slack) c += 1;

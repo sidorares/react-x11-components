@@ -189,6 +189,7 @@ import {
   stripOf,
   stripStatic,
   acrossBreaks,
+  columnIn,
   heldStrip,
   sameColumns,
 } from './multicol.js';
@@ -15582,6 +15583,26 @@ function positionedIn(
                 : corner?.bottom
                   ? cbY + cbHeight - box.height - box.marginBottom
                   : (at ? at.from.y + at.y : cbY) + box.marginTop;
+  }
+  // placed by its static position in a flex box or a grid the columns broke,
+  // against a box that is in none of them: in the column its place down the
+  // strip is in (WPT's css-break/flexbox/flex-container-fragmentation-010)
+  if (
+    columned.any &&
+    room &&
+    at &&
+    top === null &&
+    bottom === null &&
+    (COLUMN_PIECES.get(at.from)?.length ?? 0) > 1 &&
+    !inColumns(box, containing)
+  ) {
+    const strip = stripOf(at.from);
+    const held = strip && heldStrip(at.from, strip);
+    if (held) {
+      const c = columnIn(held.geometry, y);
+      y += held.geometry.dy(c);
+      if (left === null && right === null) x += held.geometry.dx(c);
+    }
   }
   moveTo(box, x, y);
   if (containing.kind === 'inline') {
