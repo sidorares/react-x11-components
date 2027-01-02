@@ -595,5 +595,16 @@ export function installSanitizer(deps: SanitizerDeps) {
     return JSON.stringify(c);
   };
 
-  return { Sanitizer, fromOptions };
+  /** A configuration, as JSON, with what is unsafe removed: of everything,
+   *  where there is none. */
+  const withoutUnsafe = (json: string | null): string => {
+    const c =
+      json === null
+        ? configure({}, true, "execute 'removeUnsafe'")
+        : JSON.parse(json);
+    removeUnsafeFrom(c);
+    return JSON.stringify(c);
+  };
+
+  return { Sanitizer, fromOptions, withoutUnsafe };
 }

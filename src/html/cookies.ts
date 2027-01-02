@@ -73,6 +73,17 @@ export interface HtmlCookieStore {
   delete(cookie: HtmlCookie): void;
 }
 
+/** What a credentialless iframe's documents keep their cookies and their
+ *  storage in, apart from every other page's (`DomHost._partition`): `nonce`
+ *  says which one it is. */
+export interface CookiePartition {
+  nonce: string;
+  /** A `CookieJar`, by what a structural type can say of one: a request with
+   *  this is in an element's props, which are written twice (AGENTS.md, "A
+   *  JSX augmentation's props must be structural"). */
+  jar: HtmlDocumentCookies;
+}
+
 /** What a request is, to the jar (6265bis 5.2, 5.8.3). */
 export interface CookieContext {
   /** Whether it is the HTTP API — a request's headers — rather than a

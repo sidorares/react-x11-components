@@ -73,6 +73,7 @@ import {
 } from './sandbox.js';
 import type { HtmlWebTransport } from '../transport.js';
 import { NO_WEBSOCKET } from '../socket.js';
+import type { HtmlProtocolHandlers } from '../protocol-handlers.js';
 import type { HtmlWebSocket } from '../socket.js';
 import type { HtmlClipboard, HtmlClipboardData } from '../clipboard.js';
 import type { HtmlNotifications } from '../notifications.js';
@@ -92,7 +93,7 @@ import { expectsNoLinkedResources } from '../speculate.js';
 import { speculationRefused, throughWorker, useScripts } from './hook.js';
 import type { ScriptProps } from './hook.js';
 import type { DocumentHop } from './coop.js';
-import { embedderPolicyOf } from './coop.js';
+import { resourcePolicyOf } from './coop.js';
 import { trustworthy } from '../fetch-metadata.js';
 import type {
   DomHost,
@@ -760,6 +761,13 @@ export interface HtmlScripts {
    *  `Sec-GPC` where it is told the same (`HtmlNetwork`'s
    *  `globalPrivacyControl`). */
   globalPrivacyControl?: boolean;
+  /**
+   * What a page's `navigator.registerProtocolHandler()` is told to, and where
+   * a link or a navigation to a scheme a site handles goes
+   * (`HtmlProtocolHandlers`). Default: none, and a registration is checked
+   * and does nothing.
+   */
+  protocolHandlers?: HtmlProtocolHandlers;
   /** `navigator.language`. Default the runtime's locale. */
   language?: string;
   /** What a media element's `canPlayType` answers for a MIME type: whether
@@ -1389,7 +1397,7 @@ export function useScriptedHtml(
           const base = latest.current.props.baseUrl;
           const headers = config.headers ?? latest.current.props.headers;
           if (mode || !base || !headers) return {};
-          const coep = embedderPolicyOf(headers, trustworthy(base));
+          const coep = resourcePolicyOf(headers, trustworthy(base));
           return coep === 'require-corp'
             ? { requireCorp: true }
             : coep === 'credentialless'
@@ -1425,6 +1433,7 @@ export function useScriptedHtml(
     serviceWorkers: config.serviceWorkers ?? false,
     webTransport: config.webTransport ?? NO_WEBTRANSPORT,
     webSocket: config.webSocket ?? NO_WEBSOCKET,
+    protocolHandlers: config.protocolHandlers,
     syncNetwork: config.syncNetwork ?? null,
     clipboard: config.clipboard,
     notifications: config.notifications,

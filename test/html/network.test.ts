@@ -321,6 +321,26 @@ test('the network says why a resource came back as nothing: not asked for, answe
   }
 });
 
+test('a sheet a <style> imports that is none by its type is one with no rules, and a <link>’s is a failure', async (t) => {
+  // WPT's style-load-after-mutate: the <style> hears `load`, as in Blink
+  const page = 'https://app.example/';
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async () =>
+      new Response('<p>', { headers: { 'content-type': 'text/html' } }),
+  );
+  const load = new HtmlNetwork().resources(page);
+  const ask = (tag: string) =>
+    load({
+      kind: 'stylesheet',
+      url: `${page}blank.html`,
+      element: new Element(tag, {}),
+    });
+  assert.deepEqual(await ask('style'), { kind: 'stylesheet', text: '' });
+  assert.equal(await ask('link'), null);
+});
+
 test('a sheet of its own origin a quirks-mode document asks for is a sheet whatever its type, and nosniff takes only text/css', () => {
   // HTML 4.2.4, "process the linked resource"; Fetch 3.5, nosniff; WPT's
   // link-style-error-quirks and fetch/nosniff/stylesheet

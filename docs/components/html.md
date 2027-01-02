@@ -4081,9 +4081,11 @@ has moved, and `streamHTML` empties its node as it is called.
 
 **A `<template for>` patches the markers it names** (WICG's declarative
 partial updates, out-of-order streaming).
-`<?start name="x">`, `<?end>` and `<?marker name="x">` are processing
-instructions in HTML, their targets and attributes case-sensitive; any other
-`<?…>` is still a bogus comment, as HTML's parser has it (`_markerAt`).
+`<?start name="x">`, `<?end>` and `<?marker name="x">` are its markers,
+processing instructions whose targets and attributes are case-sensitive.
+Every `<?` with a target is one in HTML (`_instructionAt`): only one with none,
+or named `xml` or `xml-stylesheet`, is a bogus comment, and one the input ends
+in is nothing.
 As the parser opens a `<template for="x">`, the first marker named `x` in what
 holds it is found, in the document too where that is the body, and past no
 template's contents (`Handler.openPatch`).
@@ -4099,8 +4101,16 @@ defined customized built-in.
 An insertion method patches what it parses and nothing already in the document.
 A streaming method patches what it streams into as well, each template as it
 closes, and a sanitizer has its say before any patch.
-`MutationObserver`'s `activeTemplateAttributeFilter` and the `<template for
-src>` fetch are not here.
+A `<template for src>` patches with what it fetches, as it comes
+(`_patchFrom`): a CORS request by its `crossorigin`, `integrity`,
+`referrerpolicy` and `nonce`, held to the document's script policies, whose
+response is `text/fragment`.
+It is sanitized of what is unsafe unless its `sanitize` is `unsafe`, and its
+scripts run where the parse it came in runs them.
+Any other response, a target of SVG's or MathML's, or a template taken out
+first leaves the markers and what they hold.
+Only the document's parser and a streaming method fetch for one.
+`MutationObserver`'s `activeTemplateAttributeFilter` is not here.
 
 **The page's selection is the reader's** (Selection API 2). What the
 reader selects in the document — a press and a drag, a double click, Ctrl+A
@@ -5264,6 +5274,10 @@ history, as a tab's, and keeps its `opener` across them.
 answers null. A `target` that is a name, or `_blank` with `rel=opener`, has an
 opener, so `<a target=side>` opens a window as `window.open(url, 'side')` does,
 and a form's `target` carries its POST there (`navigate`'s third argument).
+A link's `windowfeatures` (tentative) says what its window is, as `window.open`'s
+third argument does: `popup` with a size and a place, or `split`, which is a plain
+window here.
+One with either and no `target` opens a window, and so does a form.
 A link's own `referrerpolicy`, and its `rel=noreferrer`, is the policy of the
 `source` the host is handed, for a tab, for a window it opens and for one its
 `target` names.
@@ -5352,6 +5366,34 @@ worker, hears `messageerror`, and no store keeps one.
 An application that shows a page in its own process should not say it, and the example
 browser does not ([the design](../prd-cross-origin-isolation.md)).
 On Bun it does nothing.
+
+**A `Document-Isolation-Policy` isolates a document by itself.**
+Over a secure context, `isolate-and-require-corp` and
+`isolate-and-credentialless` hold what it loads as the embedder policy of that
+name does, and hold none of its frames.
+It is in an agent cluster of its origin and that policy alone, so a document of
+its origin under another policy is another origin's to it: `contentDocument` is
+null, and a window says what crosses origins.
+In a page whose own headers isolate it, a document of its origin is isolated as it
+is already, and the policy parts nothing.
+Its dedicated workers and its documents of no response have its policy, and what
+it refuses is a `dip` report, an image's as much as a `fetch`'s, by the address it
+was asked for at.
+
+**A `<iframe credentialless>` has storage of its own.**
+Its storage, its cookies, its locks and its shared workers are its page's
+credentialless frames' and nobody else's, and go with the page; its navigations
+and what its documents and workers ask for carry those cookies and none of the
+profile's, it is granted no storage access, and a window it opens has no opener.
+`window.credentialless` says so, in a frame inside it as well.
+
+**A message may hand over leave to go fullscreen** (WICG's Capability
+Delegation): `postMessage(data, { targetOrigin, delegate: 'fullscreen' })`
+spends the sender's user activation, and the window it goes to may go fullscreen
+with none, for as long as an activation lasts.
+No other capability is delegated.
+`includeUserActivation: true` has the message's `userActivation` say what the
+sender's was.
 
 **A followed link pings what its `ping` names** (HTML 4.6.6, hyperlink
 auditing), where the document's scripts run: each `http:` or `https:` URL in
@@ -6623,6 +6665,7 @@ has it (`navigator-apis.ts`), until a host's `scripts.devices` says more.
 - `navigator.virtualKeyboard` and `virtualKeyboardPolicy` (VirtualKeyboard API, tentative): no keyboard on the screen, so its rect is empty.
 - `navigator.scheduling.isInputPending()` (WICG, tentative): `false`, since input reaches a page only between its tasks.
 - `navigator.connection` (Network Information, WICG): `unknown`, with no estimate, so the fastest bucket and an unbounded `downlinkMax`.
+- `navigator.registerProtocolHandler()` and `unregisterProtocolHandler()` (HTML 8.9.1.3) check their scheme and URL as browsers do and tell `scripts.protocolHandlers`, which also says where a URL of a handled scheme goes: a followed link and a navigation to one go to the site's URL instead. With no such seam, the default, a registration does nothing.
 - `navigator.globalPrivacyControl` (Global Privacy Control), in a worker too: the user's ask that sites not sell or share what they learn of them, which `scripts.globalPrivacyControl` says (default false). `HtmlNetwork`'s `globalPrivacyControl` sends it as `Sec-GPC: 1` on every request, so a host sets the two together.
 - `navigator.userAgentData` (User-Agent Client Hints, WICG): its brands are the products the user agent string names, with GREASE, its platform the one it names, and `getHighEntropyValues()` says the machine's architecture and nothing it does not know.
 - `navigator.keyboard` (Keyboard Lock and Keyboard Map, WICG): a lock is registered in the top-level document and holds nothing outside full screen; the layout is `devices.keyboardLayout`'s, else an empty map.

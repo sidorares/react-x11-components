@@ -7360,6 +7360,11 @@ each styled all of the page again. Six things are load-bearing:
   timer runs is this realm's to it, which is what is left of
   url-entry-document.window.
 
+**What the adoption agency takes out of the tree is told before and after**
+(`ParserCustom.leaving` and `left`, through `_moving`), since a page's script
+may have a live range, an iterator or the selection in it, or have slotted it:
+**anything new the parser moves out of where it is goes through `_moving`**.
+
 **The parser constructs a custom element its page defined as it meets the
 start tag** (`ParserCustom`, HTML 13.2.6.1, "create an element for the
 token", where "will execute script"): the handler asks the runner, which
@@ -8256,7 +8261,8 @@ closes a way out a DOM binding opens by accident:
   request"), and one adopted into another document is asked for there
   (`_adopt` through `_imagesMade`). Where another realm runs that document,
   its view loads the image and its realm is told, so the realm that moved it,
-  whose wrapper has the listeners, is told as well (`imageCameElsewhere`). And
+  whose wrapper has the listeners, is told as well (`cameElsewhere`), and so for a
+  frame's `load`. And
   one a page makes in a frame's first `about:blank` is the page's own view's
   to load (`_imagesApart`): the frame's view of that document goes with it.
 - **An image asked for before its document has a view is asked for again as
@@ -8638,7 +8644,11 @@ closes a way out a DOM binding opens by accident:
   (`renderingSteps`), updates the scroll-driven animations, sends the CSS
   animations' and transitions' events each document owes, then runs
   `requestAnimationFrame`'s callbacks in a task after its microtasks, which
-  is where a browser's checkpoint puts a finished promise. **Anything new
+  is where a browser's checkpoint puts a finished promise. Each callback is an entry of its
+  own (`__again`, which the host asks for while one is left), since the
+  context runs its microtasks only as an entry ends and a browser runs them
+  between two callbacks: **anything new that runs several of the page's
+  callbacks in one step leaves the rest to `again`**. **Anything new
   that reads the document's time reads `taskNow`**. Each document has a
   default timeline of its own (`timelineOf`), a frame's the realm runs and
   one with no browsing context, whose timeline is inactive: **anything that
@@ -9757,6 +9767,24 @@ closes a way out a DOM binding opens by accident:
   no realm of its own from its headers (`_embedderReportingOfDoc`), so
   **anything new that refuses for an embedder policy reports through
   `_coepReport`**.
+- **A document's isolation policy goes wherever its embedder policy does**
+  (`DomHost.isolationPolicy`, Document Isolation Policy): set beside it in the
+  runner, in a `PolicyContainer` and a `WorkerInit`, and what a resource is held
+  to is the stricter of the two (`resourcePolicyOf`). **Anything that compares
+  two documents by origin-domain compares it as well**, since each policy is a
+  cluster apart: `sameOriginDomainWith`, `_scriptable` and the runner's
+  `foreign`. They compare `clusterPolicy`'s answer and never the policy itself,
+  since a group its top-level document isolated has every document of that
+  document's origin in one cluster whatever policy it names. And a frame's document under another policy than its page's has a
+  realm of its own, or its own frames take the page's.
+- **A credentialless frame's storage is a partition of its page's**
+  (`DomHost._partition`), worked out up its frames from what each navigation
+  began with (`ContainerAttributes.credentialless`). `storageKey()` says it, so
+  anything kept by storage key is apart with no more said, and **anything new
+  that reaches the jar for a document asks `_partition()` for its**. So is a
+  request: **anything new that sends one for a document hands the network its
+  `cookiePartition`** (`FetchRequest`, `ResourceRequest`), or it carries the
+  profile's cookies out of a frame that has none of them.
 - **What a resource of another origin hands a page is judged on the host, by
   where it landed.** `script-origin.ts` says whether a script runs and whether
   its errors are muted, and `fetch-hops.ts` what each hop of a page's request
@@ -9782,7 +9810,9 @@ closes a way out a DOM binding opens by accident:
   frame is a name by its navigable's target name before any element's
   (`childTargetNames`), which its own document's script may have set in a
   realm of its own, so the first frame of a name decides, and one of another
-  origin-domain its container does not name so answers nothing; what it
+  origin-domain its container does not name so answers nothing (the spec has
+  none of another origin answer, WPT's cross-origin-named-access with it, and
+  pages call `frames.name.postMessage()` on another site's frame); what it
   answers is kept for the task, since another realm's `window.name` moves no
   count of this one's. A page's request is made a hop at a time in `_fetchFor`, so **anything
   new a request owes at a redirect goes in that loop**, and a preflight in
@@ -13076,7 +13106,7 @@ A page reads it as the instruction's: the instruction's `sheet` is the
 (CSSOM 6.4.2), so it is percent-encoded as UTF-8 as the `<link>` is made
 (`utf8Escaped`), which the document's encoding leaves as it is.
 An HTML document's is one too, where a script put it before the root, as
-Chromium and Firefox apply it: HTML's parser reads `<?…?>` as a comment, so
+Chromium and Firefox apply it: HTML's parser reads that `<?` as a comment, so
 only a script makes one there, and it holds no script, as a script's `<link>`
 holds none (`PARSER_SHEETS` is an XML document's alone). **Anything new that
 reads the prolog's instructions reads an HTML document's as well**, and

@@ -8,6 +8,7 @@ import type { Document, Element } from 'domhandler';
 
 import { isForeign } from '../dom.js';
 import { targetChecked } from '../form.js';
+import { declaredFeatures } from '../popups.js';
 
 /** Where a target sends a navigation: the page's own tab, a new tab, or
  *  the frame element whose navigable it is. */
@@ -71,7 +72,8 @@ export function linkOpener(
 
 /** A link's target (HTML 4.6.5, "get an element's target"): its own
  *  `target`, else the document's first `<base target>`. An empty `target`
- *  is none, as all three engines read it (WPT's base_multiple). */
+ *  is none, as all three engines read it (WPT's base_multiple), and one
+ *  with none whose `windowfeatures` ask for a window is `_blank`. */
 export function linkTarget(
   link: Element | null,
   document: Document | null,
@@ -86,7 +88,10 @@ export function linkTarget(
       document.children,
       true,
     );
-  return targetChecked(base?.attribs.target ?? '');
+  return (
+    targetChecked(base?.attribs.target ?? '') ||
+    (declaredFeatures(link?.attribs.windowfeatures) ? '_blank' : '')
+  );
 }
 
 /** The link each click no pointer made is of (`syntheticClick`), which may

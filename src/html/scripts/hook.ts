@@ -234,7 +234,22 @@ export async function throughWorker(
   if (doc?.saysHints) {
     request = { ...request, clientHints: (to) => doc.clientHintsFor(to) };
   }
+  const apart = doc?.partitionFor(request.element);
+  if (apart) request = { ...request, ...apart };
   const destination = destinationOf(request);
+  // what its embedder policies keep, or would keep, is reported (HTML 7.1.4)
+  if (doc && (doc.embedderReporting || doc.isolationReporting)) {
+    const { url, credentialless } = request;
+    request = {
+      ...request,
+      onOpaque: (landed, policy) =>
+        void doc.corpRefuses(
+          { url: landed, policy, credentialed: !credentialless },
+          destination ?? '',
+          url,
+        ),
+    };
+  }
   // what a speculative parse asks for is asked for nowhere a policy holds
   // the document, which the parse's own request is held to and told of
   if (request.speculative && speculationRefused(doc, request)) return null;
@@ -598,6 +613,9 @@ export function useScripts(
     get webSocket() {
       return latest.current.webSocket;
     },
+    get protocolHandlers() {
+      return latest.current.protocolHandlers;
+    },
     get clipboard() {
       return latest.current.clipboard;
     },
@@ -910,6 +928,8 @@ export function useScripts(
         runner.current?.parserCustom.construct(name, attribs, parent) ?? null,
       inserted: (el) => runner.current?.parserCustom.inserted(el),
       take: (nodes) => runner.current?.parserCustom.take(nodes),
+      leaving: (node) => runner.current?.parserCustom.leaving(node),
+      left: (parent) => runner.current?.parserCustom.left(parent),
       fed: (script) => runner.current?.parserCustom.fed(script),
     }),
     [],
@@ -957,7 +977,7 @@ export function useScripts(
       if (outcome === 'none') runner.current?.host.imageNone(element);
       else if (runner.current) {
         void fireDomEvent(onDomEvent, outcome, element);
-        runner.current.host.imageCameElsewhere(element, outcome);
+        runner.current.host.cameElsewhere(element, outcome);
       } else if (early.current.document) {
         early.current.images.push([element, outcome]);
       }

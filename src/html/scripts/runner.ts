@@ -135,6 +135,7 @@ import {
 import {
   embedderPolicyOf,
   embedderReportingOf,
+  isolationReportingOf,
   openerPolicyOf,
   openerReportingOf,
   type DocumentHop,
@@ -683,6 +684,19 @@ export class ScriptRunner {
     // a realm as the writing starts (`takeWrittenFrame`)
     this.host.takeWrittenFrame = (doc, frame) =>
       this.takeWrittenFrame(doc, frame)?.host ?? null;
+    this.host.onLoadAborted = () => {
+      // from inside the script that stopped it, whose own turn ends first
+      this._ready = 'complete';
+      this._queue = [];
+      if (_link) {
+        setTimeout(() => _link.parent.host.frameAborted(_link.frame), 0);
+      }
+    };
+    this.host.parserIdle = () => !!this._blocking && !this._blockRuns;
+    this.host.onParseAborted = () => {
+      this._blocking = null;
+      this._queue = [];
+    };
     this.host.onLoadDelayed = (on, left) => {
       if (left) this.abortLoad();
       if (on) this._delaying += 1;
@@ -723,18 +737,13 @@ export class ScriptRunner {
     // document's own response said of itself
     const sandbox = (slot?.sandbox ?? 0) | sandboxOfPolicy(headers);
     if (sandbox) this.host.shared.sandboxes.set(document, sandbox);
-    // and its agent cluster, as it is made: what it is placed in is what the
-    // next document of its origin in the group is placed in, whatever that
-    // one asks (HTML 7.1.2.2)
+    // and its group's isolation, before its agent cluster, which is worked
+    // out as it is made, once its policies are known: what it is placed in is
+    // what the next document of its origin in the group is placed in, whatever
+    // that one asks (HTML 7.1.2.2)
     if (!_link && this.openerPolicy === 'same-origin-plus-coep') {
-      markIsolated(this.host.shared);
+      markIsolated(this.host.shared, this.host.origin);
     }
-    this.host.agentCluster = agentClusterOf(
-      this.host.shared,
-      this.host.origin,
-      this.host.opaqueOrigin,
-      requestsOriginKeying(headers, trustworthy(url)),
-    );
     // and the policy its requests' referrers are made under, which a
     // document with no response of its own has from the one around it
     // (HTML 7.4.2.3, a local scheme's policy container is its creator's)
@@ -793,6 +802,31 @@ export class ScriptRunner {
         trustworthy(url),
       );
     }
+    // and its isolation policy, which goes the same way
+    if (container) {
+      this.host.isolationPolicy = container.isolation;
+    } else if (initiated && _link) {
+      this.host.isolationPolicy = initiated.isolationPolicy as EmbedderPolicy;
+    } else if (local && _link) {
+      this.host.isolationPolicy = _link.parent.host.isolationPolicy;
+    } else if (local && popup && slot?.auxiliary) {
+      this.host.isolationPolicy = popup.creatorIsolation;
+    } else {
+      // a frame's in a secure context alone, whatever it is in
+      const own = isolationReportingOf(
+        headers,
+        trustworthy(url) && _link?.parent.host.secure !== false,
+      );
+      this.host.isolationPolicy = own.value;
+      this.host.isolationReporting = own;
+    }
+    this.host.agentCluster = agentClusterOf(
+      this.host.shared,
+      this.host.origin,
+      this.host.opaqueOrigin,
+      requestsOriginKeying(headers, trustworthy(url)),
+      this.host.isolationPolicy,
+    );
     // and a frame's document upgrades insecure requests where the one it is
     // in does (Upgrade Insecure Requests, 3.3)
     if (_link?.frame && _link.parent.host.csp.upgrades) {
@@ -850,7 +884,9 @@ export class ScriptRunner {
             : !ABOUT_BLANK.test(url) &&
               (originOf(url) === 'null' ||
                 originOf(url) !== _link.parent.host.origin)) ||
-          this.host.domain !== _link.parent.host.domain);
+          this.host.domain !== _link.parent.host.domain ||
+          // or is under another isolation policy, in a cluster of its own
+          !this.host.sameClusterPolicy(_link.parent.host));
     this.host.foreignParent = foreign;
     this.engine = new ScriptEngine(this.host.bridge, {
       timeout: _options.timeout ?? SCRIPT_TIMEOUT_MS,
@@ -1405,7 +1441,7 @@ export class ScriptRunner {
     // script graph": its outside settings), so its policies hold them to
     // `worker-src`, and tell what they refuse here
     const { importer, ...rest } = request;
-    request = rest;
+    request = { ...rest, ...this.host.partitionFor() };
     const destination = request.destination ?? '';
     const asked = request.url;
     if (destination === 'worker' || destination === 'sharedworker') {
@@ -2344,8 +2380,14 @@ export class ScriptRunner {
       const code = await queued.source;
       if (this._disposed) return;
       await this._unblocked(queued);
-      if (this._disposed) return;
-      await this._run(queued, code, true);
+      // the document was opened again meanwhile, and its parse is over
+      if (this._disposed || this._blocking !== element) return;
+      this._blockRuns = true;
+      try {
+        await this._run(queued, code, true);
+      } finally {
+        this._blockRuns = false;
+      }
       if (this._disposed) return;
     }
     this._blocking = null;
@@ -2354,6 +2396,8 @@ export class ScriptRunner {
   }
   /** The script the parse waits at while it is fetched and run (`blocked`). */
   private _blocking: Element | null = null;
+  /** And whether it has come to run. */
+  private _blockRuns = false;
 
   /**
    * What constructs the page's custom elements as the parser meets their
@@ -2387,6 +2431,8 @@ export class ScriptRunner {
         this.engine.call('__parserInserted', [made.body, made.media, false]);
       }
     },
+    leaving: (node) => this.host.parserLeaving(node),
+    left: (parent) => this.host.parserLeft(parent),
     fed: (script) => {
       this._parserInserted(true);
       // one the view met as it read the tree, to run once the parse ends, is
@@ -2438,6 +2484,7 @@ export class ScriptRunner {
     const deferred = this._queue.filter((q) => q.deferred);
     for (const group of [waited, deferred]) {
       if (group === deferred) {
+        if (this._ready === 'complete') break;
         this.engine.call('__ready', ['interactive', false, 'readiness']);
         if (this._disposed) return;
       }
@@ -2891,6 +2938,16 @@ export class ScriptRunner {
   ): boolean {
     if (this._disposed || this._ready !== 'complete') return false;
     if (hiding ? this.host.heldBeside : this.host.connected) return false;
+    // one whose response is not to be stored is loaded again
+    if (
+      this.host.documentHeaders.some(
+        ([name, value]) =>
+          name.toLowerCase() === 'cache-control' &&
+          /(?:^|,)\s*no-store\s*(?:,|$)/i.test(value),
+      )
+    ) {
+      return false;
+    }
     // a window another reaches stays where it can be reached, as Chrome
     // keeps such a page out of its cache
     if ((this.slot?.group.slots.size ?? 0) > 1) return false;
@@ -3292,6 +3349,7 @@ export class ScriptRunner {
       client: this.host.url,
       ...(/^about:/i.test(this.host.url) && { clientOrigin: origin }),
       ...(this.host.sandbox & SB_ORIGIN && { opaqueOrigin: true }),
+      ...this.host.partitionFor(),
       // a worklet's module is no `script` to the server (`Sec-Fetch-Dest`)
       ...(worklet && { destination: worklet.destination }),
       // under what its importer's response said, its element's referrer
@@ -3446,6 +3504,8 @@ export class ScriptRunner {
 
   private _advance(state: 'interactive' | 'complete'): void {
     if (this._disposed || (state === 'complete' && this._aborted)) return;
+    // one its own script stopped is complete already (`window.stop()`)
+    if (this._ready === 'complete') return;
     this._ready = state;
     const framed = state === 'complete' && !!this._link;
     this.engine.call('__ready', [state, framed]);

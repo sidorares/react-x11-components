@@ -223,6 +223,8 @@ export function popupRequested(tokens: Map<string, string>): boolean {
   if (tokens.size === 0) return false;
   const popup = tokens.get('popup');
   if (popup !== undefined) return featureBoolean(popup);
+  // a split view beside its opener is a tab where a host shows none
+  if (featureSet(tokens, 'split', false)) return false;
   if (
     !featureSet(tokens, 'location', false) &&
     !featureSet(tokens, 'toolbar', false)
@@ -257,6 +259,31 @@ function pixels(
 export interface WindowFeatures extends HtmlPopupFeatures {
   noopener: boolean;
   noreferrer: boolean;
+}
+
+/**
+ * A link's or a form's `windowfeatures`, as the window it opens is to be:
+ * null where it asks for neither a popup nor a split view, which are all that
+ * open a window where there is no `target`. Unlike `window.open`'s, no other
+ * feature makes a popup of it, and `noopener` is its `rel`'s to say.
+ */
+export function declaredFeatures(
+  text: string | undefined,
+): HtmlPopupFeatures | null {
+  if (!text) return null;
+  const tokens = tokenizeFeatures(text);
+  const popup = featureSet(tokens, 'popup', false);
+  if (!popup && !featureSet(tokens, 'split', false)) return null;
+  const { width, height, left, top } = parseWindowFeatures(text);
+  return popup
+    ? {
+        popup,
+        ...(width !== undefined && { width }),
+        ...(height !== undefined && { height }),
+        ...(left !== undefined && { left }),
+        ...(top !== undefined && { top }),
+      }
+    : { popup };
 }
 
 /** `window.open`'s third argument, as what opens a window reads it. */

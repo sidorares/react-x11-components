@@ -387,6 +387,7 @@ export function installDom(
         op === 'streamHtml' ||
         op === 'streamHtmlWrite' ||
         op === 'streamHtmlClose' ||
+        op === 'patchChunk' ||
         op === 'replaceChildren')
     ) {
       // a media element given children is one whose tracks are kept
@@ -845,6 +846,7 @@ export function installDom(
     'streamHtml',
     'streamHtmlWrite',
     'streamHtmlClose',
+    'patchChunk',
     'setTitle',
     'write',
     'assignSlot',
@@ -2145,8 +2147,12 @@ export function installDom(
     readonly lastEventId: string;
     readonly source: Any;
     readonly ports: Any[];
+    /** Its sender's user activation as it posted, where it said so
+     *  (`includeUserActivation`, whatwg/html#1983). */
+    readonly userActivation: Any;
     constructor(type: string, init: Any = {}) {
       super(type, init);
+      this.userActivation = init.userActivation ?? null;
       this.data = init.data === undefined ? null : init.data;
       this.origin = String(init.origin ?? '');
       this.lastEventId = String(init.lastEventId ?? '');
@@ -8927,6 +8933,9 @@ export function installDom(
   // says a viewport moved, or what an observer measures (`__rendering`).
 
   const frameCallbacks = new Map<number, Any>();
+  /** What the task under way goes on with once its microtasks have run
+   *  (`__again`). */
+  let again: (() => void) | null = null;
   /** The callbacks a frame has taken of each map of them and not run yet,
    *  which a cancel still reaches. */
   const takenFrameCallbacks = new WeakMap<Map<number, Any>, Map<number, Any>>();
@@ -9751,9 +9760,12 @@ export function installDom(
         frameTimer = setTimer(
           () => {
             frameTimer = 0;
-            // the frame's time, as the timeline read it
-            taskTime = time;
-            taskTimeEpoch = taskEpoch;
+            // the frame's time, as the timeline read it, in each of its tasks
+            const atFrame = (): void => {
+              taskTime = time;
+              taskTimeEpoch = taskEpoch;
+            };
+            atFrame();
             for (const run of videoDue) {
               try {
                 run();
@@ -9764,30 +9776,43 @@ export function installDom(
             // what they asked of the animation frame runs in this update,
             // since its callbacks are taken after theirs run
             if (finishedNow || videoDue.length) takeAll();
-            for (const [taken, id] of callbacks) {
-              const fn = taken.get(id);
-              if (!fn) continue;
-              taken.delete(id);
-              const from = noteFrom();
-              try {
-                fn(time);
-              } catch (error) {
-                reportFor(fn, error);
+            // each callback's microtasks run before the next callback, and
+            // the last's before the rest of the update (HTML 8.1.4.4)
+            let at = 0;
+            const runNext = (): void => {
+              atFrame();
+              while (at < callbacks.length) {
+                const [taken, id] = callbacks[at++];
+                const fn = taken.get(id);
+                if (!fn) continue;
+                taken.delete(id);
+                const from = noteFrom();
+                try {
+                  fn(time);
+                } catch (error) {
+                  reportFor(fn, error);
+                }
+                if (noting) {
+                  // one that first observed them is in an update already
+                  if (from < 0) call('frameAt', 'render', paintTime);
+                  noteScript(from, 'FrameRequestCallback', fn);
+                }
+                again = runNext;
+                return;
               }
-              if (noting) {
-                // one that first observed them is in an update already
-                if (from < 0) call('frameAt', 'render', paintTime);
-                noteScript(from, 'FrameRequestCallback', fn);
-              }
-            }
-            if (noting) call('frameAt', 'style', now());
-            updateResizeObservers();
-            focusFixup();
-            updateIntersections(time);
-            paintCanvases();
-            runAfterFrame();
-            if (noting) call('frameAt', 'done', now());
-            nextFrame();
+              rest();
+            };
+            const rest = (): void => {
+              if (noting) call('frameAt', 'style', now());
+              updateResizeObservers();
+              focusFixup();
+              updateIntersections(time);
+              paintCanvases();
+              runAfterFrame();
+              if (noting) call('frameAt', 'done', now());
+              nextFrame();
+            };
+            runNext();
           },
           0,
           [],
@@ -17411,11 +17436,10 @@ export function installDom(
     }
     /** No access key is assigned (HTML 6.7.2): the empty string. */
     get accessKeyLabel(): string {
-      // HTML 6.7.3: the chord that presses it, where it has a key
-      const token = String(this.getAttribute('accesskey') ?? '')
-        .split(/[ \t\n\f\r]+/)
-        .find((t: string) => [...t].length === 1);
-      if (!token) return '';
+      // HTML 6.7.3: the chord that presses it, where it has a key. Said of
+      // one key alone, as Chromium says it (WPT's access-key-label)
+      const token = String(this.getAttribute('accesskey') ?? '');
+      if ([...token].length !== 1 || token.trim() === '') return '';
       return `${platform === 'MacIntel' ? '⌃⌥' : 'Alt+Shift+'}${token.toUpperCase()}`;
     }
     /** HTML 3.2.6.7: an element's own `yes` or `no`, its parent's where it
@@ -17439,10 +17463,22 @@ export function installDom(
     get spellcheck(): boolean {
       for (let at: Any = this; at; at = at.parentElement) {
         const value = attrValue(at, 'spellcheck');
-        if (value === null) continue;
-        const v = asciiLower(value);
-        if (v === '' || v === 'true') return true;
-        if (v === 'false') return false;
+        if (value !== null) {
+          const v = asciiLower(value);
+          if (v === '' || v === 'true') return true;
+          if (v === 'false') return false;
+        }
+        // with no state of its own, by its default behavior: a field and an
+        // editing host are checked, a password never, and any other element
+        // is as its parent is
+        if (at instanceof HTMLTextAreaElement) return true;
+        if (at instanceof HTMLInputElement) {
+          const type = str(at.type);
+          if (type === 'password') return false;
+          if (/^(?:text|search|url|tel|email)$/.test(type)) return true;
+        }
+        const editable = attrValue(at, 'contenteditable');
+        if (editable !== null && asciiLower(editable) !== 'false') return true;
       }
       return true;
     }
@@ -23715,6 +23751,9 @@ export function installDom(
       initial: boolean;
       /** The frame's navigable it is of (`frameNavigable`). */
       navigable: number;
+      /** Whether its document is a credentialless iframe's: the next that
+       *  is not as it is has a window of its own. */
+      apart: boolean;
       /** What it was made with, which is none of a page's. */
       madeWith: Set<PropertyKey>;
       setDoc: (doc: Any, fresh: boolean) => void;
@@ -23803,7 +23842,9 @@ export function installDom(
       // a window HTML would make new, where what it showed was no initial
       // `about:blank` (7.4.6.2): what a page kept of the one before is of
       // the document before
-      last.setDoc(doc, !wasInitial);
+      const apart = call('credentialless', doc._id) === true;
+      last.setDoc(doc, !wasInitial || apart !== last.apart);
+      last.apart = apart;
       last.initial = call('frameInitialBlank', frame._id) === true;
       const made = frameSessions.get(previous);
       if (made) {
@@ -24241,6 +24282,7 @@ export function installDom(
       origin: () => str(call('originOfDocument', current._id)),
       crossOriginIsolated: () =>
         call('crossOriginIsolated', current._id) === true,
+      credentialless: () => call('credentialless', current._id) === true,
       // the event its own callbacks handle (`handles`)
       event: () =>
         FRAME_EVENTS.get(target) ??
@@ -24506,7 +24548,12 @@ export function installDom(
           frameLocationOf(frame).assign(str(url));
           return proxy;
         }
-        return G.open(url, target, features);
+        // and the window it opens is opened by this one: none by a
+        // credentialless iframe's, which is apart from its page's
+        const apart = call('credentialless', current._id) === true;
+        const opened = G.open(url, target, apart ? 'noopener' : features);
+        if (opened) WINDOWS!.openedBy(opened, proxy);
+        return opened;
       },
       // its timers are its document's tasks, which run only while that is
       // fully active (HTML 8.6): a removed frame's never do
@@ -24599,6 +24646,7 @@ export function installDom(
       doc,
       initial,
       navigable: Number(call('frameNavigable', frame._id)),
+      apart: call('credentialless', doc._id) === true,
       madeWith,
       setDoc: (d: Any, fresh: boolean) => {
         if (fresh) {
@@ -24730,6 +24778,9 @@ export function installDom(
       });
       const moving = listed.filter((item) => item instanceof MessagePort);
       if (!allowed) return;
+      if (delegating || activationSent) {
+        call('delegate', name, '*', delegating, activationSent);
+      }
       const named = moving.map(() => `${WIRE_REALM}.${++wireSeq}`);
       // a track goes over as what it is, and a port back to its source
       const tracks = listed.filter(isTrack);
@@ -24829,6 +24880,8 @@ export function installDom(
       const byOptions = isIdlObject(options);
       // an origin that is none is thrown here, as for any window
       originAllowed(options, '');
+      const delegates = delegating;
+      const activation = activationSent;
       const list = windowTransfer(options, transfer);
       const later: Array<() => void> = [];
       const data = serializeClone(message, undefined, {
@@ -24842,6 +24895,9 @@ export function installDom(
         : options === undefined
           ? '/'
           : options;
+      if (delegates || activation) {
+        call('delegate', name, str(target), delegates, activation);
+      }
       call('realmPost', name, data, str(target));
       for (const go of later) go();
     };
@@ -33692,7 +33748,8 @@ export function installDom(
       op === 'insertHtml' ||
       op === 'streamHtml' ||
       op === 'streamHtmlWrite' ||
-      op === 'streamHtmlClose';
+      op === 'streamHtmlClose' ||
+      op === 'patchChunk';
     const removals = mediaRemovals();
     if (
       !setSize.call(selectingMedia) &&
@@ -42327,6 +42384,13 @@ export function installDom(
       if ((this._unloadCounter ?? 0) > 0 || (this._ignoreOpens ?? 0) > 0) {
         return this;
       }
+      // opened again as it is written into, which empties it again, unless
+      // by a script of what is written
+      const again =
+        this._written != null &&
+        this._parsing === true &&
+        call('frameReopen', this._id) === true;
+      if (again) this._written = null;
       // `== null`: a wrapper is made without its class's fields
       if (this !== document && this._written == null) {
         this._written = '';
@@ -42374,11 +42438,12 @@ export function installDom(
         this === document &&
         this._written == null &&
         (this._ready !== 'loading' ||
+          again ||
           betweenScripts ||
           call('parserWaits') === true) &&
         !this._parserAborted
       ) {
-        if (this._ready === 'loading') call('abortParse');
+        if (this._ready === 'loading' && !again) call('abortParse');
         // the realm's own document, its parse over: emptied and its
         // listeners erased, its markup what is written until `close`
         // (HTML 8.4.2). One still being parsed is left to its parser, as
@@ -42669,6 +42734,7 @@ export function installDom(
   const HYPERLINK = {
     href: ADDRESS,
     target: TEXT,
+    windowFeatures: TEXT,
     download: TEXT,
     ping: USV_TEXT,
     rel: TEXT,
@@ -42957,6 +43023,7 @@ export function installDom(
       HTMLFormElement,
       {
         acceptCharset: named('accept-charset', TEXT),
+        windowFeatures: TEXT,
         action: ACTION,
         autocomplete: keyword(['on', 'off'], 'on'),
         enctype: ENCTYPE,
@@ -43190,6 +43257,11 @@ export function installDom(
     [
       HTMLTemplateElement,
       {
+        src: ADDRESS,
+        crossOrigin: CORS,
+        integrity: TEXT,
+        referrerPolicy: REFERRER,
+        sanitize: keyword(['', 'unsafe']),
         htmlFor: named('for', TEXT),
         shadowRootMode: keyword(['open', 'closed']),
         shadowRootDelegatesFocus: FLAG,
@@ -46510,9 +46582,11 @@ export function installDom(
         let error =
           !fullscreenReady(el) ||
           fullscreenRequested ||
-          !hasTransientActivation();
+          (!hasTransientActivation() &&
+            now() - fullscreenDelegated >= TRANSIENT_ACTIVATION_MS);
         if (!error) {
           consumeActivation();
+          fullscreenDelegated = -Infinity;
           hidePopoversUntil(topmostPopoverAncestor(el, null), false, true);
           fullscreenRequested = true;
         }
@@ -56572,10 +56646,14 @@ export function installDom(
       if (key !== ACTIVATION_KEY) throw new TypeError('Illegal constructor');
     }
     get hasBeenActive(): boolean {
+      const said = ACTIVATIONS_SAID.get(this);
+      if (said) return said[1] === '1';
       const doc = ACTIVATION_DOCS.get(this)?.();
       return doc ? documentActivations.has(doc) : stickyActivation;
     }
     get isActive(): boolean {
+      const said = ACTIVATIONS_SAID.get(this);
+      if (said) return said[0] === '1';
       const doc = ACTIVATION_DOCS.get(this)?.();
       if (!doc) return hasTransientActivation();
       const at = documentActivations.get(doc);
@@ -56584,6 +56662,18 @@ export function installDom(
       );
     }
   }
+
+  /** A message's `userActivation`: its sender's as it posted, which
+   *  moves no more, or null where it said nothing of it. */
+  const ACTIVATIONS_SAID = new WeakMap<object, string>();
+  const activationSaid = (said: string): Any => {
+    if (!said) return null;
+    const activation = new UserActivation(ACTIVATION_KEY);
+    ACTIVATIONS_SAID.set(activation, said);
+    return activation;
+  };
+  /** What the message about to come from another realm says of it. */
+  let activationHeard = '';
 
   /** Line endings as this platform has them (File API 3.1, "convert line
    *  endings to native"). */
@@ -56986,6 +57076,7 @@ export function installDom(
    *  (`__becomeWorker`). */
   const WINDOW_ONLY = new Set([
     'PaymentManager',
+    'WindowControlsOverlay',
     'PermissionsPolicy',
     // the DOM's nodes and what is made of them, and what HTML has of a
     // document, a media element, a form and a history: a script tells a
@@ -65214,8 +65305,39 @@ export function installDom(
       ? 'webkit'
       : 'gecko';
   /** The schemes a page may hand to a handler of its own (HTML 8.9.1.3). */
+  /** `navigator.windowControlsOverlay` (Window Controls Overlay): a page is in
+   *  no title bar here, so it is never visible and its area is none. */
+  class WindowControlsOverlay extends EventTarget {
+    get visible(): boolean {
+      if (this !== windowControlsOverlay) {
+        throw new TypeError('Illegal invocation');
+      }
+      return false;
+    }
+    getTitlebarAreaRect(): Any {
+      if (this !== windowControlsOverlay) {
+        throw new TypeError('Illegal invocation');
+      }
+      return new DOMRect(0, 0, 0, 0);
+    }
+  }
+  handlerProperty(WindowControlsOverlay.prototype, 'geometrychange');
+  idlAttributes(WindowControlsOverlay);
+  idlOperations(WindowControlsOverlay, { getTitlebarAreaRect: 0 });
+  const windowControlsOverlay: Any = new WindowControlsOverlay();
+
   const SAFELISTED_SCHEMES = new Set([
     'bitcoin',
+    // and those Chromium takes besides (whatwg/html#5482)
+    'cabal',
+    'dat',
+    'did',
+    'dweb',
+    'ethereum',
+    'hyper',
+    'ipfs',
+    'ipns',
+    'ssb',
     'ftp',
     'ftps',
     'geo',
@@ -65242,12 +65364,16 @@ export function installDom(
   ]);
   /**
    * HTML's "normalize protocol handler parameters" (8.9.1.3), which both
-   * `registerProtocolHandler` and `unregisterProtocolHandler` run and then
-   * do nothing with: a user agent may ignore a registration, and a host
-   * here has no way to hand a scheme to a page. The scheme is checked before
+   * `registerProtocolHandler` and `unregisterProtocolHandler` run, and then
+   * the host is told, and which of the two it was. The scheme is checked before
    * the URL, as the steps have it, and the URL against the document's base.
    */
-  const protocolHandler = (nav: object, scheme: unknown, url: unknown) => {
+  const protocolHandler = (
+    nav: object,
+    scheme: unknown,
+    url: unknown,
+    registers: boolean,
+  ) => {
     const name = String(scheme).replace(/[A-Z]/g, (c) => c.toLowerCase());
     if (!SAFELISTED_SCHEMES.has(name) && !/^web\+[a-z]+$/.test(name)) {
       throw new DOMException(
@@ -65286,6 +65412,7 @@ export function installDom(
         'SecurityError',
       );
     }
+    call('protocolHandler', name, parsed.href, registers);
   };
   const navigator = {
     userAgent,
@@ -65334,13 +65461,13 @@ export function installDom(
     // a page asks for them with `in`, and takes one that is there for one
     // it can use
     javaEnabled: () => false,
-    registerProtocolHandler(scheme: string, url: string, _title: string) {
-      if (arguments.length < 3) {
+    registerProtocolHandler(scheme: string, url: string) {
+      if (arguments.length < 2) {
         throw new TypeError(
-          `Failed to execute 'registerProtocolHandler' on 'Navigator': 3 arguments required, but only ${arguments.length} present.`,
+          `Failed to execute 'registerProtocolHandler' on 'Navigator': 2 arguments required, but only ${arguments.length} present.`,
         );
       }
-      protocolHandler(this, scheme, url);
+      protocolHandler(this, scheme, url, true);
     },
     unregisterProtocolHandler(scheme: string, url: string) {
       if (arguments.length < 2) {
@@ -65348,9 +65475,10 @@ export function installDom(
           `Failed to execute 'unregisterProtocolHandler' on 'Navigator': 2 arguments required, but only ${arguments.length} present.`,
         );
       }
-      protocolHandler(this, scheme, url);
+      protocolHandler(this, scheme, url, false);
     },
     userActivation: new UserActivation(ACTIVATION_KEY),
+    windowControlsOverlay,
     permissions: madePermissions(),
   };
   /** Each window's navigator, and the document it is that window's for: the
@@ -68125,6 +68253,7 @@ export function installDom(
     // `navigate` of it (HTML 7.4.2.2, "navigate")
     if (s.ctx.owner()._unloadCounter > 0 || !s.ctx.active()) return 'canceled';
     if (rateLimited(s)) return 'canceled';
+    url = handledUrl(url);
     // a `javascript:` URL is no navigation `navigate` hears of: its script
     // runs in the document a task later, which nothing of this stays for
     if (JAVASCRIPT_URL.test(url)) {
@@ -68345,10 +68474,18 @@ export function installDom(
     if (!doc) return '';
     for (const base of Array.from(doc.querySelectorAll('base[target]'))) {
       if ((base as Any).namespaceURI === HTML_NS) {
-        return checked(str((base as Any).getAttribute('target') ?? ''));
+        const target = str((base as Any).getAttribute('target') ?? '');
+        if (target) return checked(target);
+        break;
       }
     }
-    return '';
+    return opensDeclared(anchor) ? '_blank' : '';
+  };
+  /** Whether a link's or a form's `windowfeatures` ask for a window, which
+   *  one with no `target` then opens (`declaredFeatures`). */
+  const opensDeclared = (el: Any): boolean => {
+    const features = el.getAttribute('windowfeatures');
+    return !!features && call('windowFeatures', str(features), true) !== 'null';
   };
 
   /** Whether a target names the navigable an element's document is shown
@@ -68382,6 +68519,13 @@ export function installDom(
     }
   };
 
+  /** A URL of a scheme a site is the handler of, as that site's URL for it
+   *  (HTML 8.9.1.3, "handle a non-fetch scheme"), or the URL. */
+  const handledUrl = (url: string): string =>
+    /^(?:https?|file|data|blob|about|javascript):|^[^:]*$/i.test(url)
+      ? url
+      : str(call('protocolUrl', url) ?? url);
+
   const followLink = (anchor: Any, userInitiated: boolean): boolean => {
     if (!linkHasHref(anchor)) return true;
     // a link in a document no longer fully active, one its frame has
@@ -68403,10 +68547,13 @@ export function installDom(
     }
     if (anchor instanceof HTMLAreaElement && !anchor.isConnected) return false;
     // an `<a>` in a drawing has its `href` as an animated string
-    const address = (): string =>
+    // and one of a scheme a site handles is that site's URL for it
+    // which the host, that would follow the link as it is written, is sent to
+    const written = (): string =>
       anchor instanceof SVGAElement
         ? encodingParse((anchor as Any).href.baseVal, str(document.baseURI))
         : anchor.href;
+    const address = (): string => handledUrl(written());
     // a download fires `navigate` with `downloadRequest` first (HTML,
     // "download the hyperlink"); only then, where the page did not keep
     // it, the host saves the file and the ongoing navigation is aborted
@@ -68493,8 +68640,9 @@ export function installDom(
           to,
           target,
           anchor.getAttribute('rel') ?? '',
-          userInitiated,
+          userInitiated && address() === written(),
           linkReferrerPolicy({ sourceElement: anchor }),
+          str(anchor.getAttribute('windowfeatures') ?? ''),
         );
       }
       if (goesNowhere(anchor)) return false;
@@ -68516,13 +68664,14 @@ export function installDom(
     if (goesNowhere(anchor)) return false;
     const s = sessionOfElement(anchor);
     const href = address();
+    const asWritten = href === written();
     const went = navigateTo(s, href, pushOrReplace(s, href, false), {
       userInitiated,
       sourceElement: anchor,
-      hostFollows: s === pageSession.session,
+      hostFollows: s === pageSession.session && asWritten,
       initiator: anchor.ownerDocument,
     });
-    return went === 'other';
+    return went === 'other' && asWritten;
   };
 
   /** Whether a link to a fragment of its own document gives way to a form
@@ -68709,7 +68858,9 @@ export function installDom(
       submitter?.hasAttribute?.(own)
         ? submitter.getAttribute(own)
         : form.getAttribute(form_);
-    const target = (attr('formtarget', 'target') ?? '').trim();
+    const target =
+      (attr('formtarget', 'target') ?? '').trim() ||
+      (opensDeclared(form) ? '_blank' : '');
     const method = (attr('formmethod', 'method') ?? '').trim().toLowerCase();
     const action = attr('formaction', 'action');
     // aimed at its own navigable: `_self`, none, or its window's name
@@ -70189,6 +70340,9 @@ export function installDom(
   const TRANSIENT_ACTIVATION_MS = 5000;
   const hasTransientActivation = (): boolean =>
     now() - lastActivation < TRANSIENT_ACTIVATION_MS;
+  /** When another window last handed this one leave to go fullscreen
+   *  (`takeDelegation`), which lasts as an activation does. */
+  let fullscreenDelegated = -Infinity;
   const consumeActivation = (): void => {
     lastActivation = -Infinity;
     activationSpent = activations;
@@ -77796,11 +77950,75 @@ export function installDom(
       if (secure && !workerGlobal) Object.defineProperty(on, name, d);
     }
   };
+  /** `document.spellCheckCustomDictionary` (whatwg/html#12590), a secure
+   *  window's: words a page has its text checked with. Nothing here checks
+   *  spelling, so they are read as Web IDL reads them and let go of, which
+   *  the proposal leaves a user agent with no checker to do. */
+  const placeDictionary = (secure: boolean): void => {
+    const name = 'spellCheckCustomDictionary';
+    if (!secure || workerGlobal) {
+      delete G.SpellCheckCustomDictionary;
+      delete (Document.prototype as Any)[name];
+      return;
+    }
+    if (G.SpellCheckCustomDictionary) return;
+    const made = new WeakSet<object>();
+    const words = (self: Any, method: string, args: ArrayLike<Any>): void => {
+      if (!made.has(self)) throw new TypeError('Illegal invocation');
+      const value = args[0];
+      if (
+        args.length < 1 ||
+        value === null ||
+        (typeof value !== 'object' && typeof value !== 'function') ||
+        typeof value[Symbol.iterator] !== 'function'
+      ) {
+        throw new TypeError(
+          `Failed to execute '${method}' on 'SpellCheckCustomDictionary': The provided value cannot be converted to a sequence.`,
+        );
+      }
+      // a symbol is no string (Web IDL 3.2.9)
+      for (const word of value) str(`${word}`);
+    };
+    class SpellCheckCustomDictionary {
+      constructor() {
+        throw new TypeError('Illegal constructor');
+      }
+      addWords(_words: Any): void {
+        words(this, 'addWords', arguments);
+      }
+      removeWords(_words: Any): void {
+        words(this, 'removeWords', arguments);
+      }
+    }
+    idlOperations(SpellCheckCustomDictionary, { addWords: 1, removeWords: 1 });
+    define('SpellCheckCustomDictionary', SpellCheckCustomDictionary);
+    const dictionaries = new WeakMap<object, object>();
+    const of = {
+      get [name](): Any {
+        if (!((this as Any) instanceof Document)) {
+          throw new TypeError('Illegal invocation');
+        }
+        let dictionary = dictionaries.get(this);
+        if (!dictionary) {
+          dictionary = Object.create(SpellCheckCustomDictionary.prototype);
+          made.add(dictionary!);
+          dictionaries.set(this, dictionary!);
+        }
+        return dictionary;
+      },
+    };
+    Object.defineProperty(Document.prototype, name, {
+      get: Object.getOwnPropertyDescriptor(of, name)!.get,
+      configurable: true,
+      enumerable: true,
+    });
+  };
   /** What only a secure context has, which a worker asks again of its own
    *  address (`[SecureContext]`, Web IDL 3.3.17). */
   const secureGlobals = (secure: boolean): void => {
     storageGlobals(secure);
     placeProtocolHandlers(secure);
+    placeDictionary(secure);
     locksSecure = secure;
     placeLocks();
     UI_EVENTS.secure(secure);
@@ -78880,6 +79098,8 @@ export function installDom(
   // the capability a page has where its agent cluster is isolated and its
   // host's process may give it (`HtmlScripts.crossOriginIsolation`)
   getter('crossOriginIsolated', () => call('crossOriginIsolated') === true);
+  // whether its document is a credentialless iframe's
+  readonlyAttribute('credentialless', () => call('credentialless') === true);
   // whether this window's agent cluster is its origin's (HTML 7.1.2.2),
   // which its group and its response's `Origin-Agent-Cluster` decided
   readonlyAttribute(
@@ -79315,6 +79535,22 @@ export function installDom(
     if (document._ready !== 'complete' || !completelyLoaded) {
       document._loadAborted = true;
     }
+    // at once: its parser reads no further, and it is interactive and then
+    // complete before `stop()` returns, with no `DOMContentLoaded` to come
+    // (HTML 13.2.7, "abort a parser")
+    if (document._ready !== 'complete') {
+      call('loadAborted');
+      for (const state of ['interactive', 'complete']) {
+        if (document._ready === state) continue;
+        document._ready = state;
+        const change = new Event('readystatechange');
+        change.isTrusted = true;
+        dispatch(document, change);
+      }
+      completelyLoaded = true;
+      revealOwed = true;
+      wantFrame();
+    }
     const s = pageSession.session;
     const running = s.ongoing;
     if (running?.event?._dispatching) running.event.preventDefault();
@@ -79374,6 +79610,7 @@ export function installDom(
   };
   // CSS Sizing 4, 5.3.2: the `<iframe>` the document is shown in given its
   // size, where it is shown in one and opted in to
+  define('WindowControlsOverlay', WindowControlsOverlay);
   define('requestResize', () => {
     if (!call('requestResize', '')) resizeRefused();
   });
@@ -79406,7 +79643,11 @@ export function installDom(
         : options === undefined
           ? '/'
           : str(options);
-    if (target === '*' || target === '/') return true;
+    delegating = false;
+    if (target === '*' || target === '/') {
+      takeDelegation(options, target);
+      return true;
+    }
     let origin: string;
     try {
       origin = new URL(target).origin;
@@ -79416,8 +79657,42 @@ export function installDom(
         'SyntaxError',
       );
     }
+    takeDelegation(options, target);
     return origin === to;
   }
+  /**
+   * What a message's `delegate` asks (WICG's Capability Delegation): that
+   * the window it is for may go fullscreen with no gesture of its own. It
+   * spends this window's, and is for a named origin alone. `delegating`
+   * says whether the message being posted does, until the next is.
+   */
+  let delegating = false;
+  /** And what it says of this window's activation: whether it is active,
+   *  then whether it has been, each `1` or `0`, or nothing. */
+  let activationSent = '';
+  const takeDelegation = (options: Any, target: string): void => {
+    activationSent =
+      isIdlObject(options) && options.includeUserActivation
+        ? `${hasTransientActivation() ? 1 : 0}${stickyActivation ? 1 : 0}`
+        : '';
+    const asked = isIdlObject(options) ? options.delegate : undefined;
+    if (asked === undefined || str(asked) === '') return;
+    const capability = str(asked);
+    if (capability !== 'fullscreen') {
+      throw new DOMException(
+        `Failed to execute 'postMessage' on 'Window': Support for delegation of '${capability}' is not implemented.`,
+        'NotSupportedError',
+      );
+    }
+    if (target === '*' || !hasTransientActivation()) {
+      throw new DOMException(
+        `Failed to execute 'postMessage' on 'Window': Delegation ${target === '*' ? "to target origin '*' is not allowed" : 'requires transient user activation'}.`,
+        'NotAllowedError',
+      );
+    }
+    consumeActivation();
+    delegating = true;
+  };
 
   // a message to a window, this one's or a frame's: a task of its own,
   // after this one, where the origin it is meant for is this one's (HTML
@@ -79445,11 +79720,13 @@ export function installDom(
     // the target origin checked first, which may throw, and matched only
     // once the message is copied and its transfer given up (HTML 9.4.3)
     const allowed = originAllowed(options);
+    if (allowed && delegating) fullscreenDelegated = now();
     const list = windowTransfer(options, transfer);
     const { data, ports } = cloneMoving(message, list);
     giveUp(list);
     if (!allowed) return;
     let source = incumbentWindow ?? G;
+    const userActivation = activationSaid(activationSent);
     // the document's own (`deliverInto`)
     let origin = documentOrigin();
     // but of the realm that added the listener this is, where a method of
@@ -79467,6 +79744,7 @@ export function installDom(
           origin,
           source,
           ports,
+          userActivation,
         });
         ev.isTrusted = true;
         dispatchTask(to, ev);
@@ -83791,7 +84069,16 @@ export function installDom(
         noteScript(from, `TimerHandler:${invoker}`, timer.fn);
       }
     }
-    return true;
+    return again ? 2 : true;
+  });
+  // what a task has still to run, each after the microtasks of the one before
+  // (HTML 8.1.4.4, "clean up after running script"): the animation frame
+  // callbacks
+  entry('__again', () => {
+    const next = again;
+    again = null;
+    next?.();
+    return again ? 2 : true;
   });
   const runTimer = (timer: Any): void => {
     // with the window as `this`, strict or not (HTML 8.6, the timer
@@ -84447,15 +84734,24 @@ export function installDom(
         frameCallbacks.clear();
         dueFrameCallbacks = due;
         const t = now();
-        for (const [id, fn] of [...due]) {
-          if (!due.delete(id)) continue;
-          try {
-            fn(t);
-          } catch (error) {
-            reportFor(fn, error);
+        // each in a task of its own, so that the microtasks one queues run
+        // before the next (HTML 8.1.4.4), which a context does as a task ends
+        const next = (): void => {
+          for (const [id, fn] of due) {
+            due.delete(id);
+            // on the clock, since a message's task runs a frame too
+            if (due.size) setTimer(next, 0, [], false);
+            else if (dueFrameCallbacks === due) dueFrameCallbacks = null;
+            try {
+              fn(t);
+            } catch (error) {
+              reportFor(fn, error);
+            }
+            return;
           }
-        }
-        dueFrameCallbacks = null;
+          if (dueFrameCallbacks === due) dueFrameCallbacks = null;
+        };
+        next();
       };
       // what the page just posted is what the next frame draws, so a frame
       // that waits for its tick is brought forward to the message: a scroll
@@ -86415,7 +86711,7 @@ export function installDom(
     parentWindow = global.__frameParent?.(frame) ?? window;
     topWindow = top === global ? window : top;
     frameElementNow = () => global.__frameElement(frame);
-    const kept = global.__frameKept?.(frame);
+    const kept = global.__frameKept?.(frame, call('credentialless') === true);
     if (kept) {
       for (const name of kept.names) {
         const d = Object.getOwnPropertyDescriptor(kept.win, name);
@@ -86495,9 +86791,17 @@ export function installDom(
     key?: string,
   ): void => {
     const source = windowByName(from);
+    const userActivation = activationSaid(activationHeard);
+    activationHeard = '';
     setTimer(
       () => {
-        const ev = deliveredMessage(type, { data, origin, source, ports });
+        const ev = deliveredMessage(type, {
+          data,
+          origin,
+          source,
+          ports,
+          userActivation,
+        });
         ev.isTrusted = true;
         noteMessageOrigin(ev, origin, key);
         dispatchTask(windowTarget, ev);
@@ -86510,6 +86814,12 @@ export function installDom(
   // A message from a realm of another origin, which the host hands over and
   // says the origin and the source of (`postAcross`): a string made again
   // here, the ports in it each at the end of a wire back to that realm
+  entry('__delegated', () => {
+    const [fullscreen, activation] = input();
+    if (fullscreen) fullscreenDelegated = now();
+    activationHeard = str(activation);
+    return true;
+  });
   entry('__messageAcross', () => {
     // `key` is the host's for a sender of an opaque origin (`opaqueKey`)
     const [text, origin, from, key] = input();
@@ -86747,10 +87057,10 @@ export function installDom(
   // is that window (HTML 7.4.6.2, "initialize the document object"). Once,
   // since the document after that one is another window
   Object.defineProperty(G, '__frameKept', {
-    value: (id: number): Any => {
+    value: (id: number, apart: boolean): Any => {
       const frame = wrap(id);
       const last = frame && keptFrameWindows.get(frame);
-      if (!last?.initial) return null;
+      if (!last?.initial || last.apart !== apart) return null;
       if (last.navigable !== Number(call('frameNavigable', frame._id))) {
         return null;
       }
@@ -86971,6 +87281,18 @@ export function installDom(
     );
     return true;
   });
+
+  // what a `<template for src>`'s fetch has brought so far goes in, and what
+  // sanitizes one that is not `unsafe`, by what sanitized the template
+  entry('__patched', () => {
+    const [n, last] = input();
+    call('patchChunk', n, last);
+    upgradeParsed(document);
+    return true;
+  });
+  entry('__safeSanitizer', () =>
+    sanitizerOf ? sanitizerOf.withoutUnsafe(input()[0]) : null,
+  );
 
   // a plain event at an element: a script's `load` or `error`; and at a
   // frame's document its `scrollend`, which bubbles to its window

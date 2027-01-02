@@ -146,6 +146,7 @@ import {
   markerCopied,
   markerTouched,
   patchFragment,
+  patchTarget,
   shadowRootOf,
   adoptedBy,
   isModuleLink,
@@ -486,6 +487,7 @@ import {
 } from '../selectedcontent.js';
 import { RenderBlocking } from './render-blocking.js';
 import {
+  clusterPolicy,
   agentClusterOf,
   isolationModeOf,
   type IsolationMode,
@@ -574,8 +576,8 @@ import {
 } from './ranges.js';
 import type { CharacterData } from './ranges.js';
 import { linkOpener, linkTarget, navigableFor } from './target.js';
+import { declaredFeatures, parseWindowFeatures } from '../popups.js';
 import type { RealmProfiler } from './profiler.js';
-import { parseWindowFeatures } from '../popups.js';
 import type { HtmlNavigationSource, HtmlPopup, HtmlPopups } from '../popups.js';
 import type { PopupAsk, WindowGroup, windowOps } from './popups.js';
 import { expandRange } from './range-expand.js';
@@ -596,6 +598,7 @@ import {
 import {
   embedderPolicyOf,
   embedderReportingOf,
+  isolationPolicyOf,
   type EmbedderPolicy,
   type EmbedderReporting,
 } from './coop.js';
@@ -705,7 +708,8 @@ import type { CspPolicy, CspRequest } from '../csp.js';
 import type { PaintAnswer, PaintAsk } from '../painted.js';
 import { PageWorklets } from './worklet-host.js';
 import type { CookieListItem, HtmlDocumentCookies } from '../cookies.js';
-import { publicSuffixList, publicSuffixNow } from '../cookies.js';
+import { CookieJar, publicSuffixList, publicSuffixNow } from '../cookies.js';
+import type { CookiePartition } from '../cookies.js';
 import { MemoryStorageArea, defaultStorage } from '../storage.js';
 import type {
   HtmlCacheAnswer,
@@ -728,6 +732,7 @@ import type { HtmlMediaDevices, StreamShown } from '../media-devices.js';
 import type { HtmlWebRTC } from '../rtc.js';
 import type { HtmlWebTransport } from '../transport.js';
 import type { HtmlWebSocket } from '../socket.js';
+import type { HtmlProtocolHandlers } from '../protocol-handlers.js';
 import {
   chosenFiles,
   copyControlState,
@@ -961,6 +966,9 @@ export interface FetchRequest {
    *  Access API 3.1): a request to that document's own origin carries its
    *  unpartitioned cookies where the network blocks another site's. */
   storageAccess?: boolean;
+  /** The jar its cookies are in, in place of the network's: a credentialless
+   *  iframe's, whose document it is made for or is. */
+  cookiePartition?: CookiePartition;
   /**
    * Whether a redirect is followed, or answered as it is so that the host
    * can take the next hop itself (`fetch-hops.ts`), which is how a page's
@@ -1095,6 +1103,9 @@ export interface WorkerInit {
    *  is a blob or `data:` URL takes, and which a dedicated worker's own
    *  response has to answer with a policy of its own. */
   embedder?: EmbedderPolicy;
+  /** Its owner's isolation policy, which a dedicated worker has, with what
+   *  it reports (`DomHost.isolationPolicy`). */
+  isolating?: { policy: EmbedderPolicy; reporting: EmbedderReporting | null };
   /** Whether its owner may make a `Profiler` (`DomHost.profiles`), as a
    *  worker whose script is a blob or `data:` URL then may. */
   profiles?: boolean;
@@ -2401,6 +2412,10 @@ export interface HostSeams {
   /** What a page's `WebSocket`s are carried over (`HtmlScripts`'
    *  `webSocket`). Absent, every socket fails, as with no network. */
   webSocket?: HtmlWebSocket;
+  /** Who a page registers a scheme with, and who says where one goes
+   *  (`HtmlScripts`' `protocolHandlers`). Absent, a registration does
+   *  nothing. */
+  protocolHandlers?: HtmlProtocolHandlers;
   /** The clipboard a page's `copy`, `paste` and `navigator.clipboard` reach
    *  (`HtmlScripts`' `clipboard`). Absent, they reach none. */
   clipboard?: HtmlClipboard;
@@ -3258,6 +3273,17 @@ interface FrameRest {
   chunks: AsyncIterator<Uint8Array>;
   bytes: number;
 }
+
+/** How what a `<template for src>` brings is parsed: by what sanitizer, as
+ *  JSON or null for none, and whether its scripts run. */
+interface PatchParse {
+  sanitizer: string | null;
+  runScripts: boolean;
+}
+
+/** The schemes a browser goes to itself, which no site handles. */
+const OWN_SCHEMES =
+  /^(?:https?|file|data|blob|about|javascript|wss?|view-source):/i;
 
 function release(response: FetchResponse): void {
   void response.chunks?.[Symbol.asyncIterator]().return?.();
@@ -5761,6 +5787,18 @@ export interface PolicyContainer {
   readonly policies: PageCsp['policies'];
   readonly upgradeInherited: boolean;
   readonly embedder: EmbedderPolicy;
+  readonly isolation: EmbedderPolicy;
+}
+
+/** Each page's partition for its credentialless frames (`_partition`). */
+const PARTITIONS = new WeakMap<Document, CookiePartition>();
+/** And each by its number, which a service worker's registration is found by
+ *  in its storage key. */
+const PARTITIONS_BY_NONCE = new Map<string, WeakRef<CookiePartition>>();
+/** The partition a storage key is in (`DomHost.storageKey`), or null. */
+export function partitionOfKey(key: string): CookiePartition | null {
+  const nonce = /\^credentialless (\w+)$/.exec(key)?.[1];
+  return (nonce && PARTITIONS_BY_NONCE.get(nonce)?.deref()) || null;
 }
 
 /** Whose policies the document of a `blob:` response takes: those of the
@@ -6016,7 +6054,7 @@ export class DomShared {
    *  of its own the realm of the document its frame is in. */
   readonly runs = new WeakMap<Document, DomHost>();
   /** The images a page moved to a document another realm runs, by the
-   *  realm that moved each (`DomHost.imageCameElsewhere`): held weakly, since
+   *  realm that moved each (`DomHost.cameElsewhere`): held weakly, since
    *  the image outlives a frame whose realm it came from. */
   readonly imagesFrom = new WeakMap<Element, WeakRef<DomHost>>();
 
@@ -7347,6 +7385,9 @@ export class DomHost {
   ): Promise<FetchResponse> {
     const site = this._requestSite;
     let sent = site.site ? { ...request, ...site } : request;
+    // a navigation says the partition of the document it brings itself
+    const apart = request.mode === 'navigate' ? null : this._partition();
+    if (apart) sent = { ...sent, cookiePartition: apart };
     if (this.frameParent && this._crossAncestor) {
       sent = { ...sent, crossAncestor: true };
     }
@@ -7721,6 +7762,19 @@ export class DomHost {
   /** What the document's own response's embedder policies report to
    *  (`_coepReport`), or null for a document of no response of its own. */
   embedderReporting: EmbedderReporting | null = null;
+  /** The document's isolation policy (`isolationReportingOf`), by the
+   *  embedder policy it holds its subresources to, and what it reports to:
+   *  a frame's document is held to none of it. */
+  isolationPolicy: EmbedderPolicy = 'unsafe-none';
+  isolationReporting: EmbedderReporting | null = null;
+  /** Whether a `no-cors` request to another origin carries no credentials,
+   *  by either policy. */
+  private get _credentialless(): boolean {
+    return (
+      this.embedderPolicy === 'credentialless' ||
+      this.isolationPolicy === 'credentialless'
+    );
+  }
   /** Whether the document came from a prefetch, which its navigation
    *  entry's `deliveryType` says (`HtmlScripts.prefetched`). */
   prefetched = false;
@@ -7746,6 +7800,7 @@ export class DomHost {
       this._origin(),
       this.opaqueOrigin,
       false,
+      this.isolationPolicy,
     ));
   }
 
@@ -7824,7 +7879,52 @@ export class DomHost {
    */
   storageKey(): string {
     if (this.storagePartition) return this.storagePartition;
+    // a credentialless iframe's is its page's own, for as long as that page
+    // is there, and no page's that comes after finds it
+    const apart = this._origin() === 'null' ? null : this._partition();
+    if (apart) return `${this._origin()}^credentialless ${apart.nonce}`;
     return this._keyFrom(this._origin(), this.frameParent);
+  }
+  /**
+   * What a credentialless document (HTML's tentative credentialless iframes)
+   * keeps its storage and its cookies in, apart from every other's: one for
+   * all of them in a page, by its top-level document. Null for any other
+   * document: one is where its frame said so as the navigation that brought
+   * it began, or the document around its frame is.
+   */
+  private _partition(
+    doc: Document = this.document,
+    found = false,
+  ): CookiePartition | null {
+    let top = doc;
+    for (let depth = 0; depth < MAX_FRAME_DEPTH; depth++) {
+      const frame = this._s.frameOf.get(top);
+      if (!frame) break;
+      found ||= !!this._s.containers.get(top)?.credentialless;
+      const around = documentHolding(frame);
+      if (!around) break;
+      top = around;
+    }
+    if (!found) return null;
+    let kept = PARTITIONS.get(top);
+    if (!kept) {
+      const nonce = Math.random().toString(36).slice(2);
+      PARTITIONS.set(top, (kept = { nonce, jar: new CookieJar() }));
+      PARTITIONS_BY_NONCE.set(nonce, new WeakRef(kept));
+    }
+    return kept;
+  }
+  get credentialless(): boolean {
+    return !!this._partition();
+  }
+  /** What a request of the document `el` is in is marked with for it, where
+   *  it is a credentialless iframe's: this one's for no element. */
+  partitionFor(
+    el: Element | null = null,
+  ): { cookiePartition: CookiePartition } | null {
+    const doc = (el && documentHolding(el)) ?? this.document;
+    const apart = this._partition(doc);
+    return apart && { cookiePartition: apart };
   }
   /** Whether a `StorageAccessHandle` was granted here (Extending the Storage
    *  Access API to Non-Cookie Storage). */
@@ -8975,7 +9075,11 @@ export class DomHost {
   private _parsedLinks(nodes: readonly AnyNode[]): void {
     for (const node of nodes) {
       if (this._disposed) return;
-      if (!(node instanceof Element) || tagOf(node) === 'template') continue;
+      if (!(node instanceof Element)) continue;
+      if (tagOf(node) === 'template') {
+        this._patchFrom(node, { sanitizer: null, runScripts: true });
+        continue;
+      }
       if (node.name === 'link') {
         if (this._linksAsked.has(node)) continue;
         this._linksAsked.add(node);
@@ -9042,7 +9146,8 @@ export class DomHost {
       }
     },
     scriptMade: (el) => this._forceAsync.has(el),
-    connected: (el) => documentHolding(el) === this.document,
+    // in a shadow tree of it as well
+    connected: (el) => this._inDocument(el),
     // a frame's document has its parse kept by it, and a page's its view
     open: (el) =>
       parseOf(this.document)?.isOpen(el) ??
@@ -9299,6 +9404,7 @@ export class DomHost {
     if (doc) this._s.loadsFiring.add(doc);
     try {
       this.entries?.call('__fire', [this.idOf(frame), 'load']);
+      this.cameElsewhere(frame, 'load');
     } finally {
       if (doc) this._s.loadsFiring.delete(doc);
     }
@@ -9313,6 +9419,19 @@ export class DomHost {
   private readonly _frameFetches = new WeakMap<Element, number>();
   /** Told once no frame in the document is loading. */
   onFramesLoaded: (() => void) | null = null;
+  /** `window.stop()` ended the document's load (the `loadAborted` op). */
+  onLoadAborted: (() => void) | null = null;
+  /** Whether the parse waits at a script that has yet to run, its source on
+   *  its way: what a task opens then is a document opened again, as no
+   *  script of the parser's is running (HTML 8.4.2, step 6). */
+  parserIdle: (() => boolean) | null = null;
+  /** `document.open()` ended the parse, and the script it waited at with it. */
+  onParseAborted: (() => void) | null = null;
+  /** A frame whose document's load its own script ended: it hears no `load`,
+   *  and holds the page's no more. */
+  frameAborted(frame: Element): void {
+    this._frameDone(frame);
+  }
   /** Whether a frame in the document is still loading its document, or a
    *  media element its source (`_mediaDelaying`): either holds `load`. */
   get framesLoading(): boolean {
@@ -11697,9 +11816,9 @@ export class DomHost {
     if (old !== doc) {
       // one that goes to a document another realm runs is loaded by that
       // document's view, which tells its own realm: this one's wrapper of
-      // it has the listeners a page here put on it (`imageCameElsewhere`)
+      // it has the listeners a page here put on it (`cameElsewhere`)
       const there = this._s.runs.get(doc);
-      if (there && there !== this) there._imagesTaken(node, this);
+      if (there && there !== this) there._loadsTaken(node, this);
       this._imagesMade([node]);
     }
   }
@@ -15055,6 +15174,13 @@ export class DomHost {
       },
     ],
     [
+      'patchChunk',
+      function (op, a, b) {
+        this._patchChunks.get(Number(a))?.(b === true);
+        return null;
+      },
+    ],
+    [
       'streamHtmlAbort',
       function (op, a, b, c, d) {
         this._htmlStreams.delete(Number(a));
@@ -15744,6 +15870,12 @@ export class DomHost {
           ...(this.csp.upgrades && { upgrades: true }),
           ...(this.prohibitsMixedContent() && { mixed: true }),
           embedder: this.embedderPolicy,
+          ...(!init.shared && {
+            isolating: {
+              policy: this.isolationPolicy,
+              reporting: this.isolationReporting,
+            },
+          }),
           ...(this.profiles && { profiles: true }),
           refused: init.shared
             ? handed.withheld
@@ -16967,8 +17099,10 @@ export class DomHost {
     ],
     // the target names of a document's child navigables, in tree order, and
     // whether each is one of another origin-domain that its container does
-    // not name so (HTML 7.2.3.3, "document-tree child navigable target name
-    // property set")
+    // not name so. HTML has none of another origin answer whatever its
+    // container calls it (7.2.3.3, "document-tree child navigable target name
+    // property set"; WPT's cross-origin-named-access), and pages reach
+    // another site's frame by the name they gave it, to post to it
     [
       'childTargetNames',
       function (op, a, b, c, d) {
@@ -17052,6 +17186,17 @@ export class DomHost {
       'holdsDocument',
       function (op, a, b, c, d) {
         return this._holdsDocument(this._element(a));
+      },
+    ],
+    // `window.stop()` before the document was complete: its parse ends where
+    // it is, and its runner tells it nothing more of its load
+    [
+      'loadAborted',
+      function (op, a, b, c, d) {
+        parseOf(this.document)?.stop();
+        this.completed = true;
+        this.onLoadAborted?.();
+        return null;
       },
     ],
     // a document's loading stopped (`window.stop()`): the navigations of its
@@ -17332,13 +17477,14 @@ export class DomHost {
     [
       'parserWaits',
       function () {
-        return this._parserWaits;
+        return this._parserWaits || !!this.parserIdle?.();
       },
     ],
     [
       'abortParse',
       function () {
         parseOf(this.document)?.stop();
+        this.onParseAborted?.();
         return null;
       },
     ],
@@ -17694,6 +17840,20 @@ export class DomHost {
       'frameWrite',
       function (op, a, b, c, d) {
         return this._frameWrite(this._node(a) as Document, text(b));
+      },
+    ],
+    // a document opened again while it is written into, by no script of what
+    // is written: what reads it is let go of (HTML 8.4.2)
+    [
+      'frameReopen',
+      function (op, a) {
+        const doc = this._node(a) as Document;
+        const parser = this._openParsers.get(doc);
+        if (!parser || parser.running.length || this._writtenRealms.has(doc)) {
+          return false;
+        }
+        parser.source.stop();
+        return this._openParsers.delete(doc);
       },
     ],
     [
@@ -20787,9 +20947,7 @@ export class DomHost {
         const running = d ? incumbentEntries() : null;
         const by = running && ENTRY_HOSTS.get(running);
         this.navigatedBy =
-          by && by !== this && !by._disposed && !this._ownCodeRuns(by)
-            ? by
-            : this;
+          by && by !== this && !by._disposed ? this._codeRunsOf(by) : this;
         if (!(this.navigatedBy ?? this).mayConnect(text(a))) {
           this.navigatedBy = this;
           return null;
@@ -20951,7 +21109,9 @@ export class DomHost {
     [
       'windowFeatures',
       function (op, a, b, c, d) {
-        return JSON.stringify(parseWindowFeatures(text(a)));
+        return JSON.stringify(
+          b === true ? declaredFeatures(text(a)) : parseWindowFeatures(text(a)),
+        );
       },
     ],
     [
@@ -21161,18 +21321,58 @@ export class DomHost {
         return true;
       },
     ],
+    // a page's protocol handler, registered or taken back (HTML 8.9.1.3),
+    // checked again here, and the URL a site handles another's scheme at
+    [
+      'protocolHandler',
+      function (op, a, b, c, d) {
+        const scheme = text(a);
+        const url = text(b);
+        const origin = this._origin();
+        if (
+          originOf(url) !== origin ||
+          !this._secureContext() ||
+          !/^[a-z][a-z0-9+.-]*$/.test(scheme) ||
+          OWN_SCHEMES.test(`${scheme}:`)
+        ) {
+          return null;
+        }
+        const handlers = this._seams.protocolHandlers;
+        const handler = { scheme, url, origin };
+        if (c === true) handlers?.register(handler);
+        else handlers?.unregister?.(handler);
+        return null;
+      },
+    ],
+    [
+      'protocolUrl',
+      function (op, a) {
+        const url = text(a);
+        if (OWN_SCHEMES.test(url)) return null;
+        const scheme = url.slice(0, url.indexOf(':')).toLowerCase();
+        const at = this._seams.protocolHandlers?.handler(scheme);
+        if (!at) return null;
+        try {
+          return new URL(at.replace('%s', () => encodeURIComponent(url))).href;
+        } catch {
+          return null;
+        }
+      },
+    ],
     [
       'windowFollow',
       function (op, a, b, c, d) {
         if (this.sandbox & SB_POPUPS) return true;
         const { noopener, noreferrer } = linkOpener(text(b), text(c));
+        const [policy, features] = JSON.parse(text(d)) as [string, string];
         const made = this.windows?.follow(
           text(a),
           text(b),
           noopener,
           noreferrer,
           null,
-          referrerPolicyOf(text(d)),
+          referrerPolicyOf(policy),
+          declaredFeatures(features),
         );
         return made ?? false;
       },
@@ -21443,6 +21643,14 @@ export class DomHost {
         return this._cluster.originKeyed;
       },
     ],
+    // whether a document is a credentialless iframe's (`_partition`)
+    [
+      'credentialless',
+      function (op, a) {
+        const doc = a ? this._node(a) : this.document;
+        return doc instanceof Document && !!this._partition(doc);
+      },
+    ],
     // and its cross-origin isolation mode (HTML 7.1.2.1), which decides
     // whether the realm has the `SharedArrayBuffer` constructor
     [
@@ -21641,7 +21849,7 @@ export class DomHost {
             "A node of another origin's is none of this document's.",
           );
         }
-        if (handed.host !== this) this._imagesTaken(handed.node, handed.host);
+        if (handed.host !== this) this._loadsTaken(handed.node, handed.host);
         return this.idOf(handed.node);
       },
     ],
@@ -21651,6 +21859,15 @@ export class DomHost {
       'realmPost',
       function (op, a, b, c, d) {
         this.windows?.post(Number(a), text(b), text(c));
+        return null;
+      },
+    ],
+    // what the next message to a window says besides: that it may go
+    // fullscreen, and its sender's user activation
+    [
+      'delegate',
+      function (op, a, b, c, d) {
+        this.windows?.delegate(Number(a), text(b), c === true, text(d));
         return null;
       },
     ],
@@ -22000,7 +22217,13 @@ export class DomHost {
           }
           this._timerBy = by;
           try {
-            this.entries?.call('__timer', [id]);
+            // and what it has still to run in tasks of their own, with the
+            // microtasks of each before the next (`__again`)
+            let more = this.entries?.call('__timer', [id]);
+            while (more === 2 && !this._disposed) {
+              this.entries?.drainOwed?.();
+              more = this.entries?.call('__again', null);
+            }
           } finally {
             this._timerBy = null;
           }
@@ -24087,6 +24310,21 @@ export class DomHost {
     }
   }
 
+  /** The parser is about to move a node out of where it is (`ParserCustom`'s
+   *  `leaving`), */
+  parserLeaving(node: ChildNode): void {
+    this._ranges.removing(node);
+    this._iterators.removing(node);
+  }
+  /** and has. */
+  parserLeft(parent: ParentNode): void {
+    this._slotsMoved(parent);
+    if (parent instanceof Element) {
+      const root = shadowRootOf(parent);
+      if (root) this._slotsMoved(root);
+    }
+  }
+
   /** A node taken out of its parent, recorded. */
   private _take(node: ChildNode): void {
     const parent = node.parent!;
@@ -25041,17 +25279,20 @@ export class DomHost {
     this.entries.call('__imageUpdate', [this.idOf(el), now, pictured]);
   }
 
-  /** A node another realm made came to this one: what its images come to is
-   *  that realm's to hear as well. */
-  private _imagesTaken(node: AnyNode, from: DomHost): void {
-    for (const el of DomUtils.findAll(isImage, [node])) {
+  /** A node another realm made came to this one: what its images come to,
+   *  and its frames' `load`, is that realm's to hear as well. */
+  private _loadsTaken(node: AnyNode, from: DomHost): void {
+    for (const el of DomUtils.findAll(
+      (e) => FRAME_TAGS.has(e.name) || isImage(e),
+      [node],
+    )) {
       this._s.imagesFrom.set(el, new WeakRef(from));
     }
   }
 
-  /** An image this realm's document shows came to `outcome`: told in the
+  /** An image or a frame this realm's document shows came to `outcome`: told in the
    *  realm that put it here as well, where that is another. */
-  imageCameElsewhere(el: Element, outcome: 'load' | 'error'): void {
+  cameElsewhere(el: Element, outcome: 'load' | 'error'): void {
     const from = this._s.imagesFrom.get(el)?.deref();
     if (!from || from === this || from._disposed) return;
     from.entries?.call('__fire', [from.idOf(el), outcome]);
@@ -26399,6 +26640,8 @@ export class DomHost {
    * keeps, never in the facade, whose every builtin a page may replace.
    */
   sameOriginDomainWith(other: DomHost): boolean {
+    // and of one agent cluster, which is its isolation policy's too
+    if (!this.sameClusterPolicy(other)) return false;
     const a = this._origin();
     const b = other._origin();
     const mine = this.domain;
@@ -26693,6 +26936,12 @@ export class DomHost {
     if (!this._reaches(frame)) return false;
     const doc = this._frames.get(frame);
     if (!doc || this._originWalk(doc).initiated) return true;
+    if (
+      this._clusterPolicy(this._isolationPolicyOfDoc(doc)) !==
+      this._clusterPolicy()
+    ) {
+      return false;
+    }
     return this._domainOf(this.document) === this._domainOf(doc);
   }
 
@@ -27481,6 +27730,10 @@ export class DomHost {
     const requires: [string, string][] = required.size
       ? [['Sec-Required-Document-Policy', policyText(required)]]
       : [];
+    const partition = this._partition(
+      this._ownerOf(frame),
+      frame.name === 'iframe' && frame.attribs.credentialless !== undefined,
+    );
     const allowlist =
       frame.name === 'iframe'
         ? requiredAllowlist(frame.attribs.connectionallowlist)
@@ -27514,7 +27767,9 @@ export class DomHost {
               // request's credentials mode is `include`): left `same-origin`,
               // a frame of another origin was fetched with none
               mode: 'navigate',
+              // and a credentialless iframe's those of its partition
               credentials: 'include',
+              ...(partition && { cookiePartition: partition }),
               destination: frameDestination(frame),
               ...(reload ? { reload: true, cache: 'no-cache' } : {}),
               // the cookies of a document that keeps its storage access
@@ -28033,23 +28288,46 @@ export class DomHost {
     };
   }
 
+  /** Whether no isolation policy parts this document's cluster from
+   *  another's of its origin. */
+  sameClusterPolicy(other: DomHost): boolean {
+    return this._clusterPolicy() === other._clusterPolicy();
+  }
+  /** What parts this document's cluster, or one of `policy` in its group,
+   *  from others of its origin (`clusterPolicy`). */
+  private _clusterPolicy(policy = this.isolationPolicy): string {
+    return clusterPolicy(this._s, policy, this._origin());
+  }
   /** The embedder policy of a document this realm holds (HTML 7.1.4): its
    *  own response's, or, for a document of no response of its own, that of
    *  the one around its frame; the realm's own document's is the host's. */
   private _embedderPolicyOfDoc(doc: Document | undefined): EmbedderPolicy {
-    for (let at = doc; at && at !== this.document;) {
+    return this._policyOfDoc(doc, embedderPolicyOf) ?? this.embedderPolicy;
+  }
+  private _isolationPolicyOfDoc(doc: Document | undefined): EmbedderPolicy {
+    return this._policyOfDoc(doc, isolationPolicyOf) ?? this.isolationPolicy;
+  }
+  private _policyOfDoc(
+    doc: Document | undefined,
+    read: typeof embedderPolicyOf,
+  ): EmbedderPolicy | null {
+    let at = doc;
+    // bounded, since a page may move a frame into the document it shows
+    for (let depth = 0; depth < MAX_FRAME_DEPTH; depth++) {
+      if (!at || at === this.document) break;
       const holder = this._frameOf.get(at);
       if (!holder) break;
       const address = this._frameAt.get(holder) ?? 'about:blank';
       if (!/^(about:(blank|srcdoc)\b|blob:|data:)/i.test(address)) {
-        return embedderPolicyOf(
+        return read(
           this.responseHeadersOf(at),
-          trustworthy(address),
+          trustworthy(address) &&
+            (read !== isolationPolicyOf || this._secureContext()),
         );
       }
       at = this._ownerOf(holder);
     }
-    return this.embedderPolicy;
+    return null;
   }
 
   /**
@@ -28142,6 +28420,7 @@ export class DomHost {
     blocked: string,
     disposition: 'enforce' | 'reporting',
     destination = 'iframe',
+    kind: 'coep' | 'dip' = 'coep',
   ): void {
     const own = !doc || doc === this.document;
     const holder = own ? undefined : this._frameOf.get(doc);
@@ -28159,7 +28438,7 @@ export class DomHost {
     // names a group to send it to (HTML 7.1.4; Reporting 1, "generate and
     // queue a report")
     if (own) {
-      this._observeReport('coep', reportedUrl(docUrl), JSON.stringify(body));
+      this._observeReport(kind, reportedUrl(docUrl), JSON.stringify(body));
     }
     const endpoint =
       group === null ? null : endpointUrl(endpoints.get(group), docUrl);
@@ -28168,7 +28447,7 @@ export class DomHost {
       endpoint,
       JSON.stringify([
         {
-          type: 'coep',
+          type: kind,
           age: 0,
           url: reportedUrl(docUrl),
           user_agent: '',
@@ -28427,6 +28706,14 @@ export class DomHost {
           this._secureContext() &&
           !(sandbox & SB_ORIGIN) &&
           this._sameOrigin(address)) ||
+        // one whose isolation policy is not this realm's shares no cluster
+        // with it, nor do its frames (Document Isolation Policy)
+        (!(sandbox & SB_ORIGIN) &&
+          !/^(about:(blank|srcdoc)\b|blob:|data:)/i.test(address) &&
+          isolationPolicyOf(
+            this.responseHeadersOf(doc),
+            this._secureContext() && trustworthy(address),
+          ) !== this.isolationPolicy) ||
         (!(sandbox & SB_ORIGIN) &&
           address !== 'about:srcdoc' &&
           !this._sameOrigin(address) &&
@@ -28678,6 +28965,8 @@ export class DomHost {
         return typeof id === 'number' && id ? this.elementById(id) : null;
       },
       inserted: told,
+      leaving: (node) => this.parserLeaving(node),
+      left: (parent) => this.parserLeft(parent),
       take: (nodes) => {
         this._frameParsed(doc, parser);
         for (const node of nodes) if (node.parent) this._take(node);
@@ -31534,7 +31823,147 @@ export class DomHost {
     const made = this._insertable(kids, stream.sanitizer, stream.runScripts);
     this._put(stream.parent, made, stream.before);
     this._patchWith(made, stream.parent);
+    this._patchesFrom(made, stream);
     if (!this._inDocument(stream.parent)) this._imagesMade(made);
+  }
+
+  /** The `<template for src>`s asked for, and the chunks of each that have
+   *  come, which the page's realm takes in a task of its own. */
+  private readonly _patchesAsked = new WeakSet<Element>();
+  private readonly _patchChunks = new Map<number, (last: boolean) => void>();
+
+  private _patchesFrom(nodes: readonly ChildNode[], within: PatchParse): void {
+    for (const node of nodes) {
+      if (!(node instanceof Element)) continue;
+      if (tagOf(node) === 'template') this._patchFrom(node, within);
+      else this._patchesFrom(node.children, within);
+    }
+  }
+
+  /**
+   * A `<template for src>` the parser or a stream put in (WICG's declarative
+   * partial updates): what its `src` brings goes between the markers it
+   * names, as it comes, and the template goes. Its request is in CORS, by
+   * its `crossorigin`, `integrity`, `referrerpolicy` and `nonce`, held to
+   * the document's script policies, and its response `text/fragment`, or the
+   * template stays and what its markers hold with it. One taken out before
+   * then patches nothing. It is sanitized of what is unsafe unless its
+   * `sanitize` is `unsafe`, and by what sanitized the template whatever it
+   * says; its scripts run where the parse it came in runs them.
+   */
+  private _patchFrom(el: Element, within: PatchParse): void {
+    const { src, sanitize, crossorigin, integrity, referrerpolicy } =
+      el.attribs;
+    if (src === undefined || this._patchesAsked.has(el) || isForeign(el)) {
+      return;
+    }
+    this._patchesAsked.add(el);
+    const url = patchTarget(el) && this._resolve(src, el, true);
+    if (!url) return;
+    const sanitizer =
+      sanitize !== undefined && sanitize.toLowerCase() === 'unsafe'
+        ? within.sanitizer
+        : ((this.entries?.call('__safeSanitizer', [
+            within.sanitizer,
+          ]) as string) ?? '{}');
+    const { runScripts } = within;
+    void this._timedFetch({
+      url,
+      method: 'GET',
+      headers: [],
+      body: null,
+      mode: 'cors',
+      credentials:
+        crossorigin?.toLowerCase() === 'use-credentials'
+          ? 'include'
+          : 'same-origin',
+      destination: 'script',
+      initiator: 'template',
+      element: el,
+      stream: true,
+      ...(integrity !== undefined && { integrity }),
+      ...(referrerpolicy !== undefined && { referrerPolicy: referrerpolicy }),
+    })
+      .then((response) => checkedIntegrity({ integrity }, response))
+      .then(
+        (response) => this._patchRead(el, response, { sanitizer, runScripts }),
+        () => undefined,
+      );
+  }
+
+  private async _patchRead(
+    el: Element,
+    response: FetchResponse,
+    within: PatchParse,
+  ): Promise<void> {
+    const type = response.headers.find(
+      ([name]) => name.toLowerCase() === 'content-type',
+    )?.[1];
+    const at =
+      response.status >= 200 &&
+      response.status < 300 &&
+      type?.split(';')[0].trim().toLowerCase() === 'text/fragment' &&
+      !this._disposed
+        ? patchTarget(el)
+        : null;
+    if (!at) return release(response);
+    const { parent, start, end } = at;
+    const between: ChildNode[] = [el];
+    if (start !== end) {
+      for (let k = start.next; k && k !== end; k = k.next) between.push(k);
+    }
+    const parser = streamingFragment(
+      parent,
+      true,
+      within.sanitizer === null && this._patchDefined,
+    );
+    const decoder = new TextDecoder();
+    const n = this._htmlStreamNext++;
+    let markup = '';
+    let begun = false;
+    this._patchChunks.set(n, (last) => {
+      if (!begun) for (const node of between) if (node.parent) this._take(node);
+      begun = true;
+      const kids = [
+        ...(markup ? parser.write(markup) : []),
+        ...(last ? parser.end() : []),
+      ];
+      markup = '';
+      if (kids.length) {
+        const made = this._insertable(
+          kids,
+          within.sanitizer,
+          within.runScripts,
+        );
+        this._put(parent, made, end?.parent === parent ? end : null);
+        this._patchWith(made, parent);
+        this._patchesFrom(made, within);
+        if (!this._inDocument(parent)) this._imagesMade(made);
+      }
+      if (!last) return;
+      for (const marker of [start, end]) {
+        if (marker?.parent) this._take(marker);
+      }
+    });
+    const tell = (last: boolean): void => {
+      if (!this._disposed) this.entries?.call('__patched', [n, last]);
+    };
+    try {
+      for await (const chunk of response.chunks ?? []) {
+        markup += decoder.decode(chunk, { stream: true });
+        if (this._disposed) return;
+        if (markup) tell(false);
+      }
+      markup += response.chunks
+        ? decoder.decode()
+        : response.bytes
+          ? decoder.decode(response.bytes)
+          : response.body;
+    } catch {
+      // what came before its body broke off stays
+    }
+    tell(true);
+    this._patchChunks.delete(n);
   }
 
   /** Whether a template's `is` names a customized built-in, which patches
@@ -31716,7 +32145,14 @@ export class DomHost {
     const made = by._blankInitiator(by.document).by;
     // a `blob:` document's policies are those of what made the blob
     const blob = /^blob:/i.test(url) ? this._blobPolicies(url) : null;
-    return blob ? { ...made, csp: blob, embedderPolicy: blob.embedder } : made;
+    return blob
+      ? {
+          ...made,
+          csp: blob,
+          embedderPolicy: blob.embedder,
+          isolationPolicy: blob.isolation,
+        }
+      : made;
   }
 
   /** What a document of this realm's is as it navigates a window or a frame
@@ -31747,6 +32183,7 @@ export class DomHost {
         creatorDocument: root,
         csp: this.csp,
         embedderPolicy: this.embedderPolicy,
+        isolationPolicy: this._isolationPolicyOfDoc(doc),
         referrerPolicy: own
           ? this.documentReferrerPolicy()
           : this.referrerPolicyOfDocument(doc),
@@ -32783,10 +33220,14 @@ export class DomHost {
   private _isolationMode(): IsolationMode {
     const worker = this._seams.workerIsolation?.();
     if (worker) return worker.mode;
-    return isolationModeOf(
-      this.shared,
-      SHARES_MEMORY && this._seams.crossOriginIsolation === 'concrete',
-    );
+    const may =
+      SHARES_MEMORY && this._seams.crossOriginIsolation === 'concrete';
+    // a document with an isolation policy is isolated by itself, and one
+    // without is not by a group that is not
+    if (this.isolationPolicy !== 'unsafe-none') {
+      return may ? 'concrete' : 'logical';
+    }
+    return isolationModeOf(this.shared, may);
   }
 
   /** The agent cluster this realm shares memory in, by a key that is the
@@ -32807,7 +33248,11 @@ export class DomHost {
   private _crossOriginIsolated(doc: Document = this.document): boolean {
     if (this._isolationMode() !== 'concrete') return false;
     if (this._seams.workerIsolation?.().incapable) return false;
-    return this._featureAllowed('cross-origin-isolated', doc);
+    // what its own isolation policy gives it no policy around it takes away
+    return (
+      this._isolationPolicyOfDoc(doc) !== 'unsafe-none' ||
+      this._featureAllowed('cross-origin-isolated', doc)
+    );
   }
 
   /** What a dedicated worker is started with of it, and a shared one. */
@@ -33819,7 +34264,7 @@ export class DomHost {
     const sameSite = site(origin) !== null && site(origin) === site(topOrigin);
     if (what === 'has') {
       if (origin === 'null' || !this._secureContext()) return false;
-      if (topOrigin === 'null') return false;
+      if (topOrigin === 'null' || this.credentialless) return false;
       if (topLevel || origin === topOrigin) return true;
       if (sameSite) return this._hasStorageAccess;
       // where the jar holds no other site's cookies back, it has its own
@@ -33832,7 +34277,7 @@ export class DomHost {
       return false;
     }
     if (what !== 'request') return null;
-    if (!this._secureContext()) return 'denied';
+    if (!this._secureContext() || this.credentialless) return 'denied';
     if (!this._featureAllowed('storage-access')) return 'denied';
     if (origin === 'null' || topOrigin === 'null') return 'denied';
     if (this.sandbox & SB_STORAGE_ACCESS) return 'denied';
@@ -34866,6 +35311,7 @@ export class DomHost {
       policies: [...csp.policies],
       upgradeInherited: csp.upgradeInherited,
       embedder: this.embedderPolicy,
+      isolation: this._isolationPolicyOfDoc(doc),
     };
   }
 
@@ -34899,20 +35345,28 @@ export class DomHost {
    *  `location`. */
   navigatedBy: DomHost = this;
 
-  /** Whether the code running is this document's own, though it was `by`'s
-   *  realm that was entered: a function of its scripts that the other called.
+  /** Whose code is running, where it was `by`'s realm that was entered: this
+   *  document's own, or a frame's of this origin-domain, where it is a
+   *  function of its scripts that the other called; else `by`'s.
    *  The call stack says, by the script's address, and a file both load is
    *  taken for the other's. */
-  private _ownCodeRuns(by: DomHost): boolean {
+  private _codeRunsOf(by: DomHost): DomHost {
     const file = runningScriptAt()?.sourceFile?.split('#')[0];
-    if (!file) return false;
+    if (!file) return by;
     const holds = (host: DomHost): boolean =>
       host.url.split('#')[0] === file ||
       DomUtils.getElementsByTagName('script', host.document).some((el) => {
         const src = scriptUrlOf(el);
         return !!src && host._resolve(src) === file;
       });
-    return holds(this) && !holds(by);
+    if (holds(by)) return by;
+    if (holds(this)) return this;
+    for (const frame of this._s.frameList) {
+      const doc = this._s.frames.get(frame);
+      const host = doc && this._s.runs.get(doc);
+      if (host && this.sameOriginDomainWith(host) && holds(host)) return host;
+    }
+    return by;
   }
 
   /** Whose policies a frame sent to `url` takes them of, where the document
@@ -35043,6 +35497,10 @@ export class DomHost {
     }
     return {
       iframe,
+      ...(iframe &&
+        frame.attribs.credentialless !== undefined && {
+          credentialless: true,
+        }),
       allow: frame.attribs.allow ?? '',
       allowfullscreen: frame.attribs.allowfullscreen !== undefined,
       declared,
@@ -35353,7 +35811,8 @@ export class DomHost {
    * other document is cookie-averse, and reads ''.
    */
   private _cookie(op: string, given: string, arg: string): Primitive {
-    const jar = this._seams.cookies;
+    const jar =
+      this._seams.cookies && (this._partition()?.jar ?? this._seams.cookies);
     if (op === 'enabled') return !!jar;
     // an `about:blank` or `about:srcdoc` document's cookies are those of
     // its creator's address, whose origin it has (HTML 7.1.1): a frame's
@@ -36522,10 +36981,7 @@ export class DomHost {
                   stream: true,
                   // a media element's request is `no-cors`, with its cookies
                   // but where the embedder policy keeps them to the origin
-                  credentials:
-                    this.embedderPolicy === 'credentialless'
-                      ? 'same-origin'
-                      : 'include',
+                  credentials: this._credentialless ? 'same-origin' : 'include',
                   mode: 'no-cors',
                   destination,
                   nextHop,
@@ -36821,7 +37277,11 @@ export class DomHost {
     // it was first asked for (CSP 3, 4.1.2; Fetch 4.4, step 15)
     if (
       !this.csp.request(
-        { url: request.url, destination: request.destination ?? '' },
+        {
+          url: request.url,
+          destination: request.destination ?? '',
+          ...(request.element && { nonce: this.nonceOf(request.element) }),
+        },
         request.element ?? null,
         url === request.url ? [] : [url],
       )
@@ -36959,7 +37419,7 @@ export class DomHost {
       // credentials")
       const embedderAllows =
         request.mode !== 'no-cors' ||
-        this.embedderPolicy !== 'credentialless' ||
+        !this._credentialless ||
         (!opaqueOrigin && tainting === 'basic');
       const include =
         embedderAllows &&
@@ -36972,7 +37432,7 @@ export class DomHost {
         ([name]) => name.toLowerCase() === 'authorization',
       );
       const entry =
-        include && !authored && !request.userinfo
+        include && !authored && !request.userinfo && !this.credentialless
           ? authEntryFor(hop.url)
           : null;
       const asked: FetchRequest = {
@@ -37068,6 +37528,9 @@ export class DomHost {
           // whether its request carried credentials, which a cache's
           // `match` under `credentialless` asks of it (`corp`)
           if (include) this._credentialed.add(answer);
+          if (answer.url !== request.url) {
+            this._askedFor.set(answer, request.url);
+          }
           return this._opaque(answer);
         }
         // a network that followed the redirect itself: where it landed says
@@ -37393,6 +37856,7 @@ export class DomHost {
           : (determineReferrer(source, request.url, policy) ?? ''),
       referrerPolicy: policy,
       destination: request.destination ?? '',
+      ...(this._credentialless && { credentialless: true }),
     };
   }
 
@@ -37452,6 +37916,8 @@ export class DomHost {
   /** The opaque responses whose request carried credentials (Fetch 3.7,
    *  "cross-origin resource policy check" under `credentialless`). */
   private _credentialed = new WeakSet<FetchResponse>();
+  /** And what each was asked for as, where a redirect took it elsewhere. */
+  private _askedFor = new WeakMap<FetchResponse, string>();
 
   /** What a page sees of a `no-cors` response another origin answered:
    *  nothing, and a number, in a realm that can do something with it. */
@@ -37485,7 +37951,7 @@ export class DomHost {
     destination: string,
     /** What was asked for, which a report names, where a redirect or a
      *  service worker made it another's. */
-    asked = corp.url,
+    asked = corp.asked ?? corp.url,
   ): boolean {
     const page = this._origin();
     const by = (policy: EmbedderPolicy): boolean =>
@@ -37499,15 +37965,21 @@ export class DomHost {
         policy,
         corp.credentialed,
       );
-    const enforced = this.embedderPolicy;
-    const refused = by(enforced);
     // what its own policy keeps is no embedder policy's to report
-    if (this.embedderReporting && !by('unsafe-none')) {
-      const { reportTo, reportOnly, reportOnlyTo } = this.embedderReporting;
+    const own = by('unsafe-none');
+    let refused = own;
+    for (const [enforced, reporting, kind] of [
+      [this.embedderPolicy, this.embedderReporting, 'coep'],
+      [this.isolationPolicy, this.isolationReporting, 'dip'],
+    ] as const) {
+      const kept = by(enforced);
+      if (kept) refused = true;
+      if (!reporting || own) continue;
+      const { reportTo, reportOnly, reportOnlyTo } = reporting;
       const tell = (to: string | null, how: 'enforce' | 'reporting') =>
-        this._coepReport(undefined, to, 'corp', asked, how, destination);
+        this._coepReport(undefined, to, 'corp', asked, how, destination, kind);
       if (by(reportOnly)) tell(reportOnlyTo, 'reporting');
-      if (refused) tell(reportTo, 'enforce');
+      if (kept) tell(reportTo, 'enforce');
     }
     return refused;
   }
@@ -37517,10 +37989,12 @@ export class DomHost {
   private _corpOf(kept: FetchResponse): OpaqueCorp | null {
     if (kept.corp) return kept.corp;
     if (!kept.url) return null;
+    const asked = this._askedFor.get(kept);
     return {
       url: kept.url,
       policy: headerOf(kept.headers, 'cross-origin-resource-policy'),
       credentialed: this._credentialed.has(kept),
+      ...(asked !== undefined && { asked }),
     };
   }
 

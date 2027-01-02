@@ -100,6 +100,9 @@ export interface FramesAcross {
 /** What `installDom` has of this. */
 export interface WindowInternals {
   open(url: unknown, target: unknown, features: unknown): unknown;
+  /** `win`, which `open` handed back, was opened by the window of a frame
+   *  of this realm's. */
+  openedBy(win: unknown, by: unknown): void;
   close(): void;
   focus(): void;
   /** Whether this window has closed, or is closing. */
@@ -124,6 +127,8 @@ export interface WindowInternals {
     rel: string,
     userInitiated: boolean,
     policy: string,
+    /** Its `windowfeatures`. */
+    features: string,
   ): boolean;
   /** Where this window's features put it, across or down. */
   screen(across: boolean): number;
@@ -179,6 +184,8 @@ export function installWindows(deps: WindowDeps): WindowInternals {
   /** Each proxy's number, for a window read through another realm: the one
    *  object a page compares (`seen`). */
   const proxied = new WeakMap<object, number>();
+  /** The windows of this realm's frames that opened one, by its number. */
+  const openers = new Map<number, Any>();
   /** The windows closing or closed, whose `closed` is true from the moment
    *  `close()` is called, and those discarded. */
   const closing = new Set<number>();
@@ -322,6 +329,11 @@ export function installWindows(deps: WindowDeps): WindowInternals {
             return null;
           }
           if (key === 'length') return 0;
+        }
+        // opened by the window of a frame of this realm's, which is its
+        // opener here as long as it has one
+        if (key === 'opener' && value && openers.has(id)) {
+          return openers.get(id);
         }
         if (
           typeof key !== 'string' ||
@@ -652,6 +664,10 @@ export function installWindows(deps: WindowDeps): WindowInternals {
 
   return {
     open,
+    openedBy(win, by) {
+      const id = proxied.get(win as object);
+      if (id && id !== selfId && !openers.has(id)) openers.set(id, by);
+    },
     openPictureInPicture(
       width: number,
       height: number,
@@ -694,7 +710,7 @@ export function installWindows(deps: WindowDeps): WindowInternals {
       call('windowName', name);
     },
     blank: () => isBlank,
-    follow(href, target, rel, userInitiated, policy) {
+    follow(href, target, rel, userInitiated, policy, features) {
       const keyword = target.toLowerCase();
       if (keyword === '_parent' || keyword === '_top') {
         const win = keyword === '_top' ? G.top : G.parent;
@@ -705,7 +721,8 @@ export function installWindows(deps: WindowDeps): WindowInternals {
       // a new window is made for it, which spends the window's activation,
       // as a popup does (HTML 7.3.1.7, "rules for choosing a navigable")
       if (keyword === '_blank') deps.consumeActivation();
-      if (call('windowFollow', href, target, rel, policy) === true) return true;
+      const more = JSON.stringify([policy, features]);
+      if (call('windowFollow', href, target, rel, more) === true) return true;
       // a link a script clicked has no point for the host to find it by, so
       // a new tab is asked for here
       if (userInitiated) return false;

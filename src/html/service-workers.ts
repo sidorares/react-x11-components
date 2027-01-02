@@ -165,6 +165,9 @@ export interface HtmlServiceWorkerRequest extends FetchRequest {
    *  client is not made yet: its `fetch` event's `resultingClientId` is ''
    *  (WICG/nav-speculation#346). */
   prefetch?: boolean;
+  /** Its client is under a `credentialless` embedder policy, so a `no-cors`
+   *  request of another origin that a race sends carries no credentials. */
+  credentialless?: true;
   /** What the document a navigation makes is told to a worker by, kept
    *  across the redirects of one origin (HTML 7.4.5, its reserved
    *  environment). Absent, a new one. */

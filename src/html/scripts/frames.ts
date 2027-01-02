@@ -352,6 +352,8 @@ function FrameDocument({
         asked()?.construct(name, attribs, parent) ?? null,
       inserted: (el) => asked()?.inserted(el),
       take: (nodes) => asked()?.take(nodes),
+      leaving: (node) => asked()?.leaving(node),
+      left: (parent) => asked()?.left(parent),
       fed: (script) => asked()?.fed(script),
     };
   }, [context.parent, document]);
@@ -742,7 +744,7 @@ function FrameDocument({
             const go = context.parent.dispatch(event);
             // an image another realm of the page moved here is its to hear of
             if (event.type === 'load' || event.type === 'error') {
-              host.imageCameElsewhere(event.target, event.type);
+              host.cameElsewhere(event.target, event.type);
             }
             return go ? undefined : false;
           },

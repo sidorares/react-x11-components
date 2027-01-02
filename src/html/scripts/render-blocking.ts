@@ -33,6 +33,7 @@ declare const URL: new (url: string) => {
   pathname: string;
   search: string;
   hash: string;
+  href: string;
 };
 
 /** What the set asks of the host it is kept by. */
@@ -175,7 +176,7 @@ export class RenderBlocking {
     if (tag !== 'link') return false;
     const { rel, href, media } = el.attribs;
     if (media && media.trim() && !this._host.mediaMatches(media)) return false;
-    if (hasToken(rel, 'expect')) return this._fragment(el) !== '';
+    if (hasToken(rel, 'expect')) return this._fragment(el) !== null;
     // nor does a sheet nothing fetches
     return (
       hasToken(rel, 'stylesheet') &&
@@ -186,13 +187,14 @@ export class RenderBlocking {
   }
 
   /**
-   * The fragment an expect link waits for, or '' where it waits for none:
+   * The fragment an expect link waits for, or null where it waits for none:
    * its `href`, resolved against the document's base, names another
    * document, or no part of this one (HTML, the "expect" link type's
    * "process internal resource link"): under `<base href="other.html">`,
-   * `#x` is another document's.
+   * `#x` is another document's. An empty one is the top of the document,
+   * which is no element: it waits for the end of the parse.
    */
-  private _fragment(el: Element): string {
+  private _fragment(el: Element): string | null {
     try {
       const url = new URL(this._host.resolve(el.attribs.href ?? '', el));
       const doc = new URL(this._host.url());
@@ -200,9 +202,9 @@ export class RenderBlocking {
         url.origin === doc.origin &&
         url.pathname === doc.pathname &&
         url.search === doc.search;
-      return same ? url.hash.slice(1) : '';
+      return same && url.href.includes('#') ? url.hash.slice(1) : null;
     } catch {
-      return '';
+      return null;
     }
   }
 
@@ -213,7 +215,7 @@ export class RenderBlocking {
   private _expected(el: Element): boolean {
     if (this._over) return true;
     const fragment = this._fragment(el);
-    if (!fragment) return true;
+    if (fragment === null) return true;
     const found = indicatedElement(this._host.document(), fragment);
     return found !== null && !this._host.open(found);
   }

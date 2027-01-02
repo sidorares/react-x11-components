@@ -196,6 +196,14 @@ export interface WindowOps {
    *  Who it is from is the host's to say, and it goes only where the origin
    *  it is meant for is that realm's. */
   post(name: number, text: string, targetOrigin: string): void;
+  /** What the next message there says besides: that the window may go
+   *  fullscreen, and this one's user activation. */
+  delegate(
+    name: number,
+    targetOrigin: string,
+    fullscreen: boolean,
+    activation: string,
+  ): void;
   /** Who a message this realm's window posts to a realm of its origin-domain,
    *  by what it calls that one, is from (HTML 9.3.3, the incumbent settings
    *  object), where that is another realm's code: the origin, and what the
@@ -487,7 +495,12 @@ export class WindowSlot {
       const finished = /^about:blank(?:[?#]|$)/i.test(
         this.popup?.openedAt ?? '',
       );
-      if (!finished && sameOrigin(was, runner)) {
+      // and is of its agent cluster, which another isolation policy is not
+      if (
+        !finished &&
+        sameOrigin(was, runner) &&
+        was.host.isolationPolicy === runner.host.isolationPolicy
+      ) {
         runner.engine.reuseWindow(was.engine);
       }
       was.dispose(null, !finished);
@@ -1046,6 +1059,8 @@ export class Popup implements HtmlPopup {
   /** The embedder policy of the document that opened it, which its
    *  `about:blank` takes (HTML 7.1.4). */
   creatorEmbedder: EmbedderPolicy = 'unsafe-none';
+  /** And its isolation policy (`DomHost.isolationPolicy`). */
+  creatorIsolation: EmbedderPolicy = 'unsafe-none';
   /** The referrer policy of the document that opened it, which the request
    *  for its first document went under (`groupSwitchReports`). */
   creatorReferrerPolicy: ReferrerPolicy = 'strict-origin-when-cross-origin';
@@ -1348,6 +1363,8 @@ export function openApart(
  *  a frame has none of, and notes the rule as nested documents' "in the
  *  presence of an opener policy": WPT and browsers read the top's. */
 function opensNoOpener(runner: ScriptRunner): boolean {
+  // a credentialless document's windows are none of its page's
+  if (runner.host.credentialless) return true;
   const top = runner.topmost;
   return (
     (top.openerPolicy === 'same-origin' ||
@@ -1368,6 +1385,8 @@ export function windowOps(
     noreferrer: boolean,
     post: FramePost | null,
     policy?: ReferrerPolicy,
+    /** What the link's `windowfeatures` ask of it. */
+    features?: HtmlPopupFeatures | null,
   ): boolean;
 } {
   /** The group this document can reach: none once its window has left it,
@@ -1491,6 +1510,7 @@ export function windowOps(
     ).host.documentBaseUrl();
     popup.creatorCsp = runner.host.csp as PageCsp<unknown>;
     popup.creatorEmbedder = runner.host.embedderPolicy;
+    popup.creatorIsolation = runner.host.isolationPolicy;
     popup.creatorReferrerPolicy = runner.host.documentReferrerPolicy();
     if (!popups.open(popup)) return 0;
     // a document its session keeps from before is of another tree, whose
@@ -1609,6 +1629,15 @@ export function windowOps(
         from,
         by.host.opaqueKey ?? '',
       ]);
+    },
+    delegate(name, targetOrigin, fullscreen, activation) {
+      const to = realmAt(name);
+      const meant =
+        targetOrigin === '/' ? runner.host.origin : originOfUrl(targetOrigin);
+      if (!to || (targetOrigin !== '*' && meant !== to.runner.host.origin)) {
+        return;
+      }
+      to.runner.engine.call('__delegated', [fullscreen, activation]);
     },
     postsAs(name) {
       const there = incumbentRunner(runner);
@@ -1775,7 +1804,7 @@ export function windowOps(
         ? JSON.stringify({ url: made.from.url, body: made.from.body })
         : '';
     },
-    follow(url, target, noopener, noreferrer, post, policy = '') {
+    follow(url, target, noopener, noreferrer, post, policy = '', features) {
       // what comes of it may be no window at all, and is never a tab
       const flags = runner.host.popupSandbox;
       const popups = runner.seams.popups;
@@ -1802,7 +1831,7 @@ export function windowOps(
       const ask = {
         url,
         name,
-        features: { popup: false, noreferrer },
+        features: { popup: false, ...features, noreferrer },
         post,
         policy,
       };
