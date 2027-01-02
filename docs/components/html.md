@@ -3118,7 +3118,11 @@ to the network; `navigationPreload`, `clients.get`, `matchAll`, `claim`,
 `controllerchange` and `ready` go by the scope that holds the document. A
 document answered by a worker is at the address that was asked for, whatever
 URL its response came from, which is how an application's shell answers every
-route of it. A hard reload asks past the worker (`network.document`'s
+route of it.
+What an `<object>` or an `<embed>` holds is asked for past every worker.
+A navigation a worker passes on with `fetch(event.request)`, or has preloaded,
+goes to the network as whoever started it, its site and its referrer.
+A hard reload asks past the worker (`network.document`'s
 `serviceWorkers: 'bypass'`), and what it brings is uncontrolled.
 A secure response of the page's own site that says `Clear-Site-Data:
 "storage"`, or `"*"`, unregisters its origin's workers at once, those that
@@ -3294,6 +3298,16 @@ with no user activation. `navigation.transition` is the
 intercepted navigation's until `navigatesuccess` or `navigateerror` has been
 told, and its promises are its own, settling after the method's: its
 `finished` fulfils with nothing, and its `to` is the event's destination.
+`deferPageSwap({ handler })` has a navigation to another document wait for the
+handler's promise before this one is left (WICG, tentative in WPT).
+What the handler gives its controller's `addRestoreCallback()` runs where the
+navigation is aborted, or as the document is shown again from the back-forward
+cache.
+The event's `sourceElement` is the link or the form as the document sees it: a
+shadow tree's host for one inside it, and the `<use>` for a link it copies.
+A window's history holds fifty entries, and the oldest goes, with its
+`dispose`, to make room for the next.
+
 A `precommitHandler` given to `intercept()` runs before the navigation
 commits, handed a `NavigationPrecommitController`: `redirect()` sends a
 push or a replace elsewhere in the document — another URL, the other of
@@ -5412,11 +5426,40 @@ What a policy holds, and where it is asked:
 | `webrtc`                               | a peer connection, `'allow'` or not. One refused is made and negotiates, is handed no server and no candidate, and fails: nothing is sent.                                                                                                                                                                                                                                                                                |
 
 Two sources WebAppSec has yet to settle are read as Chromium reads them, for a
-script: `'url-sha256-…'`, the hash of the URL it was asked for, and with one in
-a list no host or scheme in it lets a script through; and `'eval-sha256-…'`,
-the hash of a string compiled. Under `'strict-dynamic'` an inline script a
+script: `'url-sha256-…'`, the hash of the URL as the page wrote it, less its
+fragment, and with one in a list no host or scheme in it lets a script through;
+and `'eval-sha256-…'`, the hash of a string compiled, with which `'unsafe-eval'`
+says nothing.
+With `'strict-dynamic-url'` beside them, a script a script put in runs as well.
+A violation says the hash that would have let it through (`urlHash`,
+`evalHash`).
+Under `'strict-dynamic'` an inline script a
 script put in runs, as one with a `src` does, where the parser's needs its nonce
 or its hash.
+
+**A frame may require a policy of what it shows** (`<iframe csp>`, Content
+Security Policy: Embedded Enforcement).
+It goes with the frame's request as `Sec-Required-CSP`, unless it holds a comma
+or a character no header takes, or names where to report.
+A response that says `Allow-CSP-From` of the embedder's origin, or of `*`, is
+shown under that policy beside its own, and one whose own policies let through
+no more than it is shown as it is.
+Any other is an error page, the embedder's own origin's as much as another's.
+A document with no response, an `about:`, a `blob:` or a `data:` one, takes the
+policy, and what a document was required to have its frames are required to have
+as well.
+
+**A frame's document with no script is held to its own policies as well**, in
+what it asks for and in its styles: those its response brought, its `<meta>`s,
+and those it inherited, told at it where they refuse.
+
+**A dangling attribute fetches nothing.**
+A URL with both a line break or a tab and a `<` in it as it was written is what
+an injected, unclosed attribute makes of the page after it, so an `<img>` and a
+media element take it for a network error.
+What a script asks for by `fetch()` and its kin is asked for as ever.
+A form with a `<textarea>`, a `<select>` or an `<option>` the document ended in
+the middle of sends nothing, and hears `error` in place of `submit`.
 
 **A redirect a policy refuses is never followed.** What a document asks for
 under a policy — a script, a module a worker imports, a worker's script, an

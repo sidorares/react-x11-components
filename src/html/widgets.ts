@@ -132,6 +132,7 @@ import {
   rangeValue,
   selectOf,
   selectedOptions,
+  formDangles,
   setIndeterminate,
   selectNone,
   setSelectedness,
@@ -1020,6 +1021,9 @@ export function useForms(options: FormsOptions): Forms {
     }
     if (!validate(form, submitter)) return;
     if (!fire('submit', form, { submitter })) return;
+    // one a document ended in the middle of a control of sends nothing, which
+    // a page's scripts have been told of
+    if (formDangles(form)) return;
     if (topLayer?.submitted(form, submitter, point)) return;
     send(form, submitter, point);
   };

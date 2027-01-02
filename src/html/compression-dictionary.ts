@@ -312,8 +312,9 @@ export class DictionaryStore {
   /**
    * The dictionary a request says it has: of the request's origin, its
    * pattern matching the URL, its `match-dest` naming the request's
-   * destination where it names any, fresh; the longest `match`, then the
-   * newest. Only over https, and not for another origin's `no-cors`
+   * destination where it names any, fresh; one that names a destination
+   * ahead of one that names none, then the longest `match`, then the
+   * newest (RFC 9842, 2.2.3). Only over https, and not for another origin's `no-cors`
    * request, whose response a page could not read.
    */
   forRequest(
@@ -341,13 +342,12 @@ export class DictionaryStore {
       if (one.origin !== origin) continue;
       if (one.dests.length && !one.dests.includes(destination)) continue;
       if (!one.pattern.test(url)) continue;
-      if (
-        !best ||
-        one.match.length > best.match.length ||
-        (one.match.length === best.match.length && one.added >= best.added)
-      ) {
-        best = one;
-      }
+      const over = best
+        ? +!!one.dests.length - +!!best.dests.length ||
+          one.match.length - best.match.length ||
+          one.added - best.added
+        : 0;
+      if (over >= 0) best = one;
     }
     return best;
   }

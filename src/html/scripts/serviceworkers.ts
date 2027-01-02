@@ -658,6 +658,8 @@ export function installServiceWorkers(
       const base = D.base();
       let script: Any;
       let scope: Any;
+      // as the page says it, which a policy's URL hash is of
+      const written = `${url}`;
       const type = options?.type === undefined ? 'classic' : `${options.type}`;
       const via =
         options?.updateViaCache === undefined
@@ -678,7 +680,7 @@ export function installServiceWorkers(
         );
       }
       try {
-        script = new D.URL(`${url}`, base);
+        script = new D.URL(written, base);
         scope =
           options?.scope === undefined
             ? new D.URL('./', script.href)
@@ -732,6 +734,7 @@ export function installServiceWorkers(
       return ask({
         op: 'register',
         script: script.href,
+        written,
         scope: scope.href,
         type,
         updateViaCache: via,
@@ -802,7 +805,7 @@ export function installServiceWorkers(
     _dispatching = false;
     _refused = false;
     _settled: Any = null;
-    constructor(type: Any, init?: Any) {
+    constructor(type: Any, init: Any = undefined) {
       super(type, init);
     }
     waitUntil(promise: Any): void {
@@ -864,6 +867,7 @@ export function installServiceWorkers(
     '',
     'audio',
     'audioworklet',
+    'compression-dictionary',
     'document',
     'embed',
     'font',
@@ -1020,7 +1024,7 @@ export function installServiceWorkers(
   /** Service Workers 1, 4.5: `install`, whose listeners may add the routes
    *  the worker being installed is asked through. */
   class InstallEvent extends ExtendableEvent {
-    constructor(type: Any, init?: Any) {
+    constructor(type: Any, init: Any = undefined) {
       super(type, init);
     }
     addRoutes(rules: Any): Any {
@@ -1125,6 +1129,12 @@ export function installServiceWorkers(
       }
       this._source = source;
       if (init?.ports === null) {
+        throw new TypeError(
+          "Failed to construct 'ExtendableMessageEvent': The provided value cannot be converted to a sequence.",
+        );
+      }
+      // a sequence is an object's (Web IDL 3.2.19), and '' is none
+      if (init?.ports !== undefined && Object(init.ports) !== init.ports) {
         throw new TypeError(
           "Failed to construct 'ExtendableMessageEvent': The provided value cannot be converted to a sequence.",
         );
@@ -1904,6 +1914,7 @@ export function installServiceWorkers(
           ),
         );
       }
+      // after its URL is read (Service Workers 1, 4.2.8, steps 1 to 4)
       // held to the worker's `Connection-Allowlist` before it is asked
       // whether it may open one at all, as Chromium asks
       if (call('csp', 'connects', target.href) !== true) {
@@ -1962,9 +1973,12 @@ export function installServiceWorkers(
         // a default prevented is a network error (Service Workers 1, "Handle
         // Fetch"), and anything else goes on to the network
         send({ op: ev.defaultPrevented ? 'refused' : 'fallback', f: m.f });
-        ev._handledFailed(
-          new DOMException('The event was not responded to.', 'NetworkError'),
-        );
+        if (!ev.defaultPrevented) ev._handledDone(undefined);
+        else {
+          ev._handledFailed(
+            new DOMException('The event was not responded to.', 'NetworkError'),
+          );
+        }
       }).then(() => fetchEvents.delete(m.f));
       return;
     }
@@ -2221,6 +2235,17 @@ export function installServiceWorkers(
     Clients,
   ]) {
     Object.defineProperty(Kind, 'length', { value: 0 });
+  }
+  for (const [name, Kind] of [
+    ['Clients', Clients],
+    ['ExtendableEvent', ExtendableEvent],
+    ['InstallEvent', InstallEvent],
+    ['FetchEvent', FetchEvent],
+  ] as const) {
+    Object.defineProperty(Kind.prototype, Symbol.toStringTag, {
+      value: name,
+      configurable: true,
+    });
   }
 
   return {

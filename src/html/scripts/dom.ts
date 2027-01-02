@@ -22908,7 +22908,7 @@ export function installDom(
       if (firingSubmission.has(this)) return;
       // a form that cannot navigate, one in no document, tells no `submit`
       // (HTML 4.10.21.3, step 1)
-      if (!this.isConnected) return;
+      if (!this.isConnected || dangles(this)) return;
       // what its `submit` listeners submit gives way to its own submission
       const held = holdSubmissions(this);
       try {
@@ -23609,6 +23609,8 @@ export function installDom(
   /** Whether code starts with a `"use strict"` of its own, which a `with`
    *  around it would be an error to. */
   const STRICT_CODE = /^(?:\s|\/\/[^\n]*\n|\/\*[^]*?\*\/)*(["'])use strict\1/;
+  /** Each frame window's own timers, by its proxy. */
+  const FRAME_TIMERS = new WeakMap<object, Any>();
   /**
    * Code run at the top of a frame's window this realm makes, as a script or
    * an indirect `eval` of a realm of its own would be: its names are the
@@ -24012,6 +24014,7 @@ export function installDom(
         ? 0
         : setTimer(handler, timeoutOf(ms), args, repeat, true, owner);
     };
+    FRAME_TIMERS.set(proxy, frameTimer);
     // its named properties are its document's, as the realm's own window's
     // are the page's: a frame's document with no script runs in no realm
     // of its own, and this is the only window it has
@@ -24083,6 +24086,15 @@ export function installDom(
       value: {
         eval(code: Any): Any {
           if (typeof code !== 'string') return code;
+          // held to its document's policies, as its timers' strings are
+          if (
+            cspOf &&
+            call('csp', 'frameEval', code, current._id, true) !== true
+          ) {
+            throw new EvalError(
+              "Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed source of script.",
+            );
+          }
           if (!STRICT_CODE.test(code)) return runAtWindow(proxy, code);
           // the window's own `eval` under `with` would be this one again:
           // the realm's is bound inside it, which keeps the call direct
@@ -33453,7 +33465,9 @@ export function installDom(
           mediaFailed(el, load);
           return;
         }
-        const url = String(call('resolve', raw, 0, true));
+        const url = danglingUrl(raw)
+          ? ''
+          : String(call('resolve', raw, 0, true));
         // a URL that does not parse is a failure, as an empty one is
         if (!url) {
           mediaFailed(el, load);
@@ -33527,7 +33541,7 @@ export function installDom(
       mediaCandidateFailed(el, sel, load);
       return;
     }
-    const url = String(call('resolve', raw, 0, true));
+    const url = danglingUrl(raw) ? '' : String(call('resolve', raw, 0, true));
     if (!url) {
       mediaCandidateFailed(el, sel, load);
       return;
@@ -33566,6 +33580,11 @@ export function installDom(
         ask.startAt = seconds;
       }
     }
+  };
+  /** As the host's `danglingUrl` says of an element's. */
+  const danglingUrl = (written: string): boolean => {
+    const url = written.trim();
+    return /[\t\n\r]/.test(url) && url.includes('<') && !/^data:/i.test(url);
   };
   /** "Failed with elements": `error` at the candidate, where it is still
    *  the element's — one a page took out, or moved, is let go without one
@@ -40267,7 +40286,11 @@ export function installDom(
         if (role === 'reset') form._resetForm();
         else {
           if (form.noValidate || owner.hasAttribute('formnovalidate')) {
-            if (form.isConnected && !firingSubmission.has(form)) {
+            if (
+              form.isConnected &&
+              !firingSubmission.has(form) &&
+              !dangles(form)
+            ) {
               const ev = new SubmitEvent('submit', {
                 bubbles: true,
                 composed: true,
@@ -42833,8 +42856,10 @@ export function installDom(
         credentialless: FLAG,
         // what its document may connect to at most (`requiredAllowlist`)
         connectionAllowlist: TEXT,
-        // what its document is required to have (Document Policy)
+        // what its document is required to have (Document Policy, and CSP:
+        // Embedded Enforcement)
         policy: TEXT,
+        csp: TEXT,
         width: TEXT,
         height: TEXT,
         referrerPolicy: REFERRER,
@@ -49078,7 +49103,7 @@ export function installDom(
      *  it, a request's own, a `no-cors` request's safelisted few, a
      *  response's, or none of it — a network response's. */
     _guard = 'none';
-    constructor(init?: Any) {
+    constructor(init: Any = undefined) {
       HEADERS.add(this);
       // `optional HeadersInit`: absent is nothing, and null is no record
       if (init !== undefined) fillHeaders(this, init, 'Headers');
@@ -49268,7 +49293,7 @@ export function installDom(
       }
       return out;
     }
-    forEach(fn: Any, self?: Any): void {
+    forEach(fn: Any, self: Any = undefined): void {
       headersOf(this, 'forEach');
       needs(arguments.length, 1, 'forEach');
       if (typeof fn !== 'function') {
@@ -49931,6 +49956,11 @@ export function installDom(
         }
       };
       if (bodyUnusable(o)) {
+        // one whose stream an abort errored as it was read says so again
+        if (o._failed) {
+          reject(o._failed.error);
+          return;
+        }
         reject(
           new TypeError(
             `Failed to execute '${method}' on '${kind}': body stream already read`,
@@ -49957,7 +49987,10 @@ export function installDom(
       const done = (bytes: Uint8Array): void =>
         finish(text ? new TextDecoder().decode(bytes) : bytes);
       if (streamInternals.isReadableStream(o._stream)) {
-        streamInternals.readAll(o._stream, done, reject);
+        streamInternals.readAll(o._stream, done, (error: Any) => {
+          o._failed = { error };
+          reject(error);
+        });
       } else drainStream(o._stream).then(done, reject);
     });
   /** A holder's body given to a copy (Fetch 5, "clone a body"): a stream
@@ -50215,6 +50248,11 @@ export function installDom(
       });
     }
     static redirect(url: Any, status: Any = 302): Any {
+      if (!arguments.length) {
+        throw new TypeError(
+          "Failed to execute 'redirect' on 'Response': 1 argument required, but only 0 present.",
+        );
+      }
       // parsed against the current settings object's API base URL: a frame
       // window's own `Response`'s is that window's document
       // (`windowConstructor`)
@@ -50679,7 +50717,7 @@ export function installDom(
               mode === 'no-cors' ? 'request-no-cors' : 'request',
             );
       const duplex = init.duplex;
-      const signal = init.signal ?? request?.signal;
+      const signal = init.signal === undefined ? request?._signal : init.signal;
       const aborted = () =>
         signal?.reason ??
         new DOMException('The operation was aborted.', 'AbortError');
@@ -50865,7 +50903,12 @@ export function installDom(
             // policy, as the `Request` it would be has them (Fetch 2.2.5)
             referrer: probe._referrer,
             referrerPolicy: probe._referrerPolicy,
-            destination: str(init[DESTINATION] ?? request?.destination ?? ''),
+            destination: str(init[DESTINATION] ?? ''),
+            // the request of a `fetch` event, passed on as it came
+            ...(request?._event &&
+              !REQUEST_MEMBERS.some((key) => init[key] !== undefined) && {
+                event: request._event,
+              }),
             // what outlives the document that made it (Fetch 2.2.5)
             ...(probe._keepalive ? { keepalive: true } : {}),
           }),
@@ -50894,7 +50937,7 @@ export function installDom(
   const deferredFetches = new Map<number, { doc: Any; send: () => void }>();
   const activatedResults = new WeakSet<object>();
   class FetchLaterResult {
-    constructor(key?: Any) {
+    constructor(key: Any = undefined) {
       if (key !== NO_WORKER) throw new TypeError('Illegal constructor');
     }
     get activated(): boolean {
@@ -51089,7 +51132,9 @@ export function installDom(
     _url = '';
     _method = 'GET';
     _headers: Any;
+    /** What aborts it, and the signal a page reads. */
     _signal: Any;
+    _ownSignal: Any = null;
     _mode = 'cors';
     _credentials = 'same-origin';
     _cache = 'default';
@@ -51101,6 +51146,8 @@ export function installDom(
     _integrity = '';
     _keepalive = false;
     _destination = '';
+    /** The number of the `fetch` event it is the request of, or 0. */
+    _event = 0;
     _priority = 'auto';
     _isReloadNavigation = false;
     _isHistoryNavigation = false;
@@ -51139,14 +51186,17 @@ export function installDom(
           );
         }
       }
+      const asWritten = from ? '' : str(input);
       const parsed = (() => {
         try {
-          return new URL(from ? from.url : str(input), base);
+          return new URL(from ? from.url : asWritten, base);
         } catch {
-          throw new TypeError(`${on}: Failed to parse URL from ${str(input)}`);
+          throw new TypeError(`${on}: Failed to parse URL from ${asWritten}`);
         }
       })();
-      if (/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*@/i.test(parsed.href)) {
+      // a string's alone: a request a worker was handed may have them (Fetch
+      // 5.4, the constructor's step 5)
+      if (!from && /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*@/i.test(parsed.href)) {
         throw new TypeError(
           `${on}: Request cannot be constructed from a URL that includes credentials: ${parsed.href}`,
         );
@@ -51162,7 +51212,9 @@ export function installDom(
         this._referrerPolicy = from._referrerPolicy;
         this._integrity = from._integrity;
         this._keepalive = from._keepalive;
-        this._destination = from._destination;
+        // a request made of another is for nothing in particular, whatever
+        // that one was for (Fetch 5.4, the constructor's step 12)
+        if (init[REQUEST_CLONE]) this._destination = from._destination;
         this._priority = from._priority;
         this._isReloadNavigation = from._isReloadNavigation;
         this._isHistoryNavigation = from._isHistoryNavigation;
@@ -51231,8 +51283,10 @@ export function installDom(
         this._method = normalizeMethod(given.method, on);
       }
       if (given.priority !== undefined) this._priority = str(given.priority);
+      // null in the init follows nothing, its request's signal included
       this._signal =
-        given.signal ?? from?._signal ?? new AbortController().signal;
+        (given.signal === undefined ? from?._signal : given.signal) ??
+        new AbortController().signal;
       if (this._mode === 'no-cors' && !/^(GET|HEAD|POST)$/.test(this._method)) {
         throw new TypeError(
           `${on}: '${this._method}' is unsupported in no-cors mode.`,
@@ -51356,8 +51410,12 @@ export function installDom(
     get isHistoryNavigation(): boolean {
       return this._isHistoryNavigation;
     }
+    /** A signal of its own, which follows the one it was given (Fetch 5.4,
+     *  step 30). Made as it is first read: a signal a page keeps for good
+     *  would hold one for each request it ever made. */
     get signal(): Any {
-      return this._signal;
+      this._ownSignal ??= dependentSignal([this._signal], AbortSignal);
+      return this._ownSignal;
     }
     get duplex(): string {
       return 'half';
@@ -57319,7 +57377,7 @@ export function installDom(
   const workerScript = (
     url: Any,
     made: string,
-  ): { resolved: string; source: string | null } => {
+  ): { resolved: string; source: string | null; written?: string } => {
     const href = trustedString(url, 'TrustedScriptURL', `${made} constructor`);
     if (href.startsWith('blob:')) {
       const blob = blobAt(href);
@@ -57357,7 +57415,7 @@ export function installDom(
     // URL a secure one (Fetch 4.1, main fetch, before its mode is checked):
     // `location.origin` is an `about:blank` frame's `null`, and an
     // `http:` URL a page that upgrades names is its own origin's
-    return { resolved, source: null };
+    return { resolved, source: null, written: href };
   };
   /** A worker whose script could not be fetched hears a plain `error` a
    *  task later, and nothing is started for it. */
@@ -57454,11 +57512,12 @@ export function installDom(
         'WorkerType',
       );
       const allow = named.allow === undefined ? '' : str(named.allow);
-      const { resolved, source } = workerScript(url, 'Worker');
+      const { resolved, source, written } = workerScript(url, 'Worker');
       const id = call(
         'workerStart',
         JSON.stringify({
           url: resolved,
+          written,
           type,
           name,
           ...(credentials && { credentials }),
@@ -57630,8 +57689,8 @@ export function installDom(
         /^blob:/.test(url) &&
         !ttOf?.required &&
         !!call('sharedWorkerRuns', url, name, storageFirst);
-      const { resolved, source } = runs
-        ? { resolved: url as string, source: null }
+      const { resolved, source, written } = runs
+        ? { resolved: url as string, source: null, written: undefined }
         : workerScript(url, 'SharedWorker');
       const first = storageFirst;
       const key = `${first ? '!' : ''}${resolved}\u0000${name}`;
@@ -57653,6 +57712,7 @@ export function installDom(
             'workerStart',
             JSON.stringify({
               url: resolved,
+              written,
               type,
               name,
               credentials,
@@ -57760,11 +57820,16 @@ export function installDom(
     referrerPolicy: request.referrerPolicy,
     integrity: request.integrity,
     destination: request.destination,
+    // which a cache keeps with it
+    ...(request.isReloadNavigation ? { reload: true } : {}),
+    ...(request.isHistoryNavigation ? { history: true } : {}),
   });
   /** A `Request` made of one, its members what they were, a `navigate` mode
    *  among them, which no page can give one, and its headers read-only. */
   const requestFrom = (wire: Any, signal?: Any): Any => {
-    const request: Any = new Request(wire.url, {
+    // no page makes one of a URL with credentials, and a worker may be
+    // handed one (`_forWorker`)
+    const request: Any = new Request(withoutCredentials(str(wire.url))[0], {
       method: wire.method,
       headers: wire.headers,
       ...(wire.base64
@@ -57776,6 +57841,7 @@ export function installDom(
     });
     // set after, as its mode is: `only-if-cached` with a mode a page may not
     // give one is refused, and the event was never answered
+    request._url = str(wire.url);
     request._cache = wire.cache ?? 'default';
     request._mode = wire.mode ?? 'cors';
     // what a request was made with crosses as it reads, and a referrer
@@ -57790,7 +57856,9 @@ export function installDom(
     request._referrerPolicy = wire.referrerPolicy ?? '';
     request._integrity = wire.integrity ?? '';
     request._destination = wire.destination ?? '';
+    request._event = Number(wire.event) || 0;
     request._isReloadNavigation = !!wire.reload;
+    request._isHistoryNavigation = !!wire.history;
     request._keepalive = !!wire.keepalive;
     // a prefetch's `Sec-Purpose`, which the user agent puts in the
     // request's header list before a worker hears it (Speculation Rules)
@@ -66082,7 +66150,12 @@ export function installDom(
       /** Whether it went on to another document, whose arrival leaves its
        *  promises as they are (`__unload`). */
       away?: boolean;
+      /** The link or the form that started it, where it is. */
+      source: Any;
     } | null;
+    /** The `navigate` event of the navigation that last left the document,
+     *  whose restore callbacks a document shown again runs. */
+    leftBy?: Any;
     transition: Any;
     /** What a same-document navigation under way commits as its entry
      *  changes (`navigateWith`), told before `currententrychange`. */
@@ -66820,6 +66893,12 @@ export function installDom(
     readonly sourceElement: Any;
     _intercepts: Any[] = [];
     _precommits: Any[] = [];
+    /** What a navigation to another document waits for, and what undoes it
+     *  where the document is not left after all (`deferPageSwap()`). */
+    _deferrals: Any[] = [];
+    _restores: Any[] = [];
+    _sameDocument = false;
+    _foreign = false;
     _intercepted = false;
     _dispatching = false;
     /** `intercept()`'s `scroll`: after the handlers, or the page's. */
@@ -66926,6 +67005,35 @@ export function installDom(
       }
       this._intercepted = true;
     }
+    /** `deferPageSwap()` (WICG, tentative in WPT): a navigation to another
+     *  document leaves this one only once the handler's promise settles, so
+     *  the page can draw what comes next before it goes. */
+    deferPageSwap(options: Any = {}): void {
+      const fail = (message: string, name: string): never => {
+        throw new DOMException(
+          `Failed to execute 'deferPageSwap' on 'NavigateEvent': ${message}`,
+          name,
+        );
+      };
+      if (!this.isTrusted) fail('The event is not trusted.', 'SecurityError');
+      if (!this._dispatching) {
+        fail('The event is not being dispatched.', 'InvalidStateError');
+      }
+      if (this._canceled) fail('The event was canceled.', 'InvalidStateError');
+      if (this._sameDocument) {
+        fail('The navigation stays in the document.', 'InvalidStateError');
+      }
+      // what it goes to has to be the page's own, and made for it
+      if (this.navigationType === 'traverse' || this._foreign) {
+        fail('The navigation cannot be deferred.', 'SecurityError');
+      }
+      if (typeof options?.handler !== 'function') {
+        throw new TypeError(
+          "Failed to execute 'deferPageSwap' on 'NavigateEvent': handler is not a function.",
+        );
+      }
+      this._deferrals.push(options.handler);
+    }
     /** HTML 7.2.6.9, `scroll()`: what the end of an intercepted navigation
      *  would have scrolled, now, once it has committed and before it has
      *  scrolled. */
@@ -66948,6 +67056,59 @@ export function installDom(
       this._scroller();
     }
   }
+
+  /** What a `deferPageSwap()` handler is handed. */
+  class NavigationPageSwapController {
+    declare _event: Any;
+    constructor(token?: Any, event?: Any) {
+      if (token !== TOKEN) throw new TypeError('Illegal constructor');
+      Object.defineProperty(this, '_event', { value: event });
+    }
+    /** Called where the document is shown on: the navigation was aborted, or
+     *  the document came back from the back-forward cache. */
+    addRestoreCallback(callback: Any): void {
+      if (typeof callback !== 'function') {
+        throw new TypeError(
+          "Failed to execute 'addRestoreCallback': The callback is not a function.",
+        );
+      }
+      this._event._restores.push(callback);
+    }
+  }
+  const runRestores = (event: Any): void => {
+    for (const callback of event?._restores.splice(0) ?? []) {
+      try {
+        callback();
+      } catch (e) {
+        report(e);
+      }
+    }
+  };
+  /**
+   * Goes on to another document: at once, or where the page deferred it, once
+   * every handler has settled, whichever way, unless the navigation was
+   * aborted in the meantime. Whether it went at once.
+   */
+  const leaveOnceReady = (s: Session, leave: () => void): boolean => {
+    const event = s.ongoing?.event;
+    s.leftBy = event ?? null;
+    if (!event?._deferrals.length) {
+      leave();
+      return true;
+    }
+    const controller = new NavigationPageSwapController(TOKEN, event);
+    const go = (): void => {
+      if (s.ongoing?.event === event && s.ctx.active()) leave();
+    };
+    // one that rejects has nothing more to wait for
+    Promise.all(
+      event._deferrals.map(
+        (handler: Any) =>
+          new Promise((resolve) => void resolve(handler(controller))),
+      ),
+    ).then(go, go);
+    return false;
+  };
 
   /** HTML 7.2.6.10.2, what a precommit handler is handed: a navigation it
    *  may send elsewhere before it commits, and handlers it may add. */
@@ -67189,7 +67350,7 @@ export function installDom(
    *  element `:navigation-source` matches (CSS Navigation 1): its
    *  `sourceElement`, from the `navigate` event until it ends, or none. */
   const tellSource = (s: Session): void => {
-    const el = s.ongoing?.event?.sourceElement ?? null;
+    const el = s.ongoing?.source ?? null;
     if ((toldSources.get(s) ?? null) === el) return;
     toldSources.set(s, el);
     call('navigationSource', el ? el._id : 0);
@@ -67221,6 +67382,7 @@ export function installDom(
     if (running.transition) s.transition = null;
     running.tracker?.fail(reason);
     running.transition?.fail(reason);
+    runRestores(running.event);
   };
 
   /** The sessions with a navigation under way or a traversal on its way,
@@ -67283,6 +67445,19 @@ export function installDom(
      *  `navigate` event"), or null where it is not a download. */
     downloadRequest?: string | null;
   }
+
+  /** The link a click on a `<use>` follows, which that `<use>` draws a copy
+   *  of, while it is followed. */
+  let copiedLink: { use: Any; link: Any } | null = null;
+  /** What an event says a navigation's source is: as the document sees it,
+   *  the host of a shadow tree it is in, or the `<use>` whose shadow tree
+   *  has the copy of it that was clicked. */
+  const sourceSeen = (el: Any): Any =>
+    el &&
+    retargetTo(
+      copiedLink?.link === el ? copiedLink!.use : el,
+      el.ownerDocument ?? document,
+    );
 
   /**
    * Fire `navigate` for a navigation and, where it goes on in the document,
@@ -67352,14 +67527,22 @@ export function installDom(
         signal: controller.signal,
         info: params.info,
         userInitiated: !!params.userInitiated,
-        sourceElement: params.sourceElement ?? null,
+        sourceElement: sourceSeen(params.sourceElement ?? null),
         formData: params.formData ?? null,
         downloadRequest:
           params.downloadRequest !== undefined ? params.downloadRequest : null,
       }),
     );
+    event._sameDocument = params.sameDocument;
+    event._foreign = new URL(params.url).origin !== new URL(from.url).origin;
     const tracker = params.tracker ?? null;
-    s.ongoing = { controller, tracker, event, transition: null };
+    s.ongoing = {
+      controller,
+      tracker,
+      event,
+      transition: null,
+      source: params.sourceElement ?? null,
+    };
     tellSource(s);
     s.focusChanged = false;
     noteBusy(s);
@@ -67465,7 +67648,7 @@ export function installDom(
       const results: Any[] = [];
       for (const handler of event._intercepts) {
         try {
-          results.push(handler());
+          results.push(runnable(handler)());
         } catch (error) {
           results.push(Promise.reject(error));
         }
@@ -67528,7 +67711,7 @@ export function installDom(
     const waiting: Any[] = [];
     for (const handler of event._precommits) {
       try {
-        waiting.push(handler(precommit));
+        waiting.push(runnable(handler)(precommit));
       } catch (error) {
         waiting.push(Promise.reject(error));
       }
@@ -67551,6 +67734,19 @@ export function installDom(
       return;
     }
     if (!scrollToFragment(s.ctx.doc(), url)) s.ctx.scrollTo(0, 0);
+  };
+
+  /** A page's callback, which is refused where the document of the window
+   *  that made it is no longer fully active (Web IDL 3.11, "invoke a callback
+   *  function"): one that answers a promise rejects, and is never run. */
+  const runnable = (callback: Any): Any => {
+    if (!callbackRuns(callback)) {
+      throw new DOMException(
+        'The provided callback is no longer runnable.',
+        'InvalidStateError',
+      );
+    }
+    return callback;
   };
 
   /** WebIDL's "wait for all": `success` once every one of `values` has
@@ -67602,6 +67798,10 @@ export function installDom(
     );
   };
 
+  /** How many entries a navigable's session history has, as in every
+   *  browser. */
+  const HISTORY_ENTRIES = 50;
+
   /** The current entry made another, or put in place of it, by a
    *  same-document navigation (HTML 7.4.6.2, "URL and history update
    *  steps"), and `currententrychange` told. */
@@ -67635,6 +67835,11 @@ export function installDom(
       s.entries.push(entry);
       s.index = s.entries.length - 1;
       others = jointPush(s, entry);
+      // a history has room for so many, and the oldest goes to make it
+      while (s.entries.length > HISTORY_ENTRIES) {
+        dropped.push(s.entries.shift()!);
+        s.index -= 1;
+      }
     } else {
       dropped = [old];
       s.entries[s.index] = entry;
@@ -68231,25 +68436,31 @@ export function installDom(
     }
     // the document it goes to is the next of the host's session, where the
     // session is the host's, with the state the page gave it
-    if (went === 'other') {
+    if (went !== 'other') return went;
+    let waits = true;
+    const leave = (): void => {
       planAway(s, { type, url, navState: options.navState });
-    }
-    // and in a frame's realm, of the history above it: a step, or the place
-    // of the frame's last entry (`__frameStepped`)
-    if (went === 'other' && !jointOn && s === pageSession.session) {
-      call('frameStepped', type === 'replace' ? 'replace' : 'away', url);
-    }
-    // the host hears of another document where nothing kept the navigation
-    // in this one
-    if (went === 'other' && !options.hostFollows) {
-      s.ctx.away(
-        url,
-        type === 'replace',
-        linkReferrerPolicy(options),
-        options.initiator,
-      );
-    }
-    return went;
+      // and in a frame's realm, of the history above it: a step, or the place
+      // of the frame's last entry (`__frameStepped`)
+      if (!jointOn && s === pageSession.session) {
+        call('frameStepped', type === 'replace' ? 'replace' : 'away', url);
+      }
+      // the host hears of another document where nothing kept the navigation
+      // in this one, and where it would have gone itself but for a wait
+      if (waits || !options.hostFollows) {
+        s.ctx.away(
+          url,
+          type === 'replace',
+          linkReferrerPolicy(options),
+          options.initiator,
+        );
+      }
+    };
+    waits = !!s.ongoing?.event?._deferrals.length;
+    // a host that follows a link itself does not where the page goes later
+    return leaveOnceReady(s, leave) || !options.hostFollows
+      ? 'other'
+      : 'canceled';
   };
 
   /**
@@ -68616,6 +68827,14 @@ export function installDom(
   const heldSubmissions = new Map<number, (() => void) | null>();
   /** Hold a form's submissions, where nothing holds them yet: its id, to
    *  hand `releaseSubmissions` as what held them ends. */
+  /** Whether a document ended in the middle of a control of a form's, which
+   *  then sends nothing and is told an `error` before any `submit`, as Chrome
+   *  has it: what the control holds is the page that came after it. */
+  const dangles = (form: Any): boolean => {
+    if (call('formDangling', form._id) !== true) return false;
+    dispatch(form, trusted(new Event('error')));
+    return true;
+  };
   const holdSubmissions = (form: Any): number | undefined => {
     const id: number | undefined = form?._id;
     if (id === undefined || heldSubmissions.has(id)) return undefined;
@@ -68656,6 +68875,7 @@ export function installDom(
     const sandboxed = (): boolean =>
       call('formsSandboxed', form.ownerDocument._id) === true;
     if (sandboxed()) return;
+    if (dangles(form)) return;
     // with the entry list the page made, where it made one, which its
     // `formdata` listeners may have added to (HTML 4.10.21.4)
     const submit = (made?: Any) =>
@@ -68908,8 +69128,15 @@ export function installDom(
         );
         return;
       }
-      // the entry it went to is the one shown already: nothing to take
-      if (target === currentOf(s)) return;
+      // the entry it went to is the one shown already, a traversal before this
+      // one having gone there: nothing to take, and what a method of its own
+      // handed back is not left waiting
+      if (target === currentOf(s)) {
+        tracker?.fail(
+          new DOMException('The navigation was aborted.', 'AbortError'),
+        );
+        return;
+      }
       // a frame whose document runs in a realm of its own has the page's
       // realm say what the step moves, which a sandbox may not let it move
       // (`stepAllowed`): nothing is told of it, and the promises reject
@@ -69177,14 +69404,13 @@ export function installDom(
       );
       if (went !== 'other') return 'canceled';
     }
-    const delta = s.entries.indexOf(target) - s.index;
-    s.leaving = true;
-    planAway(s, {
-      type: 'traverse',
-      key: target.key,
-      step: steppingTo ?? stepFor(s, target),
+    const step = steppingTo ?? stepFor(s, target);
+    leaveOnceReady(s, () => {
+      const delta = s.entries.indexOf(target) - s.index;
+      s.leaving = true;
+      planAway(s, { type: 'traverse', key: target.key, step });
+      s.ctx.traverseAway?.(delta);
     });
-    s.ctx.traverseAway?.(delta);
     return 'other';
   };
   /**
@@ -69490,7 +69716,7 @@ export function installDom(
           entryChanged(s, 'reload', from);
         },
       );
-      if (went === 'other') s.ctx.reload(navState);
+      if (went === 'other') leaveOnceReady(s, () => s.ctx.reload(navState));
       return resultOf(tracker);
     }
     traverseTo(key: Any, options: Any = {}): Any {
@@ -70606,6 +70832,9 @@ export function installDom(
           asTrusted(new Event('visibilitychange', { bubbles: true })),
         );
       }
+      const shown =
+        d === document ? pageSession.session : frameSessions.get(d)?.session;
+      if (shown) runRestores(shown.leftBy);
       if (!d._pageShowing) {
         d._pageShowing = true;
         dispatchOverridden(
@@ -77869,6 +78098,13 @@ export function installDom(
     'fetch',
     {
       fetch(this: Any, input: Any, init: Any = undefined): Promise<Any> {
+        if (!arguments.length) {
+          return Promise.reject(
+            new TypeError(
+              "Failed to execute 'fetch': 1 argument required, but only 0 present.",
+            ),
+          );
+        }
         const frame =
           this && this !== G && typeof this === 'object'
             ? proxiedFrames.get(this)
@@ -79046,18 +79282,26 @@ export function installDom(
   // what the facade arms for itself, a Web Audio event 1e300s off, is not
   // one (`_armClock`)
   const timeoutOf = (ms: Any): number => Number(ms) | 0;
-  define('setTimeout', (fn: Any, ms?: Any, ...args: Any[]) => {
+  define('setTimeout', function (this: Any, fn: Any, ms?: Any, ...args: Any[]) {
+    // called on a frame's window, it is that window's timer
+    const of = Object(this) === this ? FRAME_TIMERS.get(this) : undefined;
+    if (of) return of(fn, ms, args, false, 'setTimeout', false);
     const handler = timerHandler(fn, 'setTimeout');
     return stringRefused(handler)
       ? 0
       : setTimer(handler, timeoutOf(ms), args, false, true);
   });
-  define('setInterval', (fn: Any, ms?: Any, ...args: Any[]) => {
-    const handler = timerHandler(fn, 'setInterval');
-    return stringRefused(handler)
-      ? 0
-      : setTimer(handler, timeoutOf(ms), args, true, true);
-  });
+  define(
+    'setInterval',
+    function (this: Any, fn: Any, ms?: Any, ...args: Any[]) {
+      const of = Object(this) === this ? FRAME_TIMERS.get(this) : undefined;
+      if (of) return of(fn, ms, args, true, 'setInterval', false);
+      const handler = timerHandler(fn, 'setInterval');
+      return stringRefused(handler)
+        ? 0
+        : setTimer(handler, timeoutOf(ms), args, true, true);
+    },
+  );
   define('clearTimeout', clearTimer);
   define('clearInterval', clearTimer);
   define('requestAnimationFrame', requestFrame);
@@ -81519,7 +81763,7 @@ export function installDom(
       host: call,
       fire: (target: Any, event: Any) => {
         event.isTrusted = true;
-        dispatch(target, event);
+        dispatchTask(target, event);
       },
       global: G,
       nativeEval: NativeEval,
@@ -83309,8 +83553,18 @@ export function installDom(
             !e.scrolls && path.find((at) => at.matches('a[href], area[href]'));
           // and one that is being edited goes nowhere, here or by the host
           // (WPT's anchor-contenteditable-navigate)
-          if (anchor && (anchor.isContentEditable || !followLink(anchor, true)))
-            return false;
+          if (anchor && anchor !== target && anchor === path[0]) {
+            copiedLink = { use: target, link: anchor };
+          }
+          try {
+            if (
+              anchor &&
+              (anchor.isContentEditable || !followLink(anchor, true))
+            )
+              return false;
+          } finally {
+            copiedLink = null;
+          }
         }
         return go;
       }
@@ -83591,6 +83845,7 @@ export function installDom(
           trusted(new Event('select', { bubbles: true })),
         );
       case 'submit': {
+        if (dangles(target)) return false;
         const submitter = e.submitter ? wrap(e.submitter) : null;
         const go = dispatchTask(
           target,
@@ -84475,9 +84730,13 @@ export function installDom(
         },
       );
     }
-    define('close', function close(): void {
-      call('workerClose');
-    });
+    // which a service worker, whose life is the browser's to end, has none of
+    if (service) delete (G as Any).close;
+    else {
+      define('close', function close(): void {
+        call('workerClose');
+      });
+    }
     // each script fetched and run in turn, before this returns (HTML
     // 10.3.4): the host waits for it, the thread it is in being the
     // worker's own
@@ -84523,7 +84782,7 @@ export function installDom(
         // `__thrown`, and thrown on to the caller here
         const ran =
           blob === undefined
-            ? call('importScript', href)
+            ? call('importScript', href, null, '', texts[i])
             : blob === null
               ? null
               : call(

@@ -547,6 +547,7 @@ import {
   settleTyped,
   textareaDefault,
   typedText,
+  formDangles,
   selectNone,
   selectOf,
   selectedDefault,
@@ -696,10 +697,14 @@ import type { CspViolation, CspWhere } from './csp-host.js';
 import {
   directiveFor,
   evalMatches,
+  parseCsp,
+  parsePolicyList,
+  policiesOfHeaders,
   policyHeader,
   reportedUrl,
   upgradedUrl,
 } from '../csp.js';
+import { allowsCspFrom, cspSubsumes, requiredCsp } from '../csp-subsumption.js';
 import type { CspPolicy, CspRequest } from '../csp.js';
 import type { PaintAnswer, PaintAsk } from '../painted.js';
 import { PageWorklets } from './worklet-host.js';
@@ -789,6 +794,7 @@ import {
   authEntryFor,
   basicAuthorization,
   keepAuthEntry,
+  urlCredentials,
 } from '../auth-entries.js';
 import { encodeJpeg, encodePng, taggedColours } from './png.js';
 import { isJxl } from '../jxl.js';
@@ -1005,8 +1011,16 @@ export interface FetchRequest {
   through?: string[];
   /** A navigation the user's activation made (`Sec-Fetch-User`). */
   user?: boolean;
-  /** A navigation that is a reload, which a worker's `fetch` event says. */
+  /** What a worker's script was asked for as, in the page's words or in the
+   *  import's. */
+  written?: CspRequest['written'];
+  /** The `fetch` event whose own request a worker passes on, by its number
+   *  (`ServiceWorkerRegistry`). */
+  event?: number;
+  /** A navigation that is a reload, and one that is a step through the
+   *  history, which a worker's `fetch` event says. */
   reload?: boolean;
+  history?: boolean;
   /** Its origin (Fetch, a request's origin), where `opaqueOrigin` says
    *  `null` only because a redirect through another origin tainted it:
    *  `Sec-Fetch-Site` is reckoned from the origin, which a redirect does not
@@ -1037,6 +1051,8 @@ export interface FetchRequest {
  *  itself where it is a blob URL's, and the origin it is of. */
 export interface WorkerInit {
   url: string;
+  /** It as the page wrote it, which a policy's URL hash is of. */
+  written?: string;
   type: 'classic' | 'module';
   name: string;
   source: string | null;
@@ -1149,7 +1165,7 @@ export interface WorkerScope {
   post(data: string): void;
   close(): void;
   /** A script's source, fetched before this returns, or null. */
-  importScript(url: string): string | null;
+  importScript(url: string, written?: string): string | null;
   /** A blob URL's script an `importScripts` resolved as it parsed its URL,
    *  held to what an import is held to, or null where it may not run. */
   importBlob?(url: string, text: string, type: string): string | null;
@@ -1274,6 +1290,8 @@ interface PageRequest extends FetchRequest {
   credentials: 'omit' | 'same-origin' | 'include';
   /** The headers the user agent set, of which CORS asks nothing. */
   uaHeaders?: string[];
+  /** A `<link rel=prefetch>`'s, which a policy holds as one. */
+  prefetch?: boolean;
   /** What a worker's `fetch` event reads of it. */
   cache?: string;
   redirect?: 'follow' | 'error' | 'manual';
@@ -5755,6 +5773,21 @@ export interface PolicyContainer {
   readonly embedder: EmbedderPolicy;
 }
 
+/** What a local document inherits, with the policy its frame requires. */
+export function withRequired(
+  from: Pick<PageCsp<unknown>, 'policies' | 'upgradeInherited'>,
+  required: string | undefined,
+): Pick<PageCsp<unknown>, 'policies' | 'upgradeInherited'> {
+  if (!required) return from;
+  return {
+    policies: [
+      ...from.policies,
+      ...parsePolicyList(required, 'enforce', 'header'),
+    ],
+    upgradeInherited: from.upgradeInherited,
+  };
+}
+
 /** Whose policies the document of a `blob:` response takes: those of the
  *  document that made the blob (HTML 7.4.2.3, "determine navigation params
  *  policy container"). */
@@ -5768,7 +5801,11 @@ const FRAME_INBOUND_MS = 4000;
 /** Where a frame's navigation went that a service worker's scope holds,
  *  which stops the network's way to it (`_navigationFetch`). */
 class WorkerHop {
-  constructor(readonly url: string) {}
+  constructor(
+    readonly url: string,
+    /** The URLs the navigation went by before it. */
+    readonly through: string[],
+  ) {}
 }
 
 /** A navigation's referrer at the hop a redirect makes to `url`, worked out
@@ -5968,6 +6005,11 @@ export class DomShared {
   walletAsked: { active(): boolean; stop(): void } | null = null;
   readonly startedRequired = new WeakMap<Element, DocumentPolicy>();
   readonly requiredPolicies = new WeakMap<Document, DocumentPolicy>();
+  /** The Content Security Policy each frame requires of what it is sent to, as
+   *  its navigation began, and what the document it brought was required to
+   *  have, which its own frames' have as well (CSP: Embedded Enforcement). */
+  readonly startedCsp = new WeakMap<Element, string>();
+  readonly requiredCsps = new WeakMap<Document, string>();
   /** The `fetchLater()` requests not yet sent, by number, whichever realm of
    *  the tree asked: the documents of an origin share a quota
    *  (`DomHost._deferredQuota`). */
@@ -8565,7 +8607,7 @@ export class DomHost {
    *  is, a `TypeError`. Held here, past what the realm checks, whose
    *  answer is a page's to change. */
   private _swRefused(client: ServiceClient, said: string): boolean {
-    let m: { op?: string; n?: number; script?: string };
+    let m: { op?: string; n?: number; script?: string; written?: string };
     try {
       m = JSON.parse(said);
     } catch {
@@ -8573,7 +8615,13 @@ export class DomHost {
     }
     if (m.op !== 'register' || typeof m.script !== 'string') return false;
     this.cspScan();
-    if (this.csp.request({ url: m.script, destination: 'serviceworker' })) {
+    if (
+      this.csp.request({
+        url: m.script,
+        written: m.written,
+        destination: 'serviceworker',
+      })
+    ) {
       return false;
     }
     client.seams.tell(
@@ -15681,6 +15729,7 @@ export class DomHost {
           this.cspScan();
           const csp = {
             url: String(init.url),
+            written: init.written,
             destination: init.shared ? 'sharedworker' : 'worker',
           };
           if (!this.csp.request(csp)) {
@@ -15784,7 +15833,7 @@ export class DomHost {
         const code =
           typeof b === 'string'
             ? (this.workerScope?.importBlob?.(url, b, text(c)) ?? null)
-            : (this.workerScope?.importScript(url) ?? null);
+            : (this.workerScope?.importScript(url, text(d)) ?? null);
         if (code === null) return null;
         // whose it is, and so whether what it throws is muted, is where it
         // landed, a redirect to another origin's making it that origin's
@@ -20286,6 +20335,12 @@ export class DomHost {
         const node = this._node(a);
         if (!(node instanceof Element)) return false;
         return this._handle.activate(node) || this._followUndrawn(node);
+      },
+    ],
+    [
+      'formDangling',
+      function (op, a) {
+        return formDangles(this._node(a) as Element);
       },
     ],
     [
@@ -26181,7 +26236,7 @@ export class DomHost {
       this._blankInitiators.set(frame, initiator);
       this._blankInitiated.set(frame, initiator);
     } else this._blankInitiators.delete(frame);
-    this._loadFrame(frame, true, post, false, null, how === 'reload');
+    this._loadFrame(frame, true, post, false, null, how);
   }
 
   /**
@@ -27063,10 +27118,12 @@ export class DomHost {
     /** What a lazy `<iframe>`'s navigation was waiting with, as it resumes:
      *  its address and what it read, as they were when it began to wait. */
     resumed: LazyFrame | null = null,
-    /** Whether it is a reload: its request says so to a worker, and is
+    /** Whether it is a step through the history, or a reload: its request
+     *  says so to a worker, and a reload's is
      *  asked of the server again (HTML 7.4.5, the reload-navigation flag). */
-    reload = false,
+    how: '' | 'reload' | 'traverse' = '',
   ): void {
+    const reload = how === 'reload';
     if (!resumed && this._waitsLazily(frame, navigated, post)) return;
     // what the document it brings may use is what the frame said as its
     // navigation began, whatever a page sets after (Permissions Policy 9.4)
@@ -27077,6 +27134,9 @@ export class DomHost {
     const required = this._requiredPolicy(frame);
     if (required.size) this._s.startedRequired.set(frame, required);
     else this._s.startedRequired.delete(frame);
+    const embedding = this._requiredCsp(frame);
+    if (embedding) this._s.startedCsp.set(frame, embedding);
+    else this._s.startedCsp.delete(frame);
     this._startedPolicies.delete(frame);
     // and so are its sandboxing flags (HTML 7.4.2.2, "navigate": the
     // container's flags as the navigation begins), which a `sandbox` set
@@ -27470,6 +27530,7 @@ export class DomHost {
     const requires: [string, string][] = required.size
       ? [['Sec-Required-Document-Policy', policyText(required)]]
       : [];
+    if (embedding) requires.push(['Sec-Required-CSP', embedding]);
     const allowlist =
       frame.name === 'iframe'
         ? requiredAllowlist(frame.attribs.connectionallowlist)
@@ -27506,6 +27567,7 @@ export class DomHost {
               credentials: 'include',
               destination: frameDestination(frame),
               ...(reload ? { reload: true, cache: 'no-cache' } : {}),
+              ...(how === 'traverse' ? { history: true } : {}),
               // the cookies of a document that keeps its storage access
               ...(this._s.storageAccessCarried.get(frame) === originOf(src)
                 ? { storageAccess: true }
@@ -28186,6 +28248,7 @@ export class DomHost {
     | 'x-frame-options'
     | 'embedder policy'
     | 'document policy'
+    | 'required policy'
     | null {
     if (this._embedderRefuses(frame, response, url, 'corp', hops)) {
       return 'embedder policy';
@@ -28235,6 +28298,9 @@ export class DomHost {
       )
     ) {
       return 'document policy';
+    }
+    if (!refused && !this._takesRequiredCsp(frame, response, url, sandbox)) {
+      return 'required policy';
     }
     // nor one without the `Connection-Allowlist` its frame requires, which
     // one that lets its embedder say so is held to
@@ -30027,6 +30093,13 @@ export class DomHost {
     });
   }
 
+  /** What waits for this realm's own document to have loaded. */
+  private readonly _onceCompleted: (() => void)[] = [];
+  /** The document's `load` has been told. */
+  afterLoad(): void {
+    for (const go of this._onceCompleted.splice(0)) go();
+  }
+
   /**
    * A compression dictionary fetched for a later response to be coded
    * against (RFC 9842, 3; HTML's `compression-dictionary` link type): in
@@ -30034,11 +30107,17 @@ export class DomHost {
    * keeps it where its response says `Use-As-Dictionary`, once its body is
    * in. Whether it came with a 2xx, for its element's `load` or `error`.
    */
-  private _fetchDictionary(
+  private async _fetchDictionary(
     url: string,
     cors: string | undefined,
     referrerPolicy: string | undefined,
   ): Promise<boolean> {
+    // it helps a later response and none of this document's, so it is asked
+    // for once the document has loaded, after all the document needs
+    if (!this.completed) {
+      await new Promise<void>((go) => this._onceCompleted.push(go));
+      if (this._disposed) return false;
+    }
     return this._timedFetch({
       url,
       method: 'GET',
@@ -30049,7 +30128,7 @@ export class DomHost {
         cors !== undefined && cors.toLowerCase() === 'use-credentials'
           ? 'include'
           : 'same-origin',
-      destination: '',
+      destination: 'compression-dictionary',
       initiator: 'link',
       ...(referrerPolicy !== undefined && { referrerPolicy }),
     }).then(
@@ -30313,6 +30392,7 @@ export class DomHost {
           ['sec-purpose', 'prefetch'],
         ],
         uaHeaders: ['accept', 'sec-purpose'],
+        prefetch: true,
         body: null,
         // a potential-CORS request, by its `crossorigin` (HTML 4.6.7.15)
         mode: cors !== undefined ? 'cors' : 'no-cors',
@@ -30731,7 +30811,12 @@ export class DomHost {
         this._tellViolation(v, target ?? (doc as unknown as Element)),
       send: (to, body, type) => this._sendReport(to, body, type),
       headers: this.responseHeadersOf(doc),
-      inherited: local ? (this._s.policyContainers.get(doc) ?? this.csp) : null,
+      inherited: local
+        ? withRequired(
+            this._s.policyContainers.get(doc) ?? this.csp,
+            this._s.requiredCsps.get(doc),
+          )
+        : null,
       nonceOf: (el) => this.nonceOf(el),
       cssomWrote: (el) => this._styleByCssom.get(el),
     });
@@ -34344,6 +34429,53 @@ export class DomHost {
     return held ? bothRequired(both, held) : both;
   }
 
+  /** The policy a frame requires: its `csp`, where the document it is in was
+   *  required to have none or one that lets through all of it, and else that
+   *  one's (CSP: Embedded Enforcement, 3.2). */
+  private _requiredCsp(frame: Element): string | null {
+    const own = frame.name === 'iframe' ? requiredCsp(frame.attribs.csp) : null;
+    const owner = this._ownerOf(frame);
+    const held = this._s.requiredCsps.get(owner) ?? null;
+    if (!own || !held) return own ?? held;
+    return cspSubsumes(held, [parseCsp(own)], this._docOrigin(owner))
+      ? own
+      : held;
+  }
+
+  /** Whether a response has the policy its frame requires: it lets the
+   *  embedder impose it, and then has it beside its own, or its own are as
+   *  strict (CSP: Embedded Enforcement, 3.4). One of no server takes it. */
+  private _takesRequiredCsp(
+    frame: Element,
+    response: FetchResponse,
+    url: string,
+    sandbox: number,
+  ): boolean {
+    const required = this._s.startedCsp.get(frame);
+    if (!required || !/^https?:/i.test(url)) return true;
+    const header = (name: string) =>
+      response.headers.find(([key]) => key.toLowerCase() === name)?.[1] ?? null;
+    if (
+      allowsCspFrom(
+        header('allow-csp-from'),
+        this._docOrigin(this._ownerOf(frame)),
+      )
+    ) {
+      response.headers = [
+        ...response.headers,
+        ['content-security-policy', required],
+      ];
+      return true;
+    }
+    return cspSubsumes(
+      required,
+      policiesOfHeaders(response.headers)
+        .filter((policy) => policy.disposition === 'enforce')
+        .map((policy) => policy.directives),
+      sandbox & SB_ORIGIN ? 'null' : originOf(url) || 'null',
+    );
+  }
+
   /** Whether a document's own policy lets it make a synchronous request,
    *  a violation reported either way. */
   private _syncAllowed(doc: Document): boolean {
@@ -34822,6 +34954,9 @@ export class DomHost {
     const required = this._s.startedRequired.get(frame);
     this._s.startedRequired.delete(frame);
     if (required) this._s.requiredPolicies.set(doc, required);
+    const embedding = this._s.startedCsp.get(frame);
+    this._s.startedCsp.delete(frame);
+    if (embedding) this._s.requiredCsps.set(doc, embedding);
     // and what the one before it asked of its user is over
     if (this._asked.size) setTimeout(() => this._askedGone(), 0);
     const policies = this._startedPolicies.get(frame);
@@ -35836,8 +35971,12 @@ export class DomHost {
     if (signature) headers.push(['accept-signature', signature]);
     const named = agentHeaders(raw.uaHeaders, method, headers);
     const agent = signature ? [...(named ?? []), 'accept-signature'] : named;
+    const url = this._resolve(String(raw.url ?? ''));
+    // no network is handed credentials in a URL, which a worker's request
+    // has where the page's had them (`_forWorker`)
+    const userinfo = raw.userinfo ?? urlCredentials(url);
     return {
-      url: this._resolve(String(raw.url ?? '')),
+      url: urlCredentials(url)?.url ?? url,
       method,
       headers,
       body: typeof raw.body === 'string' ? raw.body : null,
@@ -35872,17 +36011,18 @@ export class DomHost {
         ? { referrerSource: raw.referrer }
         : {}),
       destination: raw.destination,
+      ...(typeof raw.event === 'number' && { event: raw.event }),
       ...(typeof raw.initiator === 'string'
         ? { initiator: raw.initiator }
         : {}),
       ...(raw.preflight === true ? { preflight: true } : {}),
-      ...(raw.userinfo &&
-      typeof raw.userinfo.username === 'string' &&
-      typeof raw.userinfo.password === 'string'
+      ...(userinfo &&
+      typeof userinfo.username === 'string' &&
+      typeof userinfo.password === 'string'
         ? {
             userinfo: {
-              username: raw.userinfo.username,
-              password: raw.userinfo.password,
+              username: userinfo.username,
+              password: userinfo.password,
             },
           }
         : {}),
@@ -36735,6 +36875,12 @@ export class DomHost {
           ...request,
           url: went.request.url,
         });
+        // a response a worker made, or had of the page's own origin, is the
+        // page's to see whole, wherever it was asked for (Resource Timing 2,
+        // over the response and not its request)
+        if (clock)
+          clock.answered =
+            answer.type === 'opaque' ? 'opaque' : (response.type ?? 'default');
         const from = response.url || response.corp?.url;
         if (from && from !== went.request.url) this._allowed(request, [from]);
         return urls.length && answer.type?.startsWith('opaque') === false
@@ -36788,7 +36934,11 @@ export class DomHost {
     // it was first asked for (CSP 3, 4.1.2; Fetch 4.4, step 15)
     if (
       !this.csp.request(
-        { url: request.url, destination: request.destination ?? '' },
+        {
+          url: request.url,
+          destination: request.destination ?? '',
+          prefetch: request.prefetch,
+        },
         request.element ?? null,
         url === request.url ? [] : [url],
       )
@@ -36959,6 +37109,8 @@ export class DomHost {
         // what `Sec-Fetch-*` says, the site over every URL on its way
         mode: request.mode,
         ...(request.destination ? { destination: request.destination } : {}),
+        // no more a worker's passing on once it was sent elsewhere
+        ...(request.event && !urls.length ? { event: request.event } : {}),
         ...(urls.length ? { through: [...urls] } : {}),
         ...(opaqueOrigin && page !== 'null' ? { origin: page } : {}),
         ...(request.cache && request.cache !== 'default'
@@ -37119,8 +37271,14 @@ export class DomHost {
     const storageKey = this.storageKeyOfFrame(request.url);
     // the worker of the last hop alone, of a way with several
     if (clock) delete clock.worker;
-    // no origin of its own to be a client of any scope in
-    if (!(sandbox & SB_ORIGIN) && keeper?.controls(request.url, storageKey)) {
+    // no origin of its own to be a client of any scope in, and what an
+    // `<object>` or an `<embed>` holds goes past every worker (HTML 4.8.6 and
+    // 4.8.7, whose requests' service-workers mode is "none")
+    if (
+      !(sandbox & SB_ORIGIN) &&
+      !/^(?:embed|object)$/.test(request.destination ?? '') &&
+      keeper?.controls(request.url, storageKey)
+    ) {
       // what crosses to the worker's thread is data: the hop a redirect
       // makes is asked of again as its answer comes back
       const { nextHop: _hop, ...data } = request;
@@ -37131,6 +37289,9 @@ export class DomHost {
       const answered = await keeper.navigation(
         {
           ...data,
+          // whose it is, where it is this document's own
+          ...(data.client === undefined &&
+            !data.opaqueOrigin && { client: this.url }),
           mode: 'navigate',
           destination: request.destination ?? 'iframe',
           credentials: 'include',
@@ -37195,7 +37356,12 @@ export class DomHost {
           if (hash >= 0 && !next.url.includes('#')) {
             next.url += request.url.slice(hash);
           }
-          const sent = { ...under, ...next, ...rereferred(under, next.url) };
+          const sent = {
+            ...under,
+            ...next,
+            through: [...(request.through ?? []), request.url],
+            ...rereferred(under, next.url),
+          };
           const landed = await this._navigationFetch(
             sent,
             signal,
@@ -37231,6 +37397,8 @@ export class DomHost {
       : null;
     if (hop) clock!.hops.push(hop);
     const then = request.nextHop;
+    // where it has been, for what the rest of its way says of its site
+    const way = [...(request.through ?? []), request.url];
     // a redirect the network follows is a navigation request of its own
     // (HTML 7.4.5, its redirect mode manual), which the worker whose scope
     // holds where it goes hears before the network does: the network's way
@@ -37248,8 +37416,9 @@ export class DomHost {
             nextHop: (to: string, from?: RedirectHop) => {
               const go = then ? then(to, from) : to;
               if (go !== null && intercepts && keeper!.controls(go)) {
-                throw new WorkerHop(go);
+                throw new WorkerHop(go, way);
               }
+              if (go !== null) way.push(go);
               if (!clock || !hop) return go;
               const now = performance.now();
               hop.answered = now;
@@ -37287,6 +37456,7 @@ export class DomHost {
         {
           ...rest,
           url,
+          through: error.through,
           ...rereferred(request, url),
           ...(then ? { nextHop: then } : {}),
         },
@@ -37334,9 +37504,16 @@ export class DomHost {
 
   /** A request as a worker's `fetch` event reads it. */
   private _forWorker(request: PageRequest): HtmlServiceWorkerRequest {
-    // the URL's credentials are the network's to send, and no worker's to
-    // read
-    const { userinfo: _userinfo, element: _element, ...rest } = request;
+    const { userinfo, element: _element, ...rest } = request;
+    // the URL's credentials are in the URL a worker reads and keeps in a
+    // cache, and on their own again in what it goes on to fetch
+    // (`_pageRequest`)
+    if (userinfo) {
+      const url = new URL(request.url);
+      url.username = userinfo.username;
+      url.password = userinfo.password;
+      rest.url = url.href;
+    }
     // its referrer as main fetch determined it before the worker heard it,
     // under its own policy or its client's, which its `referrerPolicy` then
     // says (Fetch 4.1, steps 8 and 9): handed the client's address as it
@@ -37720,6 +37897,14 @@ export class DomHost {
             // with what a `match` holds it to under an embedder policy,
             // which no page is told (`corp`)
             const kept = this._opaques.get(step.held);
+            // a part of a response is none to keep, which the realm cannot
+            // tell of one it reads no status of
+            if (kept?.status === 206) {
+              return {
+                error: 'TypeError',
+                message: 'Partial response (status code 206) is unsupported',
+              };
+            }
             step.response = {
               ...this._heldHead(step.held),
               ...(kept && kept.type !== 'opaqueredirect'

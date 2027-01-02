@@ -426,6 +426,8 @@ type SyncAsk =
       /** Whether it is a module's, whose type is judged with its graph. */
       module?: boolean;
       credentials?: 'omit' | 'same-origin' | 'include';
+      /** Its URL as the page wrote it (`WorkerInit.written`). */
+      written?: string;
     }
   | { id: number; request: FetchRequest }
   | { id: number; abort: true }
@@ -1193,6 +1195,7 @@ export class PageWorkers implements PageWorkersLike {
           m.credentials,
           referrer,
           m.module,
+          m.written,
         )
       ).then((loaded) =>
         answer(
@@ -1532,6 +1535,7 @@ export class PageWorkers implements PageWorkersLike {
      *  for the worker's own script. Absent, the network's client's. */
     referrer?: { from: string | null; policy: ReferrerPolicy },
     module = false,
+    written?: string,
   ): Promise<
     | string
     | null
@@ -1583,6 +1587,7 @@ export class PageWorkers implements PageWorkersLike {
           mode,
           destination,
           ...(module && { module }),
+          ...(written !== undefined && { written }),
           ...(own && {
             nextHop: (to: string) => (originOf(to) === home ? to : null),
           }),

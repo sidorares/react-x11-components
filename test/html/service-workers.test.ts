@@ -1136,6 +1136,225 @@ test("a navigation's fetch event names no client, a reload's says so and asks th
   );
 });
 
+test("a worker reads the credentials of a request's URL, caches by them, and fetches it as the page would have", async (t) => {
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': `<!doctype html><p id="out"></p><script>
+          function ask(user, password) {
+            return new Promise(function (done) {
+              var xhr = new XMLHttpRequest();
+              xhr.open('GET', '/made', true, user, password);
+              xhr.onloadend = function () { done(xhr.responseText); };
+              xhr.send();
+            });
+          }
+          ask('a', 'b').then(function (first) {
+            return ask().then(function (second) {
+              document.getElementById('out').textContent = first + ', ' + second;
+            });
+          });
+        </script>`,
+      '/made': ['text/plain', 'made'],
+      '/sw.js': `self.onfetch = function (e) {
+        if (!/made$/.test(e.request.url)) return;
+        e.respondWith((async function () {
+          var cache = await caches.open('x');
+          await cache.put(e.request, await fetch(e.request));
+          var hit = await cache.match(e.request);
+          var urls = (await cache.keys()).map(function (r) { return r.url.split('//')[1].split('localhost')[0]; });
+          return new Response(await hit.text() + ' ' + JSON.stringify(urls));
+        })());
+      };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(await page.text('out'), 'made ["a:b@"], made ["a:b@",""]');
+});
+
+test("what a worker answers with is timed as its own, and an object's document goes past it", async (t) => {
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': `<!doctype html><p id="out"></p><script>
+          fetch('https://b.example/made', { mode: 'no-cors' }).then(function (r) {
+            return r.arrayBuffer();
+          }).then(function () {
+            return new Promise(function (loaded) {
+              if (document.readyState === 'complete') loaded();
+              else onload = loaded;
+            });
+          }).then(function () {
+            setTimeout(function () {
+              var e = performance.getEntriesByName('https://b.example/made')[0];
+              var held = document.querySelector('object').contentDocument;
+              document.getElementById('out').textContent =
+                [e.decodedBodySize, e.encodedBodySize, '[' + e.nextHopProtocol + ']', held.body.textContent].join(' ');
+            }, 0);
+          });
+        </script><object data="/held" type="text/html"></object>`,
+      '/held': '<!doctype html><body>network',
+      '/sw.js': `self.onfetch = function (e) {
+        if (/made$/.test(e.request.url)) {
+          e.respondWith(new Response('abc'));
+        } else if (/held$/.test(e.request.url)) {
+          e.respondWith(new Response('<!doctype html><body>worker', { headers: { 'content-type': 'text/html' } }));
+        }
+      };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper, {}, false);
+  assert.equal(await page.text('out'), '3 3 [] network');
+});
+
+test('a navigation a worker passes on, or preloads, is asked for as whoever made it', async (t) => {
+  const pages: Record<string, Page> = {
+    '/register': REGISTER,
+    '/pass': `<!doctype html><script>parent.postMessage('', '*')</script>`,
+    '/pre': `<!doctype html><script>parent.postMessage('', '*')</script>`,
+    '/sw.js': `
+      self.onactivate = function (e) { e.waitUntil(registration.navigationPreload.enable()); };
+      self.onfetch = function (e) {
+        var path = new URL(e.request.url).pathname;
+        if (path === '/pass') e.respondWith(fetch(e.request));
+        if (path === '/pre') e.respondWith(e.preloadResponse);
+      };`,
+  };
+  const site = await serve(pages, t);
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  // the same server by another name, which is another site's, whose frames
+  // send themselves here
+  const other = site.url('/sends').replace('localhost', '127.0.0.1');
+  site.pages.set(
+    '/sends',
+    `<!doctype html><script>location.href = '${site.url('')}' + location.search.slice(1);</script>`,
+  );
+  site.pages.set(
+    '/outer',
+    `<!doctype html><p id="out"></p><script>
+      var came = 0;
+      onmessage = function () {
+        if (++came === 2) document.getElementById('out').textContent = 'both';
+      };
+      </script><iframe src="${other}?/pass"></iframe><iframe src="${other}?/pre"></iframe>`,
+  );
+  const page = await show(site.url('/outer'), network, keeper, {}, false);
+  await page.text('out');
+  for (const path of ['/pass', '/pre']) {
+    const sent = site.headers.get(path)!;
+    assert.deepEqual(
+      [
+        sent['sec-fetch-site'],
+        sent['sec-fetch-mode'],
+        sent['sec-fetch-dest'],
+        sent.referer,
+      ],
+      [
+        'cross-site',
+        'navigate',
+        path === '/pre' ? 'iframe' : 'empty',
+        new URL('/', other).href,
+      ],
+      path,
+    );
+  }
+});
+
+test("a module worker's script and what it imports are asked for with no cookies", async (t) => {
+  const site = await serve(
+    {
+      '/register': [
+        'text/html',
+        REGISTER.replace("'/sw.js'", "'/sw.js', { type: 'module' }"),
+        { 'set-cookie': 'a=1; Path=/' },
+      ],
+      '/sw.js': "import '/dep.js';",
+      '/dep.js': '',
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({
+    serviceWorkers: keeper,
+    cookies: new CookieJar(),
+  });
+  await installed(site, keeper, network);
+  await network.html(site.url('/register'));
+  assert.equal(site.headers.get('/register')?.cookie, 'a=1');
+  assert.deepEqual(
+    ['/sw.js', '/dep.js'].map((path) => site.headers.get(path)?.cookie),
+    [undefined, undefined],
+  );
+});
+
+test("a worker reads a frame's step through the history, keeps it with what it caches, and hears that it was handled", async (t) => {
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': `<!doctype html><p id="out"></p><script>
+          var said = [];
+          var frame = document.createElement('iframe');
+          frame.onload = function () {
+            said.push(frame.contentDocument.body.textContent);
+            console.log(said.join('; '));
+            // after its load, or it takes the place of the first
+            if (said.length === 1) setTimeout(function () { frame.src = '/plain'; }, 0);
+            else if (said.length === 2) {
+              setTimeout(function () { history.back(); }, 0);
+            } else fetch('/told').then(function (r) { return r.text(); }).then(function (text) {
+              document.getElementById('out').textContent = said.concat(text).join('; ');
+            });
+          };
+          frame.src = '/inner';
+          onload = function () { document.body.appendChild(frame); };
+        </script>`,
+      '/plain': '<!doctype html>plain',
+      '/sw.js': `
+        var told = [];
+        self.onfetch = function (e) {
+          var path = new URL(e.request.url).pathname;
+          if (path === '/plain') {
+            e.handled.then(function () { told.push('handled'); }, function () { told.push('not'); });
+          }
+          if (path === '/told') {
+            e.respondWith(clients.openWindow('http://[').catch(function (error) {
+              return new Response([told.join(), 'close' in self, error.name].join(' '));
+            }));
+          }
+          if (path !== '/inner') return;
+          e.respondWith(caches.open('a').then(function (cache) {
+            return cache.put(e.request, new Response('x')).then(function () {
+              return cache.keys();
+            });
+          }).then(function (keys) {
+            return new Response(e.request.isHistoryNavigation + ' ' + keys[0].isHistoryNavigation,
+              { headers: { 'content-type': 'text/html' } });
+          }));
+        };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper, {}, false);
+  assert.equal(
+    await page.text('out'),
+    'false false; plain; true true; handled false TypeError',
+    page.logs.join('\n'),
+  );
+});
+
 test("a worker's script is referred by the page that registered it, and a controlled page's request reaches its worker with the referrer its policy made", async (t) => {
   // WPT's referrer-toplevel-script-fetch and fetch-event-referrer-policy: a
   // worker's script was referred by its scope's page, and a request's

@@ -281,6 +281,10 @@ export function blocksParser(el: Element, scripting: boolean): boolean {
   return true;
 }
 
+/** What a `<link>` made of a `Link` header was written with, whose `href`
+ *  holds the URL it came to: what a URL hash is of (`CspRequest.written`). */
+export const WRITTEN_HREF = new WeakMap<Element, string>();
+
 /** Where a `<script>` says its source is: a drawing's in `href` or
  *  `xlink:href` (SVG 2, 15.3), which an XML parser says it is (HTML's says
  *  nothing of a `<script>` in a drawing). */
@@ -1162,6 +1166,8 @@ export function imageUrlOf(el: Element): string | undefined {
   }
   if (tag === 'use') return useDocumentUrl(el);
   const src = attr(el, 'src');
+  // a URL nothing fetches, so its `error` is told as any failure's
+  if (src && danglingUrl(src)) return 'about:invalid';
   return src && tag === 'img' ? corsKeyed(src, imageCors(el)) : src;
 }
 
@@ -6330,6 +6336,20 @@ const outsideButBeside = (el: Element, form: Element): boolean => {
   return top === formTop;
 };
 
+/** The text areas, selects and options a document ended in the middle of. What
+ *  an injected `<textarea>` swallowed is the page's own markup, so a form with
+ *  one sends nothing (WPT's fetch/security/dangling-markup). */
+export const UNENDED = new WeakSet<Element>();
+
+/** Whether a URL as written is a dangling attribute's: one with both a line
+ *  break or a tab in it and a `<`, which an injected, unclosed attribute's has
+ *  once it swallowed markup. An HTTP request of it is a network error (Fetch's
+ *  "potentially dangling markup", tentative in WPT). */
+export function danglingUrl(written: string): boolean {
+  const url = written.trim();
+  return /[\t\n\r]/.test(url) && url.includes('<') && !/^data:/i.test(url);
+}
+
 /** The controls HTML's parser gave the `<form>` it met last, which they are
  *  not in: `<table><form><tr><td><input>` closes the form as it opens. */
 const PARSED_FORMS = new WeakMap<Element, Element>();
@@ -7295,6 +7315,13 @@ class DocumentParser extends Parser {
    *  document has yet to have, and the templates left open closed. */
   override onend(): void {
     if (this._mode === IN_TABLE_TEXT) this._flushTableText();
+    if (!this._fragment) {
+      for (const node of (this as unknown as ParserInternals).cbs.openNodes) {
+        if (/^(?:textarea|select|option)$/.test((node as Element).name ?? '')) {
+          UNENDED.add(node as Element);
+        }
+      }
+    }
     // raw text ends with the input, and its element with it (13.2.6.4.8)
     if (this._inRawText()) this._pop();
     for (let guard = 0; guard < 16; guard++) {

@@ -19836,7 +19836,8 @@ test('a page that changes its history in a burst is held to 200 changes in 10 se
   );
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
-    ['200', '201', 'null', '#p199', 'DataCloneError'].join('|'),
+    // fifty of them kept, which is all a history holds
+    ['200', '50', 'null', '#p199', 'DataCloneError'].join('|'),
   );
 });
 

@@ -22,9 +22,12 @@ import {
   parsePolicyList,
   policiesOfHeaders,
   reportedUrl,
+  prefetchAllowed,
   requestMatches,
   upgradedUrl,
   wantsSample,
+  writtenUrl,
+  SCRIPT_LIKE,
 } from '../csp.js';
 import type {
   CspPolicy,
@@ -103,6 +106,10 @@ export interface CspViolation {
   statusCode: number;
   lineNumber: number;
   columnNumber: number;
+  /** The source that would have let a script's URL, or a string compiled,
+   *  through: `url-sha256-…` and `eval-sha256-…`, '' for anything else. */
+  urlHash: string;
+  evalHash: string;
 }
 
 /** Where a check was made from, for a report: the script or the document,
@@ -181,7 +188,8 @@ export function runningScriptAt(): CspWhere | null {
       if (typeof named === 'string' && FACADE_FILES.has(named)) continue;
       if (typeof named === 'string' && named !== '') {
         return {
-          sourceFile: named,
+          // less what may hold more than the script's name
+          sourceFile: named.replace(/\?.*$/s, ''),
           lineNumber: site.getLineNumber() ?? 0,
           columnNumber: site.getColumnNumber() ?? 0,
         };
@@ -489,7 +497,9 @@ export class PageCsp<T = unknown> {
     only: 'enforce' | 'report' | null = null,
   ): boolean {
     if (!this.policies.length) return true;
-    const effective = effectiveDirective(request.destination);
+    const effective = request.prefetch
+      ? 'default-src'
+      : effectiveDirective(request.destination);
     const self = this._seams.origin();
     let allowed = true;
     for (const policy of this.policies) {
@@ -508,7 +518,9 @@ export class PageCsp<T = unknown> {
       const list = directiveFor(policy.directives, effective);
       if (!list) continue;
       const fails = (url: string): boolean =>
-        !requestMatches(list, request, url, self, digest);
+        request.prefetch
+          ? !prefetchAllowed(policy.directives, url, self, url !== request.url)
+          : !requestMatches(list, request, url, self, digest);
       // a redirect's hop where it is one that fails, else the request
       const failed =
         through.find(fails) ?? (fails(request.url) ? request.url : null);
@@ -523,6 +535,9 @@ export class PageCsp<T = unknown> {
         '',
         target,
         where,
+        SCRIPT_LIKE.has(request.destination)
+          ? { urlHash: `url-sha256-${digest('sha256', writtenUrl(request))}` }
+          : undefined,
       );
       if (policy.disposition === 'enforce') allowed = false;
     }
@@ -711,6 +726,9 @@ export class PageCsp<T = unknown> {
         sample,
         null,
         where,
+        source === null
+          ? undefined
+          : { evalHash: `eval-sha256-${digest('sha256', source)}` },
       );
       if (policy.disposition === 'enforce') allowed = false;
     }
@@ -793,6 +811,7 @@ export class PageCsp<T = unknown> {
     sample: string,
     target: T | null,
     said: CspWhere,
+    hashes: { urlHash?: string; evalHash?: string } = {},
   ): void {
     // a place in the document is an inline violation's: one of a URL is
     // where the running script asked for it, or nowhere, line 0, as a
@@ -816,6 +835,8 @@ export class PageCsp<T = unknown> {
       statusCode: this._seams.status(),
       lineNumber: where.lineNumber ?? 0,
       columnNumber: where.columnNumber ?? 0,
+      urlHash: hashes.urlHash ?? '',
+      evalHash: hashes.evalHash ?? '',
     };
     this._seams.tell(violation, target);
     this._report(policy, violation);
@@ -854,6 +875,8 @@ export class PageCsp<T = unknown> {
               statusCode: v.statusCode,
               lineNumber: v.lineNumber || null,
               columnNumber: v.columnNumber || null,
+              ...(v.urlHash && { urlHash: v.urlHash }),
+              ...(v.evalHash && { evalHash: v.evalHash }),
             },
           },
         ]),
@@ -877,6 +900,8 @@ export class PageCsp<T = unknown> {
         'source-file': v.sourceFile,
         'status-code': v.statusCode,
         'script-sample': v.sample,
+        ...(v.urlHash && { 'url-hash': v.urlHash }),
+        ...(v.evalHash && { 'eval-hash': v.evalHash }),
       },
     });
     for (const uri of uris) {

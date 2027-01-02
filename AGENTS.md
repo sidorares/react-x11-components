@@ -1417,6 +1417,8 @@ A `<link rel=compression-dictionary>` is a request of the document's like
 any (`_preloadLink`, in CORS, told by its `load` or `error`): what it
 brought is a dictionary only where the network keeps it as one, so nothing
 in the realm says what a dictionary is.
+It is asked for once the document has loaded (`afterLoad`), since it helps a
+later response and none of this document's.
 
 `src/html/network-error-logging.ts` is Network Error Logging, which
 `HtmlNetwork` makes only where a host turns it on: a report tells an address a
@@ -4005,8 +4007,14 @@ A document's subresource does the same in `HtmlNetwork._exchange`
 `http://user:pass@…` is asked for with the credentials taken out, and with
 them once a 401 asks. The entries are one set for both, as a browser keeps
 them. **Anything new that sends a page's request with credentials of a URL
-hands them on as `userinfo`**, and a service worker hears none of them
-(`_forWorker`).
+hands them on as `userinfo`**, and a service worker reads them in its
+request's URL (`_forWorker`), which `_pageRequest` takes apart again as the
+worker fetches it.
+**A request made on a navigation's behalf says whose the navigation is**
+(`navigating` in `sw-registry.ts`): its mode, its client, the way it came and
+its referrer, for a `navigationPreload` and for a worker's `fetch(e.request)`,
+which names its event (`FetchRequest.event`), or a page another site sent here
+is the worker's own to the server.
 
 `scripts` is the one switch that executes anything, and it keeps the same
 rule: it is off unless an application turns it on, and what a page loads
@@ -10042,6 +10050,17 @@ closes a way out a DOM binding opens by accident:
   are what it left. **Anything new that sets an attribute from a node goes
   through `_trustedAttrValue` first and sets with `attrChecked`**, or the
   default policy is handed the value twice.
+- **What a frame requires of its document is two things, kept alike** (its
+  `policy` and its `csp`; `startedRequired` and `startedCsp`, then
+  `requiredPolicies` and `requiredCsps` by the document).
+  `csp-subsumption.ts` compares policies as text, and its answers are WPT's
+  subsumption tables', so **a source CSP comes to take is read there as well as
+  in `csp.ts`**, or a frame is refused for a policy that is as strict.
+- **A URL hash is of the URL as written** (`CspRequest.written`), which only the
+  element says: **anything new that asks for a script hands over what its
+  attribute held**, or the hash is looked for of the address it came to.
+- **Whether a URL dangles is asked of it as written** (`danglingUrl`, in `dom.ts`
+  and again in the facade), since a parsed URL has lost its line breaks.
 - **A script's `[[ScriptText]]` is what the parser closed it with or a
   Trusted Types sink set** (`SCRIPT_TEXTS` in `dom.ts`, set by the parser's
   `onclosetag` and the `scriptText` op the script sinks call; a copy has
@@ -12105,7 +12124,7 @@ not before. Three things are load-bearing:
   CSSOM reads. The host's policies are its own document's alone, so a
   `<meta>` a page wrote into a frame's `about:blank` held back none of its
   styles. **Anything new that works out a style for such a document asks
-  `frameStylePolicies`**, and a page the host shows in a frame itself (a
+  `frameStylePolicies`**, as what it asks for does (`throughWorker`'s `own`), and a page the host shows in a frame itself (a
   refused one's) is in `_ownPages`, which no page's policies reach.
   Its script is held by them too: a `javascript:` URL sent there and a string
   a page hands its window's timers ask the page's policies first and then its

@@ -192,3 +192,54 @@ test(
     assert.equal(sent.at(-1)!['available-dictionary'], undefined);
   },
 );
+
+test(
+  'a dictionary that names the destination goes ahead of a longer match that names none',
+  { skip: !hasPatterns && 'no URLPattern or no Zstandard' },
+  async () => {
+    const sent: Record<string, string>[] = [];
+    const register: Record<string, string> = {
+      '/longer': 'match="/:any/long*", id="longer"',
+      '/named': 'match="/data/*", match-dest=(""), id="named"',
+    };
+    const network = new HtmlNetwork({
+      fetch: async (url, init) => {
+        sent.push(init.headers);
+        const headers = new Headers();
+        const said = register[new URL(url).pathname];
+        if (said) {
+          headers.set('use-as-dictionary', said);
+          headers.set('cache-control', 'max-age=3600');
+        }
+        return new Response(said ? said : 'x', { status: 200, headers });
+      },
+    });
+    const ask = async (path: string) => {
+      await network.request(
+        {
+          url: `https://a.test${path}`,
+          method: 'GET',
+          headers: [],
+          body: null,
+        },
+        'https://a.test/',
+        new AbortController().signal,
+      );
+      return sent.at(-1)!['dictionary-id'];
+    };
+    await ask('/named');
+    await ask('/longer');
+    // each is kept once its body is in, in tasks of the network's own
+    const until = async (path: string, want: string) => {
+      for (const end = Date.now() + 5000; ;) {
+        const id = await ask(path);
+        if (id === want) return;
+        assert.ok(Date.now() < end, `${path} said ${id}`);
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    };
+    await until('/data/short', '"named"');
+    await until('/x/long', '"longer"');
+    assert.equal(await ask('/data/longest'), '"named"');
+  },
+);

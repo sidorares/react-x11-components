@@ -23,6 +23,7 @@
 // `<base>` and `<meta>` are no document's. A `<meta charset>` says nothing:
 // what a document's URLs are encoded in is the document's.
 
+import { digestOf } from './scripts/integrity.js';
 import { connectionAllowed } from './connection-allowlist.js';
 import { documentPolicyAsks } from './document-policy.js';
 import { Parser } from 'htmlparser2';
@@ -512,7 +513,9 @@ export function speculationAllowed(
     }
     if (!effective) continue;
     const list = directiveFor(directives, effective);
-    if (list && !requestMatches(list, request, request.url, self)) return false;
+    if (list && !requestMatches(list, request, request.url, self, digestOf)) {
+      return false;
+    }
   }
   return true;
 }

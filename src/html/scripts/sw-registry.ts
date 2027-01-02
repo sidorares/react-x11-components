@@ -1102,9 +1102,17 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       fetch: (request, signal, thread) => {
         const version =
           thread === undefined ? null : this._byThread.get(thread);
+        // a navigation a worker passes on as it came is still that
+        // navigation, of whom it was (Fetch 2.2.5, a request's origin and
+        // its client): said to be the worker's, one another site made was
+        // the worker's own to its server
+        const { event, ...asked } = request;
+        const held = event === undefined ? null : this._fetches.get(event);
         return this._network(
           version?.registration.scope ?? '',
-          request,
+          held && held.version === version && held.request.mode === 'navigate'
+            ? { ...asked, ...navigating(held.request) }
+            : asked,
           signal,
         );
       },
@@ -1610,6 +1618,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         undefined,
         false,
         version.type === 'classic' ? version.embedder : null,
+        version.type === 'module',
       );
       const {
         referrerPolicy: _policy,
@@ -1785,6 +1794,8 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         undefined,
         job.referrer,
         job.kind === 'update',
+        null,
+        job.type === 'module',
       );
     } catch (error) {
       if (job.kind === 'register') this._dropEmpty(registration);
@@ -1840,6 +1851,11 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           script.url,
           version.registration,
           false,
+          undefined,
+          undefined,
+          false,
+          null,
+          version.type === 'module',
         );
         if (!sameBytes(now.body, script.body)) return false;
       } catch {
@@ -1864,6 +1880,9 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     /** For a classic worker's import, a `no-cors` request, the worker's
      *  embedder policy, which another origin's script is held to. */
     embedder: EmbedderPolicy | null = null,
+    /** For a module worker's graph, whose requests carry no credentials
+     *  (Service Workers 1, "Update", step 8.8). */
+    graph = false,
   ): Promise<
     HtmlServiceWorkerScript & {
       referrerPolicy: string;
@@ -1919,7 +1938,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
               ? [['accept', MODULE_ACCEPT[module]]]
               : [],
           body: null,
-          credentials: 'same-origin',
+          credentials: graph ? 'omit' : 'same-origin',
           // a worker's script, and what it imports a script's
           mode: main ? 'same-origin' : 'no-cors',
           destination: main ? 'serviceworker' : (module ?? 'script'),
@@ -2488,11 +2507,13 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       integrity: request.integrity ?? '',
       destination: request.destination,
       reload: !!request.reload,
+      history: !!request.history,
       keepalive: !!request.keepalive,
     };
     return new Promise<FetchResponse | null>((resolve, reject) => {
       this._fetches.set(f, {
         version,
+        request,
         resolve: (answer) => {
           this._end(version);
           resolve(answer);
@@ -2529,7 +2550,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         JSON.stringify({
           event: 'fetch',
           f,
-          request: wire,
+          request: request.mode === 'navigate' ? { ...wire, event: f } : wire,
           clientId: request.clientId ?? '',
           resultingClientId,
           preload,
@@ -2578,6 +2599,8 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       response = await this._network(
         registration.scope,
         {
+          ...navigating(request),
+          destination: request.destination,
           url: request.url,
           method: request.method,
           headers: [
@@ -3251,8 +3274,35 @@ interface SyncState {
   timer?: unknown;
 }
 
+/** What a request on a navigation's behalf says of whose it is, as the
+ *  navigation would itself: its mode, its origin, its referrer, and what its
+ *  cookies are held to. */
+const navigating = ({
+  client,
+  opaqueOrigin,
+  through,
+  user,
+  sameSiteCookies,
+  storageAccess,
+  referrer,
+  referrerPolicy,
+}: HtmlServiceWorkerRequest): Partial<FetchRequest> => ({
+  mode: 'navigate',
+  ...(client !== undefined && { client }),
+  ...(opaqueOrigin && { opaqueOrigin }),
+  ...(through && { through }),
+  ...(user !== undefined && { user }),
+  ...(sameSiteCookies && { sameSiteCookies }),
+  ...(storageAccess && { storageAccess }),
+  referrer: referrer || null,
+  ...(referrerPolicy && {
+    referrerPolicy: referrerPolicyOf(referrerPolicy) || undefined,
+  }),
+});
+
 interface PendingFetch {
   version: Version;
+  request: HtmlServiceWorkerRequest;
   resolve(answer: FetchResponse | null): void;
   reject(error: Error): void;
   body: BodyQueue | null;

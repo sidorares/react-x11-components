@@ -83,6 +83,7 @@ import {
   moduleTypeAllows,
 } from './script-origin.js';
 import type { LoadedScript, ModuleType, ValueModule } from './script-origin.js';
+import { parsePolicyList } from '../csp.js';
 import type { CspRequest } from '../csp.js';
 import { reportEndpointsOf } from './csp-host.js';
 import type { PageCsp } from './csp-host.js';
@@ -777,6 +778,14 @@ export class ScriptRunner {
     } else if (local && popup?.creatorCsp && slot?.auxiliary) {
       this.host.csp.inherit(popup.creatorCsp);
     } else this.host.csp.addHeaders(headers);
+    // and the one its frame requires of it, which no response brought
+    const required = this.host.shared.requiredCsps.get(document);
+    if (local && _link && required) {
+      this.host.csp.inherit({
+        policies: parsePolicyList(required, 'enforce', 'header'),
+        upgradeInherited: false,
+      });
+    }
     // and its embedder policy, the same way (HTML 7.1.4)
     if (container) {
       this.host.embedderPolicy = container.embedder;
@@ -874,6 +883,10 @@ export class ScriptRunner {
           referrer: from?.url,
           policy: held?.policy ?? '',
           integrity: held?.integrity,
+          // a preload's is its link's `href`
+          written: from?.specifier
+            ? { specifier: from.specifier }
+            : element?.attribs.href,
         }).then(
           (s) =>
             s && {
@@ -1404,7 +1417,7 @@ export class ScriptRunner {
     // the document that started it (HTML 8.1.5.1, "fetch a module worker
     // script graph": its outside settings), so its policies hold them to
     // `worker-src`, and tell what they refuse here
-    const { importer, ...rest } = request;
+    const { importer, written, ...rest } = request;
     request = rest;
     const destination = request.destination ?? '';
     const asked = request.url;
@@ -1413,7 +1426,7 @@ export class ScriptRunner {
       // sent securely where the document's policies upgrade its insecure
       // requests (Upgrade Insecure Requests, 4.1)
       request = { ...request, url: this.host.csp.upgrade(request.url) };
-      if (!this.host.csp.request({ url: request.url, destination })) {
+      if (!this.host.csp.request({ url: request.url, written, destination })) {
         throw new TypeError('Failed to fetch');
       }
     }
@@ -2572,6 +2585,7 @@ export class ScriptRunner {
     if (this.engine.afterRejections(() => this._complete())) return;
     this.host.completed = true;
     this._advance('complete');
+    this.host.afterLoad();
   }
 
   /** Host work that tells the page several things in a row, under one
@@ -3089,6 +3103,7 @@ export class ScriptRunner {
     return this.host.csp.request(
       {
         url,
+        written: scriptUrlOf(element) ?? undefined,
         destination: 'script',
         nonce: this.host.nonceOf(element),
         integrity: element.attribs.integrity ?? '',
@@ -3262,6 +3277,7 @@ export class ScriptRunner {
       referrer?: string;
       policy: string;
       integrity?: string;
+      written?: CspRequest['written'];
     } | null = null,
     /** Whether the module at this URL came, where the realm's map has it: a
      *  script held to the document's policies takes it from there, with no
@@ -3314,6 +3330,9 @@ export class ScriptRunner {
     // of the script they are imported from, and as no parser's
     const csp: CspRequest = {
       url: sent,
+      written: element
+        ? (scriptUrlOf(element) ?? undefined)
+        : imported?.written,
       destination:
         worklet?.destination ??
         (type === 'javascript' ? 'script' : type === 'css' ? 'style' : type),

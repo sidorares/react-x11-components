@@ -227,6 +227,7 @@ function hostSourceMatches(
   source: string,
   url: Parsed,
   self: Parsed | null,
+  redirected: boolean,
 ): boolean {
   const m = HOST_SOURCE.exec(source);
   if (!m) return false;
@@ -238,7 +239,9 @@ function hostSourceMatches(
     return false;
   }
   if (host !== '*' && !hostMatches(host, url.hostname)) return false;
-  return portMatches(port, url) && pathMatches(path, url);
+  // where a redirect led says nothing of its path, which the page that
+  // wrote the policy could else find out (CSP 3, 6.7.2.8 and 7.6)
+  return portMatches(port, url) && (redirected || pathMatches(path, url));
 }
 
 /** `'self'` matched (6.7.2.7): the document's origin, or its host on the
@@ -266,6 +269,8 @@ export function matchesSourceList(
   list: readonly string[],
   url: string,
   self: string,
+  /** Whether it is where a redirect led. */
+  redirected = false,
 ): boolean {
   const u = parse(url);
   if (!u) return false;
@@ -290,7 +295,7 @@ export function matchesSourceList(
       if (schemeMatches(e, u.protocol)) return true;
       continue;
     }
-    if (hostSourceMatches(source, u, s)) return true;
+    if (hostSourceMatches(source, u, s, redirected)) return true;
   }
   return false;
 }
@@ -348,6 +353,7 @@ export function directiveFor(
 export function effectiveDirective(destination: string): string | null {
   switch (destination) {
     case '':
+    case 'compression-dictionary':
     case 'json':
     case 'text':
     case 'webidentity':
@@ -426,7 +432,7 @@ export function nonceMatches(list: readonly string[], nonce: string): boolean {
   return list.some((e) => NONCE.exec(e)?.[1] === trimmed);
 }
 
-const SCRIPT_LIKE = new Set([
+export const SCRIPT_LIKE = new Set([
   'script',
   'xslt',
   'audioworklet',
@@ -441,7 +447,13 @@ const SCRIPT_LIKE = new Set([
  *  made that element. */
 export interface CspRequest {
   url: string;
+  /** The URL as the page wrote it, a `src`'s value, which a URL hash is of:
+   *  `url` where nothing says; an import's specifier, one that is no URL
+   *  whole, whatever `#` is in it. */
+  written?: string | { specifier: string };
   destination: string;
+  /** It is a prefetch, which no directive is the one for. */
+  prefetch?: boolean;
   nonce?: string;
   /** SRI metadata, as `integrity` writes it. */
   integrity?: string;
@@ -472,9 +484,13 @@ export function requestMatches(
   }
   if (SCRIPT_LIKE.has(request.destination)) {
     if (nonceMatches(list, request.nonce ?? '')) return true;
-    // the hash of the URL it was asked for, a source CSP is still to take
-    // (WebAppSec's URL hashes, tentative in WPT)
-    if (hash && prefixedHashMatches(list, 'url', request.url, hash)) {
+    // the hash of the URL as it was written, a source CSP is still to take
+    // (w3c/webappsec-csp#784 and #826, tentative in WPT)
+    if (
+      hash &&
+      /^https?:/i.test(request.url) &&
+      prefixedHashMatches(list, 'url', writtenUrl(request), hash)
+    ) {
       return true;
     }
     const sri = parseIntegrity(request.integrity ?? '');
@@ -492,10 +508,49 @@ export function requestMatches(
     }
     if (has(list, "'strict-dynamic'")) return !request.parserInserted;
     // a list that names a URL's hash has no say by host (tentative)
-    if (list.some((e) => /^'url-/i.test(e))) return false;
+    // but what a script put in, which `'strict-dynamic-url'` trusts
+    if (has(list, "'strict-dynamic-url'") && !request.parserInserted) {
+      return true;
+    }
+    if (namesHash(list, 'url')) return false;
   }
-  return matchesSourceList(list, url, self);
+  return matchesSourceList(list, url, self, url !== request.url);
 }
+
+/** The directives that name what a document may fetch. */
+const FETCH_DIRECTIVES =
+  /^(?:default|child|connect|font|frame|img|manifest|media|object|script|style|worker)-src(?:-elem|-attr)?$/;
+
+/** Whether a policy lets a document prefetch a URL: what a prefetch is for
+ *  nothing says, so it is held to the least any directive is, where the policy
+ *  says anything of what none names (CSP 3, "resource hint least restrictive
+ *  directive"). */
+export function prefetchAllowed(
+  policy: CspPolicy,
+  url: string,
+  self: string,
+  redirected = false,
+): boolean {
+  if (!policy.has('default-src')) return true;
+  return [...policy].some(
+    ([name, list]) =>
+      FETCH_DIRECTIVES.test(name) &&
+      matchesSourceList(list, url, self, redirected),
+  );
+}
+
+/** What a URL hash is the hash of: the URL as written, with no fragment. */
+export const writtenUrl = (request: CspRequest): string => {
+  const { written } = request;
+  // `{ specifier }` is an `import`'s
+  if (typeof written === 'object') {
+    const { specifier } = written;
+    return /^(?:\.{0,2}\/|[a-z][a-z0-9+.-]*:)/i.test(specifier)
+      ? specifier.replace(/#.*$/s, '')
+      : specifier;
+  }
+  return (written ?? request.url).replace(/#.*$/s, '');
+};
 
 /** SRI's "parse metadata": the hashes an `integrity` names, in algorithms it
  *  knows. */
@@ -559,7 +614,10 @@ export function inlineMatches(
     has(list, "'unsafe-inline'") &&
     !nonced &&
     !hashes.length &&
-    !(scripty && has(list, "'strict-dynamic'"))
+    !(
+      scripty &&
+      (has(list, "'strict-dynamic'") || has(list, "'strict-dynamic-url'"))
+    )
   ) {
     return true;
   }
@@ -587,7 +645,8 @@ export function evalMatches(
   hash?: (algorithm: 'sha256' | 'sha384' | 'sha512', text: string) => string,
 ): boolean {
   return (
-    has(list, "'unsafe-eval'") ||
+    // which a list that names a string's hash does not mean (tentative)
+    (has(list, "'unsafe-eval'") && !namesHash(list, 'eval')) ||
     (wasm && has(list, "'wasm-unsafe-eval'")) ||
     (!wasm &&
       source !== undefined &&
@@ -597,7 +656,10 @@ export function evalMatches(
 }
 
 const PREFIXED_HASH =
-  /^'(url|eval)-(sha256|sha384|sha512)-([A-Za-z0-9+/_=-]+)'$/i;
+  /^'(url|eval)-(sha256|sha384|sha512)-([A-Za-z0-9+/_-]+={0,2})'$/i;
+
+const namesHash = (list: readonly string[], prefix: 'url' | 'eval'): boolean =>
+  list.some((e) => PREFIXED_HASH.exec(e)?.[1].toLowerCase() === prefix);
 
 /** Whether a list names the hash of `text` under a prefix: `'url-…'` or
  *  `'eval-…'`. */

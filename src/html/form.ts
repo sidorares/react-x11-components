@@ -28,6 +28,7 @@ import {
   ATTRIBUTE_SPACES,
   HTML_NAMESPACE,
   NON_RENDERED,
+  UNENDED,
   attr,
   childrenOf,
   elementsIn,
@@ -334,6 +335,17 @@ export function controlsOf(form: Element): Element[] {
     out.push(el);
   }
   return out;
+}
+
+/** Whether a document ended in the middle of a control of a form's
+ *  (`UNENDED`). */
+export function formDangles(form: Element): boolean {
+  return controlsOf(form).some(
+    (el) =>
+      UNENDED.has(el) ||
+      (tagOf(el) === 'select' &&
+        [...elementsIn(el)].some((kid) => UNENDED.has(kid))),
+  );
 }
 
 function inert(el: Element): boolean {

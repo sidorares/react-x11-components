@@ -34,6 +34,7 @@ import type { MediaEventHandler } from '../media.js';
 import type { MediaAction } from '../media-controls.js';
 import type { ImageOutcome } from '../parsed.js';
 import type { DomHost, FramePost } from './host.js';
+import type { FrameStylePolicies } from './frame-styles.js';
 import type {
   PageSwap,
   RunnerSeams,
@@ -43,7 +44,7 @@ import type {
 import type { ScriptsOptions } from './runner.js';
 import type { Popup, PopupAsk } from './popups.js';
 import { arriveAt } from './session.js';
-import { madeByParser, tagOf } from '../dom.js';
+import { WRITTEN_HREF, madeByParser, scriptUrlOf, tagOf } from '../dom.js';
 import { fireDomEvent } from '../dom-events.js';
 import { HtmlServiceWorkers } from '../service-workers.js';
 import { readyFor } from '../encoding.js';
@@ -219,6 +220,8 @@ export async function throughWorker(
    *  realm of its own and has another's: a frame's `about:blank` or
    *  `srcdoc`, which has the policies of the document it is in. */
   policed?: DomHost | null,
+  /** The policies of a document of no realm of its own. */
+  own?: FrameStylePolicies | null,
 ): Promise<unknown> {
   // asked by the document as its address is now, which `history.pushState`
   // and `replaceState` move: a request's referrer is its client's URL
@@ -238,17 +241,26 @@ export async function throughWorker(
   // what a speculative parse asks for is asked for nowhere a policy holds
   // the document, which the parse's own request is held to and told of
   if (request.speculative && speculationRefused(doc, request)) return null;
-  if (doc && destination) {
-    doc.cspScan(request.element);
+  // a frame's document of no realm of its own has policies of its own, its
+  // response's and its `<meta>`s as much as those it inherited
+  const csps = own?.csp ?? doc?.csp;
+  if (csps && destination) {
+    if (own) own.policesFetch(request.element);
+    else doc!.cspScan(request.element);
     // sent securely where the document's policies upgrade its insecure
     // requests (Upgrade Insecure Requests, 4.1)
-    const sent = doc.csp.upgrade(request.url);
+    const sent = csps.upgrade(request.url);
     const csp = {
       url: sent,
       destination,
-      nonce: request.element ? doc.nonceOf(request.element) : '',
+      nonce: request.element ? (own ?? doc!).nonceOf(request.element) : '',
       // what a script directive asks of a script's preload, as of a script
       ...(destination === 'script' && {
+        written: request.element
+          ? (WRITTEN_HREF.get(request.element) ??
+            scriptUrlOf(request.element) ??
+            request.element.attribs.href)
+          : undefined,
         integrity: request.element?.attribs.integrity ?? '',
         parserInserted: !!request.element && madeByParser(request.element),
       }),
@@ -261,8 +273,8 @@ export async function throughWorker(
     // upgrade-insecure-requests-reporting)
     const upgrading = sent !== request.url;
     if (upgrading)
-      doc.csp.request({ ...csp, url: request.url }, null, [], {}, 'report');
-    if (!doc.csp.request(csp, null, [], {}, upgrading ? 'enforce' : null)) {
+      csps.request({ ...csp, url: request.url }, null, [], {}, 'report');
+    if (!csps.request(csp, null, [], {}, upgrading ? 'enforce' : null)) {
       return null;
     }
     // and a sheet to its integrity policies, which one with no metadata to
@@ -270,6 +282,7 @@ export async function throughWorker(
     if (
       destination === 'style' &&
       request.kind === 'stylesheet' &&
+      doc &&
       (doc.integrityPolicy || doc.integrityPolicyReportOnly) &&
       doc.integrityBlocked(
         sent,
@@ -287,19 +300,19 @@ export async function throughWorker(
     // and at each hop a redirect makes, before it is asked for: under a
     // policy, or the insecure requests policy a frame or a worker inherited
     const asked =
-      doc.csp.policies.length || doc.csp.upgrades
+      csps.policies.length || csps.upgrades
         ? {
             ...request,
             url: sent,
             nextHop: (to: string) => {
-              const upgraded = doc.csp.upgrade(to);
+              const upgraded = csps.upgrade(to);
               if (upgraded === to) {
-                return doc.csp.request(csp, null, [to]) ? to : null;
+                return csps.request(csp, null, [to]) ? to : null;
               }
               // the hop as it was given to report-only policies, as the
               // first request is (WPT's img-src-redirect-upgrade-reporting)
-              doc.csp.request(csp, null, [to], {}, 'report');
-              return doc.csp.request(csp, null, [upgraded], {}, 'enforce')
+              csps.request(csp, null, [to], {}, 'report');
+              return csps.request(csp, null, [upgraded], {}, 'enforce')
                 ? upgraded
                 : null;
             },
@@ -316,7 +329,7 @@ export async function throughWorker(
         : final === sent
           ? []
           : [final];
-      if (through.length && !doc.csp.request(csp, null, through)) {
+      if (through.length && !csps.request(csp, null, through)) {
         return null;
       }
     }

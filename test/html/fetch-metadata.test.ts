@@ -158,6 +158,34 @@ test('each hop of a resource says what it is for, and a redirect off the site or
   );
 });
 
+test("a stylesheet's mode is its link's crossorigin to say, and what a link saves is no navigation", async () => {
+  const { network, seen } = recording({});
+  const mode = (path: string) => seen.get(`https://a.example/${path}`)!;
+  for (const [path, attribs] of [
+    ['plain.css', {}],
+    ['cors.css', { crossorigin: '' }],
+  ] as const) {
+    await network.resource(
+      `https://a.example/${path}`,
+      'stylesheet',
+      PAGE,
+      undefined,
+      undefined,
+      undefined,
+      { element: new Element('link', { ...attribs }) },
+    );
+  }
+  assert.equal(mode('plain.css')['sec-fetch-mode'], 'no-cors');
+  assert.equal(mode('cors.css')['sec-fetch-mode'], 'cors');
+  await network.download(
+    { url: 'https://a.example/file', filename: '' },
+    new AbortController().signal,
+    PAGE,
+  );
+  assert.equal(mode('file')['sec-fetch-mode'], 'no-cors');
+  assert.equal(mode('file')['sec-fetch-dest'], 'empty');
+});
+
 test("a font is asked for by CORS whoever serves it, and a page's request says what the page made it as", async () => {
   const { network, seen } = recording({});
   await network.resource('https://a.example/f.woff2', 'font', PAGE);

@@ -156,8 +156,9 @@ export interface HtmlServiceWorkerRequest extends FetchRequest {
   /** The client that made it, by id: a navigation's has none it could be
    *  controlled by. */
   clientId?: string;
-  /** Whether a reload made it. */
+  /** Whether a reload made it, or a step through the history. */
   reload?: boolean;
+  history?: boolean;
   /** Whether it outlives its document (Fetch 2.2.5, a request's
    *  keepalive), which the worker's `Request` says. */
   keepalive?: boolean;

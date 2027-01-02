@@ -65,10 +65,16 @@ export class FrameStylePolicies {
   /** Whether it has a policy it did not inherit, its response's or a
    *  `<meta>`'s: what it inherited is its maker's, which asks itself. */
   ownPolicies(): boolean {
+    // a `<meta>` a script has just put in among them
+    this._scanned = -1;
     this._scan(null);
     return (
       this.csp.policies.length > (this._seams.inherited?.policies.length ?? 0)
     );
+  }
+
+  nonceOf(el: Element): string {
+    return this._seams.nonceOf(el);
   }
 
   /** `policed` for a fetch of an element's, which a `<meta>` a page's script
