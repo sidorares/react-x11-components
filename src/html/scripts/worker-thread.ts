@@ -853,6 +853,8 @@ if (/^(blob|data):/i.test(init.url) || init.service) {
 // and its owner's embedder policy, which one fetched has from its response
 // instead (`importScript`)
 host.embedderPolicy = init.embedder ?? 'unsafe-none';
+// and its owner's Document Policy, the same way
+host.profiles = !!init.profiles && /^(blob|data):/i.test(init.url);
 // and its owner's insecure requests policy, whatever its own says
 host.csp.upgradeInherited = !!init.upgrades;
 // and Mixed Content where its owner is held to it, whatever its address
@@ -912,6 +914,7 @@ const importScript = (
       policy?: string;
       csp?: [string, string][];
       embedder?: EmbedderPolicy;
+      profiles?: boolean;
       reporting?: EmbedderReporting;
       endpoints?: [string, string][];
       permissions?: [string, string][];
@@ -955,6 +958,7 @@ const importScript = (
   if (own) {
     host.referrerPolicy = referrerPolicyOf(answer?.policy);
     if (!/^(blob|data):/i.test(url)) host.csp.addHeaders(answer?.csp ?? []);
+    if (!/^(blob|data):/i.test(url)) host.profiles = !!answer?.profiles;
     // and its Permissions Policy, which takes from what its owner gave it
     host.documentHeaders = answer?.permissions ?? [];
     // and its embedder policy, its response's, where a dedicated worker's

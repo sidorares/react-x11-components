@@ -25,6 +25,7 @@
 
 import { digestOf } from './scripts/integrity.js';
 import { connectionAllowed } from './connection-allowlist.js';
+import { documentPolicyAsks } from './document-policy.js';
 import { Parser } from 'htmlparser2';
 import { followScriptData } from './script-data.js';
 import type { Handler } from 'htmlparser2';
@@ -529,26 +530,6 @@ export function expectsNoLinkedResources(
   headers: readonly (readonly [string, string])[] | undefined,
 ): boolean {
   return documentPolicyAsks(headers, 'expect-no-linked-resources');
-}
-
-/**
- * Whether a document's response turns a boolean of its `Document-Policy`
- * on: `force-load-at-top`, `expect-no-linked-resources`, written alone or
- * as `?1` in the policy's structured dictionary.
- */
-export function documentPolicyAsks(
-  headers: readonly (readonly [string, string])[] | undefined,
-  policy: string,
-): boolean {
-  for (const [name, value] of headers ?? []) {
-    if (name.toLowerCase() !== 'document-policy') continue;
-    for (const member of value.split(',')) {
-      const [key, given] = member.split(';')[0].split('=');
-      if (key.trim().toLowerCase() !== policy) continue;
-      if (given === undefined || given.trim() === '?1') return true;
-    }
-  }
-  return false;
 }
 
 /**

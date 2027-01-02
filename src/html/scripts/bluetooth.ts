@@ -1,0 +1,374 @@
+// The host's half of `bluetooth-apis.ts`: what a page asks of
+// `navigator.bluetooth`, over the host's seam (`HtmlBluetooth`,
+// `../bluetooth.ts`).
+//
+// Everything a browser decides is decided here, whatever the seam is, since a
+// page can talk its realm round: what a filter matches, which device and which
+// of its services an origin was handed, and the blocklist. The realm converts
+// the arguments, makes the checks whose error a page should see at once, and
+// fires the events.
+
+import type {
+  HtmlBluetooth,
+  HtmlBluetoothAdvertisement,
+  HtmlBluetoothConnection,
+  HtmlBluetoothDevice,
+} from '../bluetooth.js';
+import type { HtmlAbortSignal } from '../devices.js';
+import { DeviceError, DeviceGrants, deviceFailure } from './device-grants.js';
+
+declare const AbortController: new () => {
+  signal: HtmlAbortSignal;
+  abort(): void;
+};
+declare const crypto: { getRandomValues(into: Uint8Array): Uint8Array };
+
+/** A device as the realm is told of it. */
+export interface BluetoothDescribed {
+  d: string;
+  name: string | null;
+}
+
+export type BluetoothMessage =
+  | { id: number; value?: unknown; error?: string; message?: string }
+  | { event: 'availability'; value: boolean }
+  /** `doc` the document whose connection it was. */
+  | { event: 'disconnected'; doc: string; d: string; c: number }
+  | { event: 'mtu'; doc: string; d: string; c: number; mtu: number };
+
+/** A filter of a page's, canonical: its UUIDs whole, its bytes base64. */
+export interface BluetoothFilter {
+  services?: string[];
+  name?: string;
+  namePrefix?: string;
+  manufacturerData?: {
+    companyIdentifier: number;
+    dataPrefix?: string;
+    mask?: string;
+  }[];
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const sig = (hex: string): string => `0000${hex}-0000-1000-8000-00805f9b34fb`;
+
+/** What no page reaches (WebBluetoothCG/registries, `gatt_blocklist.txt`), and
+ *  what it may do of reading and writing where that is not both: security
+ *  keys, devices' firmware updates, and what would follow a user about. The
+ *  last four are the blocklist's own for tests, as Chromium has them. */
+export const BLUETOOTH_BLOCKLIST: ReadonlyMap<
+  string,
+  'all' | 'reads' | 'writes'
+> = new Map([
+  [sig('1812'), 'all'],
+  ['00001530-1212-efde-1523-785feabcd123', 'all'],
+  ['f000ffc0-0451-4000-b000-000000000000', 'all'],
+  ['00060000-0000-1000-8000-00805f9b34fb', 'all'],
+  [sig('fffd'), 'all'],
+  [sig('fff9'), 'all'],
+  [sig('fde2'), 'all'],
+  [sig('2a02'), 'writes'],
+  [sig('2a03'), 'all'],
+  [sig('2a25'), 'all'],
+  [sig('2902'), 'writes'],
+  [sig('2903'), 'writes'],
+  ['611c954a-263b-4f4a-aab6-01ddb953f985', 'all'],
+  ['bad1c9a2-9a5b-4015-8b60-1579bbbf2135', 'reads'],
+  ['bad2ddcf-60db-45cd-bef9-fd72b153cf7c', 'all'],
+  ['bad3ec61-3cc3-4954-9702-7977df514114', 'reads'],
+]);
+
+/** The manufacturer data no page may ask for
+ *  (`manufacturer_data_blocklist.txt`): Apple's iBeacons, which say where
+ *  a device is. */
+const IBEACON = { companyIdentifier: 0x4c, prefix: [0x02], mask: [0xff] };
+
+const blocklisted = (uuid: string): boolean =>
+  BLUETOOTH_BLOCKLIST.get(uuid) === 'all';
+
+type Bytes = (text: string) => Uint8Array;
+
+/** Whether all that a filter's manufacturer data matches is blocklisted. */
+function asksForBeacons(
+  m: NonNullable<BluetoothFilter['manufacturerData']>[number],
+  bytes: Bytes,
+): boolean {
+  if (m.companyIdentifier !== IBEACON.companyIdentifier) return false;
+  const prefix = bytes(m.dataPrefix ?? '');
+  const mask = m.mask === undefined ? null : bytes(m.mask);
+  return IBEACON.prefix.every(
+    (b, i) =>
+      i < prefix.length &&
+      ((mask ? mask[i] : 0xff) & IBEACON.mask[i]) === IBEACON.mask[i] &&
+      (prefix[i] & IBEACON.mask[i]) === b,
+  );
+}
+
+/** Whether a device matches a filter (Web Bluetooth 4, "matches a filter"):
+ *  all that the filter gives. */
+export function bluetoothFilterMatches(
+  device: HtmlBluetoothAdvertisement,
+  filter: BluetoothFilter,
+  bytes: Bytes,
+): boolean {
+  if (filter.name !== undefined && device.name !== filter.name) return false;
+  if (
+    filter.namePrefix !== undefined &&
+    !device.name?.startsWith(filter.namePrefix)
+  ) {
+    return false;
+  }
+  if (!(filter.services ?? []).every((s) => device.services.includes(s))) {
+    return false;
+  }
+  return (filter.manufacturerData ?? []).every((m) => {
+    const said = device.manufacturerData?.find(
+      (each) => each.companyIdentifier === m.companyIdentifier,
+    );
+    if (!said) return false;
+    const prefix = bytes(m.dataPrefix ?? '');
+    const mask = m.mask === undefined ? null : bytes(m.mask);
+    return (
+      said.data.length >= prefix.length &&
+      prefix.every((b, i) => {
+        const bits = mask ? mask[i] : 0xff;
+        return (said.data[i] & bits) === (b & bits);
+      })
+    );
+  });
+}
+
+/** A device an origin was handed (Web Bluetooth 3.1's
+ *  `AllowedBluetoothDevice`). */
+interface Grant {
+  /** What the origin knows it by, which says nothing to another origin. */
+  d: string;
+  device: HtmlBluetoothDevice;
+  /** The services it may reach. */
+  services: Set<string>;
+}
+
+const GRANTS = new DeviceGrants<HtmlBluetooth, Grant>();
+
+/** A document's connection to a device, or one on its way. */
+interface Link {
+  /** Which of the realm's connections it is, so that what an old one tells
+   *  is not taken for the next one's. */
+  c: number;
+  connection: HtmlBluetoothConnection | null;
+}
+
+export class PageBluetooth {
+  /** By document and device. */
+  private readonly _links = new Map<string, Link>();
+  private readonly _choosing = new Set<{ abort(): void }>();
+  private _stopWatching: (() => void) | null = null;
+  private _disposed = false;
+
+  constructor(
+    private readonly _seam: () => HtmlBluetooth | undefined,
+    private readonly _origin: string,
+    private readonly _tell: (message: BluetoothMessage) => void,
+    private readonly _base64: (bytes: Uint8Array) => string,
+    private readonly _bytes: Bytes,
+  ) {}
+
+  /** Whether a device is connected, which keeps its document out of the
+   *  back-forward cache. */
+  get open(): boolean {
+    return this._links.size > 0;
+  }
+
+  dispose(): void {
+    this._disposed = true;
+    this._stopWatching?.();
+    for (const c of this._choosing) c.abort();
+    for (const link of this._links.values()) link.connection?.disconnect();
+    this._links.clear();
+  }
+
+  op(what: string, id: number, given: string): void {
+    if (this._disposed) return;
+    const args = JSON.parse(given || '{}') as Record<string, unknown>;
+    if (what === 'watch') {
+      this._stopWatching ??=
+        this._seam()?.watch?.(() => {
+          void this._available().then((value) =>
+            this._send({ event: 'availability', value }),
+          );
+        }) ?? null;
+      return;
+    }
+    if (what === 'disconnect') {
+      this._disconnect(this._key(args));
+      return;
+    }
+    void this._answer(what, args).then(
+      (value) => this._send({ id, value }),
+      (error: unknown) => this._send({ id, ...deviceFailure(error) }),
+    );
+  }
+
+  private _send(message: BluetoothMessage): void {
+    if (!this._disposed) this._tell(message);
+  }
+
+  private _key(args: Record<string, unknown>): string {
+    return `${String(args.doc ?? '')} ${String(args.d)}`;
+  }
+
+  private async _available(): Promise<boolean> {
+    return (await this._seam()?.available()) === true;
+  }
+
+  private _grants(): Grant[] {
+    const seam = this._seam();
+    return seam ? GRANTS.of(seam, this._origin) : [];
+  }
+
+  private _described(grant: Grant): BluetoothDescribed {
+    return { d: grant.d, name: grant.device.name };
+  }
+
+  private async _answer(
+    what: string,
+    args: Record<string, unknown>,
+  ): Promise<unknown> {
+    switch (what) {
+      case 'availability':
+        return this._available();
+      case 'devices':
+        return this._grants().map((g) => this._described(g));
+      case 'request':
+        return this._request(args);
+      case 'connect':
+        return this._connect(args);
+      case 'forget': {
+        const grants = this._grants();
+        const at = grants.findIndex((g) => g.d === args.d);
+        if (at >= 0) grants.splice(at, 1);
+        for (const key of [...this._links.keys()]) {
+          if (key.endsWith(` ${String(args.d)}`)) this._disconnect(key);
+        }
+        return null;
+      }
+    }
+    throw new DeviceError('NotSupportedError', 'Not supported.');
+  }
+
+  private async _request(
+    args: Record<string, unknown>,
+  ): Promise<BluetoothDescribed> {
+    const filters = (args.filters ?? null) as BluetoothFilter[] | null;
+    const excluded = (args.exclusionFilters ?? []) as BluetoothFilter[];
+    for (const f of filters ?? []) {
+      if (
+        f.services?.some((s) => blocklisted(s)) ||
+        f.manufacturerData?.some((m) => asksForBeacons(m, this._bytes))
+      ) {
+        throw new DeviceError(
+          'SecurityError',
+          'requestDevice() called with a filter containing a blocklisted UUID or manufacturer data. https://goo.gl/4NeimX',
+        );
+      }
+    }
+    const seam = this._seam();
+    if (!seam || !(await this._available())) {
+      throw new DeviceError(
+        'NotFoundError',
+        'Bluetooth adapter not available.',
+      );
+    }
+    const some = (device: HtmlBluetoothAdvertisement, of: BluetoothFilter[]) =>
+      of.some((f) => bluetoothFilterMatches(device, f, this._bytes));
+    const matches = (device: HtmlBluetoothAdvertisement): boolean =>
+      (!filters || some(device, filters)) && !some(device, excluded);
+    const controller = new AbortController();
+    this._choosing.add(controller);
+    let chosen: HtmlBluetoothDevice | null | undefined;
+    try {
+      chosen = await seam.choose?.({
+        origin: this._origin,
+        matches,
+        signal: controller.signal,
+      });
+    } finally {
+      this._choosing.delete(controller);
+    }
+    // what the chooser answers has to be one it may give
+    if (!chosen || this._disposed || !matches(chosen)) {
+      throw new DeviceError(
+        'NotFoundError',
+        'User cancelled the requestDevice() chooser.',
+      );
+    }
+    const grants = GRANTS.of(seam, this._origin);
+    let grant = grants.find((g) => g.device.id === chosen.id);
+    if (!grant) {
+      grant = {
+        d: this._base64(crypto.getRandomValues(new Uint8Array(16))),
+        device: chosen,
+        services: new Set(),
+      };
+      grants.push(grant);
+    }
+    grant.device = chosen;
+    const services = [
+      ...(filters ?? []).flatMap((f) => f.services ?? []),
+      ...((args.optionalServices ?? []) as unknown[]).map(String),
+    ];
+    for (const s of services) {
+      if (UUID.test(s) && !blocklisted(s)) grant.services.add(s);
+    }
+    return this._described(grant);
+  }
+
+  private async _connect(args: Record<string, unknown>): Promise<null> {
+    const grant = this._grants().find((g) => g.d === args.d);
+    if (!grant) {
+      throw new DeviceError(
+        'SecurityError',
+        'The origin is not allowed to access the device.',
+      );
+    }
+    const key = this._key(args);
+    const doc = String(args.doc ?? '');
+    const c = Number(args.c);
+    this._disconnect(key);
+    const link: Link = { c, connection: null };
+    this._links.set(key, link);
+    const current = (): boolean => this._links.get(key) === link;
+    try {
+      const connection = await grant.device.connect({
+        disconnected: () => {
+          if (!current()) return;
+          this._links.delete(key);
+          this._send({ event: 'disconnected', doc, d: grant.d, c });
+        },
+        mtuChanged: (mtu) => {
+          if (current()) {
+            this._send({ event: 'mtu', doc, d: grant.d, c, mtu });
+          }
+        },
+      });
+      if (!current()) {
+        // let go of while it was on its way: it is nobody's
+        connection.disconnect();
+        throw new DeviceError(
+          'NetworkError',
+          'Bluetooth Device is no longer in range.',
+        );
+      }
+      link.connection = connection;
+      return null;
+    } catch (error) {
+      if (current()) this._links.delete(key);
+      throw error;
+    }
+  }
+
+  private _disconnect(key: string): void {
+    const link = this._links.get(key);
+    this._links.delete(key);
+    link?.connection?.disconnect();
+  }
+}

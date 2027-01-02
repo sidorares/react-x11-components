@@ -391,7 +391,7 @@ export function effectiveDirective(destination: string): string | null {
 }
 
 const NONCE = /^'nonce-([A-Za-z0-9+/_=-]+)'$/i;
-const HASH = /^'(sha256|sha384|sha512)-([A-Za-z0-9+/_=-]+)'$/i;
+const HASH = /^'(sha256|sha384|sha512|ed25519)-([A-Za-z0-9+/_=-]+)'$/i;
 
 const has = (list: readonly string[], keyword: string): boolean =>
   list.some((e) => e.toLowerCase() === keyword);
@@ -401,17 +401,19 @@ const has = (list: readonly string[], keyword: string): boolean =>
 const normalB64 = (value: string): string =>
   value.replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '');
 
-/** The hash-sources of a list, by their algorithm. */
+type HashAlgorithm = 'sha256' | 'sha384' | 'sha512';
+
+/** The hash-sources of a list, by their algorithm, and the keys it names,
+ *  which let a script through that says it is signed with one. */
 export function hashesOf(
   list: readonly string[],
-): { algorithm: 'sha256' | 'sha384' | 'sha512'; value: string }[] {
-  const out: { algorithm: 'sha256' | 'sha384' | 'sha512'; value: string }[] =
-    [];
+): { algorithm: HashAlgorithm | 'ed25519'; value: string }[] {
+  const out: { algorithm: HashAlgorithm | 'ed25519'; value: string }[] = [];
   for (const e of list) {
     const m = HASH.exec(e);
     if (m) {
       out.push({
-        algorithm: m[1].toLowerCase() as 'sha256' | 'sha384' | 'sha512',
+        algorithm: m[1].toLowerCase() as HashAlgorithm | 'ed25519',
         value: normalB64(m[2]),
       });
     }
@@ -556,9 +558,10 @@ export function parseIntegrity(
 ): { algorithm: string; value: string }[] {
   const out: { algorithm: string; value: string }[] = [];
   for (const token of text.split(WHITESPACE)) {
-    const m = /^(sha256|sha384|sha512)-([A-Za-z0-9+/_=-]+)(\?.*)?$/i.exec(
-      token,
-    );
+    const m =
+      /^(sha256|sha384|sha512|ed25519)-([A-Za-z0-9+/_=-]+)(\?.*)?$/i.exec(
+        token,
+      );
     if (m) out.push({ algorithm: m[1].toLowerCase(), value: normalB64(m[2]) });
   }
   return out;
@@ -622,6 +625,8 @@ export function inlineMatches(
   }
   if (type === 'script' || type === 'style' || has(list, "'unsafe-hashes'")) {
     for (const h of hashes) {
+      // a key signs no inline script
+      if (h.algorithm === 'ed25519') continue;
       if (normalB64(hash(h.algorithm, source)) === h.value) return true;
     }
   }
