@@ -437,8 +437,8 @@ imports — `react-x11` itself plus `/host`, `/node`, `/style`, `/keysyms`,
 `/ntk`, `/yoga`, `/jsx-runtime`, and `/test` and `/debug` from the suite.
 Both specs are ordinary registry ranges:
 
-- `peerDependencies.react-x11` is `^3.21.1` — what a consumer must supply.
-- `devDependencies.react-x11` is `^3.21.1` — what the suite runs against.
+- `peerDependencies.react-x11` is `^3.22.0` — what a consumer must supply.
+- `devDependencies.react-x11` is `^3.22.0` — what the suite runs against.
 
 Keep them the same range. They are one decision written twice, and a
 devDependency that drifts above the peer range means the suite passes
@@ -1080,6 +1080,10 @@ it up. **The floor is a running one and moves often** — every move since
   against these ranges and published as `bradawl` with them. 3.21.0 has the
   API and asks for a bridge without the verbs, so a window there keeps the
   system's bar (react-x11#1166).
+- `^3.22.0` — `<window titleBar="overlay">` on Wayland (react-x11#1180),
+  where the backend draws the frame itself: the example browser's tabs are
+  in the frame there as on macOS. No component reads it either, and the
+  floor moves for the example and `bradawl`, as `^3.21.1`'s did.
 
 Do not reach back for a `github:` spec to get at unreleased core — cut a core
 release instead.
