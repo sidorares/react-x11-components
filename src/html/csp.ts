@@ -445,9 +445,12 @@ export const SCRIPT_LIKE = new Set([
 export interface CspRequest {
   url: string;
   /** The URL as the page wrote it, a `src`'s value, which a URL hash is of:
-   *  `url` where nothing says. */
-  written?: string;
+   *  `url` where nothing says; an import's specifier, one that is no URL
+   *  whole, whatever `#` is in it. */
+  written?: string | { specifier: string };
   destination: string;
+  /** It is a prefetch, which no directive is the one for. */
+  prefetch?: boolean;
   nonce?: string;
   /** SRI metadata, as `integrity` writes it. */
   integrity?: string;
@@ -511,9 +514,40 @@ export function requestMatches(
   return matchesSourceList(list, url, self, url !== request.url);
 }
 
+/** The directives that name what a document may fetch. */
+const FETCH_DIRECTIVES =
+  /^(?:default|child|connect|font|frame|img|manifest|media|object|script|style|worker)-src(?:-elem|-attr)?$/;
+
+/** Whether a policy lets a document prefetch a URL: what a prefetch is for
+ *  nothing says, so it is held to the least any directive is, where the policy
+ *  says anything of what none names (CSP 3, "resource hint least restrictive
+ *  directive"). */
+export function prefetchAllowed(
+  policy: CspPolicy,
+  url: string,
+  self: string,
+  redirected = false,
+): boolean {
+  if (!policy.has('default-src')) return true;
+  return [...policy].some(
+    ([name, list]) =>
+      FETCH_DIRECTIVES.test(name) &&
+      matchesSourceList(list, url, self, redirected),
+  );
+}
+
 /** What a URL hash is the hash of: the URL as written, with no fragment. */
-export const writtenUrl = (request: CspRequest): string =>
-  (request.written ?? request.url).replace(/#.*$/s, '');
+export const writtenUrl = (request: CspRequest): string => {
+  const { written } = request;
+  // `{ specifier }` is an `import`'s
+  if (typeof written === 'object') {
+    const { specifier } = written;
+    return /^(?:\.{0,2}\/|[a-z][a-z0-9+.-]*:)/i.test(specifier)
+      ? specifier.replace(/#.*$/s, '')
+      : specifier;
+  }
+  return (written ?? request.url).replace(/#.*$/s, '');
+};
 
 /** SRI's "parse metadata": the hashes an `integrity` names, in algorithms it
  *  knows. */

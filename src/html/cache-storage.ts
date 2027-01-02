@@ -28,6 +28,9 @@ export interface HtmlCacheRequest {
   referrerPolicy?: string;
   integrity?: string;
   destination?: string;
+  /** What `isReloadNavigation` and `isHistoryNavigation` say. */
+  reload?: boolean;
+  history?: boolean;
 }
 
 /** A response as a cache keeps it, but for its body. */

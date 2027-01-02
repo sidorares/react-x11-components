@@ -49778,6 +49778,11 @@ export function installDom(
         }
       };
       if (bodyUnusable(o)) {
+        // one whose stream an abort errored as it was read says so again
+        if (o._failed) {
+          reject(o._failed.error);
+          return;
+        }
         reject(
           new TypeError(
             `Failed to execute '${method}' on '${kind}': body stream already read`,
@@ -49804,7 +49809,10 @@ export function installDom(
       const done = (bytes: Uint8Array): void =>
         finish(text ? new TextDecoder().decode(bytes) : bytes);
       if (streamInternals.isReadableStream(o._stream)) {
-        streamInternals.readAll(o._stream, done, reject);
+        streamInternals.readAll(o._stream, done, (error: Any) => {
+          o._failed = { error };
+          reject(error);
+        });
       } else drainStream(o._stream).then(done, reject);
     });
   /** A holder's body given to a copy (Fetch 5, "clone a body"): a stream
@@ -50507,10 +50515,6 @@ export function installDom(
         reject(e);
         return;
       }
-      if (probe._danglingUrl) {
-        reject(new TypeError('Failed to fetch'));
-        return;
-      }
       if (probe._token) {
         const refused = TOKENS.refusal(probe._token);
         if (refused) {
@@ -50962,9 +50966,6 @@ export function installDom(
     _priority = 'auto';
     _isReloadNavigation = false;
     _isHistoryNavigation = false;
-    /** Its URL was a dangling attribute's as written, which is a network
-     *  error. */
-    _danglingUrl = false;
     /** Its private token operation, or '' where it has none. */
     _token = '';
     /** The body's source and its stream (the Body mixin, above). */
@@ -51014,9 +51015,7 @@ export function installDom(
         );
       }
       this._url = parsed.href;
-      if (!from) this._danglingUrl = danglingUrl(asWritten);
       if (from) {
-        this._danglingUrl = from._danglingUrl;
         this._method = from._method;
         this._mode = from._mode;
         this._credentials = from._credentials;
@@ -57152,7 +57151,7 @@ export function installDom(
   const workerScript = (
     url: Any,
     made: string,
-  ): { resolved: string; source: string | null } => {
+  ): { resolved: string; source: string | null; written?: string } => {
     const href = trustedString(url, 'TrustedScriptURL', `${made} constructor`);
     if (href.startsWith('blob:')) {
       const blob = blobAt(href);
@@ -57190,7 +57189,7 @@ export function installDom(
     // URL a secure one (Fetch 4.1, main fetch, before its mode is checked):
     // `location.origin` is an `about:blank` frame's `null`, and an
     // `http:` URL a page that upgrades names is its own origin's
-    return { resolved, source: null };
+    return { resolved, source: null, written: href };
   };
   /** A worker whose script could not be fetched hears a plain `error` a
    *  task later, and nothing is started for it. */
@@ -57287,11 +57286,12 @@ export function installDom(
         'WorkerType',
       );
       const allow = named.allow === undefined ? '' : str(named.allow);
-      const { resolved, source } = workerScript(url, 'Worker');
+      const { resolved, source, written } = workerScript(url, 'Worker');
       const id = call(
         'workerStart',
         JSON.stringify({
           url: resolved,
+          written,
           type,
           name,
           ...(credentials && { credentials }),
@@ -57463,8 +57463,8 @@ export function installDom(
         /^blob:/.test(url) &&
         !ttOf?.required &&
         !!call('sharedWorkerRuns', url, name);
-      const { resolved, source } = runs
-        ? { resolved: url as string, source: null }
+      const { resolved, source, written } = runs
+        ? { resolved: url as string, source: null, written: undefined }
         : workerScript(url, 'SharedWorker');
       const key = `${resolved}\u0000${name}`;
       let id = sharedThreads.get(key);
@@ -57481,6 +57481,7 @@ export function installDom(
             'workerStart',
             JSON.stringify({
               url: resolved,
+              written,
               type,
               name,
               credentials,
@@ -57587,6 +57588,9 @@ export function installDom(
     referrerPolicy: request.referrerPolicy,
     integrity: request.integrity,
     destination: request.destination,
+    // which a cache keeps with it
+    ...(request.isReloadNavigation ? { reload: true } : {}),
+    ...(request.isHistoryNavigation ? { history: true } : {}),
   });
   /** A `Request` made of one, its members what they were, a `navigate` mode
    *  among them, which no page can give one, and its headers read-only. */
@@ -57618,6 +57622,7 @@ export function installDom(
     request._integrity = wire.integrity ?? '';
     request._destination = wire.destination ?? '';
     request._isReloadNavigation = !!wire.reload;
+    request._isHistoryNavigation = !!wire.history;
     request._keepalive = !!wire.keepalive;
     // a prefetch's `Sec-Purpose`, which the user agent puts in the
     // request's header list before a worker hears it (Speculation Rules)
@@ -66573,6 +66578,7 @@ export function installDom(
     _deferrals: Any[] = [];
     _restores: Any[] = [];
     _sameDocument = false;
+    _foreign = false;
     _intercepted = false;
     _dispatching = false;
     /** `intercept()`'s `scroll`: after the handlers, or the page's. */
@@ -66697,6 +66703,10 @@ export function installDom(
       if (this._sameDocument) {
         fail('The navigation stays in the document.', 'InvalidStateError');
       }
+      // what it goes to has to be the page's own, and made for it
+      if (this.navigationType === 'traverse' || this._foreign) {
+        fail('The navigation cannot be deferred.', 'SecurityError');
+      }
       if (typeof options?.handler !== 'function') {
         throw new TypeError(
           "Failed to execute 'deferPageSwap' on 'NavigateEvent': handler is not a function.",
@@ -66767,21 +66777,16 @@ export function installDom(
       return true;
     }
     const controller = new NavigationPageSwapController(TOKEN, event);
-    let waiting = event._deferrals.length;
-    const settled = (): void => {
-      waiting -= 1;
-      if (waiting || s.ongoing?.event !== event || !s.ctx.active()) return;
-      leave();
+    const go = (): void => {
+      if (s.ongoing?.event === event && s.ctx.active()) leave();
     };
-    for (const handler of event._deferrals) {
-      let made: Any;
-      try {
-        made = Promise.resolve(handler(controller));
-      } catch (e) {
-        made = Promise.reject(e);
-      }
-      made.then(settled, settled);
-    }
+    // one that rejects has nothing more to wait for
+    Promise.all(
+      event._deferrals.map(
+        (handler: Any) =>
+          new Promise((resolve) => void resolve(handler(controller))),
+      ),
+    ).then(go, go);
     return false;
   };
 
@@ -67196,6 +67201,7 @@ export function installDom(
       }),
     );
     event._sameDocument = params.sameDocument;
+    event._foreign = new URL(params.url).origin !== new URL(from.url).origin;
     const tracker = params.tracker ?? null;
     s.ongoing = { controller, tracker, event, transition: null };
     tellSource(s);
@@ -84181,7 +84187,7 @@ export function installDom(
         // `__thrown`, and thrown on to the caller here
         const ran =
           blob === undefined
-            ? call('importScript', href)
+            ? call('importScript', href, null, '', texts[i])
             : blob === null
               ? null
               : call(

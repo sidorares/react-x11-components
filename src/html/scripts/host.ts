@@ -997,8 +997,13 @@ export interface FetchRequest {
   through?: string[];
   /** A navigation the user's activation made (`Sec-Fetch-User`). */
   user?: boolean;
-  /** A navigation that is a reload, which a worker's `fetch` event says. */
+  /** What a worker's script was asked for as, in the page's words or in the
+   *  import's. */
+  written?: CspRequest['written'];
+  /** A navigation that is a reload, and one that is a step through the
+   *  history, which a worker's `fetch` event says. */
   reload?: boolean;
+  history?: boolean;
   /** Its origin (Fetch, a request's origin), where `opaqueOrigin` says
    *  `null` only because a redirect through another origin tainted it:
    *  `Sec-Fetch-Site` is reckoned from the origin, which a redirect does not
@@ -1029,6 +1034,8 @@ export interface FetchRequest {
  *  itself where it is a blob URL's, and the origin it is of. */
 export interface WorkerInit {
   url: string;
+  /** It as the page wrote it, which a policy's URL hash is of. */
+  written?: string;
   type: 'classic' | 'module';
   name: string;
   source: string | null;
@@ -1138,7 +1145,7 @@ export interface WorkerScope {
   post(data: string): void;
   close(): void;
   /** A script's source, fetched before this returns, or null. */
-  importScript(url: string): string | null;
+  importScript(url: string, written?: string): string | null;
   /** A blob URL's script an `importScripts` resolved as it parsed its URL,
    *  held to what an import is held to, or null where it may not run. */
   importBlob?(url: string, text: string, type: string): string | null;
@@ -1260,6 +1267,8 @@ interface PageRequest extends FetchRequest {
   credentials: 'omit' | 'same-origin' | 'include';
   /** The headers the user agent set, of which CORS asks nothing. */
   uaHeaders?: string[];
+  /** A `<link rel=prefetch>`'s, which a policy holds as one. */
+  prefetch?: boolean;
   /** What a worker's `fetch` event reads of it. */
   cache?: string;
   redirect?: 'follow' | 'error' | 'manual';
@@ -8412,7 +8421,7 @@ export class DomHost {
    *  is, a `TypeError`. Held here, past what the realm checks, whose
    *  answer is a page's to change. */
   private _swRefused(client: ServiceClient, said: string): boolean {
-    let m: { op?: string; n?: number; script?: string };
+    let m: { op?: string; n?: number; script?: string; written?: string };
     try {
       m = JSON.parse(said);
     } catch {
@@ -8420,7 +8429,13 @@ export class DomHost {
     }
     if (m.op !== 'register' || typeof m.script !== 'string') return false;
     this.cspScan();
-    if (this.csp.request({ url: m.script, destination: 'serviceworker' })) {
+    if (
+      this.csp.request({
+        url: m.script,
+        written: m.written,
+        destination: 'serviceworker',
+      })
+    ) {
       return false;
     }
     client.seams.tell(
@@ -15483,6 +15498,7 @@ export class DomHost {
           this.cspScan();
           const csp = {
             url: String(init.url),
+            written: init.written,
             destination: init.shared ? 'sharedworker' : 'worker',
           };
           if (!this.csp.request(csp)) {
@@ -15583,7 +15599,7 @@ export class DomHost {
         const code =
           typeof b === 'string'
             ? (this.workerScope?.importBlob?.(url, b, text(c)) ?? null)
-            : (this.workerScope?.importScript(url) ?? null);
+            : (this.workerScope?.importScript(url, text(d)) ?? null);
         if (code === null) return null;
         // whose it is, and so whether what it throws is muted, is where it
         // landed, a redirect to another origin's making it that origin's
@@ -25902,7 +25918,7 @@ export class DomHost {
       this._blankInitiators.set(frame, initiator);
       this._blankInitiated.set(frame, initiator);
     } else this._blankInitiators.delete(frame);
-    this._loadFrame(frame, true, post, false, null, how === 'reload');
+    this._loadFrame(frame, true, post, false, null, how);
   }
 
   /**
@@ -26783,10 +26799,12 @@ export class DomHost {
     /** What a lazy `<iframe>`'s navigation was waiting with, as it resumes:
      *  its address and what it read, as they were when it began to wait. */
     resumed: LazyFrame | null = null,
-    /** Whether it is a reload: its request says so to a worker, and is
+    /** Whether it is a step through the history, or a reload: its request
+     *  says so to a worker, and a reload's is
      *  asked of the server again (HTML 7.4.5, the reload-navigation flag). */
-    reload = false,
+    how: '' | 'reload' | 'traverse' = '',
   ): void {
+    const reload = how === 'reload';
     if (!resumed && this._waitsLazily(frame, navigated, post)) return;
     // what the document it brings may use is what the frame said as its
     // navigation began, whatever a page sets after (Permissions Policy 9.4)
@@ -27223,6 +27241,7 @@ export class DomHost {
               credentials: 'include',
               destination: frameDestination(frame),
               ...(reload ? { reload: true, cache: 'no-cache' } : {}),
+              ...(how === 'traverse' ? { history: true } : {}),
               // the cookies of a document that keeps its storage access
               ...(this._s.storageAccessCarried.get(frame) === originOf(src)
                 ? { storageAccess: true }
@@ -29999,6 +30018,7 @@ export class DomHost {
           ['sec-purpose', 'prefetch'],
         ],
         uaHeaders: ['accept', 'sec-purpose'],
+        prefetch: true,
         body: null,
         // a potential-CORS request, by its `crossorigin` (HTML 4.6.7.15)
         mode: cors !== undefined ? 'cors' : 'no-cors',
@@ -36467,7 +36487,11 @@ export class DomHost {
     // it was first asked for (CSP 3, 4.1.2; Fetch 4.4, step 15)
     if (
       !this.csp.request(
-        { url: request.url, destination: request.destination ?? '' },
+        {
+          url: request.url,
+          destination: request.destination ?? '',
+          prefetch: request.prefetch,
+        },
         request.element ?? null,
         url === request.url ? [] : [url],
       )

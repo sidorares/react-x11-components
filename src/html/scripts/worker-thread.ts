@@ -6,6 +6,7 @@
 // is kept by.
 import { reportEndpointsOf } from './csp-host.js';
 import { trustworthy } from '../fetch-metadata.js';
+import type { CspRequest } from '../csp.js';
 import { determineReferrer, referrerPolicyOf } from '../referrer.js';
 import { Document } from 'domhandler';
 
@@ -880,6 +881,8 @@ const importScript = (
   url: string,
   type?: ValueModule,
   own = false,
+  /** What the script that imports it says. */
+  written?: CspRequest['written'],
 ): string | null => {
   // sent securely where the worker upgrades insecure requests, its owner's
   // policy or its own (Fetch 4.1, main fetch, step 4): its own script its
@@ -888,7 +891,10 @@ const importScript = (
   importedFrom = url;
   // an import is held to the worker's own policies (CSP 3, 4.1.2): its own
   // script was held to its owner's as it was asked for
-  if (!own && !host.csp.request({ url, destination: type ? type : 'script' })) {
+  if (
+    !own &&
+    !host.csp.request({ url, written, destination: type ? type : 'script' })
+  ) {
     return null;
   }
   const start = performance.now();
@@ -896,6 +902,7 @@ const importScript = (
     url,
     ...(type ? { type } : {}),
     ...(own ? OWN_SCRIPT : {}),
+    ...(own && init.written ? { written: init.written } : {}),
   });
   const answer = waitFor(
     (
@@ -991,7 +998,7 @@ host.workerScope = {
     // (WPT's WorkerGlobalScope-close)
     setImmediate(() => tell({ kind: 'close' }));
   },
-  importScript,
+  importScript: (url, written) => importScript(url, undefined, false, written),
   // a blob URL's script: held to the worker's policies as any import is,
   // and to a JavaScript type, as a response is (HTML 10.3.4, "fetch a
   // classic worker-imported script")
@@ -1027,10 +1034,16 @@ const engine = new ScriptEngine(host.bridge, {
   rejected: (count) => host.rejected(count),
   left: () => host.taskEnded(),
   load: async (url, type, dynamic, from) => {
+    const written = from?.specifier ? { specifier: from.specifier } : undefined;
     // a service worker's modules are those it was installed with, as its
     // `importScripts` are
     if (init.service) {
-      return importScript(url, type === 'javascript' ? undefined : type);
+      return importScript(
+        url,
+        type === 'javascript' ? undefined : type,
+        false,
+        written,
+      );
     }
     // a graph an `import()` started is the worker's own to fetch, a `script`
     // held to its own policies' `script-src` (HTML's HostLoadImportedModule,
@@ -1048,7 +1061,9 @@ const engine = new ScriptEngine(host.bridge, {
     // sent securely where the worker upgrades insecure requests (Fetch 4.1,
     // main fetch, step 4)
     const asked = host.csp.upgrade(url);
-    if (dynamic && !host.csp.request({ url: asked, destination })) return null;
+    if (dynamic && !host.csp.request({ url: asked, written, destination })) {
+      return null;
+    }
     // a script from a secure context is blockable mixed content, at its
     // first hop as at each a redirect makes (Mixed Content 2, 4.3)
     const mixed = host.prohibitsMixedContent();
@@ -1079,6 +1094,7 @@ const engine = new ScriptEngine(host.bridge, {
             ...importReferrer(asked, from.url, dynamic),
             importer: from.url,
           }),
+          ...(written && { written }),
         },
         new AbortController().signal,
       );

@@ -2488,6 +2488,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       integrity: request.integrity ?? '',
       destination: request.destination,
       reload: !!request.reload,
+      history: !!request.history,
       keepalive: !!request.keepalive,
     };
     return new Promise<FetchResponse | null>((resolve, reject) => {

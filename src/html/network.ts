@@ -2553,7 +2553,13 @@ export class HtmlNetwork {
               cors,
               opaque,
               {
-                mode: frames ? 'navigate' : resourceMode(kind, cors),
+                mode: frames
+                  ? 'navigate'
+                  : // a sheet's is its link's to say (HTML 4.6.7.4)
+                    kind === 'stylesheet' &&
+                      asker.element?.attribs.crossorigin !== undefined
+                    ? 'cors'
+                    : resourceMode(kind, cors),
                 destination:
                   asker.destination ??
                   (frames ? tag! : (module ?? RESOURCE_DESTINATIONS[kind])),
@@ -3035,6 +3041,9 @@ export class HtmlNetwork {
       /** The prefetches the document that started it holds
        *  (`HtmlNavigationSource.prefetched`), one of which may answer it. */
       prefetched?: readonly number[];
+      /** It is what a link's `download` saves, a request and no navigation
+       *  (HTML 4.6.5, "download the hyperlink"). */
+      download?: boolean;
       /** It is a prefetch (`prefetch`): its `Referer`, and the tags of the
        *  rules that asked for it. */
       prefetch?: { referrer: string | null; tags: string | null };
@@ -3239,8 +3248,8 @@ export class HtmlNetwork {
         redirects,
         null,
         {
-          mode: 'navigate',
-          destination: 'document',
+          mode: options.download ? 'no-cors' : 'navigate',
+          destination: options.download ? '' : 'document',
           // the browser's own navigation is no site's
           origin: initiator === null ? null : originOf(initiator),
           user: options.user ?? initiator === null,
@@ -3496,6 +3505,7 @@ export class HtmlNetwork {
       initiator: from,
       referrer: request.referrer,
       referrerPolicy: request.referrerPolicy,
+      download: true,
     });
     return downloadSource(response, request.filename);
   }

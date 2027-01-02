@@ -22,6 +22,7 @@ import {
   parsePolicyList,
   policiesOfHeaders,
   reportedUrl,
+  prefetchAllowed,
   requestMatches,
   upgradedUrl,
   wantsSample,
@@ -187,7 +188,8 @@ export function runningScriptAt(): CspWhere | null {
       if (typeof named === 'string' && FACADE_FILES.has(named)) continue;
       if (typeof named === 'string' && named !== '') {
         return {
-          sourceFile: named,
+          // less what may hold more than the script's name
+          sourceFile: named.replace(/\?.*$/s, ''),
           lineNumber: site.getLineNumber() ?? 0,
           columnNumber: site.getColumnNumber() ?? 0,
         };
@@ -495,7 +497,9 @@ export class PageCsp<T = unknown> {
     only: 'enforce' | 'report' | null = null,
   ): boolean {
     if (!this.policies.length) return true;
-    const effective = effectiveDirective(request.destination);
+    const effective = request.prefetch
+      ? 'default-src'
+      : effectiveDirective(request.destination);
     const self = this._seams.origin();
     let allowed = true;
     for (const policy of this.policies) {
@@ -514,7 +518,9 @@ export class PageCsp<T = unknown> {
       const list = directiveFor(policy.directives, effective);
       if (!list) continue;
       const fails = (url: string): boolean =>
-        !requestMatches(list, request, url, self, digest);
+        request.prefetch
+          ? !prefetchAllowed(policy.directives, url, self, url !== request.url)
+          : !requestMatches(list, request, url, self, digest);
       // a redirect's hop where it is one that fails, else the request
       const failed =
         through.find(fails) ?? (fails(request.url) ? request.url : null);

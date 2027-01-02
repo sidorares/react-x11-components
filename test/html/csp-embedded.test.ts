@@ -12,7 +12,9 @@ import {
   evalMatches,
   matchesSourceList,
   parsePolicyList,
+  prefetchAllowed,
   requestMatches,
+  writtenUrl,
 } from '../../src/html/csp.js';
 import {
   allowsCspFrom,
@@ -181,6 +183,39 @@ nodeTest(
   },
 );
 
+nodeTest("an import's specifier is hashed whole where it is no URL", () => {
+  const of = (specifier: string) =>
+    writtenUrl({
+      url: `${APP}/a.js`,
+      destination: 'script',
+      written: { specifier },
+    });
+  assert.equal(of('./a.js#x'), './a.js');
+  assert.equal(of('https://a.example/a.js#x'), 'https://a.example/a.js');
+  assert.equal(of('lib#x'), 'lib#x');
+  assert.equal(of('#x'), '#x');
+});
+
+nodeTest(
+  'a prefetch is let through by any directive that lets it through',
+  () => {
+    const asks = (text: string, url = `${APP}/a`) =>
+      prefetchAllowed(
+        parsePolicyList(text, 'enforce', 'header')[0].directives,
+        url,
+        APP,
+      );
+    assert.equal(asks("default-src 'none'"), false);
+    assert.equal(asks("default-src 'none'; img-src *"), true);
+    assert.equal(asks("default-src 'none'; base-uri *"), false);
+    assert.equal(
+      asks("default-src 'none'; font-src 'self'", 'https://b.example'),
+      false,
+    );
+    assert.equal(asks("connect-src 'none'"), true);
+  },
+);
+
 test('a frame with a csp shows what lets it impose the policy or has one as strict, and an error page for the rest', async () => {
   const inner = `<script>parent.postMessage('ran ' + location.pathname, '*')<\/script>
     <script nonce="a">parent.postMessage('nonce ' + location.pathname, '*')<\/script>`;
@@ -250,9 +285,6 @@ test('a dangling attribute fetches nothing, and a form its text area was never c
   const p = await page(`<!doctype html><body>
     <script>
       addEventListener('message', (e) => console.log(e.data));
-      const failed = (u) => fetch(u).then(() => 'sent', (e) => e.name);
-      Promise.all([failed('/a?\\n<'), failed('/b?\\n'), failed('/c?<')]).then(
-        (all) => console.log('fetch: ' + all.join()));
       const img = new Image();
       img.onerror = () => console.log('img: error');
       img.src = '/d?\\n<b';
@@ -267,11 +299,7 @@ test('a dangling attribute fetches nothing, and a form its text area was never c
         doc.querySelector('input').click();
       };
     <\/script>`);
-  assert.equal(await p.said('fetch'), 'TypeError,sent,sent');
   assert.equal(await p.said('img'), 'error');
   assert.equal(await p.said('form'), 'error');
-  assert.deepEqual(
-    p.asked.map((request) => new URL(request.url).pathname).sort(),
-    ['/b', '/c'],
-  );
+  assert.equal(p.asked.length, 0);
 });

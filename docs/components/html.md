@@ -5422,8 +5422,9 @@ as well.
 
 **A dangling attribute fetches nothing.**
 A URL with both a line break or a tab and a `<` in it as it was written is what
-an injected, unclosed attribute makes of the page after it, so an `<img>`, a
-media element and `fetch()` take it for a network error.
+an injected, unclosed attribute makes of the page after it, so an `<img>` and a
+media element take it for a network error.
+What a script asks for by `fetch()` and its kin is asked for as ever.
 A form with a `<textarea>`, a `<select>` or an `<option>` the document ended in
 the middle of sends nothing, and hears `error` in place of `submit`.
 

@@ -658,6 +658,8 @@ export function installServiceWorkers(
       const base = D.base();
       let script: Any;
       let scope: Any;
+      // as the page says it, which a policy's URL hash is of
+      const written = `${url}`;
       const type = options?.type === undefined ? 'classic' : `${options.type}`;
       const via =
         options?.updateViaCache === undefined
@@ -678,7 +680,7 @@ export function installServiceWorkers(
         );
       }
       try {
-        script = new D.URL(`${url}`, base);
+        script = new D.URL(written, base);
         scope =
           options?.scope === undefined
             ? new D.URL('./', script.href)
@@ -732,6 +734,7 @@ export function installServiceWorkers(
       return ask({
         op: 'register',
         script: script.href,
+        written,
         scope: scope.href,
         type,
         updateViaCache: via,

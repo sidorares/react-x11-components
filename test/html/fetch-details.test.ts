@@ -75,6 +75,20 @@ test("a cloned response's chunks stand where they stood in their buffers", async
   );
 });
 
+test('a body an abort errored says so each time it is read', async () => {
+  assert.deepEqual(
+    await inPage(`
+      const errored = new Response(new ReadableStream({
+        start(c) { c.error(new DOMException('gone', 'AbortError')); },
+      }));
+      const read = () => errored.text().then(() => 'read', (e) => e.name);
+      const taken = new Response('a');
+      await taken.text();
+      return [await read(), await read(), await taken.text().catch((e) => e.name)];`),
+    ['AbortError', 'AbortError', 'TypeError'],
+  );
+});
+
 test('a cache keeps no part of a response, one it cannot read the status of among them', async () => {
   assert.deepEqual(
     await inPage(`

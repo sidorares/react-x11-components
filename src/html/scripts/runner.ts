@@ -874,6 +874,10 @@ export class ScriptRunner {
           referrer: from?.url,
           policy: held?.policy ?? '',
           integrity: held?.integrity,
+          // a preload's is its link's `href`
+          written: from?.specifier
+            ? { specifier: from.specifier }
+            : element?.attribs.href,
         }).then(
           (s) =>
             s && {
@@ -1403,7 +1407,7 @@ export class ScriptRunner {
     // the document that started it (HTML 8.1.5.1, "fetch a module worker
     // script graph": its outside settings), so its policies hold them to
     // `worker-src`, and tell what they refuse here
-    const { importer, ...rest } = request;
+    const { importer, written, ...rest } = request;
     request = rest;
     const destination = request.destination ?? '';
     const asked = request.url;
@@ -1412,7 +1416,7 @@ export class ScriptRunner {
       // sent securely where the document's policies upgrade its insecure
       // requests (Upgrade Insecure Requests, 4.1)
       request = { ...request, url: this.host.csp.upgrade(request.url) };
-      if (!this.host.csp.request({ url: request.url, destination })) {
+      if (!this.host.csp.request({ url: request.url, written, destination })) {
         throw new TypeError('Failed to fetch');
       }
     }
@@ -3262,6 +3266,7 @@ export class ScriptRunner {
       referrer?: string;
       policy: string;
       integrity?: string;
+      written?: CspRequest['written'];
     } | null = null,
     /** Whether the module at this URL came, where the realm's map has it: a
      *  script held to the document's policies takes it from there, with no
@@ -3314,8 +3319,9 @@ export class ScriptRunner {
     // of the script they are imported from, and as no parser's
     const csp: CspRequest = {
       url: sent,
-      // a module's import is of no attribute, and goes by its URL
-      written: (element && scriptUrlOf(element)) ?? undefined,
+      written: element
+        ? (scriptUrlOf(element) ?? undefined)
+        : imported?.written,
       destination:
         worklet?.destination ??
         (type === 'javascript' ? 'script' : type === 'css' ? 'style' : type),

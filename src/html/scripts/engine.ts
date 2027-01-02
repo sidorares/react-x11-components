@@ -346,6 +346,8 @@ export interface EngineOptions {
 export interface ModuleReferrer {
   url: string;
   options: unknown;
+  /** What the import says, which a policy's URL hash is of. */
+  specifier?: string;
 }
 
 /** A module's source as the host fetched it, with the fetch options what it
@@ -1621,12 +1623,10 @@ export class ScriptEngine {
         try {
           const type = this._typeAsked(attributes, 'SyntaxError');
           const url = this._resolveIn(module, specifier);
-          child = await this._fetch(
-            url,
-            this._moduleType(type),
-            dynamic,
-            this._referrerOf(module),
-          );
+          child = await this._fetch(url, this._moduleType(type), dynamic, {
+            ...this._referrerOf(module),
+            specifier,
+          });
         } catch (error) {
           // what did not come fails the graph before it is linked; anything
           // else fails again as the graph is linked, which says so
@@ -1891,12 +1891,10 @@ export class ScriptEngine {
         'SyntaxError',
       );
       const url = this._resolveIn(referencing, specifier);
-      const module = await this._fetch(
-        url,
-        this._moduleType(type),
-        dynamic,
-        this._referrerOf(referencing),
-      ).catch((error: unknown) => {
+      const module = await this._fetch(url, this._moduleType(type), dynamic, {
+        ...this._referrerOf(referencing),
+        specifier,
+      }).catch((error: unknown) => {
         // a dependency that did not parse has one error, whoever imports it
         if (typeof error === 'object' && error) this._ownErrors.add(error);
         throw error;
@@ -2016,14 +2014,12 @@ export class ScriptEngine {
         this._importMap,
         this._resolved,
       );
-      module = await this._fetch(
-        url,
-        this._moduleType(type),
-        true,
-        referencing
+      module = await this._fetch(url, this._moduleType(type), true, {
+        ...(referencing
           ? this._referrerOf(referencing)
-          : (classic ?? { url: base, options: null }),
-      );
+          : (classic ?? { url: base, options: null })),
+        specifier,
+      });
       await this._graph(module, true);
     } catch (error) {
       // the runtime's parse or link error is the context's already

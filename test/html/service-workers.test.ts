@@ -1132,6 +1132,64 @@ test("a navigation's fetch event names no client, a reload's says so and asks th
   );
 });
 
+test("a worker reads a frame's step through the history, keeps it with what it caches, and hears that it was handled", async (t) => {
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': `<!doctype html><p id="out"></p><script>
+          var said = [];
+          var frame = document.createElement('iframe');
+          frame.onload = function () {
+            said.push(frame.contentDocument.body.textContent);
+            console.log(said.join('; '));
+            // after its load, or it takes the place of the first
+            if (said.length === 1) setTimeout(function () { frame.src = '/plain'; }, 0);
+            else if (said.length === 2) {
+              setTimeout(function () { history.back(); }, 0);
+            } else fetch('/told').then(function (r) { return r.text(); }).then(function (text) {
+              document.getElementById('out').textContent = said.concat(text).join('; ');
+            });
+          };
+          frame.src = '/inner';
+          onload = function () { document.body.appendChild(frame); };
+        </script>`,
+      '/plain': '<!doctype html>plain',
+      '/sw.js': `
+        var told = [];
+        self.onfetch = function (e) {
+          var path = new URL(e.request.url).pathname;
+          if (path === '/plain') {
+            e.handled.then(function () { told.push('handled'); }, function () { told.push('not'); });
+          }
+          if (path === '/told') {
+            e.respondWith(clients.openWindow('http://[').catch(function (error) {
+              return new Response([told.join(), 'close' in self, error.name].join(' '));
+            }));
+          }
+          if (path !== '/inner') return;
+          e.respondWith(caches.open('a').then(function (cache) {
+            return cache.put(e.request, new Response('x')).then(function () {
+              return cache.keys();
+            });
+          }).then(function (keys) {
+            return new Response(e.request.isHistoryNavigation + ' ' + keys[0].isHistoryNavigation,
+              { headers: { 'content-type': 'text/html' } });
+          }));
+        };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper, {}, false);
+  assert.equal(
+    await page.text('out'),
+    'false false; plain; true true; handled false TypeError',
+    page.logs.join('\n'),
+  );
+});
+
 test("a worker's script is referred by the page that registered it, and a controlled page's request reaches its worker with the referrer its policy made", async (t) => {
   // WPT's referrer-toplevel-script-fetch and fetch-event-referrer-policy: a
   // worker's script was referred by its scope's page, and a request's

@@ -77,3 +77,26 @@ test('a navigation within the document, and one no longer asked about, defer not
     ['during InvalidStateError', 'after InvalidStateError', 'end'],
   );
 });
+
+test('a handler that rejects has the navigation go on at once, and one to another origin is never deferred', async () => {
+  const until = await page(`
+    navigation.onnavigate = (e) => {
+      try {
+        e.deferPageSwap({ handler: () => new Promise(() => {}) });
+        e.deferPageSwap({ handler: () => Promise.reject() });
+      } catch (error) { say(error.name); }
+    };
+    onload = () => setTimeout(() => (location.href = '/next'), 0);`);
+  assert.deepEqual(await until('went https://app.example/next'), [
+    'went https://app.example/next',
+  ]);
+  const away = await page(`
+    navigation.onnavigate = (e) => {
+      try { e.deferPageSwap({ handler() {} }); } catch (error) { say(error.name); }
+    };
+    onload = () => setTimeout(() => (location.href = 'https://b.example/'), 0);`);
+  assert.deepEqual(await away('went https://b.example/'), [
+    'SecurityError',
+    'went https://b.example/',
+  ]);
+});
