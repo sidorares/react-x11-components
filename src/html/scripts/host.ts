@@ -948,6 +948,10 @@ export interface FetchRequest {
    *  top-level `about:blank`'s creator's (`DomHost.top`). Absent, the
    *  page's. */
   site?: string;
+  /** Whether the document it is made for, or one around it, is of another
+   *  site than the top-level one, by which the cookies it set as
+   *  `Partitioned` are kept. */
+  crossAncestor?: boolean;
   /** `none` for a shared worker's that has the `SameSite=None` cookies alone
    *  (`WorkerOptions`' `sameSiteCookies`): it carries, and may set, what
    *  another site's request would. */
@@ -7305,6 +7309,16 @@ export class DomHost {
       ? this.creator
       : this._top;
   }
+  /** Whether this document, or one around it, is of another site than the
+   *  top-level one's (`CookieContext.crossAncestor`). */
+  private get _crossAncestor(): boolean {
+    const top = originSite(originOf(this.top) || 'null');
+    for (let host: DomHost | null = this; host; host = host.frameParent) {
+      const origin = host._origin();
+      if (origin === 'null' || originSite(origin) !== top) return true;
+    }
+    return false;
+  }
   /** What a request says is its site for cookies, where the fetcher's page
    *  cannot say it: a top-level `about:blank`'s, whose page is that
    *  address (`FetchRequest.site`). */
@@ -7324,6 +7338,9 @@ export class DomHost {
   ): Promise<FetchResponse> {
     const site = this._requestSite;
     let sent = site.site ? { ...request, ...site } : request;
+    if (this.frameParent && this._crossAncestor) {
+      sent = { ...sent, crossAncestor: true };
+    }
     // a navigation's storage access is the document it brings's, which the
     // frame's navigation says itself
     if (this._hasStorageAccess && request.mode !== 'navigate') {
@@ -35305,28 +35322,32 @@ export class DomHost {
     // a document with storage access reads and writes its unpartitioned
     // cookies where another site's are blocked (Storage Access API 3.1)
     const access = this._hasStorageAccess;
+    const apart = this._crossAncestor;
     switch (op) {
       case 'get':
-        return averse ? '' : jar.documentCookie(url, top, access);
+        return averse ? '' : jar.documentCookie(url, top, access, apart);
       case 'set':
-        if (!averse) jar.setDocumentCookie(url, arg, top, access);
+        if (!averse) jar.setDocumentCookie(url, arg, top, access, apart);
         return null;
       case 'list': {
         if (averse) return '[]';
         const name = arg ? (JSON.parse(arg) as string) : undefined;
-        return JSON.stringify(jar.list(url, top, name, access));
+        return JSON.stringify(jar.list(url, top, name, access, apart));
       }
       case 'store':
         return averse
           ? false
-          : jar.setFromInit(url, JSON.parse(arg), top, access);
+          : jar.setFromInit(url, JSON.parse(arg), top, access, apart);
       // `cookieStore`'s `change` events, for the cookies a document at
       // `url` can read, whoever changed them: watched once, from the
       // document's creation URL, and let go as the host goes
       case 'watch':
         if (averse || this._unwatchCookies || !jar.watchFor) return false;
-        this._unwatchCookies = jar.watchFor(url, top, (changed, deleted) =>
-          this._cookiesChanged(changed, deleted),
+        this._unwatchCookies = jar.watchFor(
+          url,
+          top,
+          (changed, deleted) => this._cookiesChanged(changed, deleted),
+          apart,
         );
         return true;
       default:

@@ -116,6 +116,35 @@ nodeTest(
 );
 
 withSqlite(
+  'a profile keeps a Partitioned cookie for each top-level site it was set under, beside the one of its name that is not',
+  async (t) => {
+    const dir = profileDir(t);
+    const a = (await HtmlProfile.open(dir))!;
+    const url = 'https://widget.test/';
+    const under = (top: string) => ({ http: true, sameSite: false, top });
+    const jar = new CookieJar({ store: a.cookies });
+    const tail = '; Secure; SameSite=None; Path=/; Max-Age=3600';
+    jar.store(url, [`c=plain${tail}`], under('https://a.test/'));
+    jar.store(url, [`c=a${tail}; Partitioned`], under('https://a.test/'));
+    jar.store(url, [`c=b${tail}; Partitioned`], under('https://b.test/'));
+    a.close();
+    const b = (await HtmlProfile.open(dir))!;
+    t.after(() => b.close());
+    const again = new CookieJar({ store: b.cookies });
+    assert.equal(again.header(url, under('https://a.test/')), 'c=plain; c=a');
+    assert.equal(again.header(url, under('https://b.test/')), 'c=plain; c=b');
+    again.store(
+      url,
+      [`c=${tail.replace('3600', '0')}; Partitioned`],
+      under('https://a.test/'),
+    );
+    const last = new CookieJar({ store: b.cookies });
+    assert.equal(last.header(url, under('https://a.test/')), 'c=plain');
+    assert.equal(last.header(url, under('https://b.test/')), 'c=plain; c=b');
+  },
+);
+
+withSqlite(
   'a profile is shared by every connection that opens it, and outlives them',
   async (t) => {
     const dir = profileDir(t);
