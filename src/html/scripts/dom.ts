@@ -74859,10 +74859,34 @@ export function installDom(
     ];
     if (range.collapsed && inputType.startsWith('delete')) {
       const back = inputType.endsWith('Backward');
-      const unit = unitBeside(host, keepsLines(host), sc, so, back, false);
+      const keeps = keepsLines(host);
+      let unit = unitBeside(host, keeps, sc, so, back, false);
       if (!unit) return [];
-      [sc, so] = pointBy(unit, false);
-      [ec, eo] = pointBy(unit, true);
+      // the break that only holds its line's end is no character of its own:
+      // forward from it is the next block
+      const held =
+        !back && breaksLine(unit, keeps) && endsBlock(host, keeps, unit)
+          ? unitBeside(host, keeps, sc, so, true, true)
+          : null;
+      const past = held
+        ? unitBeside(host, keeps, ...pointBy(unit, true), false, false)
+        : null;
+      // from a block's edge a delete takes no letter and joins two blocks:
+      // what goes is what is between the end of one and the start of the
+      // other (Input Events 2, 4.1.3)
+      const joined = past ?? unit;
+      if (
+        ('text' in joined || breaksLine(joined, keeps)) &&
+        (past || !unitBeside(host, keeps, sc, so, back, true))
+      ) {
+        unit = joined;
+        if (back) {
+          [sc, so] = pointBy(unit, !breaksLine(unit, keeps));
+        } else [ec, eo] = pointBy(unit, false);
+      } else {
+        [sc, so] = pointBy(unit, false);
+        [ec, eo] = pointBy(unit, true);
+      }
     }
     return [
       new StaticRange({
