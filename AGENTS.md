@@ -10886,6 +10886,17 @@ a `DataCloneError`.
   thread one at a time, and by the time the host hears the second the first
   is done. And a grant is kept by the seam object and the top-level page's
   origin, so every `<Html>` handed one seam shares it.
+- **Web Bluetooth is WebUSB's split again** (`scripts/bluetooth.ts` over
+  `HtmlDevices.bluetooth`, the page's classes in `bluetooth-apis.ts`), in a
+  window alone. What a filter matches, what an origin was handed and the
+  blocklist are `PageBluetooth`'s, and what a chooser answers is held to the
+  filters again. Three things are load-bearing. **The seam's id never reaches
+  a page**, which is told one of its origin's own. **A connection is a
+  document's and has a number** (`c`): what an old one tells is dropped on
+  both sides, and one that comes after its page let it go is let go of, so
+  anything new a connection tells carries `c`. And the assigned names are the
+  host's text (`bluetooth-names.ts`), asked for at a page's first touch: never
+  written into `installBluetoothApis`, which every realm parses.
 - **A payment request reaches no payment handler** (`scripts/payment.ts`):
   what it is made of is checked, and then no method is supported.
   `show()` decides that a task after it returns, once any update it was
