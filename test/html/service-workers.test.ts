@@ -2828,9 +2828,16 @@ test("another origin's opaque answer a service worker gives a page is refused by
         }));
       });`,
       '/page': `<!doctype html><p id="out"></p><script>
+        var told = [];
+        var hear = function (all) { told = told.concat(all.map(function (r) { return r.body.blockedURL; })); };
+        var watch = new ReportingObserver(hear);
+        watch.observe();
         Promise.all(['/via/plain', '/via/open', '/via/plain?kept', '/via/open?kept'].map(function (url) {
           return fetch(url, { mode: 'no-cors' }).then(function (r) { return r.type; }, function (e) { return e.name; });
-        })).then(function (said) { document.getElementById('out').textContent = said.join(' '); });
+        })).then(function (said) {
+          hear(watch.takeRecords());
+          document.getElementById('out').textContent = said.concat(told).join(' ');
+        });
         </script>`,
     },
     t,
@@ -2844,7 +2851,12 @@ test("another origin's opaque answer a service worker gives a page is refused by
   const held = await show(site.url('/page'), network, keeper, {
     headers: [['cross-origin-embedder-policy', 'require-corp']],
   });
-  assert.equal(await held.text('out'), 'TypeError opaque TypeError opaque');
+  // and its reports name what the worker asked for, not what it was asked
+  // (WPT's reporting-cached-and-service-worker-responses)
+  assert.equal(
+    await held.text('out'),
+    `TypeError opaque TypeError opaque ${other}plain ${other}plain`,
+  );
 });
 
 test("a service worker under require-corp imports no script of another origin's that names no Cross-Origin-Resource-Policy", async (t) => {

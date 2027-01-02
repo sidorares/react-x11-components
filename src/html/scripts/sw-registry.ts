@@ -222,7 +222,7 @@ export interface ServiceClientSeams {
   mayConnect?(url: string): boolean;
   /** Whether another origin's `no-cors` response is kept from it
    *  (`DomHost.corpRefuses`). */
-  corpRefuses?(corp: OpaqueCorp, destination: string, asked: string): boolean;
+  corpRefuses?(corp: OpaqueCorp, destination: string, asked?: string): boolean;
 }
 
 interface Version {
@@ -483,12 +483,10 @@ export class ServiceClient {
       .then((response) => {
         // another origin's, which the worker could have and this client may
         // not (Fetch 4.3, "HTTP fetch", the cross-origin resource policy
-        // check of a response a service worker answered with)
+        // check of a response a service worker answered with). A report names
+        // what the worker asked for, which need not be what it was asked
         const corp = response?.type === 'opaque' ? response.corp : undefined;
-        if (
-          corp &&
-          this.seams.corpRefuses?.(corp, request.destination ?? '', request.url)
-        ) {
+        if (corp && this.seams.corpRefuses?.(corp, request.destination ?? '')) {
           void response!.chunks?.[Symbol.asyncIterator]().return?.();
           throw new TypeError('Failed to fetch: Cross-Origin-Resource-Policy.');
         }
