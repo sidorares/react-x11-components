@@ -69,7 +69,8 @@ import { registrableSite } from './agent-cluster.js';
 import type { OpaqueCorp } from '../cache-storage.js';
 import { resourceEntry } from '../resource-timing.js';
 import type { ResourceClock } from '../resource-timing.js';
-import { askCaches, memoryCaches, paddedSize } from '../cache-storage.js';
+import { memoryCaches, paddedSize } from '../cache-storage.js';
+import { askCachesOf } from './buckets.js';
 import { embedderPolicyOf } from './coop.js';
 import type { EmbedderPolicy } from './coop.js';
 import type {
@@ -1393,11 +1394,14 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
   }
   private _askCaches(origin: string, ask: HtmlCacheAsk): HtmlCacheAnswer {
     const kept = this._keeper.store.caches;
-    if (kept) return askCaches(kept, origin, ask);
     const client = this._latest;
-    if (client) return client.seams.caches(origin, ask);
-    this._ownCaches ??= defaultStorage().caches ?? memoryCaches();
-    return askCaches(this._ownCaches, origin, ask);
+    if (!kept && client) return client.seams.caches(origin, ask);
+    return askCachesOf(
+      origin,
+      ask,
+      () =>
+        kept ?? (this._ownCaches ??= defaultStorage().caches ?? memoryCaches()),
+    );
   }
 
   private _network(

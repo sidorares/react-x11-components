@@ -286,6 +286,8 @@ test('a FileSystemObserver hears what changes in its scope, in order, until it d
       '  const before = near.length;' +
       '  await f.remove(); await wait(60);' +
       '  a.disconnect(); await dir.getFileHandle("late", { create: true }); await wait(60);' +
+      // it hears nothing of the removal, however long the rest takes
+      '  b.disconnect();' +
       '  const gone = await dir.getFileHandle("late"); await gone.remove();' +
       '  const c = new FileSystemObserver(() => {});' +
       '  const no = await c.observe(gone).catch((e) => e.name);' +

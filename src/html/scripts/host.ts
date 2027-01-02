@@ -172,6 +172,7 @@ import type { AdoptedSheet, ParsedReplace, ParserCustom } from '../dom.js';
 import { sanitizeNodes } from '../sanitize.js';
 import { IdbEngine, packStrings } from './idb-engine.js';
 import type { IdbPut, IdbQuery, IdbStep } from './idb-engine.js';
+import { askCachesOf, bucketDatabases, bucketKey } from './buckets.js';
 import { MemoryIndexedDB } from './idb-memory.js';
 import { computedMimeType } from '../mime.js';
 import type { SanitizerConfigData } from '../sanitize.js';
@@ -706,7 +707,6 @@ import { PageWorklets } from './worklet-host.js';
 import type { CookieListItem, HtmlDocumentCookies } from '../cookies.js';
 import { publicSuffixList, publicSuffixNow } from '../cookies.js';
 import { MemoryStorageArea, defaultStorage } from '../storage.js';
-import { askCaches } from '../cache-storage.js';
 import type {
   HtmlCacheAnswer,
   HtmlCacheAsk,
@@ -1303,9 +1303,15 @@ interface PageRequest extends FetchRequest {
   preflight?: boolean;
 }
 
-/** What the realm names a database of its origin's own by (`_idb`), and the
- *  ops whose first argument is a name. */
-const FIRST_DB = '\u0000first:';
+/** Whose storage an op is about: this document's own, what a storage access
+ *  handle asks of (`true`), or a storage bucket's (`b` and its number). */
+type StorageMark = boolean | string;
+const markOf = (value: unknown): StorageMark =>
+  typeof value === 'string' && /^b\d+$/.test(value) ? value : value === true;
+const markedBucket = (mark: string): number => Number(mark.slice(1));
+/** What the realm names a database by where it is not this key's own
+ *  (`_idb`), and the ops whose first argument is a name. */
+const MARKED_DB = /^\0(first|b\d+):/;
 const IDB_NAMED = new Set([
   'meta',
   'stamp',
@@ -2324,6 +2330,8 @@ export interface HostSeams {
    *  thread's to hold: a worker's, whose page process does
    *  (`idb-remote.ts`). */
   databases?: HtmlIndexedDB;
+  /** And a storage bucket's of its, by the bucket's number. */
+  bucketDatabases?(bucket: number): HtmlIndexedDB;
   /** A blob URL a worker's page made, which the worker's realm reads as its
    *  own (`blobAt`): its type and its bytes as base64, asked of the page
    *  process, which answers for the worker's own origin alone. Null for
@@ -7824,8 +7832,10 @@ export class DomHost {
   /** Whose storage an op is about: this document's own key's, or, for what a
    *  handle asks (`first`), its origin's as its first-party pages have it.
    *  Decided here, since a page can talk its realm round. */
-  private _keyFor(first: boolean): string {
+  private _keyFor(first: StorageMark): string {
     const key = this.storageKey();
+    // a storage bucket's, which is this key's whatever number it says
+    if (typeof first === 'string') return bucketKey(key, markedBucket(first));
     if (!first || key === this._origin()) return key;
     if (!this._storageHandle) {
       throw new DomError('SecurityError', 'Access to storage is not allowed.');
@@ -11270,7 +11280,7 @@ export class DomHost {
     this._channels.clear();
     for (const zlib of this._zlibs.values()) zlib.dispose();
     this._zlibs.clear();
-    releaseClient(this._origin(), this._lockClient);
+    releaseClient(this._lockClient);
     releaseOwner(this._lockClient);
     this._unwatchStorage?.();
     this._unwatchStorage = null;
@@ -22161,7 +22171,7 @@ export class DomHost {
         this._holdsLocks();
         if (this._seams.locks) {
           return this._seams.locks(
-            this.storageKey(),
+            this._keyFor(markOf(/b\d+/.exec(text(d))?.[0])),
             this._lockClient,
             'request',
             Number(a),
@@ -22171,7 +22181,9 @@ export class DomHost {
           );
         }
         return requestLock(
-          this._keyFor(text(d).includes('f')),
+          this._keyFor(
+            markOf(/b\d+/.exec(text(d))?.[0] ?? text(d).includes('f')),
+          ),
           {
             id: Number(a),
             name: text(b),
@@ -22192,9 +22204,8 @@ export class DomHost {
       function (op, a, b, c, d) {
         if (this.originless) return null;
         if (this._seams.locks) {
-          const origin = this.storageKey();
           this._seams.locks(
-            origin,
+            this._keyFor(markOf(b)),
             this._lockClient,
             'release',
             Number(a),
@@ -22203,7 +22214,7 @@ export class DomHost {
             '',
           );
         } else {
-          releaseLock(this._keyFor(b === true), Number(a), this._lockClient);
+          releaseLock(this._keyFor(markOf(b)), Number(a), this._lockClient);
         }
         return null;
       },
@@ -22214,7 +22225,7 @@ export class DomHost {
         this._holdsLocks();
         if (this._seams.locks) {
           return this._seams.locks(
-            this.storageKey(),
+            this._keyFor(markOf(a)),
             this._lockClient,
             'query',
             0,
@@ -22223,7 +22234,7 @@ export class DomHost {
             '',
           );
         }
-        return queryLocks(this._keyFor(a === true));
+        return queryLocks(this._keyFor(markOf(a)));
       },
     ],
     [
@@ -35435,8 +35446,8 @@ export class DomHost {
   keptDatabases(): HtmlIndexedDB | null {
     return this._storageOf().indexedDB ?? null;
   }
-  private _idbFirst: IdbEngine | null = null;
-  private readonly _idbFirstTxs = new Set<number>();
+  private readonly _idbMarked = new Map<StorageMark, IdbEngine>();
+  private readonly _idbMarkedTxs = new Map<number, StorageMark>();
   private _idbOf(): IdbEngine {
     if (!this._idbEngine) {
       const kept = this._seams.databases ?? this._storageOf().indexedDB;
@@ -35457,24 +35468,35 @@ export class DomHost {
    * (`packStrings`).
    */
   private _idb(op: string, a: string, b: string, c: string): Primitive {
-    const { store } = this._idbOf();
-    // a storage access handle's databases are its origin's own, named so, and
-    // a transaction of one is known by its number
-    let first = false;
+    // a storage access handle's databases are its origin's own, and a
+    // bucket's its own, named so, and a transaction of one is known by its
+    // number
+    let first: StorageMark = false;
     if (IDB_NAMED.has(op)) {
-      first = a.startsWith(FIRST_DB);
-      if (first) a = a.slice(FIRST_DB.length);
-      if (first && op === 'begin') this._idbFirstTxs.add(Number(b));
+      const marked = MARKED_DB.exec(a);
+      if (marked) {
+        first = marked[1] === 'first' || marked[1];
+        a = a.slice(marked[0].length);
+        if (op === 'begin') this._idbMarkedTxs.set(Number(b), first);
+      }
     } else if (!op.startsWith('blob')) {
-      first = this._idbFirstTxs.has(Number(a));
+      first = this._idbMarkedTxs.get(Number(a)) ?? false;
       if (op === 'commit' || op === 'abort') {
-        this._idbFirstTxs.delete(Number(a));
+        this._idbMarkedTxs.delete(Number(a));
       }
     }
     const origin = this._keyFor(first);
-    const engine = first
-      ? (this._idbFirst ??= new IdbEngine(store, () => this._keyFor(true)))
-      : this._idbOf();
+    let engine = first ? this._idbMarked.get(first) : this._idbOf();
+    if (!engine) {
+      const own =
+        typeof first === 'string'
+          ? (this._seams.bucketDatabases?.(markedBucket(first)) ??
+            bucketDatabases(origin))
+          : this._idbOf().store;
+      engine = new IdbEngine(own, () => this._keyFor(first));
+      this._idbMarked.set(first, engine);
+    }
+    const { store } = engine;
     switch (op) {
       case 'on':
         return true;
@@ -35516,7 +35538,13 @@ export class DomHost {
         engine.abort(Number(a));
         return null;
       case 'commit':
-        return engine.commit(Number(a), JSON.parse(b));
+        try {
+          return engine.commit(Number(a), JSON.parse(b));
+        } catch (error) {
+          // a bucket that is full, or gone
+          if (!(error instanceof FsError)) throw error;
+          throw new DomError(error.kind, error.message);
+        }
       case 'get':
         return engine.value(Number(a), Number(b), c) ?? null;
       case 'read':
@@ -35575,15 +35603,18 @@ export class DomHost {
         'Storage directory access is denied.',
       );
     }
-    // a path a storage access handle's root starts is of its origin's own
-    const first = a.startsWith('["/"');
-    const key = this._keyFor(first);
+    // a path a storage access handle's root starts is of its origin's own, and
+    // one a bucket's starts the bucket's
+    const rooted = (path: string): string =>
+      /^\["(\/(?:b\d+)?)"/.exec(path)?.[1] ?? '';
+    const root = rooted(a);
+    const key = this._keyFor(root.slice(1) || root === '/');
     if (op === 'origin') return key;
-    if (first) a = JSON.stringify((JSON.parse(a) as string[]).slice(1));
-    if (op === 'move' && b.startsWith('["/"') !== first) {
+    if (root) a = JSON.stringify((JSON.parse(a) as string[]).slice(1));
+    if (op === 'move' && rooted(b) !== root) {
       throw new DomError('NotAllowedError', 'An entry stays in its storage.');
     }
-    if (op === 'move' && first) {
+    if (op === 'move' && root) {
       b = JSON.stringify((JSON.parse(b) as string[]).slice(1));
     }
     try {
@@ -37670,7 +37701,7 @@ export class DomHost {
 
   /** What a worker's `caches` ask, in this page's store. */
   askCaches(origin: string, ask: HtmlCacheAsk): HtmlCacheAnswer {
-    const answer = askCaches(this._cacheStore(), origin, ask);
+    const answer = askCachesOf(origin, ask, () => this._cacheStore());
     // and what else `estimate()` counts that only this process knows
     const kept = answer.usage && this.serviceClient?.registrationUsage(origin);
     if (kept) answer.usage!.serviceWorkerRegistrations = kept;
@@ -37694,9 +37725,9 @@ export class DomHost {
     const run = async (): Promise<unknown> => {
       if (this._origin() === 'null') return { error: 'SecurityError' };
       const { first, ...ask } = JSON.parse(json) as HtmlCacheAsk & {
-        first?: boolean;
+        first?: StorageMark;
       };
-      const origin = this._keyFor(!!first);
+      const origin = this._keyFor(markOf(first));
       if (ask.op === 'batch') {
         const steps = ask.operations as unknown as {
           bytes: Uint8Array;

@@ -11774,12 +11774,21 @@ connection meets that first.
   key** (`requestStorageAccess(types)`, `StorageAccessHandle` in `dom.ts`,
   `DomHost._keyFor`). There is no second copy of a store: each object a handle
   hands out says so in what it asks the host — an area's kind ends in `!`, a
-  database's name and a file's path start with a mark (`FIRST_DB`, `["/"`), a
+  database's name and a file's path start with a mark (`MARKED_DB`, `["/"`), a
   cache's ask has `first`, a lock's flags `f` — and the host answers from the
   origin's first-party key. So **a new op of a store takes its key from
   `_keyFor`**, which refuses one with no grant behind it, and never from
   `_origin()`; and a blob URL a handle made is of that key, not of the
   document's (`_firstBlobs`).
+- **A storage bucket is a storage key of its own** (`buckets.ts`, `bucketKey`:
+  its owner's key and a number), so what keeps by key keeps it apart knowing
+  nothing of it, and a page's ask says which by the handle's mark, `b` and the
+  number (`StorageMark`), which `_keyFor` reads under this document's key
+  alone. Buckets are the page process's, and a worker's ask reaches them as its
+  file system's do. So **anything new a bucket keeps is let go of in
+  `remove`**, and **anything that grows what one keeps calls `holdToQuota`**,
+  or it outlives the bucket or its quota. And a client's locks are in several
+  tables, so `releaseClient` looks in all of them.
 - **IndexedDB's API is the realm's, and its records are the host's**
   (`idb-engine.ts`, over `HtmlIndexedDB`: memory for the document, or the
   profile's `indexeddb.sqlite`). The realm keeps the schema, the
