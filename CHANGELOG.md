@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.96.0](https://github.com/sidorares/react-x11-components/compare/v0.95.0...v0.96.0) (2027-01-02)
+
+
+### Features
+
+* **html:** FileSystemObserver over the origin private file system ([#4994](https://github.com/sidorares/react-x11-components/issues/4994)) ([c1d68c9](https://github.com/sidorares/react-x11-components/commit/c1d68c9abac204d245dec25f7ecbf30fd27cbad8))
+* **html:** navigator.storageBuckets, stores apart by name with a quota and an end ([#5006](https://github.com/sidorares/react-x11-components/issues/5006)) ([9020c22](https://github.com/sidorares/react-x11-components/commit/9020c221b0fb96774b0623cfbeaa3eacfea1d498))
+
+
+### Bug Fixes
+
+* **html:** a frame of another site that goes lets its locks go ([9020c22](https://github.com/sidorares/react-x11-components/commit/9020c221b0fb96774b0623cfbeaa3eacfea1d498))
+* **html:** a profile's samples are in the order they were taken ([#5003](https://github.com/sidorares/react-x11-components/issues/5003)) ([0a8395c](https://github.com/sidorares/react-x11-components/commit/0a8395caf29645691858979cbba3383a72316138))
+* **html:** document.requestStorageAccess takes no argument to speak of again ([9020c22](https://github.com/sidorares/react-x11-components/commit/9020c221b0fb96774b0623cfbeaa3eacfea1d498))
+
 ## [0.95.0](https://github.com/sidorares/react-x11-components/compare/v0.94.0...v0.95.0) (2027-01-02)
 
 
