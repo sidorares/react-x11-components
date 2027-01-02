@@ -30,6 +30,10 @@ export interface HtmlPermissions {
     origin: string,
     topLevel?: string,
   ): Promise<HtmlPermissionState>;
+  /** The page gives up what the user allowed `origin`
+   *  (`navigator.permissions.revoke()`), so that `state` is what it was
+   *  before they were asked. Absent, it keeps it. */
+  revoke?(name: string, origin: string): void;
   /** Be told a permission moved, in any way but a `request` of this page's:
    *  what fires a `PermissionStatus`'s `change`. Answers how to stop. */
   watch?(listener: (name: string) => void): () => void;
