@@ -29991,6 +29991,13 @@ export class DomHost {
     });
   }
 
+  /** What waits for this realm's own document to have loaded. */
+  private readonly _onceCompleted: (() => void)[] = [];
+  /** The document's `load` has been told. */
+  afterLoad(): void {
+    for (const go of this._onceCompleted.splice(0)) go();
+  }
+
   /**
    * A compression dictionary fetched for a later response to be coded
    * against (RFC 9842, 3; HTML's `compression-dictionary` link type): in
@@ -29998,11 +30005,17 @@ export class DomHost {
    * keeps it where its response says `Use-As-Dictionary`, once its body is
    * in. Whether it came with a 2xx, for its element's `load` or `error`.
    */
-  private _fetchDictionary(
+  private async _fetchDictionary(
     url: string,
     cors: string | undefined,
     referrerPolicy: string | undefined,
   ): Promise<boolean> {
+    // it helps a later response and none of this document's, so it is asked
+    // for once the document has loaded, after all the document needs
+    if (!this.completed) {
+      await new Promise<void>((go) => this._onceCompleted.push(go));
+      if (this._disposed) return false;
+    }
     return this._timedFetch({
       url,
       method: 'GET',
@@ -30013,7 +30026,7 @@ export class DomHost {
         cors !== undefined && cors.toLowerCase() === 'use-credentials'
           ? 'include'
           : 'same-origin',
-      destination: '',
+      destination: 'compression-dictionary',
       initiator: 'link',
       ...(referrerPolicy !== undefined && { referrerPolicy }),
     }).then(

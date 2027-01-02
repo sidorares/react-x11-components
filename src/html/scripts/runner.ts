@@ -2585,6 +2585,7 @@ export class ScriptRunner {
     if (this.engine.afterRejections(() => this._complete())) return;
     this.host.completed = true;
     this._advance('complete');
+    this.host.afterLoad();
   }
 
   /** Host work that tells the page several things in a row, under one

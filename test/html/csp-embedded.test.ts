@@ -281,6 +281,33 @@ test("a frame's policy holds what its window evaluates, from whichever window it
   assert.equal(await p.said('timers'), '0,0,0,true');
 });
 
+test('a compression dictionary is asked for once the page has loaded, as what it is, and held to connect-src', async () => {
+  const p = await page(`<!doctype html><head>
+    <meta http-equiv="content-security-policy" content="connect-src *:*/allowed">
+    <link rel="compression-dictionary" href="/allowed">
+    <link rel="compression-dictionary" href="/blocked">
+    </head><body><script>
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) {
+        console.log(new URL(e.name).pathname + ': ' + (e.startTime >= loaded));
+      }
+    }).observe({ type: 'resource', buffered: true });
+    let loaded = Infinity;
+    onload = () => { loaded = performance.now(); };
+    new ReportingObserver((reports) => {
+      for (const { body } of reports) {
+        console.log('blocked: ' + body.effectiveDirective + ' ' + body.blockedURL);
+      }
+    }, { types: ['csp-violation'], buffered: true }).observe();
+  <\/script>`);
+  assert.equal(await p.said('blocked'), `connect-src ${APP}/blocked`);
+  assert.equal(await p.said('/allowed'), 'true');
+  assert.deepEqual(
+    p.asked.map((r) => [new URL(r.url).pathname, r.destination]),
+    [['/allowed', 'compression-dictionary']],
+  );
+});
+
 test('a dangling attribute fetches nothing, and a form its text area was never closed in sends nothing', async () => {
   const p = await page(`<!doctype html><body>
     <script>

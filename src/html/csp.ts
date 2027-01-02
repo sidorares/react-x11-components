@@ -353,6 +353,7 @@ export function directiveFor(
 export function effectiveDirective(destination: string): string | null {
   switch (destination) {
     case '':
+    case 'compression-dictionary':
     case 'json':
     case 'text':
     case 'webidentity':

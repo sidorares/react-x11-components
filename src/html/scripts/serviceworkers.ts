@@ -867,6 +867,7 @@ export function installServiceWorkers(
     '',
     'audio',
     'audioworklet',
+    'compression-dictionary',
     'document',
     'embed',
     'font',
