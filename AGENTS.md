@@ -10897,6 +10897,9 @@ a `DataCloneError`.
   anything new a connection tells carries `c`. And the assigned names are the
   host's text (`bluetooth-names.ts`), asked for at a page's first touch: never
   written into `installBluetoothApis`, which every realm parses.
+  What the two share is `device-idl.ts` in the page (Web IDL's conversions, an
+  interface's objects and members) and `device-grants.ts` on the host: a third
+  API of devices takes both.
 - **A payment request reaches no payment handler** (`scripts/payment.ts`):
   what it is made of is checked, and then no method is supported.
   `show()` decides that a task after it returns, once any update it was

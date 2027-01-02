@@ -12,6 +12,8 @@
 // keeps whether a device is connected, and fires the events. A call crosses as
 // the `bluetooth` op's text and is answered by the `__bluetooth` entry.
 
+import type { DeviceIdl } from './device-idl.js';
+
 /** What `installDom` hands this. */
 export interface BluetoothApiDeps {
   call(op: string, a?: unknown, b?: unknown, c?: unknown): unknown;
@@ -23,12 +25,10 @@ export interface BluetoothApiDeps {
   Promise: unknown;
   Map: unknown;
   Set: unknown;
-  Uint8Array: unknown;
   DataView: unknown;
-  isView: unknown;
   parse: unknown;
   stringify: unknown;
-  idlAttributes(Interface: unknown): void;
+  idl: DeviceIdl;
   handlerProperty(proto: unknown, type: string): void;
   /** An event the user agent fires, along the targets it bubbles through. */
   fireAt(targets: unknown[], event: unknown): void;
@@ -66,59 +66,25 @@ export function installBluetoothApis(
   const P: Any = D.Promise;
   const M: Any = D.Map;
   const S: Any = D.Set;
-  const U8: Any = D.Uint8Array;
   const DV: Any = D.DataView;
-  const tagOf: Any = Object.prototype.toString;
 
-  const slots = new WeakMap<object, Any>();
-  const slot = (self: Any, kind: string): Any => {
-    const s = slots.get(self);
-    if (!s || s.kind !== kind) throw new TypeError('Illegal invocation');
-    return s;
-  };
-  let making = false;
-  const illegal = (): void => {
-    if (!making) throw new TypeError('Illegal constructor');
-  };
+  const {
+    slots,
+    slot,
+    illegal,
+    rejecting,
+    dictionary,
+    sequenceOf,
+    copyOf,
+  }: DeviceIdl = D.idl;
   const make = (Kind: Any, s: Any): Any => {
-    making = true;
-    try {
-      s.self = new Kind();
-    } finally {
-      making = false;
-    }
+    s.self = D.idl.make(() => new Kind());
     slots.set(s.self, s);
     return s.self;
-  };
-  const rejecting = (fn: () => Any): Any => {
-    try {
-      return fn();
-    } catch (error) {
-      return P.reject(error);
-    }
   };
 
   // --- Web IDL's conversions -------------------------------------------------
 
-  const dictionary = (value: Any, type: string): Any => {
-    if (value === undefined || value === null) return {};
-    if (typeof value !== 'object' && typeof value !== 'function') {
-      throw new TypeError(`The provided value is not of type '${type}'.`);
-    }
-    return value;
-  };
-  const sequenceOf = (value: Any, each: (v: Any) => Any): Any[] => {
-    if (
-      value === null ||
-      typeof value !== 'object' ||
-      typeof value[Symbol.iterator] !== 'function'
-    ) {
-      throw new TypeError(
-        'The provided value cannot be converted to a sequence.',
-      );
-    }
-    return Array.from(value as Iterable<Any>, each);
-  };
   /** An unsigned integer of `bits` that has to be in its range. */
   const inRange = (value: Any, bits: number): number => {
     const n = Math.trunc(Number(value));
@@ -126,21 +92,6 @@ export function installBluetoothApis(
       throw new TypeError('Value is outside of the range of an integer.');
     }
     return n + 0;
-  };
-  /** A copy of a `BufferSource`'s bytes: none of a detached buffer's. */
-  const copyOf = (source: Any): Uint8Array => {
-    if (D.isView(source)) {
-      const length = source.byteLength;
-      const copy = new U8(length);
-      if (length) copy.set(new U8(source.buffer, source.byteOffset, length));
-      return copy;
-    }
-    if (tagOf.call(source) !== '[object ArrayBuffer]') {
-      throw new TypeError(
-        "The provided value is not of type '(ArrayBuffer or ArrayBufferView)'.",
-      );
-    }
-    return source.byteLength ? new U8(source).slice() : new U8(0);
   };
   const required = (given: number): void => {
     if (!given) {
@@ -931,26 +882,7 @@ export function installBluetoothApis(
     BluetoothRemoteGATTServer.prototype,
     'maxwritewithoutresponsesizechanged',
   );
-  for (const name of Object.keys(classes)) {
-    const Kind = classes[name];
-    Object.defineProperty(Kind.prototype, Symbol.toStringTag, {
-      value: name,
-      configurable: true,
-    });
-    for (const on of [Kind, Kind.prototype]) {
-      for (const key of Object.getOwnPropertyNames(on)) {
-        const d = Object.getOwnPropertyDescriptor(on, key)!;
-        if (
-          key !== 'constructor' &&
-          key !== 'prototype' &&
-          typeof d.value === 'function'
-        ) {
-          Object.defineProperty(on, key, { ...d, enumerable: true });
-        }
-      }
-    }
-    D.idlAttributes(Kind);
-  }
+  D.idl.finish(classes);
 
   const made = new WeakMap<object, Any>();
   return {
