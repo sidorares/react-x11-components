@@ -11319,9 +11319,10 @@ function columnsFoot(
     if (piece !== last) return foot;
     for (const item of box.children) {
       if (item.outOfFlow) continue;
-      const own = COLUMN_PIECES.get(item)?.at(-1);
-      if (own && own.x + 0.5 >= piece.x && own.x < piece.x + piece.width) {
-        foot = Math.max(foot, own.y + own.height);
+      for (const own of COLUMN_PIECES.get(item) ?? []) {
+        if (own.x + 0.5 >= piece.x && own.x < piece.x + piece.width) {
+          foot = Math.max(foot, own.y + own.height);
+        }
       }
     }
     return foot;

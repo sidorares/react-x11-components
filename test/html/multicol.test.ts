@@ -8360,6 +8360,136 @@ test('an overlap-join goes to the middle of a gap no rule is drawn in, and rules
   );
 });
 
+test("a multicol container's row gaps are counted on past a spanner, and none is in a row the columns about it cut", async () => {
+  // css-gaps/multicol/multicol-gap-decorations-overlap-join-spanner
+  const item = (h: number) =>
+    `<div style="height:${h}px;break-inside:avoid"></div>`;
+  const spanned =
+    '<div style="width:120px;columns:2;column-height:40px;column-wrap:wrap;' +
+    'gap:20px;row-rule:solid #ff0000;' +
+    'row-rule-width:4px,repeat(auto,8px,12px),20px;row-rule-break:none">' +
+    [40, 40, 20, 20].map(item).join('') +
+    '<div style="column-span:all;height:10px"></div>' +
+    [10, 10, 40, 40, 40, 40].map(item).join('') +
+    '</div>';
+  assert.deepStrictEqual(await rulesIn(spanned, '#ff0000'), [
+    [0, 48, 120, 4],
+    [0, 106, 120, 8],
+    [0, 160, 120, 20],
+  ]);
+  // css-gaps/multicol/fragmentation/multicol-gap-decorations-
+  // fragmentation-004: the first row goes on in the second column
+  const cut =
+    '<div style="columns:2;column-fill:auto;column-gap:40px;width:240px;height:110px">' +
+    '<div style="height:40px"></div>' +
+    '<div style="column-count:1;column-width:100px;column-height:80px;' +
+    'column-wrap:wrap;row-gap:20px;row-rule:10px solid;' +
+    'row-rule-color:#ff0000,#0000ff">' +
+    '<div style="height:40px"></div>'.repeat(4) +
+    '</div></div>';
+  assert.deepStrictEqual(await rulesIn(cut, '#ff0000'), [[140, 15, 100, 10]]);
+  assert.deepStrictEqual(await rulesIn(cut, '#0000ff'), []);
+});
+
+test("a rule past the container's edge runs on beside a spanner", async () => {
+  // css-gaps/multicol/multicol-gap-decorations-027
+  const item = '<div style="height:100px;break-inside:avoid"></div>';
+  const rules = await rulesIn(
+    '<div style="width:200px;height:205px;columns:3 60px;column-gap:10px;' +
+      'column-rule:4px solid #0000ff;rule-visibility-items:all">' +
+      `${item}<div style="height:5px;column-span:all"></div>${item.repeat(5)}</div>`,
+    '#0000ff',
+  );
+  assert.deepStrictEqual(
+    rules
+      .map(([x, y, , h]) => [x, y, h])
+      .sort((a, b) => a[0] - b[0] || a[1] - b[1]),
+    [
+      [63, 0, 100],
+      [63, 105, 100],
+      [133, 0, 100],
+      [133, 105, 100],
+      [203, 0, 205],
+      [273, 0, 205],
+    ],
+  );
+});
+
+test("a broken grid's rules go on with its rows past the end of its own height", async () => {
+  // css-gaps/grid/subgrid/fragmentation/subgrid-gap-decorations-
+  // fragmentation-016: a forced break uses up what is left of the column
+  const rules = (color: string) =>
+    rulesIn(
+      '<div style="columns:3;column-fill:auto;column-gap:0;width:300px;height:60px">' +
+        '<div style="display:grid;grid-template:repeat(3,30px)/20px 20px;gap:10px;' +
+        'height:110px;column-rule:4px solid #ff0000;row-rule:4px solid #0000ff">' +
+        '<div></div><div></div><div style="break-before:column"></div>' +
+        '<div></div><div></div><div></div></div></div>',
+      color,
+    );
+  assert.deepStrictEqual(await rules('#ff0000'), [
+    [23, 0, 4, 60],
+    [123, 0, 4, 60],
+    [223, 0, 4, 10],
+  ]);
+  assert.deepStrictEqual(await rules('#0000ff'), [[100, 33, 50, 4]]);
+});
+
+test('the items a flex line stretches past their content are cut with it, and its rules are where they are', async () => {
+  // css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-021
+  const text = '<div style="height:18px"></div>';
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:3;column-fill:auto;column-gap:10px;width:350px;height:47px">' +
+      '<div style="display:flex;width:110px;height:110px">' +
+      `<div id="a" style="width:50px">${text}</div>` +
+      `<div style="width:50px">${text}</div></div></div>`,
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    COLUMN_PIECES.get(boxOf(el, 'a') as Box)?.map((p) => [p.x, p.height]),
+    [
+      [0, 47],
+      [120, 47],
+      [240, 16],
+    ],
+  );
+  // and -012: an item no break may fall in is in the first column alone,
+  // and the last line's rule is as tall as its items, past the box
+  const item = (more = '') =>
+    `<div style="width:50px;height:55px;${more}"></div>`;
+  const rules = await rulesIn(
+    '<div style="columns:3;column-fill:auto;column-gap:10px;width:350px;height:47px">' +
+      '<div style="display:flex;flex-wrap:wrap;gap:10px;width:110px;height:110px;' +
+      'column-rule:10px solid #0000ff">' +
+      `${item()}${item('contain:size')}${item()}${item()}</div></div>`,
+    '#0000ff',
+  );
+  assert.deepStrictEqual(rules, [
+    [50, 0, 10, 55],
+    [170, 18, 10, 29],
+    [290, 0, 10, 26],
+  ]);
+});
+
+test('balanced columns are as tall as lets in a row no break is to come before', async () => {
+  // css-break/flexbox/multi-line-row-flex-fragmentation-037 and -038
+  const at = async (second: string) => {
+    const { node } = await render(
+      '<style>body{margin:0}#f{display:flex;flex-wrap:wrap}#f>div{width:50px}</style>' +
+        '<div id="c" style="width:100px;columns:2;column-gap:0"><div id="f">' +
+        `<div style="height:25px"></div><div style="height:50px;${second}"></div>` +
+        '<div style="height:5px;width:25px"></div>' +
+        '<div style="height:25px;width:25px;break-before:avoid"></div>' +
+        '<div style="height:50px"></div></div></div>',
+    );
+    const el = view(node);
+    return el.elementRect(findById(el.document, 'c')!)!.height;
+  };
+  assert.strictEqual(await at(''), 100);
+  assert.strictEqual(await at('break-before:avoid'), 100);
+});
+
 test("a visited link's rule is in its text colour where the rule says currentColor or a list of colours", async () => {
   const { visitedPaintStyle } = await import('../../src/html/css/visited.js');
   const style = (color: string, colors?: unknown) =>
