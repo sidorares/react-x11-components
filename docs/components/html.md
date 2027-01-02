@@ -2206,6 +2206,15 @@ them, and to another peer the host can reach.
   and `senderCaptureTimeOffset`, which is 0, since the system that
   captured a frame is the one sending it. video-orientation is offered and
   answered, and written into no packet.
+  corruption-detection starts `stopped` in the same way.
+  Once negotiated, each key frame, and one frame a second between them, carries
+  13 samples of itself as it went into the encoder, and a receiver's
+  `inbound-rtp` stats have `corruptionMeasurements`,
+  `totalCorruptionProbability` and `totalSquaredCorruptionProbability`.
+  The samples are in a packet's header, which SRTP does not encrypt, so a page
+  that asks for it lets whoever carries the packets see that much of the
+  picture.
+  A frame that goes through a transform carries none.
 - **A WebAssembly memory, table, global and tag say their type**
   (the JS API's type reflection proposal, which Firefox and Safari ship):
   `type()` gives the limits, the element, the value and mutability, or the
@@ -2645,6 +2654,10 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   Not yet: workers and `OffscreenCanvas`, `importExternalTexture`, and a
   WebGPU canvas drawn into a 2d one or read with `toDataURL`.
   `docs/prd-webgpu.md` is the design.
+- **WebGL takes S3TC's textures** (`WEBGL_compressed_texture_s3tc`) where the
+  driver does, which a Mac's does.
+  An image of them has to be exactly its blocks, or the upload is an
+  `INVALID_VALUE`, and storage made of them reads as zeros until it is written.
 - **WebGL draws where the host hands it a GL**, `scripts.webgl`, an
   `HtmlWebGL`. With none a context keeps the state a page sets and reads
   back and draws nothing, so a page written for a context still runs.
