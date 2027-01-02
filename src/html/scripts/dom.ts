@@ -8924,6 +8924,9 @@ export function installDom(
   // says a viewport moved, or what an observer measures (`__rendering`).
 
   const frameCallbacks = new Map<number, Any>();
+  /** What the task under way goes on with once its microtasks have run
+   *  (`__again`). */
+  let again: (() => void) | null = null;
   /** The callbacks a frame has taken of each map of them and not run yet,
    *  which a cancel still reaches. */
   const takenFrameCallbacks = new WeakMap<Map<number, Any>, Map<number, Any>>();
@@ -9748,9 +9751,12 @@ export function installDom(
         frameTimer = setTimer(
           () => {
             frameTimer = 0;
-            // the frame's time, as the timeline read it
-            taskTime = time;
-            taskTimeEpoch = taskEpoch;
+            // the frame's time, as the timeline read it, in each of its tasks
+            const atFrame = (): void => {
+              taskTime = time;
+              taskTimeEpoch = taskEpoch;
+            };
+            atFrame();
             for (const run of videoDue) {
               try {
                 run();
@@ -9761,30 +9767,43 @@ export function installDom(
             // what they asked of the animation frame runs in this update,
             // since its callbacks are taken after theirs run
             if (finishedNow || videoDue.length) takeAll();
-            for (const [taken, id] of callbacks) {
-              const fn = taken.get(id);
-              if (!fn) continue;
-              taken.delete(id);
-              const from = noteFrom();
-              try {
-                fn(time);
-              } catch (error) {
-                reportFor(fn, error);
+            // each callback's microtasks run before the next callback, and
+            // the last's before the rest of the update (HTML 8.1.4.4)
+            let at = 0;
+            const runNext = (): void => {
+              atFrame();
+              while (at < callbacks.length) {
+                const [taken, id] = callbacks[at++];
+                const fn = taken.get(id);
+                if (!fn) continue;
+                taken.delete(id);
+                const from = noteFrom();
+                try {
+                  fn(time);
+                } catch (error) {
+                  reportFor(fn, error);
+                }
+                if (noting) {
+                  // one that first observed them is in an update already
+                  if (from < 0) call('frameAt', 'render', paintTime);
+                  noteScript(from, 'FrameRequestCallback', fn);
+                }
+                again = runNext;
+                return;
               }
-              if (noting) {
-                // one that first observed them is in an update already
-                if (from < 0) call('frameAt', 'render', paintTime);
-                noteScript(from, 'FrameRequestCallback', fn);
-              }
-            }
-            if (noting) call('frameAt', 'style', now());
-            updateResizeObservers();
-            focusFixup();
-            updateIntersections(time);
-            paintCanvases();
-            runAfterFrame();
-            if (noting) call('frameAt', 'done', now());
-            nextFrame();
+              rest();
+            };
+            const rest = (): void => {
+              if (noting) call('frameAt', 'style', now());
+              updateResizeObservers();
+              focusFixup();
+              updateIntersections(time);
+              paintCanvases();
+              runAfterFrame();
+              if (noting) call('frameAt', 'done', now());
+              nextFrame();
+            };
+            runNext();
           },
           0,
           [],
@@ -83471,7 +83490,16 @@ export function installDom(
         noteScript(from, `TimerHandler:${invoker}`, timer.fn);
       }
     }
-    return true;
+    return again ? 2 : true;
+  });
+  // what a task has still to run, each after the microtasks of the one before
+  // (HTML 8.1.4.4, "clean up after running script"): the animation frame
+  // callbacks
+  entry('__again', () => {
+    const next = again;
+    again = null;
+    next?.();
+    return again ? 2 : true;
   });
   const runTimer = (timer: Any): void => {
     // with the window as `this`, strict or not (HTML 8.6, the timer
@@ -84129,6 +84157,7 @@ export function installDom(
         const next = (): void => {
           for (const [id, fn] of due) {
             due.delete(id);
+            // on the clock, since a message's task runs a frame too
             if (due.size) setTimer(next, 0, [], false);
             else if (dueFrameCallbacks === due) dueFrameCallbacks = null;
             try {

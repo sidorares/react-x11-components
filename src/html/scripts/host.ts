@@ -21900,7 +21900,13 @@ export class DomHost {
           }
           this._timerBy = by;
           try {
-            this.entries?.call('__timer', [id]);
+            // and what it has still to run in tasks of their own, with the
+            // microtasks of each before the next (`__again`)
+            let more = this.entries?.call('__timer', [id]);
+            while (more === 2 && !this._disposed) {
+              this.entries?.drainOwed?.();
+              more = this.entries?.call('__again', null);
+            }
           } finally {
             this._timerBy = null;
           }

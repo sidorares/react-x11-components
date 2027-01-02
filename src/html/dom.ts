@@ -7962,8 +7962,7 @@ class DocumentParser extends Parser {
         this._framesetOk = false;
         return;
       case 'input':
-        if (this._holder === 'select') return;
-        if (this._inScope('select') >= 0) this._popTo('select');
+        // in a `<select>` as anywhere else (whatwg/html#12050)
         this._reconstruct();
         this._insert(name, attribs);
         this._pop();

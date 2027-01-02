@@ -518,3 +518,24 @@ test('what an isolation policy keeps of an image, and of a cache after a redirec
     `dip ${APP}go reporting ,dip https://other.test/image reporting image`,
   );
 });
+
+test('each animation frame callback has its microtasks run before the next, all at the frame’s time', async () => {
+  const s = await page(
+    `<script>
+      const out = [], times = new Set();
+      const note = (what) => { out.push(what); times.add(document.timeline.currentTime); };
+      for (const n of [1, 2, 3]) {
+        requestAnimationFrame((t) => {
+          times.add(t);
+          note(n);
+          Promise.resolve().then(() => note('m' + n));
+          if (n === 1) cancelAnimationFrame(gone);
+          if (n === 3) setTimeout(() => console.log('ran ' + out + ' ' + times.size));
+        });
+      }
+      const gone = requestAnimationFrame(() => note('cancelled'));
+    </script>`,
+    {},
+  );
+  assert.equal(await s.until('ran'), '1,m1,2,m2,3,m3 1');
+});

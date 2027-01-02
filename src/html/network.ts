@@ -4034,7 +4034,7 @@ export class HtmlNetwork {
           // a broken image, as one that failed to load
           return null;
         }
-        return resourceResult(
+        const result = resourceResult(
           fetched,
           kind,
           request.quirks ? page : null,
@@ -4046,6 +4046,14 @@ export class HtmlNetwork {
             (kind === 'stylesheet' &&
               request.element.attribs.crossorigin !== undefined),
         );
+        // what a `<style>` imports that is no sheet by its type is one with
+        // no rules, and the element loads all the same, as Blink has it
+        // (WPT's style-load-after-mutate)
+        return !result &&
+          kind === 'stylesheet' &&
+          request.element.name === 'style'
+          ? { kind, text: '' }
+          : result;
       });
     };
   }

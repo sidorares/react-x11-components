@@ -1751,8 +1751,8 @@ test('a form control closes no other form control', () => {
 
 test('a <select>, an <option> and a <button> close what HTML’s rules for each say', () => {
   holds([
-    ['<select><input>x', 'select() input() x'],
-    ['<select><div><input>x', 'select(div()) input() x'],
+    ['<select><input>x', 'select(input() x)'],
+    ['<select><div><input>x', 'select(div(input() x))'],
     ['<select><select>x', 'select() x'],
     ['<select><div><select>x', 'select(div()) x'],
     ['<select><button>x<select>y', 'select(button(x)) y'],
