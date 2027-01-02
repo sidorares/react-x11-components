@@ -9104,6 +9104,10 @@ tall as that whatever a break left in it, one its content sizes grows by what
 a break pushed on in its items, and an item that fills its rows ends where
 they do.
 Grid lanes in rows break as a grid's rows do.
+No break falls in a fieldset's legend or the border it is in, and a box whose
+bottom border alone goes on to the next column ends before it with its content.
+What comes after a piece no break can fall in that hangs past its column's foot
+starts the next column, in a flex row, a grid or a table row as in a block.
 What stands between two items of a flex box, the room `justify-content` or a
 gap leaves, is dropped where a break falls in it.
 An item a flex line stretches past its content is cut with the line.

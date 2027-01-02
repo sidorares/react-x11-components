@@ -916,4 +916,50 @@ export const LANE_RECTS: Record<string, [string, string][]> = {
       '0,0,180,10 110,0,180,60 | 60,0,60,4',
     ],
   ],
+  hanging: [
+    [
+      '<div style="columns:3;column-gap:10px;column-fill:auto;width:320px;height:100px"><div class=t style="display:table;border-spacing:0;width:100%;"><div class=t style="display:table-cell;vertical-align:top;width:50%"></div><div class=t style="display:table-cell;vertical-align:top;width:50%"><div class=t style="contain:size;height:130px"></div><div class=t style="height:100px"></div></div></div></div>',
+      '0,0,100,130 110,0,100,100 | 0,0,50,100 110,0,50,100 | 50,0,50,130 160,0,50,100 | 50,0,50,130 | 160,0,50,100',
+    ],
+    [
+      '<div style="columns:3;column-gap:10px;column-fill:auto;width:320px;height:100px"><div class=t style="display:table;border-spacing:0;width:100%;"><div class=t style="display:table-cell;vertical-align:top;width:50%"><div class=t style="height:150px"></div></div><div class=t style="display:table-cell;vertical-align:top;width:50%"><div class=t style="contain:size;height:130px"></div><div class=t style="height:100px"></div></div></div></div>',
+      '0,0,100,130 110,0,100,100 | 0,0,50,100 110,0,50,100 | 0,0,50,100 110,0,50,50 | 50,0,50,130 160,0,50,100 | 50,0,50,130 | 160,0,50,100',
+    ],
+    [
+      '<div style="columns:3;column-gap:10px;column-fill:auto;width:320px;height:100px"><div class=t style="display:table;border-spacing:0;width:100%;height:200px;"><div class=t style="display:table-cell;vertical-align:top;width:50%"><div class=t style="height:40px"></div></div><div class=t style="display:table-cell;vertical-align:top;width:50%"><div class=t style="contain:size;height:130px"></div><div class=t style="height:100px"></div></div></div></div>',
+      '0,0,100,130 110,0,100,100 | 0,0,50,100 110,0,50,100 | 0,0,50,40 | 50,0,50,130 160,0,50,100 | 50,0,50,130 | 160,0,50,100',
+    ],
+    [
+      '<div style="columns:3;column-gap:10px;column-fill:auto;width:320px;height:100px"><div class=t style="display:table;border-spacing:0;width:100%;height:130px;"><div class=t style="display:table-cell;vertical-align:top;width:50%"></div><div class=t style="display:table-cell;vertical-align:top;width:50%"><div class=t style="contain:size;height:130px"></div><div class=t style="height:100px"></div></div></div></div>',
+      '0,0,100,130 110,0,100,100 | 0,0,50,100 110,0,50,100 | 50,0,50,130 160,0,50,100 | 50,0,50,130 | 160,0,50,100',
+    ],
+    [
+      '<div style="columns:3;column-gap:10px;column-fill:auto;width:320px;height:100px"><div class=t style="display:table;border-spacing:0;width:100%;height:130px;"><div class=t style="display:table-cell;vertical-align:top;width:50%"><div class=t style="height:150px"></div></div><div class=t style="display:table-cell;vertical-align:top;width:50%"><div class=t style="contain:size;height:130px"></div><div class=t style="height:100px"></div></div></div></div>',
+      '0,0,100,130 110,0,100,100 | 0,0,50,100 110,0,50,100 | 0,0,50,100 110,0,50,50 | 50,0,50,130 160,0,50,100 | 50,0,50,130 | 160,0,50,100',
+    ],
+    [
+      '<div style="columns:3;column-gap:10px;column-fill:auto;width:320px;height:100px"><div class=t style="display:flex;grid-template-columns:1fr 1fr;"><div class=t style="flex:1"><div class=t style="height:40px"></div></div><div class=t style="flex:1"><div class=t style="contain:size;height:130px"></div><div class=t style="height:100px"></div></div></div></div>',
+      '0,0,100,130 110,0,100,100 | 0,0,50,100 110,0,50,100 | 0,0,50,40 | 50,0,50,130 160,0,50,100 | 50,0,50,130 | 160,0,50,100',
+    ],
+    [
+      '<div style="columns:3;column-gap:10px;column-fill:auto;width:320px;height:100px"><div class=t style="display:flex;grid-template-columns:1fr 1fr;height:200px;"><div class=t style="flex:1"></div><div class=t style="flex:1"><div class=t style="contain:size;height:130px"></div><div class=t style="height:100px"></div></div></div></div>',
+      '0,0,100,130 110,0,100,70 | 0,0,50,100 110,0,50,70 | 50,0,50,130 160,0,50,70 | 50,0,50,130 | 160,0,50,100',
+    ],
+    [
+      '<div style="columns:3;column-gap:10px;column-fill:auto;width:320px;height:100px"><div class=t style="display:flex;grid-template-columns:1fr 1fr;height:200px;"><div class=t style="flex:1"><div class=t style="height:150px"></div></div><div class=t style="flex:1"><div class=t style="contain:size;height:130px"></div><div class=t style="height:100px"></div></div></div></div>',
+      '0,0,100,130 110,0,100,70 | 0,0,50,100 110,0,50,70 | 0,0,50,100 110,0,50,50 | 50,0,50,130 160,0,50,70 | 50,0,50,130 | 160,0,50,100',
+    ],
+    [
+      '<div style="columns:3;column-gap:10px;column-fill:auto;width:320px;height:100px"><div class=t style="display:grid;grid-template-columns:1fr 1fr;"><div class=t style="flex:1"><div class=t style="height:150px"></div></div><div class=t style="flex:1"><div class=t style="contain:size;height:130px"></div><div class=t style="height:100px"></div></div></div></div>',
+      '0,0,100,130 110,0,100,100 | 0,0,50,100 110,0,50,100 | 0,0,50,100 110,0,50,50 | 50,0,50,130 160,0,50,100 | 50,0,50,130 | 160,0,50,100',
+    ],
+    [
+      '<div style="columns:3;column-gap:10px;column-fill:auto;width:320px;height:100px"><div class=t style="display:grid;grid-template-columns:1fr 1fr;height:200px;"><div class=t style="flex:1"><div class=t style="height:150px"></div></div><div class=t style="flex:1"><div class=t style="contain:size;height:130px"></div></div></div></div>',
+      '0,0,100,130 110,0,100,70 | 0,0,50,100 110,0,50,70 | 0,0,50,100 110,0,50,50 | 50,0,50,130 160,0,50,70 | 50,0,50,130',
+    ],
+    [
+      '<div style="columns:3;column-gap:10px;column-fill:auto;width:320px;height:100px"><div class=t style="height:200px;"><div class=t style="contain:size;height:130px"></div><div class=t style="height:100px"></div></div></div>',
+      '0,0,100,130 110,0,100,70 | 0,0,100,130 | 110,0,100,100',
+    ],
+  ],
 };
