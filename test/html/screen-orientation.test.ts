@@ -16,7 +16,7 @@ import type {
   HtmlSensors,
 } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { FONTS, h } from './harness.js';
+import { FONTS, h, scriptedPage } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -49,6 +49,21 @@ test('an orientation’s angle is from the screen’s natural one', () => {
   assert.equal(
     orientationAngle({ type: 'sideways' } as unknown as HtmlScreenOrientation),
     null,
+  );
+});
+
+test('a ScreenOrientation’s members are Web IDL’s', async () => {
+  const page = await scriptedPage(
+    `<script>
+      const proto = ScreenOrientation.prototype;
+      const threw = (f) => { try { f(); return 'none'; } catch (e) { return e.name; } };
+      Promise.all([proto.lock.call({}, 'any'), screen.orientation.lock()].map((p) => p.catch((e) => e.name))).then((p) =>
+        console.log('out ' + [...p, threw(() => proto.type), threw(() => proto.unlock()), proto.lock.length, ...Object.keys(proto)].join()));
+    </script>`,
+  );
+  assert.equal(
+    await page.until('out '),
+    'TypeError,TypeError,TypeError,TypeError,1,type,angle,lock,unlock,onchange',
   );
 });
 

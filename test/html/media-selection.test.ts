@@ -172,6 +172,24 @@ test('preload="none" suspends before fetching anything, and play() goes on', asy
   assert.equal(fetched.filter((u) => u.endsWith('clip.mp4')).length, 1);
 });
 
+test("a capture of another origin's video is muted, and of the page's own is not", async () => {
+  const told = await page(
+    `<script>${OUT} var r = [];
+       function add(src, then) {
+         var v = document.createElement('video'), stream = v.captureStream();
+         stream.onaddtrack = function (e) {
+           if (e.track.kind !== 'video') return;
+           r.push(e.track.muted); then();
+         };
+         v.src = src;
+       }
+       add('av.mp4', function () {
+         add('https://elsewhere.test/av.mp4', function () { out(r); });
+       });</script>`,
+  );
+  assert.deepEqual(told, [false, true]);
+});
+
 test("captureStream() holds a track of each kind its source's container names, ended and removed with the playback and made anew as it plays again", async () => {
   // Media Capture from DOM Elements, 2: a track ends before it is removed,
   // in a task of its own; a stream asked for later holds the tracks at once

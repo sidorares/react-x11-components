@@ -489,6 +489,7 @@ import {
   CUT_PIECES,
   FIRST_LINE,
   GENERATED_FROM,
+  SPOKEN,
   pseudoScrollers,
   pseudoScrollOf,
   pseudoScrolls,
@@ -17081,7 +17082,10 @@ export class HtmlViewNode extends Node {
           return box?.marker && !box.marker.image ? box.marker.text : null;
         }
         const box = this._pseudoBoxOf(tree, el, which);
-        return box ? boxText(box) : null;
+        if (!box) return null;
+        // what stands for what it draws stands apart, as an image's text
+        const spoken = SPOKEN.get(box);
+        return spoken === undefined ? boxText(box) : spoken && ` ${spoken} `;
       },
       value: (el) => fieldValue(el, typedText),
     };

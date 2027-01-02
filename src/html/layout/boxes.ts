@@ -104,7 +104,7 @@ import type {
   ViewportOverflow,
 } from '../css/cascade.js';
 import type { CollapsedTable } from './collapse.js';
-import { quoteAt } from '../css/content.js';
+import { CONTENT_ALT, quoteAt } from '../css/content.js';
 import type { CounterStyles } from '../css/counter-styles.js';
 import type { ContentItem } from '../css/content.js';
 import type { DrawingUnits, ShapeStyles } from '../css/shapes.js';
@@ -7833,6 +7833,8 @@ class Builder {
     if (into.kind === 'inline' && (box.outOfFlow || box.isFloat))
       this._nestedOutOfLine = true;
     const pieces = this._generated(style.content as ContentItem[], style, el);
+    const alt = CONTENT_ALT.get(style.content as ContentItem[]);
+    if (alt) SPOKEN.set(box, this._generated(alt, style, el).join(''));
     this._noteReads(box);
     this._scopes.close();
     const flow = flowOf(style, box);
@@ -10059,6 +10061,10 @@ function inSelect(option: Element): boolean {
 }
 
 /** A part of what `content` generates: its text, or an image. */
+/** What a generated box is to an assistive technology where its `content`
+ *  says so after a `/` (CSS Content 3, 3), its counters as they are there. */
+export const SPOKEN = new WeakMap<Box, string>();
+
 type GeneratedPiece =
   string | { url: string; density: number } | { gradient: GradientImage };
 

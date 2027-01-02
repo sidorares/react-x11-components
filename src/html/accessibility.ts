@@ -398,6 +398,7 @@ const HTML_ROLES: Record<string, string> = {
   mark: 'mark',
   math: 'math',
   menu: 'list',
+  dir: 'list',
   meter: 'meter',
   nav: 'navigation',
   ol: 'list',
@@ -1608,7 +1609,15 @@ function hostLanguageName(walk: Walk, el: Element, step: Step): string | null {
       }
       return null;
     }
-    case 'optgroup':
+    case 'optgroup': {
+      // a legend it starts with is its label (HTML 4.10.9)
+      const first = el.children.find(isElement);
+      if (first && tagOf(first) === 'legend') {
+        return firstChildName(walk, el, 'legend', step);
+      }
+      const label = attr(el, 'label');
+      return hasText(label) ? label : null;
+    }
     case 'option': {
       const label = attr(el, 'label');
       return hasText(label) ? label : null;

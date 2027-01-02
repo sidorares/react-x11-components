@@ -354,6 +354,8 @@ export function installDom(
    *  host notes of custom elements joins its element queue rather than
    *  running at once (`takeReactions`). */
   let opReactions = 0;
+  /** Run after an op that changed the tree while the pointer is locked. */
+  let checkLock: (() => void) | null = null;
   /** The fields an `OpaqueRange` was made over, whose edits move what a
    *  highlight of one draws (`sendHighlights`). */
   const opaqueFields = new WeakSet<Any>();
@@ -508,6 +510,7 @@ export function installDom(
     if (mutatesHas.call(MUTATES, op)) {
       opEdits += 1;
       mutated();
+      checkLock?.();
       // a scroll timeline's time is measured again at the next frame
       if (heldTimelines.size) wantFrame();
       if (opQueue) {
@@ -12260,7 +12263,7 @@ export function installDom(
   const pointerLockEvent = (doc: Any, type: string, then?: () => void) =>
     setTimer(
       () => {
-        dispatch(doc, trusted(new Event(type, { bubbles: true })));
+        dispatch(doc, trusted(new Event(type)));
         then?.();
       },
       0,
@@ -12306,6 +12309,11 @@ export function installDom(
     if (was === el) return Promise.resolve();
     if (was) POINTERS.lock(null);
     POINTERS.lock(el);
+    // let go of as an op takes it out of its document, and not at the next
+    // event that asks where the pointer is
+    checkLock = () => {
+      if (!pointerLocked()) checkLock = null;
+    };
     return new Promise<void>((resolve) =>
       pointerLockEvent(el.ownerDocument, 'pointerlockchange', () =>
         resolve(undefined),
@@ -23215,6 +23223,10 @@ export function installDom(
     'IdleDetector',
     'queryLocalFonts',
     'getScreenDetails',
+    'maximize',
+    'minimize',
+    'restore',
+    'setResizable',
   ]);
   /** The document a frame window's own constructor is making something
    *  for: what its `WebSocket` and its `EventSource` make resolves its URL
@@ -34012,7 +34024,10 @@ export function installDom(
       const name = kind === 'v' ? 'video' : 'audio';
       const source = call('mdElement', name, `${ask.width}x${ask.height}`);
       if (typeof source !== 'number') continue;
-      c.tracks.push(streamsOf.track(name, source, '', false));
+      // another origin's video gives its capture no frame, and the track of
+      // it says so (Media Capture from DOM Elements, 2.1)
+      const opaque = !ask.stream && call('image', el._id, 'clean') === false;
+      c.tracks.push(streamsOf.track(name, source, '', opaque));
     }
     // the streams change at once where nothing ended, and where tracks
     // did, in a task of their own after each has told it
@@ -41270,6 +41285,8 @@ export function installDom(
      *  check that it may be left went on, and whether it is gone. */
     _pageShowing = false;
     _hidden = false;
+    /** Kept for going back to, which it was told of (`freeze`). */
+    _frozen = false;
     _unloadCounter = 0;
     /** Whether it is hearing what it is told as it unloads (`unloadOne`). */
     _unloading = false;
@@ -41566,6 +41583,9 @@ export function installDom(
     }
     get hidden(): boolean {
       return this.visibilityState === 'hidden';
+    }
+    get wasDiscarded(): boolean {
+      return false;
     }
     get timeline(): Any {
       if (!(this instanceof Document))
@@ -46169,6 +46189,10 @@ export function installDom(
   handlerProperty(Document.prototype, 'pointerlockchange');
   handlerProperty(Document.prototype, 'pointerlockerror');
   handlerProperty(Document.prototype, 'visibilitychange');
+  // Page Lifecycle: a document told as it is kept for going back to, and as
+  // it is shown again; no document here is discarded to be made again
+  handlerProperty(Document.prototype, 'freeze');
+  handlerProperty(Document.prototype, 'resume');
 
   // --- fullscreen -------------------------------------------------------------------
   //
@@ -57237,6 +57261,10 @@ export function installDom(
     'screen',
     'queryLocalFonts',
     'getScreenDetails',
+    'maximize',
+    'minimize',
+    'restore',
+    'setResizable',
     'screenLeft',
     'screenTop',
     'screenX',
@@ -64392,6 +64420,13 @@ export function installDom(
         `Failed to execute '${what}' on 'Permissions': parameter 1 is not of type 'PermissionDescriptor'.`,
       );
     }
+    // a page that is gone hears that first (Permissions 6.2.1, step 1)
+    if (call('fullyActive') === false) {
+      throw new DOMException(
+        'The document is not fully active.',
+        'InvalidStateError',
+      );
+    }
     const named = descriptor.name;
     if (named === undefined) {
       throw new TypeError(
@@ -64408,12 +64443,6 @@ export function installDom(
     // (Permissions 7.1, Web MIDI 11)
     if (name === 'midi') void descriptor.name;
     const moves = name === 'camera' && !!descriptor.panTiltZoom;
-    if (call('fullyActive') === false) {
-      throw new DOMException(
-        'The document is not fully active.',
-        'InvalidStateError',
-      );
-    }
     makingPermissions = true;
     try {
       const status = new PermissionStatus();
@@ -65086,6 +65115,9 @@ export function installDom(
             ? call('fullyActive') !== false
             : activeToTheTop(doc));
         const hidden = (): boolean => doc?.visibilityState === 'hidden';
+        // a worker has no screen to keep on, and is refused (Screen Wake
+        // Lock, 7.2.1, as Chrome's workers are)
+        if (workerGlobal) throw refused('A worker has no screen.');
         if (!active()) throw notShown();
         if (call('featureUsed', 'screen-wake-lock') !== true) {
           throw refused(
@@ -70605,6 +70637,10 @@ export function installDom(
         // as Chromium has it, kept or not: a kept document may never be
         // shown again, and nothing of it runs to send them
         sendDeferred(d);
+        if (!d._frozen) {
+          d._frozen = true;
+          dispatch(d, asTrusted(new Event('freeze')));
+        }
       } finally {
         d._unloadCounter -= 1;
       }
@@ -70620,6 +70656,10 @@ export function installDom(
       if (d._unloaded) continue;
       // a navigation from it later asks it again
       d._leaveChecked = false;
+      if (d._frozen) {
+        d._frozen = false;
+        dispatch(d, asTrusted(new Event('resume')));
+      }
       if (d._hidden) {
         d._hidden = false;
         dispatch(
@@ -75928,6 +75968,8 @@ export function installDom(
     unlock(): void {}
   }
   handlers(ScreenOrientation, ['change']);
+  idlAttributes(ScreenOrientation);
+  idlOperations(ScreenOrientation, { lock: 1 }, ['lock']);
   const screenOrientation = new ScreenOrientation();
   // read once as the realm is made: how the screen is turned now, which a
   // turn is told against (`DomHost.screenTurned`), whether or not the page
@@ -77821,9 +77863,9 @@ export function installDom(
     // Screen Wake Lock is `[SecureContext, Exposed=Window]`
     delete G.WakeLock;
     delete G.WakeLockSentinel;
-    wakeLockSecure = secure && !workerGlobal;
+    wakeLockSecure = secure;
     placeWakeLock();
-    if (wakeLockSecure) {
+    if (wakeLockSecure && !workerGlobal) {
       define('WakeLock', WakeLock);
       define('WakeLockSentinel', WakeLockSentinel);
     }
@@ -80385,6 +80427,28 @@ export function installDom(
   ];
   /** `queryLocalFonts()` and `getScreenDetails()` of the window that shows
    *  `docOf()`: a frame's are its own, asked in its document. */
+  const windowingControls: Record<string, Any> = {
+    maximize: () => notInstalled(),
+    minimize: () => notInstalled(),
+    restore: () => notInstalled(),
+    setResizable(resizable: Any) {
+      void resizable;
+      return arguments.length
+        ? notInstalled()
+        : Promise.reject(
+            new TypeError(
+              "Failed to execute 'setResizable' on 'Window': 1 argument required, but only 0 present.",
+            ),
+          );
+    },
+  };
+  const notInstalled = (): Promise<never> =>
+    Promise.reject(
+      new DOMException(
+        'Only the window of an installed web app can be changed so.',
+        'InvalidStateError',
+      ),
+    );
   machineOperations = (docOf: () => Any): Record<string, Any> => ({
     queryLocalFonts(): Any {
       return machine().localFonts(docOf(), arguments[0]);
@@ -80392,6 +80456,9 @@ export function installDom(
     getScreenDetails(): Any {
       return machine().screenDetails(docOf());
     },
+    // an installed web app's own window alone, which a page here never is
+    // (Additional Windowing Controls)
+    ...windowingControls,
     // there only where the host has a picker to show
     ...(call('machine', 'has', 'filePickers') === true && {
       showOpenFilePicker(): Any {
@@ -81028,6 +81095,7 @@ export function installDom(
     },
     allowed: (feature: string) => call('featureUsed', feature) === true,
     active: () => !document._unloaded && call('fullyActive') !== false,
+    hidden: () => !!document._hidden,
     hasTransientActivation: () => hasTransientActivation(),
     consumeActivation: () => consumeActivation(),
     uuid: () => G.crypto.randomUUID(),

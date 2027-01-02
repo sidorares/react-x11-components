@@ -208,7 +208,19 @@ test('a name reads the text as the document draws it, and what its ::before and 
         .after::after { content: " after"; }
         .counted::before { counter-set: n 5051; content: counter(n) " "; }
         .block > span { display: block; }
+        .seq { counter-reset: seq; }
+        .spoken::before { counter-increment: seq; content: "" / counter(seq); }
+        .mark::after { content: "*" / "required"; }
       </style>
+      <select size="4">
+        <optgroup id="legend" label="attribute" data-name="legend"><legend>legend</legend><option>a</option></optgroup>
+        <optgroup id="late" label="attribute" data-name="attribute"><option>b</option><legend>legend</legend></optgroup>
+      </select>
+      <div class="seq">
+        <button id="first" class="spoken" data-name="1 go">go</button>
+        <h4 id="second" class="spoken" data-name="2 go">go</h4>
+        <button id="mark" class="mark" data-name="save required">save</button>
+      </div>
       <h1 id="upper" style="text-transform:uppercase" data-name="CALL US">Call us</h1>
       <button id="space" data-name="button label">
         button

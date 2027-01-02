@@ -16462,6 +16462,7 @@ export class DomHost {
     [
       'findText',
       function (op, a, b, c, d) {
+        this.flush();
         let from: { node: AnyNode; offset: number } | null = null;
         try {
           const at = JSON.parse(text(b)) as [number, number] | null;
@@ -16495,6 +16496,8 @@ export class DomHost {
     [
       'selectionText',
       function (op, a, b, c, d) {
+        // what the task changed first, as every read of what is drawn
+        this.flush();
         const sc = this._node(a);
         const ec = this._node(c);
         // of the view that draws the range's document, a frame's the page
