@@ -80,7 +80,8 @@ test('lines of text shift one by one, and what is in a box that clips by what sh
     ),
   );
   const [text, clipped] = JSON.parse((await doc.until('out ')) as string);
-  assert.match(text, /^0\.\d+ .*#text 0\/20\/\d.*>30\/20\/\d/);
+  // its line's box, before and after (2.1, a text's visual representation)
+  assert.match(text, /^0\.\d+ #text 0\/20\/200\/20>0\/20\/200\/20$/);
   assert.ok(!/#text 0\/(0|40)\//.test(text), text);
   assert.equal(clipped, `${score(50 * 40, 20)} p 0/60/50/20>0/80/50/20`);
 });
@@ -102,4 +103,92 @@ test('a page that observes no layout shifts has none of its boxes looked at', as
   );
   await doc.until('out');
   assert.equal(asked, 0);
+});
+
+test('a shift is judged at the scroll there is now, by what of a box shows, and the ones that count for most are its sources', async () => {
+  const out = async (body: string, steps: string[]): Promise<string[]> => {
+    const doc = await scriptedPage(
+      page(body, steps),
+      5000,
+      {},
+      1,
+      '<!doctype html>',
+      {},
+      {},
+      true,
+    );
+    const got = JSON.parse((await doc.until('out ')) as string);
+    await cleanup();
+    return got;
+  };
+  const tall = '<div style="height:900px;width:900px"></div>';
+  // scrolled in the same frame: from where it would have been so scrolled,
+  // and into the viewport along the line alone is none
+  assert.deepEqual(
+    await out(
+      `<div id="b" style="position:relative;width:100px;height:60px;background:red"></div>
+       <div id="c" style="position:absolute;top:100px;left:-50px;width:50px;height:20px;background:red"></div>${tall}`,
+      [
+        "scrollTo(0, 30); b.style.top = '20px'",
+        "c.style.left = '90px'; scrollTo(50, 60)",
+      ],
+    ),
+    [`${score(100 * 50, 20)} b 0/0/100/30>0/0/100/50`, ''],
+  );
+  // what draws nothing moves for nobody, and what one axis clips shows
+  // along the other
+  assert.deepEqual(
+    await out(
+      `<div id="n" style="position:relative;width:100px;height:10px"></div>
+       <div id="p" style="position:relative;width:50px;height:20px;overflow-x:clip;background:blue"><i style="display:block;width:90px;height:40px;background:red"></i></div>${tall}`,
+      ["n.style.top = '40px'", "p.style.top = '10px'"],
+    ),
+    ['', `${score(50 * 50, 10)} I 0/10/50/40>0/20/50/40`],
+  );
+  // six move, and the one that covers least is left out, wherever it stands
+  const [six] = await out(
+    `<div id="g"></div><div style="display:flex;align-items:start">${[
+      ['a', 30, 30],
+      ['b', 20, 10],
+      ['c', 10, 50],
+      ['d', 50, 10],
+      ['e', 40, 30],
+      ['f', 30, 40],
+    ]
+      .map(
+        ([id, w, h]) =>
+          `<div id="${id}" style="width:${w}px;height:${h}px;background:gray"></div>`,
+      )
+      .join('')}</div>`,
+    ["g.style.height = '50px'"],
+  );
+  assert.ok(!/\bb \d/.test(six), six);
+});
+
+test('a box whose content comes as it is scrolled to has moved from where it stood empty', async () => {
+  const page = await scriptedPage(
+    `<style>.auto { content-visibility: auto; contain-intrinsic-size: 1px; width: 100px }
+      .auto div { width: 100px; height: 100px; background: blue }</style>
+    <script>
+      ${FRAMES}
+      new PerformanceObserver(function (l) { console.log('shift ' + l.getEntries().length); }).observe({ type: 'layout-shift', buffered: true });
+      // from the load, and once it was drawn empty: a scroll ahead of the
+      // parse goes nowhere, and a box never drawn has not moved
+      addEventListener('load', async function () {
+        await frames(3); scrollTo(0, 100100);
+        await frames(2); target.style.top = '100100px';
+        await frames(4); console.log('end');
+      });
+    </script>
+    <div class="auto"><div></div></div>
+    <div id="target" class="auto" style="position:relative;top:100000px"><div></div></div>`,
+    5000,
+    {},
+    1,
+    '<!doctype html>',
+    {},
+    {},
+    true,
+  );
+  assert.equal(await page.until('shift '), '1');
 });

@@ -595,5 +595,13 @@ export function installSanitizer(deps: SanitizerDeps) {
     return JSON.stringify(c);
   };
 
-  return { Sanitizer, fromOptions };
+  /** A `Sanitizer` of its own of what an insertion's options may name. */
+  const copyOf = (named: Any): Any => {
+    const held = isObject(named) && CONFIGS.get(named);
+    if (!held) return new Sanitizer(named);
+    const made = new Sanitizer({});
+    CONFIGS.set(made, copy(held));
+    return made;
+  };
+  return { Sanitizer, fromOptions, copyOf };
 }

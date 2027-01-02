@@ -191,3 +191,56 @@ test("an observer's first call says how many entries had no room, and no later o
     '150 {"droppedEntriesCount":2} | 1 {}',
   );
 });
+
+test('what an element paints is timed as it shows: a first letter’s ground by its letter, an svg image by its drawing, a line of text by its glyphs, and a slide each time it comes', async () => {
+  const page = await scriptedPage(
+    `<style>#f::first-letter { background: url(https://example.test/a.png) } p { margin: 0; font-size: 10px; line-height: 30px }</style>
+     <p id=f elementtiming=f>Words that go on</p>
+     <svg width=30 height=20 style="display:block"><image id=v elementtiming=v href="https://example.test/b.png" width=60 height=60 /></svg>
+     <p id=k elementtiming=k style="color:transparent;-webkit-text-stroke:1px red">stroked</p>
+     <p id=c elementtiming=c style="display:none">slide</p>
+     <script>
+       var got = [], times = 0;
+       new PerformanceObserver(function (l) {
+         l.getEntries().forEach(function (e) {
+           var r = e.intersectionRect;
+           if (e.id === 'c') times += 1;
+           else got.push(e.id + ' ' + e.name + ' ' + [r.y, r.width < 20, r.height < 30].join());
+         });
+         if (times === 2) console.log('out ' + got.sort().join('|'));
+       }).observe({ type: 'element', buffered: true });
+       var on = false;
+       setInterval(function () { on = !on; c.style.display = on ? 'block' : 'none'; }, 60);
+     </script>`,
+    5000,
+    {
+      'https://example.test/a.png': RED_PNG,
+      'https://example.test/b.png': RED_PNG,
+    },
+  );
+  const out = await page.until('out ');
+  const top = (id: string) =>
+    Number(new RegExp(id + ' text-paint ([\\d.]+)').exec(out)?.[1]);
+  assert.match(out, /f image-paint [\d.]+,true,true/);
+  assert.match(out, /v image-paint 30,false,true/);
+  // ten pixels of a thirty-pixel line, in its middle
+  assert.ok(top('f') > 5 && top('k') > 55, out);
+});
+
+test('a timed element a page scrolls into view is told of, with nothing laid out', async () => {
+  const page = await scriptedPage(
+    `<div style="height:200px"></div><p elementtiming="p">words</p>
+    <script>
+      new PerformanceObserver(function (l) { console.log('got ' + l.getEntries()[0].identifier); }).observe({ type: 'element', buffered: true });
+      onload = function () { scrollTo(0, document.scrollingElement.scrollHeight); };
+    </script>`,
+    5000,
+    {},
+    1,
+    '<!doctype html>',
+    {},
+    {},
+    true,
+  );
+  assert.equal(await page.until('got '), 'p');
+});

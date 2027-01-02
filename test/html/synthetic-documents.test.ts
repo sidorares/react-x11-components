@@ -79,19 +79,20 @@ test('a URL attribute in a synthetic document is as it is written where its base
   ]);
 });
 
-test('Document.parseHTMLUnsafe and parseHTML attach the shadow roots a template declares, and DOMParser none', async () => {
+test('Document.parseHTMLUnsafe attaches the shadow roots a template declares, parseHTML where its sanitizer keeps the template, and DOMParser none', async () => {
   // HTML 8.5.1: the two statics parse with declarative shadow roots
-  // allowed, and DOMParser with them not
+  // allowed, and DOMParser with them not. The safe default removes a
+  // <template>, and with it the root it declared
   const logs = await logged(
     '<script>' +
       'var m = "<div><template shadowrootmode=open><span>in</span></template></div>";' +
-      'console.log([Document.parseHTMLUnsafe(m), Document.parseHTML(m), new DOMParser().parseFromString(m, "text/html")]' +
+      'console.log([Document.parseHTMLUnsafe(m), Document.parseHTML(m, { sanitizer: {} }), Document.parseHTML(m), new DOMParser().parseFromString(m, "text/html")]' +
       '  .map(function (d) { var host = d.body.firstElementChild;' +
       '    return host.shadowRoot ? host.shadowRoot.textContent : host.children.length; }).join(" "));' +
       '</script>',
     1,
   );
-  assert.deepEqual(logs, ['in in 1']);
+  assert.deepEqual(logs, ['in in 0 1']);
 });
 
 test('a details the parser made open in a DOMParser document tells toggle', async () => {

@@ -293,6 +293,8 @@ export interface ContentCandidateSeams extends PaintTimingSeams {
   /** A replaced box's image that is in: its URL and its natural size in
    *  the units the boxes were laid out in; null for anything else. */
   imageOf(box: Box): { url: string; width: number; height: number } | null;
+  /** The rectangle around an inline box's fragments; null on no line. */
+  fragments(box: Box): Rect | null;
   /** A background image's natural size, in the same units, where it is in. */
   backgroundSize(url: string): { width: number; height: number } | null;
   /** The element a box's content is the content of: its own, or the one
@@ -378,8 +380,12 @@ export function contentCandidatesOf(
     const el =
       seams.elementOf(box) ?? (box.replaced === 'image' ? ownerOf(box) : null);
     if (el && style.visibility === 'visible' && box.kind !== 'text') {
+      // an inline box's is the rectangle around its fragments, which it
+      // keeps none of itself
       const border = seams.drawn(
-        { x: box.x, y: box.y, width: box.width, height: box.height },
+        box.kind === 'inline' && style.backgroundImage
+          ? (seams.fragments(box) ?? box)
+          : { x: box.x, y: box.y, width: box.width, height: box.height },
         box,
       );
       const image = box.replaced === 'image' ? seams.imageOf(box) : null;
@@ -452,16 +458,26 @@ export function contentCandidatesOf(
           const s = of.style;
           if (s.visibility !== 'visible') continue;
           if (of !== box && !inkOf(of)) continue;
-          if (transparent(s.color) && !drawnShadows(s.textShadow)?.length)
+          if (
+            transparent(s.color) &&
+            !drawnShadows(s.textShadow)?.length &&
+            !(
+              s.textStrokeWidth > 0 &&
+              !transparent(s.textStrokeColor ?? s.color)
+            )
+          ) {
             continue;
+          }
           const l = text.layout.lines[text.layoutLine];
           if (!l) continue;
           const r = seams.drawn(
             {
               x: text.drawX + l.x,
-              y: text.drawY + l.y,
+              // its glyphs' box, as a range's rect of it is, and not the
+              // engine's line, whose leading the block spaces otherwise
+              y: text.drawY + l.baseline - l.ascent,
               width: l.width,
-              height: l.height,
+              height: l.ascent + l.descent,
             },
             box,
           );

@@ -55,6 +55,9 @@ export function installResourceTiming(D: ResourceTimingDeps): {
     /** The resource timing buffer, in the order entries came. */
     buffer(): unknown[];
     dropped(): number;
+    /** A document's navigation entry, whose attributes are `record`'s as it
+     *  stands, and what kept the document from being shown as it was. */
+    navigation(record: Record<string, unknown>, kept: unknown): unknown;
     /** An entry of a fetch, as the host recorded it, in no buffer. */
     made(record: Record<string, unknown>): unknown;
     /** An entry the host made of a fetch the document made. */
@@ -62,6 +65,13 @@ export function installResourceTiming(D: ResourceTimingDeps): {
     /** A Paint Timing entry, `first-paint` or `first-contentful-paint`,
      *  marked at a rendering update's time. */
     paint(name: string, paintTime: number): unknown;
+    /** The document shown again from the back-forward cache (Performance
+     *  Timeline 2's navigation ids, tentative). */
+    restoration(record: {
+      startTime: number;
+      pageshowEventStart: number;
+      pageshowEventEnd: number;
+    }): unknown;
     /** A `VisibilityStateEntry` (HTML 6.2). */
     visibility(name: string, startTime: number): unknown;
     /** A Largest Contentful Paint entry, at a rendering update's time:
@@ -147,8 +157,6 @@ export function installResourceTiming(D: ResourceTimingDeps): {
     /** A long animation frame's, as the host found it (`LongFrame`), with
      *  whose its scripts are to this document and their window. */
     longFrame(record: LongFrame, whose: string, window: () => unknown): unknown;
-    /** A number and a navigation id for an entry that is not made here. */
-    numbered(): { id: number; navigationId: number };
     /** A response's `Server-Timing` metrics as an entry hands them out. */
     serverTimings(records: unknown[] | null | undefined): unknown;
   };
@@ -301,6 +309,98 @@ export function installResourceTiming(D: ResourceTimingDeps): {
   }
   Object.defineProperty(PerformanceResourceTiming, 'length', { value: 0 });
   tag(PerformanceResourceTiming.prototype, 'PerformanceResourceTiming');
+
+  /** An interface whose attributes are what its slot holds, with the default
+   *  `toJSON` of them (Web IDL 3.7.7.1). */
+  const plain = (name: string, fields: string[]): Any => {
+    const Interface = {
+      [name]: class {
+        constructor(token?: Any) {
+          if (token !== KEY) illegal();
+        }
+        toJSON(this: Any): Any {
+          slotOf(this, 'toJSON');
+          const json: Any = {};
+          for (const field of fields) json[field] = this[field];
+          return json;
+        }
+      },
+    }[name];
+    reader(Interface.prototype, fields);
+    Object.defineProperty(Interface.prototype, 'toJSON', { enumerable: true });
+    Object.defineProperty(Interface, 'length', { value: 0 });
+    tag(Interface.prototype, name);
+    return Interface;
+  };
+  const NotRestoredReasonDetails = plain('NotRestoredReasonDetails', [
+    'reason',
+  ]);
+  const NotRestoredReasons = plain('NotRestoredReasons', [
+    'src',
+    'id',
+    'name',
+    'url',
+    'reasons',
+    'children',
+  ]);
+  const PerformanceTimingConfidence = plain('PerformanceTimingConfidence', [
+    'randomizedTriggerRate',
+    'value',
+  ]);
+  const slotted = (Interface: Any, slot: Record<string, Any>): Any => {
+    const made = new Interface(KEY);
+    slots.set(made, slot);
+    return made;
+  };
+  /** What kept a document from being shown again as it was (HTML 7.4.1). */
+  const notRestored = (said: Any): Any =>
+    slotted(NotRestoredReasons, {
+      ...said,
+      reasons:
+        said.reasons &&
+        Object.freeze(
+          said.reasons.map((reason: string) =>
+            slotted(NotRestoredReasonDetails, { reason }),
+          ),
+        ),
+      children: said.children && Object.freeze(said.children.map(notRestored)),
+    });
+
+  const NAVIGATION = [
+    'unloadEventStart',
+    'unloadEventEnd',
+    'domInteractive',
+    'domContentLoadedEventStart',
+    'domContentLoadedEventEnd',
+    'domComplete',
+    'loadEventStart',
+    'loadEventEnd',
+    'type',
+    'redirectCount',
+    'criticalCHRestart',
+    'activationStart',
+    'notRestoredReasons',
+    'confidence',
+  ];
+  /** Navigation Timing 2: a document's `navigation` entry, which says how
+   *  it came to be shown (`type`) and when its parse and its load got
+   *  where. Its slot is the document's to fill in as they do. */
+  class PerformanceNavigationTiming extends PerformanceResourceTiming {
+    constructor(token?: Any) {
+      super(token);
+    }
+    override toJSON(this: Any): Any {
+      const json = super.toJSON();
+      for (const name of NAVIGATION) json[name] = this[name];
+      return json;
+    }
+  }
+  reader(PerformanceNavigationTiming.prototype, NAVIGATION);
+  Object.defineProperty(PerformanceNavigationTiming.prototype, 'toJSON', {
+    enumerable: true,
+  });
+  Object.defineProperty(PerformanceNavigationTiming, 'length', { value: 0 });
+  tag(PerformanceNavigationTiming.prototype, 'PerformanceNavigationTiming');
 
   /** Server Timing's one metric. */
   class PerformanceServerTiming {
@@ -715,6 +815,22 @@ export function installResourceTiming(D: ResourceTimingDeps): {
   Object.defineProperty(LayoutShiftAttribution, 'length', { value: 0 });
   /** Long Animation Frames: what a page's tasks since its last rendering
    *  update took, with the update they came before, and the scripts in it. */
+  /** When a document came back from the back-forward cache, and how long
+   *  its `pageshow` took. */
+  class BackForwardCacheRestoration extends PerformanceEntry {
+    constructor(token?: Any) {
+      super(token);
+    }
+    override toJSON(this: Any): Any {
+      const json = super.toJSON();
+      return withFields(BackForwardCacheRestoration.prototype, this, json);
+    }
+  }
+  entryInterface(BackForwardCacheRestoration, 'BackForwardCacheRestoration', [
+    'pageshowEventStart',
+    'pageshowEventEnd',
+  ]);
+
   class PerformanceLongAnimationFrameTiming extends PerformanceEntry {
     constructor(token?: Any) {
       super(token);
@@ -1057,10 +1173,15 @@ export function installResourceTiming(D: ResourceTimingDeps): {
 
   return {
     interfaces: {
+      BackForwardCacheRestoration,
       Performance,
       PerformanceEntry,
       PerformanceMark,
       PerformanceMeasure,
+      PerformanceNavigationTiming,
+      PerformanceTimingConfidence,
+      NotRestoredReasons,
+      NotRestoredReasonDetails,
       PerformancePaintTiming,
       VisibilityStateEntry,
       LargestContentfulPaint,
@@ -1081,11 +1202,23 @@ export function installResourceTiming(D: ResourceTimingDeps): {
         performanceObject = new Performance(KEY);
         return performanceObject;
       },
-      numbered,
       buffer: () => primary,
       // one waiting for room is dropped until a full event's listener makes it
       dropped: () => dropped + secondary.length,
       serverTimings,
+      navigation(record, kept) {
+        const entry = new PerformanceNavigationTiming(KEY);
+        record.entryType = 'navigation';
+        record.notRestoredReasons = kept && notRestored(kept);
+        // nothing here makes one document's times stand for less than
+        // another's, and nothing is randomized
+        record.confidence = slotted(PerformanceTimingConfidence, {
+          randomizedTriggerRate: 0,
+          value: 'high',
+        });
+        slots.set(entry, record);
+        return entry;
+      },
       made(record) {
         const entry = new PerformanceResourceTiming(KEY);
         const metrics = serverTimings(record.serverTiming as Any[]);
@@ -1114,6 +1247,16 @@ export function installResourceTiming(D: ResourceTimingDeps): {
           duration: 0,
           paintTime,
           presentationTime: null,
+        });
+        return entry;
+      },
+      restoration(record) {
+        const entry = new BackForwardCacheRestoration(KEY);
+        slots.set(entry, {
+          name: '',
+          entryType: 'back-forward-cache-restoration',
+          duration: 0,
+          ...record,
         });
         return entry;
       },

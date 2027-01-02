@@ -217,3 +217,16 @@ test('an observed update asks the view for no layout an unobserved one does not'
     alone,
   );
 });
+
+test('a long task before anyone observed is a frame of its own, in the timeline and for an observer that asks for what was', async () => {
+  const page = await scriptedPage(
+    `<script>${BUSY}
+     setTimeout(function () { busy(70); setTimeout(function () {
+       var kept = performance.getEntriesByType('long-animation-frame').filter(function (e) { return e.duration >= 70; });
+       new PerformanceObserver(function (l) {
+         console.log('out ' + [kept.length > 0, performance.getEntries().includes(kept[0]), l.getEntries().includes(kept[0]), kept[0].scripts.length, kept[0].blockingDuration >= 20]);
+       }).observe({ type: 'long-animation-frame', buffered: true });
+     }, 30); }, 20);</script>`,
+  );
+  assert.equal(await page.until('out '), 'true,true,true,0,true');
+});

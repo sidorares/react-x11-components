@@ -20,6 +20,10 @@ export interface TrustedTypesDeps {
   host(op: string, a?: unknown, b?: unknown, c?: unknown): unknown;
   /** Whether an attribute's name is one of an event handler's. */
   eventHandler(name: string): boolean;
+  /** A `Sanitizer` of its own for one an insertion's options name, by a
+   *  configuration, a preset or another: what a policy is handed, whose
+   *  changes to it are its answer's and not the page's. */
+  sanitizer(named: unknown): unknown;
 }
 
 export function installTrustedTypes(deps: TrustedTypesDeps) {
@@ -121,6 +125,16 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
       if (token !== TOKEN) throw new TypeError('Illegal constructor');
     }
   }
+  /** The options a policy is asked of: its own copy, with a `Sanitizer` of
+   *  what they name for one. */
+  const optionsGiven = (options: Any): Any => {
+    const given: Any = {};
+    if (options === undefined || options === null) return given;
+    const { runScripts, sanitizer } = options;
+    if (runScripts !== undefined) given.runScripts = !!runScripts;
+    if (sanitizer !== undefined) given.sanitizer = deps.sanitizer(sanitizer);
+    return given;
+  };
   /** What a policy's `createParserOptions` answered, as the options an
    *  insertion takes: a dictionary, so anything but an object is none. */
   const parserOptionsFrom = (answer: Any, policy: string): Any => {
@@ -207,11 +221,7 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
           `Failed to execute 'createParserOptions' on 'TrustedTypePolicy': Policy ${p.name}'s TrustedTypePolicyOptions did not specify a 'createParserOptions' member.`,
         );
       }
-      const answer = fn.call(
-        undefined,
-        options === undefined || options === null ? {} : options,
-        ...args,
-      );
+      const answer = fn.call(undefined, optionsGiven(options), ...args);
       const value = new TrustedHTMLParserOptions(TOKEN);
       PARSER_OPTIONS.set(value, parserOptionsFrom(answer, p.name));
       return value;
@@ -483,6 +493,8 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
     sink: string,
     /** Whether the insertion runs scripts where its options say so. */
     runs = true,
+    /** Whether its markup comes as a stream, which nothing vets after. */
+    streams = false,
   ): { options: Any; vetted: boolean } => {
     if (options !== null && typeof options === 'object') {
       const held = PARSER_OPTIONS.get(options);
@@ -493,12 +505,20 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
     const p = own ? POLICIES.get(own) : null;
     const fn = p?.createParserOptions;
     if (fn) {
+      const given: Any = optionsGiven(options);
+      given.runScripts = runs && !!given.runScripts;
       const answer = fn.call(
         undefined,
-        options === undefined || options === null ? {} : options,
+        given,
         'TrustedHTMLParserOptions',
         sink,
       );
+      if (
+        (answer === null || answer === undefined) &&
+        deps.host('csp', 'ttSink', sink, '') === true
+      ) {
+        return { options, vetted: false };
+      }
       return { options: parserOptionsFrom(answer, p.name), vetted: true };
     }
     const asksToSanitize = (sanitizer: Any): boolean => {
@@ -511,13 +531,14 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
       return false;
     };
     const asks =
-      options !== undefined &&
-      options !== null &&
-      typeof options === 'object' &&
-      (asksToSanitize(options.sanitizer) || (runs && !!options.runScripts));
+      streams ||
+      (options !== undefined &&
+        options !== null &&
+        typeof options === 'object' &&
+        (asksToSanitize(options.sanitizer) || (runs && !!options.runScripts)));
     if (asks && deps.host('csp', 'ttSink', sink, '') !== true) {
       throw new TypeError(
-        `${sink}: This document requires 'TrustedHTMLParserOptions' for options that sanitize or run scripts.`,
+        `${sink}: This document requires 'TrustedHTMLParserOptions'${streams ? '' : ' for options that sanitize or run scripts'}.`,
       );
     }
     return { options, vetted: false };

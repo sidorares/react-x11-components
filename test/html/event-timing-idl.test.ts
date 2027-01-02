@@ -44,13 +44,14 @@ afterEach(cleanup);
         '  ["now", "timeOrigin", "getEntries", "getEntriesByType", "getEntriesByName", "timing", "navigation", "toJSON"].every(enumerable(P)),' +
         '  ["observe", "disconnect", "takeRecords"].every(enumerable(PerformanceObserver.prototype)),' +
         '  threw(function () { performance.getEntriesByType(); }), threw(function () { P.now.call({}); }), threw(function () { P.timeOrigin; }),' +
+        '  threw(function () { PerformanceObserver.prototype.disconnect.call({}); }), threw(function () { PerformanceObserver.prototype.takeRecords.call({}); }),' +
         '  a.id !== b.id, a.navigationId > 0, a.toJSON().navigationId === a.navigationId,' +
         '  performance.getEntries().every(function (e) { return e.navigationId === a.navigationId; })].join("|"));' +
         '</script>',
     );
     assert.equal(
       await page.until('out'),
-      '0|0|1|0|true|true|TypeError|TypeError|TypeError|true|true|true|true',
+      '0|0|1|0|true|true|TypeError|TypeError|TypeError|TypeError|TypeError|true|true|true|true',
     );
   },
 );

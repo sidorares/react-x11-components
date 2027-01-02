@@ -181,3 +181,31 @@ test("an @import's and a src's request URL modifiers read back in the grammar's 
     ].join('|'),
   );
 });
+
+test('URLPattern orders two patterns by a component, and writes one from its groups', async (t) => {
+  if (!('URLPattern' in globalThis)) return t.skip('no URLPattern here');
+  assert.equal(
+    await said(`
+      const at = (pathname) => new URLPattern({ pathname });
+      const by = (a, b) => URLPattern.compareComponent('pathname', at(a), at(b));
+      const out = [
+        by('/foo/a', '/foo/b'),
+        by('/foo/bar', '/foo/:bar'),
+        by('/foo/:bar', '/foo/*'),
+        by('/foo/{bar}+', '/foo/{bar}?'),
+        by('/foo/:a', '/foo/:b'),
+        by('/foo/', '/foo/*'),
+        at('/a/:b/c:d').generate('pathname', { b: 'x y', d: 'z' }),
+      ];
+      const fails = (f) => { try { f(); return 'made'; } catch (e) { return e.name; } };
+      out.push(
+        fails(() => at('/:a').generate('pathname', {})),
+        fails(() => at('/:a').generate('pathname', { a: 'b/c' })),
+        fails(() => at('/*').generate('pathname', { 0: 'b' })),
+        fails(() => at('/a').generate('path', {})),
+      );
+      console.log('out ' + out.join('|'));
+    `),
+    '-1|1|1|1|0|1|/a/x%20y/cz|TypeError|TypeError|TypeError|TypeError',
+  );
+});

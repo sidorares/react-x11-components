@@ -30,6 +30,7 @@ import type { HtmlNavigationSource } from '../popups.js';
 declare const crypto: { randomUUID?(): string } | undefined;
 declare const URL: UrlClass;
 declare const queueMicrotask: (fn: () => void) => void;
+declare const performance: { now(): number };
 
 /** How a document came to be shown (the Navigation API's
  *  `NavigationType`). */
@@ -175,6 +176,18 @@ export interface TextDirectiveSent {
 
 /** What a document shown with a session came to: the entry it is at, how
  *  it got there, the entry it left, and which number its document is. */
+/** Why a document could not be shown again as it was left (HTML 7.4.1's
+ *  "not restored reasons"), with those of its frames' documents. All but
+ *  `src`, `id` and `name` are null for a frame's of another origin. */
+export interface NotRestored {
+  url: string | null;
+  src: string | null;
+  id: string | null;
+  name: string | null;
+  reasons: string[] | null;
+  children: NotRestored[] | null;
+}
+
 export interface SessionArrival {
   session: HtmlSessionHistory;
   type: HtmlNavigationType;
@@ -203,6 +216,13 @@ export interface SessionArrival {
    *  where the entry lets it (`carriesActivation`): whose the document and
    *  the entry's initiator are, which the runner holds its own origin to. */
   activation?: ActivationSent;
+  /** What kept the entry's document from being shown again as it was left,
+   *  for a step back to it that loaded it again. */
+  notRestored?: NotRestored;
+  /** When the document shown before unloaded, on this thread's clock, where
+   *  it did and the way here let its successor know (Navigation Timing 2,
+   *  `unloadEventStart`). */
+  unloaded?: { start: number; end: number };
 }
 
 /** What a document that goes had, and how its successor came, by which its
@@ -278,6 +298,8 @@ export interface LiveHandlers {
   /** Shown again from the cache: the session as it is now
    *  (`sessionView`), as JSON. */
   reactivate?(view: string): void;
+  /** What would keep the document out of the cache as it stands. */
+  notRestored?(): NotRestored;
   /** Let go from the cache, as it is. */
   destroy?(): void;
 }
@@ -333,6 +355,9 @@ interface SessionState {
   /** Who sent the window to each document and whether it came across
    *  origins (`ActivationSent`), by its number. */
   opened: Map<number, { initiator: string; latched: boolean }>;
+  /** What kept each document it did not keep from being kept, by its
+   *  number, as it was last left. */
+  notRestored: Map<number, NotRestored>;
 }
 
 const STATES = new WeakMap<HtmlSessionHistory, SessionState>();
@@ -356,6 +381,7 @@ function stateOf(session: HtmlSessionHistory): SessionState {
       initiators: new Map(),
       sources: new Map(),
       opened: new Map(),
+      notRestored: new Map(),
     };
     STATES.set(session, state);
   }
@@ -791,7 +817,21 @@ export function arriveAt(
   }
   const leaving = state.live;
   state.live = null;
-  swapOut(state, leaving, entry, type, crossed);
+  // read before the one shown goes, which may be of this very entry
+  const why =
+    type === 'traverse' && !redirects.length
+      ? state.notRestored.get(entry.doc)
+      : undefined;
+  if (why) arrival.notRestored = why;
+  const start = performance.now();
+  if (
+    swapOut(state, leaving, entry, type, crossed) &&
+    !redirects.some((hop) => originOf(hop.url) !== originOf(address)) &&
+    originOf(leaving!.arrival.entry.url) === originOf(address) &&
+    originOf(address) !== 'null'
+  ) {
+    arrival.unloaded = { start, end: performance.now() };
+  }
   changed(state);
   return arrival;
 }
@@ -879,6 +919,7 @@ function leave(
  * The document shown before tells where it goes, and goes — or, where the
  * session would keep it and it may be kept, is frozen and kept: one an
  * entry is still of, and not one a reload makes again under its number.
+ * Answers whether it unloaded.
  */
 function swapOut(
   state: SessionState,
@@ -886,8 +927,8 @@ function swapOut(
   entry: SessionRecord,
   type: HtmlNavigationType,
   crossed = false,
-): void {
-  if (!leaving) return;
+): boolean {
+  if (!leaving) return false;
   // what the document that goes is told of the one shown in its place: the
   // entry, where it is of its origin and came by no other on its way, and
   // else only that it goes
@@ -898,6 +939,7 @@ function swapOut(
     state.cache > 0 &&
     doc !== entry.doc &&
     state.entries.some((e) => e.doc === doc);
+  const why = leaving.notRestored?.();
   const kept = leaving.swap(
     near
       ? {
@@ -910,10 +952,13 @@ function swapOut(
       : { type },
     keep,
   );
+  if (why) state.notRestored.set(doc, why);
   if (keep && kept === true) {
     state.kept.delete(doc);
     state.kept.set(doc, leaving);
+    return false;
   }
+  return true;
 }
 
 /**

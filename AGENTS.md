@@ -7076,6 +7076,9 @@ A box moved only where its starting point is elsewhere both in the viewport
 and in its layout, which is what leaves a scroll and a transform out: anything
 new that moves a box after its layout is taken off in `shownBoxes`' `dx` and
 `dy`, or a page is told of a shift for it.
+A scroll counts in `sx` and `sy` beside them: the earlier picture is moved by
+the scroll there has been since before the two are compared, so a box moved and
+scrolled in one frame is judged by what layout did alone.
 
 **A page's `Profiler` shows a frame only where the runtime says its script ran
 in the page's own realm** (`scripts/profiler.ts`). The runtime samples the
@@ -7096,7 +7099,9 @@ got to (`frameAt`), and the view its style and layout (`timeWork`). A frame
 ends with its update, or with a task that asked for none.
 **Anything new that calls a function of the page's from a task goes between
 `noteFrom` and `noteScript`**, or its time is told as a promise's reactions.
-Unobserved, each of these is a look at one flag, and has to stay so.
+Unobserved, each of these is a look at one flag, and has to stay so; what such
+a page's timeline has is an entry for each task of 50 ms, made from the task
+alone (`_unwatchedFrame`).
 **And an observer changes nothing a page can see**: no note lays anything
 out, or runs a getter or a proxy's trap of the page's to name a callback.
 A layout made in the update for its times styled the document ahead of the
@@ -10071,6 +10076,9 @@ closes a way out a DOM binding opens by accident:
   The sanitize is a walk of the tree the parser made, where the HTML
   standard now sanitizes as it parses; the two differ only where the
   adoption agency or foster parenting would have moved what was removed.
+  A declarative shadow root is attached by then, so the template that declared
+  it is judged from what the parser kept of it (`declaredShadow`) and put back
+  where the configuration would have left it a template.
 - **A muted script's rejections are dropped by order** (`quiet` in
   `engine.ts`). The runtime tells unhandled rejections after the task, in the
   order they happened, on Node and on Bun alike, so a muted script runs between

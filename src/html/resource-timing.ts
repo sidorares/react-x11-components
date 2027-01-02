@@ -61,6 +61,9 @@ export interface ResourceClock {
    *  its entry tells of (HTML 4.6.7.12, "consume a preloaded resource"):
    *  no fetch of its own, and no entry. */
   preloaded?: boolean;
+  /** Its request named no referrer (`no-referrer`), and so no origin that a
+   *  redirect could let see it. */
+  unreferred?: boolean;
 }
 
 /** What the request was, which the entry is read under. */
@@ -583,8 +586,8 @@ export type NavigationFields = Pick<
  * fetch was stamped on (Navigation Timing 2, 4): the response it came in is
  * the document's own, whatever origin the way to it went through, so its
  * times are the page's; the redirects before it say when they were and how
- * many only where every one of them was of the document's origin, and are
- * 0 where any was not. Null for a fetch that stamped no hop.
+ * many only where every one of them was of the document's origin or let it
+ * see (`Timing-Allow-Origin`), and are 0 where any did not. Null for a fetch that stamped no hop.
  */
 export function navigationFields(
   clock: ResourceClock,
@@ -598,10 +601,18 @@ export function navigationFields(
   const own =
     redirected &&
     origin !== 'null' &&
-    hops.every((hop) => originOf(hop.url) === origin);
+    (hops.every((hop) => originOf(hop.url) === origin) ||
+      // once one of them was of another, each redirect has to let it see,
+      // the document's own origin's as well
+      (!clock.unreferred &&
+        hops
+          .slice(0, -1)
+          .every((hop) => timingAllowed(hop, origin, false, false, false))));
   const final = resourceEntry(
     {
       ...clock,
+      // a body still arriving has no end, and the response had its start
+      end: clock.end ?? last.answered ?? clock.start,
       start: redirected ? last.sent : clock.start,
       hops: [last],
     },
@@ -626,7 +637,7 @@ export function navigationFields(
     firstInterimResponseStart: final.firstInterimResponseStart,
     finalResponseHeadersStart: final.finalResponseHeadersStart,
     responseStart: final.responseStart,
-    responseEnd: final.responseEnd,
+    responseEnd: clock.end === undefined ? 0 : final.responseEnd,
     transferSize: final.transferSize,
     encodedBodySize: final.encodedBodySize,
     decodedBodySize: final.decodedBodySize,

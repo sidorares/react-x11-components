@@ -653,3 +653,12 @@ test('an animation of pathLength is read as the property it presents', async () 
   );
   assert.deepEqual(out, ['100px', '125px', '200px']);
 });
+
+test('an animation of xlink:href moves nothing of an element with an href, and the href of one without', async () => {
+  const out = await atLoad(
+    `<a id="a" href="#x"><set attributeName="xlink:href" to="#to"/></a>
+     <a id="b" xlink:href="#x"><set attributeName="xlink:href" to="#to"/></a>`,
+    `at(1); return [$('a').href.animVal, $('b').href.animVal];`,
+  );
+  assert.deepEqual(out, ['#x', '#to']);
+});

@@ -389,6 +389,9 @@ when:
     A page that observes none has none of its boxes looked at, so `buffered`
     answers what came since a page first observed them, where a browser has
     them from the page's start.
+    A scroll in the same frame is no part of how far a box moved, a box with
+    nothing in it and nothing to paint is no shift, and a text counts as the
+    line boxes it is on.
   - **A `Profiler`** (JS Self-Profiling) samples the page's own JavaScript, where
     its response says `Document-Policy: js-profiling`, or `js-profiling-mode=eager`
     or `lazy`.
@@ -404,6 +407,9 @@ when:
     observer on too: a rendering update and the tasks before it that took 50 ms
     or more, with each script of 5 ms or more, what called it, and the style and
     layout it forced.
+    A task of 50 ms before then is an entry too, for the timeline and a
+    `buffered` observer, which says when it was and how long and names no
+    script.
     A script file has its URL; a callback has its function's name and no
     `sourceURL`, since the runtime does not say where a function is from.
     What the window does after the update, its paint and any style and layout
@@ -1826,9 +1832,9 @@ realm and every kind of worker. Node and Bun both have one, and where the runtim
 has none, a page has no `URLPattern` either. A pattern crosses as what it was made
 of, and the host keeps the 256 it was last asked about. A page reads its parts,
 `hasRegExpGroups`, `test()` and `exec()` from its own realm's objects, and the
-`TypeError` a bad pattern throws is its own realm's too. The tentative
-`URLPattern.compareComponent` and `generate()` are not there, since neither
-runtime has them.
+`TypeError` a bad pattern throws is its own realm's too.
+`URLPattern.compareComponent` and `generate()`, which neither runtime has, are
+this package's, over a pattern's text.
 
 **A page's streams are the standard's** (WHATWG Streams): readable
 streams of chunks and of bytes, a reader that brings its own buffer
@@ -2594,9 +2600,12 @@ them, and to another peer the host can reach.
   with `registerProcessor`, `AudioWorkletProcessor`, `sampleRate` and the
   clock, or `registerPaint`, and nothing else. Its `eval` is refused natively
   where an enforced policy refuses the page's, and its `import()` always is.
+  What a module imports is asked for with that module as its referrer, under
+  the policy its own response set, and resolved against where it landed.
   The promise is settled a task after the graph has run: an `AbortError`
   where a module of it did not come, a `SyntaxError` where one did not
-  compile, and resolved whatever its code threw. A module of a blob URL the
+  compile, a `TypeError` where one names a module by a bare name, and
+  resolved whatever its code threw. A module of a blob URL the
   page made is read from the page, where the blob's type is a script's.
   `registerProcessor` checks what Web Audio checks — a name not yet had, a
   constructor, and `parameterDescriptors` an iterable whose names are its
@@ -3698,6 +3707,13 @@ shown again.
 One that leaves a socket open goes instead, the socket closed with 1001: it
 has heard `pagehide` with `persisted` true and hears no `unload`, as HTML
 has it.
+One loaded again by a step back says what kept it out in its navigation
+entry's `notRestoredReasons`, with each frame of its origin's own reasons and
+`masked` for another origin's.
+Nor is a document kept whose parse a script stopped or whose response was an
+error.
+A document shown again has a `back-forward-cache-restoration` entry, and a new
+`navigationId`.
 A WebTransport
 session does not keep it out, as its spec has it and as Chrome and Safari
 Technology Preview do, where Firefox does not pass WPT's test of it: the
@@ -4071,13 +4087,20 @@ never run a script.
 The `Unsafe` forms are Trusted Types sinks, sanitize only where one is named,
 and run what they put in where `runScripts` is true.
 A stream's parser is the host's (`streamingFragment`), and each chunk puts in
-what it settled: every top-level node but a last one still open, or a text still
-growing, which comes in once it is closed, with the next node or at `close()`.
-That is coarser than a browser, which puts nodes in as they are parsed.
+what it read: an open element goes in with its start tag and is filled where
+it is, and a text goes on the end of the one before it, as a browser's parser
+has them.
+What a sanitizer is to judge waits for the end of its outermost element, and so
+does a script, which runs as it closes, before what comes after it is read.
 A stream before a child errors with `HierarchyRequestError` once that child
 has moved, and `streamHTML` empties its node as it is called.
-`runScripts` takes no `TrustedHTMLParserOptions` yet, and a stream's
-`Unsafe` form asks no policy for its parser options.
+Where its scripts run, a stream reads no further than a script with a source
+until that script has run, though the write that held it is settled.
+Its `defer` scripts and its modules run once it has closed, and an abort runs
+none of them.
+Where Trusted Types are required, an `Unsafe` stream takes only a
+`TrustedHTMLParserOptions`, or what the default policy's `createParserOptions`
+makes of its options.
 
 **A `<template for>` patches the markers it names** (WICG's declarative
 partial updates, out-of-order streaming).
