@@ -53431,6 +53431,7 @@ export function installDom(
   };
   class PerformanceObserver {
     static readonly supportedEntryTypes = [
+      'back-forward-cache-restoration',
       'container',
       'element',
       'event',
@@ -53566,13 +53567,17 @@ export function installDom(
       }
     }
     disconnect(): void {
+      if (!this || !(this as Any)._types) {
+        throw new TypeError('Illegal invocation');
+      }
       observers.delete(this);
       this._queue = [];
       // and forgets the types it heard, though not which way it was told
       this._types = new Set();
     }
     takeRecords(): Any[] {
-      const taken = this._queue;
+      const taken = this?._queue;
+      if (!taken) throw new TypeError('Illegal invocation');
       this._queue = [];
       return taken;
     }
@@ -56872,6 +56877,7 @@ export function installDom(
     'PerformancePaintTiming',
     // and the page's visibility (HTML 6.2)
     'VisibilityStateEntry',
+    'BackForwardCacheRestoration',
     // Event Timing 1's (`[Exposed=Window]`)
     'PerformanceEventTiming',
     'EventCounts',
@@ -70211,7 +70217,7 @@ export function installDom(
   /** A document and its frames shown again from the back-forward cache
    *  (HTML 7.4.6.3, "reactivate a document"): `pageshow` with `persisted`
    *  true and the visibility visible, the document before its frames. */
-  const showTree = (doc: Any, target: Any): void => {
+  const showTree = (doc: Any, target: Any, from?: number): void => {
     if (doc === document) navigationId += 1;
     for (const [d, at] of documentTree(doc, target)) {
       if (d._unloaded) continue;
@@ -70226,6 +70232,7 @@ export function installDom(
       }
       if (!d._pageShowing) {
         d._pageShowing = true;
+        const pageshowEventStart = now();
         dispatchOverridden(
           at,
           d,
@@ -70237,6 +70244,15 @@ export function installDom(
             }),
           ),
         );
+        if (d === document && from !== undefined) {
+          noteEntry(
+            resourceTiming.internals.restoration({
+              startTime: from,
+              pageshowEventStart,
+              pageshowEventEnd: now(),
+            }),
+          );
+        }
       }
     }
   };
@@ -84805,6 +84821,7 @@ export function installDom(
   // engine thawed (`ScriptRunner.reactivate`): the session as it is now,
   // `pageshow`, and `pagereveal` at its next frame
   entry('__reactivate', () => {
+    const startTime = now();
     const [seed] = input() ?? [];
     let disposed = (): void => {};
     if (seed && typeof seed === 'object') {
@@ -84814,7 +84831,7 @@ export function installDom(
       reseedSession(s, seed);
       disposed = reseedSteps(s, steps, left);
     }
-    showTree(document, windowTarget);
+    showTree(document, windowTarget, startTime);
     disposed();
     revealOwed = true;
     wantFrame();

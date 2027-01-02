@@ -138,7 +138,9 @@ export function allowsAttribute(
     ANIMATING.has(elementName) &&
     local === 'attributeName' &&
     namespace === null &&
-    (value === 'href' || value === 'xlink:href')
+    // whatever its prefix, since what one stands for where it lands is
+    // nothing a parse can say
+    /^([^:]+:)?href$/.test(value)
   ) {
     return false;
   }

@@ -1651,3 +1651,24 @@ test('a document whose parse a script stopped, or that came in an error, is not 
     [{ reason: 'parser-aborted' }],
   ]);
 });
+
+test('a document shown again has an entry of it, with an id of its own navigation', async () => {
+  const doc = await tab(
+    { 'a.html': page('a'), 'b.html': page('b') },
+    `${SITE}a.html`,
+    3,
+  );
+  await until(doc, 'a pageshow false 1');
+  doc.run(
+    'window.was = performance.mark("x").navigationId; say("none " + performance.getEntriesByType("back-forward-cache-restoration").length); location.href = "b.html";',
+  );
+  await until(doc, 'b pageshow false 1');
+  doc.run('history.back();');
+  await until(doc, 'a pageshow true 1');
+  await settle();
+  doc.run(
+    'var e = performance.getEntriesByType("back-forward-cache-restoration"); say("entry " + [e.length, e[0] instanceof BackForwardCacheRestoration, e[0].name === "", e[0].navigationId !== was, e[0].startTime <= e[0].pageshowEventStart, e[0].pageshowEventStart <= e[0].pageshowEventEnd, "pageshowEventEnd" in e[0].toJSON()]);',
+  );
+  await until(doc, 'a entry 1,true,true,true,true,true,true');
+  assert.ok(doc.logs.includes('a none 0'));
+});

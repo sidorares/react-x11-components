@@ -312,3 +312,14 @@ scripted(
     page.unmount();
   },
 );
+
+test('sanitizeNodes: no animation of an href is kept, whatever its prefix', () => {
+  const nodes = parseFragment(
+    '<svg><set attributeName="y:href"></set><set attributeName="a:href:b"></set></svg>',
+  );
+  const kept = sanitizeNodes(nodes, { comments: false, javascriptURLs: false });
+  assert.equal(
+    getOuterHTML(kept),
+    '<svg><set/><set attributeName="a:href:b"/></svg>',
+  );
+});

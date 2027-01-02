@@ -65,6 +65,13 @@ export function installResourceTiming(D: ResourceTimingDeps): {
     /** A Paint Timing entry, `first-paint` or `first-contentful-paint`,
      *  marked at a rendering update's time. */
     paint(name: string, paintTime: number): unknown;
+    /** The document shown again from the back-forward cache (Performance
+     *  Timeline 2's navigation ids, tentative). */
+    restoration(record: {
+      startTime: number;
+      pageshowEventStart: number;
+      pageshowEventEnd: number;
+    }): unknown;
     /** A `VisibilityStateEntry` (HTML 6.2). */
     visibility(name: string, startTime: number): unknown;
     /** A Largest Contentful Paint entry, at a rendering update's time:
@@ -808,6 +815,22 @@ export function installResourceTiming(D: ResourceTimingDeps): {
   Object.defineProperty(LayoutShiftAttribution, 'length', { value: 0 });
   /** Long Animation Frames: what a page's tasks since its last rendering
    *  update took, with the update they came before, and the scripts in it. */
+  /** When a document came back from the back-forward cache, and how long
+   *  its `pageshow` took. */
+  class BackForwardCacheRestoration extends PerformanceEntry {
+    constructor(token?: Any) {
+      super(token);
+    }
+    override toJSON(this: Any): Any {
+      const json = super.toJSON();
+      return withFields(BackForwardCacheRestoration.prototype, this, json);
+    }
+  }
+  entryInterface(BackForwardCacheRestoration, 'BackForwardCacheRestoration', [
+    'pageshowEventStart',
+    'pageshowEventEnd',
+  ]);
+
   class PerformanceLongAnimationFrameTiming extends PerformanceEntry {
     constructor(token?: Any) {
       super(token);
@@ -1150,6 +1173,7 @@ export function installResourceTiming(D: ResourceTimingDeps): {
 
   return {
     interfaces: {
+      BackForwardCacheRestoration,
       Performance,
       PerformanceEntry,
       PerformanceMark,
@@ -1223,6 +1247,16 @@ export function installResourceTiming(D: ResourceTimingDeps): {
           duration: 0,
           paintTime,
           presentationTime: null,
+        });
+        return entry;
+      },
+      restoration(record) {
+        const entry = new BackForwardCacheRestoration(KEY);
+        slots.set(entry, {
+          name: '',
+          entryType: 'back-forward-cache-restoration',
+          duration: 0,
+          ...record,
         });
         return entry;
       },

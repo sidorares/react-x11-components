@@ -1774,8 +1774,10 @@ export function installSmil(deps: SmilDeps): SmilInstall {
     if (attr === null) return null;
     attr = attr.trim();
     if (!attr) return null;
-    if (attr.startsWith('xlink:')) attr = attr === 'xlink:href' ? 'href' : attr;
-    if (attr.includes(':')) return null;
+    if (attr === 'xlink:href') {
+      // which an element with an `href` has nothing of (SVG 2, 5.15)
+      if (!target || getAttr(target, 'href') === null) attr = 'href';
+    } else if (attr.includes(':')) return null;
     // `attributeType` says nothing any more (SVG Animations 2)
     if (tag === 'animateTransform') {
       if (!TRANSFORM_ATTRS.has(attr)) return null;
