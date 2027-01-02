@@ -4,14 +4,9 @@
 // holds the rest.
 import assert from 'node:assert/strict';
 import { afterEach, test as nodeTest } from 'node:test';
-import {
-  act,
-  cleanup,
-  fireEvent,
-  screen,
-  type DrawnNode,
-} from 'react-x11/test';
+import { act, cleanup, fireEvent, screen } from 'react-x11/test';
 
+import type { DrawnNode } from 'react-x11';
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import type { HtmlViewNode } from '../../src/html/node.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
