@@ -73966,6 +73966,15 @@ export function installDom(
     deleteByCut: 'delete',
     insertParagraph: 'insertparagraph',
     insertLineBreak: 'insertlinebreak',
+    formatBold: 'bold',
+    formatItalic: 'italic',
+    formatUnderline: 'underline',
+  };
+  /** The edit a letter with the primary modifier is in a rich host. */
+  const STYLE_CHORDS: Record<string, string | undefined> = {
+    b: 'formatBold',
+    i: 'formatItalic',
+    u: 'formatUnderline',
   };
   const editedByCommand = (host: Any, inputType: string): boolean => {
     const name = KEY_COMMANDS[inputType];
@@ -74863,10 +74872,56 @@ export function installDom(
     ];
     if (range.collapsed && inputType.startsWith('delete')) {
       const back = inputType.endsWith('Backward');
-      const unit = unitBeside(host, keepsLines(host), sc, so, back, false);
+      const word = /^deleteWord/.test(inputType)
+        ? editSelection._moved(back ? 'backward' : 'forward', 'word')
+        : null;
+      if (word) {
+        if (back) [sc, so] = word;
+        else [ec, eo] = word;
+        return [
+          new StaticRange({
+            startContainer: sc,
+            startOffset: so,
+            endContainer: ec,
+            endOffset: eo,
+          }),
+        ];
+      }
+      const keeps = keepsLines(host);
+      let unit = unitBeside(host, keeps, sc, so, back, false);
       if (!unit) return [];
-      [sc, so] = pointBy(unit, false);
-      [ec, eo] = pointBy(unit, true);
+      // the break that only holds its line's end is no character of its own:
+      // forward from it is the next block
+      const onLine = (br: EditUnit): boolean => {
+        const [n, o] = pointBy(br, false);
+        const before = unitBeside(host, keeps, n, o, true, true);
+        return !!before && !breaksLine(before, keeps);
+      };
+      const held =
+        !back &&
+        breaksLine(unit, keeps) &&
+        onLine(unit) &&
+        endsBlock(host, keeps, unit);
+      const past = held
+        ? unitBeside(host, keeps, ...pointBy(unit, true), false, false)
+        : null;
+      // from a block's edge a delete takes no letter and joins two blocks:
+      // what goes is what is between the end of one and the start of the
+      // other (Input Events 2, 4.1.3)
+      const joined = past ?? unit;
+      if (
+        // the break of a line with nothing else on it is what goes
+        (breaksLine(joined, keeps) ? onLine(joined) : 'text' in joined) &&
+        (past || !unitBeside(host, keeps, sc, so, back, true))
+      ) {
+        unit = joined;
+        if (back) {
+          [sc, so] = pointBy(unit, !breaksLine(unit, keeps));
+        } else [ec, eo] = pointBy(unit, false);
+      } else {
+        [sc, so] = pointBy(unit, false);
+        [ec, eo] = pointBy(unit, true);
+      }
     }
     return [
       new StaticRange({
@@ -75036,10 +75091,16 @@ export function installDom(
     const key = String(e.key ?? '');
     if (key !== 'ArrowUp' && key !== 'ArrowDown') return false;
     if (e.ctrlKey || e.metaKey || e.altKey) return false;
+    numberStep(field, key === 'ArrowUp');
+    return true;
+  };
+  /** A number field stepped for the user, by an arrow key or a press on its
+   *  spin buttons, and the page told of it. */
+  const numberStep = (field: Any, up: boolean): boolean => {
     if (field.disabled || (field as Any).readOnly) return true;
     const old = field.value;
     try {
-      if (key === 'ArrowUp') field.stepUp();
+      if (up) field.stepUp();
       else field.stepDown();
     } catch {
       return true;
@@ -75208,6 +75269,34 @@ export function installDom(
     if (caretKey(host, key, e)) return true;
     const undoing = historyChord(e);
     if (undoing) return undoOrRedo(undoing, true) || true;
+    // all of the host, where the document's own would select the page around
+    // it, which no edit then reaches
+    if (
+      chord &&
+      !e.altKey &&
+      !e.shiftKey &&
+      (platform !== 'MacIntel' || e.metaKey)
+    ) {
+      const letter = key.toLowerCase();
+      if (letter === 'a') {
+        // from its first text to its last, where it starts and ends in one,
+        // as a browser sets a selection
+        let first = host.firstChild;
+        while (first?.firstChild) first = first.firstChild;
+        let last = host.lastChild;
+        while (last?.lastChild) last = last.lastChild;
+        if (first?.nodeType === 3 && last?.nodeType === 3) {
+          editSelection.setBaseAndExtent(first, 0, last, last.data.length);
+        } else editSelection.selectAllChildren(host);
+        return true;
+      }
+      // and the chords every browser styles a rich host's text by
+      const style = plainHost() ? undefined : STYLE_CHORDS[letter];
+      if (style) {
+        edit(host, style, null);
+        return true;
+      }
+    }
     // a chord deletes a word from a caret, and what is selected as a key
     // does
     if (chord && key !== 'Backspace' && key !== 'Delete') return false;
@@ -84283,6 +84372,13 @@ export function installDom(
       quietly(REQUEST_PICTURE.call(el));
     }
   };
+  // a press on a number field's spin buttons (`SpinField`, in `widgets.ts`)
+  entry('__stepField', () => {
+    const [id, up] = input();
+    const el = wrap(id);
+    if (el) numberStep(el, up === true);
+    return true;
+  });
   // a press in the bar of one of its media elements (`media-controls.ts`)
   entry('__mediaControl', () => {
     const [id, action] = input();

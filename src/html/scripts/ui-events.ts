@@ -900,7 +900,7 @@ export function installUIEvents(deps: UIEventDeps): UIEventInternals {
       // a page's own are the ranges it gave, until a change to the tree
       // moves one
       if (this._given) {
-        return this._given.map(([given, live]: [Any, Any]) => {
+        const ranges = this._given.map(([given, live]: [Any, Any]) => {
           const now = targetRanges.still(live) as Any;
           return now.startContainer === given.startContainer &&
             now.startOffset === given.startOffset &&
@@ -909,6 +909,9 @@ export function installUIEvents(deps: UIEventDeps): UIEventInternals {
             ? given
             : now;
         });
+        // a listener outside the shadow tree they are in is told of none
+        const at = (this as Any).currentTarget;
+        return at ? ranges.filter((r) => targetRanges.seen(r, at)) : ranges;
       }
       if (this._phase === 0) return [];
       const at = (this as Any).currentTarget;

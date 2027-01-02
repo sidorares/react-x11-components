@@ -2508,6 +2508,9 @@ async function perform(
       }
       if (type === 'pause') {
         lasts = Math.max(lasts, Math.min(Number(a.duration ?? 0), 2000));
+        // which the server's clock, what core counts a double click by, has
+        // to see go by
+        (server as unknown as { _time: number })._time += lasts;
       } else if (type === 'pointerMove' || type === 'scroll') {
         const x = Number(a.x ?? 0);
         const y = Number(a.y ?? 0);

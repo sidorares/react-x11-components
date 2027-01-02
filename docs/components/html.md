@@ -4764,7 +4764,11 @@ Chromium has it. `undo` and `redo` put back
 and make again the edits the commands and the keys made, a step each (typing
 one step until something else is done), keeping every node the page holds the
 node it was; Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y do the same, Cmd on a Mac, told
-as `historyUndo` and `historyRedo`. `copy` and `cut` are there where the
+as `historyUndo` and `historyRedo`.
+With the same modifier, A selects all of the host the caret is in, and B, I and
+U make the text of a rich one bold, italic or underlined, told as `formatBold`
+and its kin.
+`copy` and `cut` are there where the
 host handed a clipboard, under a user's press or key, and `paste` is not for a
 page to ask for. A document other than the window's, `createHTMLDocument`'s
 or a frame's with no realm of its own, edits nothing.
@@ -6378,6 +6382,11 @@ turns it into much the same arrow and I-beam as it hit-tests.
 A widget is a node of core's that names its own cursor, so each widget is
 handed its element's. A page's `cursor: not-allowed` on a field shows over
 it, and a class or an attribute that changes the cursor changes what shows.
+A number field shows its spin buttons at its line's end while the pointer is over it, as Chrome does.
+A press steps it by its `step`, within its `min` and `max`, and gives it the focus; where scripts run the page hears a `beforeinput` it can cancel, then `input` and `change`.
+They are not there on a disabled or a read-only field, at `appearance: textfield` or `none`, or where a rule for `::-webkit-inner-spin-button` takes its `appearance` or hides it.
+Holding one down steps it once.
+
 A file input's button shows its `::file-selector-button`'s (or
 `::-webkit-file-upload-button`'s) cursor, and the rest of the input shows
 the input's. Three widgets keep their own cursor until core takes one from
@@ -8276,6 +8285,8 @@ in the order Chromium has it, which is what WPT holds a browser to:
   document, its root and its body.
   A cancelled `touchstart` or `touchend` keeps the tap's mouse events and its
   `click` back.
+  A finger that has gone less than a tenth of an inch, 9.6px, is told as
+  `pointermove` and no `touchmove`, since it may be a tap yet.
   The move that would make the finger a pan is told as a `touchmove` first,
   and a page that cancels it keeps the finger a press to its release, as
   Chromium tells a touch before it scrolls.
@@ -8302,7 +8313,9 @@ character and no chord does, a `beforeinput` the page can cancel and Chromium's
 `textInput`, with the edit still to be made; the widget makes it, and its
 `input` says what it did (`inputType`, `data`). `getTargetRanges()` answers
 what an edit of an editing host will change for as long as its `beforeinput`
-is on its way, which is what ProseMirror, Slate and Lexical read. In a field
+is on its way, which is what ProseMirror, Slate and Lexical read.
+A delete from the edge of a block answers what is between the end of one block
+and the start of the other, and one of a word the word. In a field
 it answers nothing, as all three browsers have it.
 
 A click on a control's widget — a checkbox, a radio, a button — is the

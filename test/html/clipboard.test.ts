@@ -1025,3 +1025,86 @@ test('a write is told to a same-origin document in a realm of its own, and to an
     await cleanup();
   }
 });
+
+test('all of an editing host is selected by the chord, cut and pasted back', async () => {
+  // the document's own select-all took the page around the host as well, and
+  // the cut of that did nothing
+  const clipboard = memoryClipboard();
+  const shown = await page(
+    `<p>before</p><p id=e contenteditable><b>rich</b></p><p>after</p><script>
+      e.focus();
+      e.addEventListener('cut', () => console.log('cut', String(getSelection())));
+      e.addEventListener('input', (ev) => console.log(ev.inputType, e.innerHTML));
+    </script>`,
+    { clipboard },
+  );
+  await shown.settle();
+  await shown.chord('a');
+  await shown.chord('x');
+  assert.equal(await shown.until('cut'), 'rich');
+  assert.equal(await shown.until('deleteByCut'), '<br>');
+  await shown.chord('v');
+  assert.equal(await shown.until('insertFromPaste'), '<b>rich</b>');
+  assert.equal(clipboard.data['text/plain'], 'rich');
+});
+
+test('a rich host’s text is styled by the primary modifier and B, I or U, and a plain one’s is not', async () => {
+  const shown = await page(
+    `<p id=e contenteditable>abc</p><p id=plain contenteditable="plaintext-only">abc</p><script>
+      for (const n of [e, plain]) {
+        n.addEventListener('beforeinput', (ev) => {
+          const [r] = ev.getTargetRanges();
+          console.log(n.id + ' before', ev.inputType, r.startOffset, r.endOffset);
+        });
+        n.addEventListener('input', (ev) => console.log(n.id + ' ' + ev.inputType, n.innerHTML));
+      }
+      const all = (n) => { n.focus(); getSelection().selectAllChildren(n); };
+      plain.onkeyup = () => { all(e); console.log('turned'); };
+      all(plain);
+    </script>`,
+  );
+  await shown.settle();
+  await shown.chord('b');
+  await shown.until('turned');
+  await shown.chord('b');
+  assert.equal(await shown.until('e before'), 'formatBold 0 1');
+  assert.equal(await shown.until('e formatBold'), '<b>abc</b>');
+  await shown.chord('i');
+  assert.equal(await shown.until('e formatItalic'), '<i><b>abc</b></i>');
+  assert.ok(!shown.logs.some((l) => l.startsWith('log: plain')));
+});
+
+test('a delete from the edge of a block says what is between the two blocks it joins, and a word’s the word', async () => {
+  const shown = await page(
+    `<div id=e contenteditable><p>abc</p><p>def<br></p><p>ghi jkl</p></div><script>
+      const [a, d, g] = [...e.querySelectorAll('p')].map((p) => p.firstChild);
+      e.focus();
+      e.addEventListener('beforeinput', (ev) => {
+        ev.preventDefault();
+        const [r] = ev.getTargetRanges();
+        console.log(e.dataset.step, [r.startContainer.data, r.startOffset, r.endContainer.data, r.endOffset].join());
+      });
+      const at = (step, node, offset) => { e.dataset.step = step; getSelection().collapse(node, offset); };
+      const steps = [
+        () => at('forward', d, 3), () => at('within', d, 2), () => at('word', g, 7),
+      ];
+      e.onkeyup = (ev) => { if (ev.key === 'Backspace' || ev.key === 'Delete') steps.shift()?.(); };
+      at('back', d, 0);
+    </script>`,
+  );
+  const key = async (sym: number, modifiers: 'Control'[] = []) => {
+    await act(async () => {
+      fireEvent.key(sym, { modifiers });
+    });
+    await shown.settle();
+  };
+  await shown.settle();
+  await key(0xff08);
+  assert.equal(await shown.until('back'), 'abc,3,def,0');
+  await key(0xffff);
+  assert.equal(await shown.until('forward'), 'def,3,ghi jkl,0');
+  await key(0xff08);
+  assert.equal(await shown.until('within'), 'def,1,def,2');
+  await key(0xff08, ['Control']);
+  assert.equal(await shown.until('word'), 'ghi jkl,4,ghi jkl,7');
+});

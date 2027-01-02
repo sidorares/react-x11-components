@@ -1927,6 +1927,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     onControlChange,
     onSubmit,
     onPickFiles: props.onPickFiles,
+    onStep: props._onStep,
     onElementScroll: props.onElementScroll,
     onDomEvent,
     sandbox,

@@ -7594,3 +7594,92 @@ test("a ::checkmark whose content is one image is that image, at the box's own s
   assert.strictEqual(found.length, 2);
   assert.deepStrictEqual(rect(found[1]), rect(found[0]));
 });
+
+/** Press a number field's spin button, up or down, through the pointer. */
+async function spin(
+  box: { x: number; y: number; width: number; height: number },
+  up: boolean,
+): Promise<void> {
+  const doc = screen.all((n) => n.kind === 'htmlview')[0] as DrawnNode;
+  const at = {
+    dx: box.x + box.width - 9 - doc.abs.width / 2,
+    dy: box.y + (box.height * (up ? 1 : 3)) / 4 - doc.abs.height / 2,
+  };
+  // the buttons come as the pointer is over the field
+  await userEvent.hover(doc, { ...at, dx: at.dx - 30 });
+  await act();
+  await userEvent.click(doc, at);
+  await act();
+}
+
+test('a number field’s spin buttons step it as they are pressed, and a page hears beforeinput, input and change', async () => {
+  // WPT's input-events-spin-button-click-on-number-input and its kin
+  const page = await scriptedPage(
+    `<style>input{display:block;margin:0;box-sizing:border-box;width:100px;height:24px}</style>
+     <input id=a type=number value=5 max=6><input id=b type=number value=1>
+     <script>
+       for (const el of [a, b])
+         for (const n of ['beforeinput', 'input', 'change'])
+           el.addEventListener(n, () => console.log(el.id, n, el.value));
+       b.addEventListener('beforeinput', (e) => e.preventDefault());
+       onmouseup = () => console.log('up', document.activeElement.id);
+     </script>`,
+  );
+  const a = { x: 0, y: 0, width: 100, height: 24 };
+  const said = () => page.logs.splice(0).map((l) => l.replace('log: ', ''));
+  await spin(a, true);
+  assert.deepEqual(said(), [
+    'a beforeinput 5',
+    'a input 6',
+    'a change 6',
+    'up a',
+  ]);
+  // no further than its max, and nothing told
+  await spin(a, true);
+  assert.deepEqual(said(), ['up a']);
+  await spin(a, false);
+  assert.deepEqual(said(), [
+    'a beforeinput 6',
+    'a input 5',
+    'a change 5',
+    'up a',
+  ]);
+  await spin({ ...a, y: 24 }, true);
+  assert.deepEqual(said(), ['b beforeinput 1', 'up b']);
+  page.result.unmount();
+});
+
+test('with no scripts a number field’s spin buttons step it by its attributes, and a page’s sheet or a field nobody can change takes them away', async () => {
+  const changed: string[] = [];
+  const source =
+    '<style>input{display:block;margin:0;box-sizing:border-box;width:100px;height:24px}' +
+    '#rule::-webkit-inner-spin-button{-webkit-appearance:none}' +
+    '#look{appearance:textfield}</style>' +
+    '<input id=s type=number value=0.1 step=0.1 min=0 max=0.35>' +
+    '<input id=rule type=number value=1><input id=look type=number value=1>' +
+    '<input id=ro type=number value=1 readonly><input id=text value=1>';
+  await renderX11(
+    h(Html, {
+      source: `<body style="margin:0">${source}</body>`,
+      partial: false,
+      onControlChange: (el: Element, value: string | boolean) =>
+        void changed.push(`${el.attribs.id} ${value}`),
+    }),
+    { width: 200, height: 160, ...(FONTS && { fonts: FONTS }) },
+  );
+  await act();
+  const at = (row: number) => ({ x: 0, y: row * 24, width: 100, height: 24 });
+  for (const up of [true, true, true, false, false, false, false]) {
+    await spin(at(0), up);
+  }
+  // to 0.3, past which its step has no value under 0.35, and down to 0
+  assert.deepEqual(changed.splice(0), [
+    's 0.2',
+    's 0.3',
+    's 0.2',
+    's 0.1',
+    's 0',
+  ]);
+  for (const row of [1, 2, 3, 4]) await spin(at(row), true);
+  assert.deepEqual(changed, []);
+});
