@@ -35472,17 +35472,9 @@ export class DomHost {
     try {
       return this._seams.opfs
         ? this._seams.opfs(key, op, a, b, c)
-        : opfsOp(
-            key,
-            this._lockClient,
-            op,
-            a,
-            b,
-            c,
-            (changes) => {
-              if (!this._disposed) this.entries?.call('__fsChanged', [changes]);
-            },
-          );
+        : opfsOp(key, this._lockClient, op, a, b, c, (changes) => {
+            if (!this._disposed) this.entries?.call('__fsChanged', [changes]);
+          });
     } catch (error) {
       if (error instanceof FsError)
         throw new DomError(error.kind, error.message);
