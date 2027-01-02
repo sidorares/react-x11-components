@@ -454,6 +454,8 @@ interface CookieRequest {
   /** Whether it is held to be of another site whatever its site is: a shared
    *  worker's that has `SameSite=None` cookies alone. */
   crossSite?: boolean;
+  /** `CookieContext.crossAncestor`. */
+  crossAncestor?: boolean;
 }
 
 /** The header fields that make a request conditional: a page that sends
@@ -1779,6 +1781,7 @@ export class HtmlNetwork {
                 topLevel: carrying.cookies.topLevel,
                 method,
                 top: carrying.cookies.site,
+                crossAncestor: carrying.cookies.crossAncestor,
                 storageAccess:
                   !!carrying.cookies.storageAccess &&
                   [...before, at].every(
@@ -3528,6 +3531,8 @@ export class HtmlNetwork {
       /** The address whose site is its site for cookies, where `page` is
        *  not it (`FetchRequest.site`). */
       site?: string;
+      /** `FetchRequest.crossAncestor`. */
+      crossAncestor?: boolean;
       /** Whether its document has storage access
        *  (`FetchRequest.storageAccess`). */
       storageAccess?: boolean;
@@ -3791,6 +3796,7 @@ export class HtmlNetwork {
             // top-level `about:blank`'s site is its creator's, which the host
             // says (`FetchRequest.site`)
             site: request.opaqueOrigin ? null : (request.site ?? page),
+            crossAncestor: request.crossAncestor,
             topLevel: false,
             initiator: null,
             // a frame's navigation is same-site only where what started it is

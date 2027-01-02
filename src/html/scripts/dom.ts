@@ -61378,6 +61378,7 @@ export function installDom(
             domain,
             path,
             sameSite,
+            ...(init.partitioned && { partitioned: true }),
           }),
         );
         // a deletion is done whether or not there was a cookie to delete
@@ -61412,7 +61413,9 @@ export function installDom(
         expires: 0,
         domain: init.domain ?? null,
         path: init.path ?? '/',
-        sameSite: 'strict',
+        // which another site's frame may set, as the one it goes for was
+        sameSite: init.partitioned ? 'none' : 'strict',
+        partitioned: !!init.partitioned,
         // a cookie of no name is one to delete as any is
         [DELETING]: true,
       });

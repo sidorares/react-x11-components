@@ -5876,6 +5876,9 @@ alone, `HttpOnly` never shown to a script nor set by one, `SameSite` held to
 in every context, the `__Secure-`, `__Host-`, `__Http-` and `__Host-Http-`
 prefixes — a `__Host-` cookie says `Path=/` itself, and an `__Http-` one is
 `HttpOnly` and `Secure`, so HTTP's alone — and Chrome's caps.
+A `Partitioned` cookie goes only under the top-level site it was set under, and
+apart for a frame with another site's document around it, and is kept where
+another site's other cookies are blocked.
 A cookie that names no `SameSite` is `None`'s, as Firefox and Safari have
 it; `thirdParty: false` sends none on another site's request. The Public
 Suffix List comes from the optional peer `tldts` through

@@ -46,6 +46,10 @@ export interface HtmlCookie {
   created: number;
   /** When a request last carried it. */
   lastAccess: number;
+  /** The top-level site a `Partitioned` cookie was set under, and whether a
+   *  document between was of another (`CookieJar._partition`): it goes only
+   *  with requests under the same. Absent for any other cookie. */
+  partition?: string;
 }
 
 /**
@@ -92,6 +96,10 @@ export interface CookieContext {
    *  unpartitioned cookies go with a cross-site request of its own where
    *  the jar blocks another site's. */
   storageAccess?: boolean;
+  /** Whether the document it is made for, or one around it, is of another
+   *  site than the top-level one, which a `Partitioned` cookie is kept
+   *  apart by. */
+  crossAncestor?: boolean;
 }
 
 /** A cookie as `cookieStore` hands it to a page (Cookie Store API,
@@ -115,24 +123,34 @@ export interface CookieListItem {
  * is held back from another site's frame (6265bis 5.2).
  */
 export interface HtmlDocumentCookies {
-  documentCookie(url: string, top: string | null, access?: boolean): string;
+  /** `access` is whether the document has storage access, and
+   *  `crossAncestor` `CookieContext`'s. */
+  documentCookie(
+    url: string,
+    top: string | null,
+    access?: boolean,
+    crossAncestor?: boolean,
+  ): string;
   setDocumentCookie(
     url: string,
     text: string,
     top: string | null,
     access?: boolean,
+    crossAncestor?: boolean,
   ): void;
   list(
     url: string,
     top: string | null,
     name?: string,
     access?: boolean,
+    crossAncestor?: boolean,
   ): CookieListItem[];
   setFromInit(
     url: string,
     init: CookieInit,
     top: string | null,
     access?: boolean,
+    crossAncestor?: boolean,
   ): boolean;
   /** Told of each change to the cookies a document at `url` could read,
    *  whoever made it (Cookie Store API, "process cookie changes"): those
@@ -142,6 +160,7 @@ export interface HtmlDocumentCookies {
     url: string,
     top: string | null,
     listener: (changed: CookieListItem[], deleted: CookieListItem[]) => void,
+    crossAncestor?: boolean,
   ): () => void;
 }
 
@@ -153,6 +172,7 @@ export interface CookieInit {
   domain?: string | null;
   path?: string;
   sameSite?: 'strict' | 'lax' | 'none';
+  partitioned?: boolean;
 }
 
 /** The public suffix of a host — `co.uk` of `www.example.co.uk` — or null
@@ -220,8 +240,9 @@ export function cookieKey(cookie: {
   domain: string;
   hostOnly: boolean;
   path: string;
+  partition?: string;
 }): string {
-  return `${cookie.domain}\u0000${cookie.hostOnly ? 1 : 0}\u0000${cookie.path}\u0000${cookie.name}`;
+  return `${cookie.domain}\u0000${cookie.hostOnly ? 1 : 0}\u0000${cookie.path}\u0000${cookie.name}\u0000${cookie.partition ?? ''}`;
 }
 
 /** A URL as the jar reads it, or null for one it does not. */
@@ -390,6 +411,7 @@ export interface ParsedCookie {
   secure: boolean;
   httpOnly: boolean;
   sameSite: CookieSameSite;
+  partitioned: boolean;
 }
 
 /** One `Set-Cookie` string parsed (6265bis 5.6), or null where it is to be
@@ -418,6 +440,7 @@ export function parseSetCookie(
     secure: false,
     httpOnly: false,
     sameSite: 'default',
+    partitioned: false,
   };
   let maxAge: number | null = null;
   let expires: number | null = null;
@@ -451,6 +474,9 @@ export function parseSetCookie(
         break;
       case 'httponly':
         cookie.httpOnly = true;
+        break;
+      case 'partitioned':
+        cookie.partitioned = true;
         break;
       case 'samesite': {
         const v = raw.toLowerCase();
@@ -596,18 +622,21 @@ export class CookieJar implements HtmlDocumentCookies {
     url: string,
     top: string | null,
     listener: (changed: CookieListItem[], deleted: CookieListItem[]) => void,
+    crossAncestor = false,
   ): () => void {
     return this.watch((changed, deleted) => {
       const target = targetOf(url);
       if (!target) return;
-      const context = { http: false, sameSite: this.sameSite(url, top), top };
-      if (!context.sameSite && !this._crossSiteAllowed(url, context)) return;
+      const context = this._scriptContext(url, top, false, crossAncestor);
+      const blocked = this._blocked(url, context);
+      const partition = this._partition(url, context);
       const now = this._now();
       const gone = new Set(deleted.map(cookieKey));
       const set: CookieListItem[] = [];
       const went: CookieListItem[] = [];
       for (const c of changed) {
-        if (!this._visible(target, c, context)) continue;
+        if (blocked && !c.partition) continue;
+        if (!this._visible(target, c, context, partition)) continue;
         if (gone.has(cookieKey(c)) || expired(c, now)) went.push(listItem(c));
         else set.push(listItem(c));
       }
@@ -675,8 +704,16 @@ export class CookieJar implements HtmlDocumentCookies {
 
   /** `document.cookie` read by a document at `url`, under the top-level
    *  document at `top`: its cookies but the `HttpOnly` ones (HTML 3.1.3). */
-  documentCookie(url: string, top: string | null, access = false): string {
-    return this.header(url, this._scriptContext(url, top, access));
+  documentCookie(
+    url: string,
+    top: string | null,
+    access = false,
+    crossAncestor = false,
+  ): string {
+    return this.header(
+      url,
+      this._scriptContext(url, top, access, crossAncestor),
+    );
   }
 
   /** `document.cookie` written by a document at `url`. */
@@ -685,8 +722,13 @@ export class CookieJar implements HtmlDocumentCookies {
     text: string,
     top: string | null,
     access = false,
+    crossAncestor = false,
   ): void {
-    this.store(url, [text], this._scriptContext(url, top, access));
+    this.store(
+      url,
+      [text],
+      this._scriptContext(url, top, access, crossAncestor),
+    );
   }
 
   /** What a script's read or write is to the jar: of a document at `url`
@@ -695,13 +737,38 @@ export class CookieJar implements HtmlDocumentCookies {
     url: string,
     top: string | null,
     access: boolean,
+    crossAncestor: boolean,
   ): CookieContext {
     return {
       http: false,
       sameSite: this.sameSite(url, top),
       top,
       storageAccess: access,
+      crossAncestor,
     };
+  }
+
+  /** What a request's `Partitioned` cookies are kept by (CHIPS, "cookie
+   *  partition key"): the top-level site, and whether the request goes to
+   *  another site or a document on the way is of another. Null where no site
+   *  is known, which has none. */
+  private _partition(url: string, context: CookieContext): string | null {
+    const top = context.topLevel ? url : (context.top ?? null);
+    const site = top && this.site(top);
+    if (!site) return null;
+    return context.crossAncestor || !this.sameSite(url, top)
+      ? `${site}^x`
+      : site;
+  }
+
+  /** Whether another site's request here may use no cookie but a
+   *  `Partitioned` one. */
+  private _blocked(url: string, context: CookieContext): boolean {
+    return (
+      !context.sameSite &&
+      !context.topLevel &&
+      !this._crossSiteAllowed(url, context)
+    );
   }
 
   /**
@@ -743,8 +810,12 @@ export class CookieJar implements HtmlDocumentCookies {
     top: string | null,
     name?: string,
     access = false,
+    crossAncestor = false,
   ): CookieListItem[] {
-    return this._retrieve(url, this._scriptContext(url, top, access))
+    return this._retrieve(
+      url,
+      this._scriptContext(url, top, access, crossAncestor),
+    )
       .filter((c) => name === undefined || c.name === name)
       .map(listItem);
   }
@@ -756,6 +827,7 @@ export class CookieJar implements HtmlDocumentCookies {
     init: CookieInit,
     top: string | null,
     access = false,
+    crossAncestor = false,
   ): boolean {
     const target = targetOf(url);
     if (!target) return false;
@@ -767,8 +839,13 @@ export class CookieJar implements HtmlDocumentCookies {
     }
     text += `; SameSite=${init.sameSite ?? 'strict'}`;
     if (target.secure) text += '; Secure';
+    if (init.partitioned) text += '; Partitioned';
     this._fresh();
-    const made = this._set(url, text, this._scriptContext(url, top, access));
+    const made = this._set(
+      url,
+      text,
+      this._scriptContext(url, top, access, crossAncestor),
+    );
     this._evict();
     if (made && !this._unchanged) {
       this._tell([made], expired(made, this._now()) ? [made] : []);
@@ -804,16 +881,14 @@ export class CookieJar implements HtmlDocumentCookies {
     this._unchanged = false;
     const target = targetOf(url);
     if (!target) return null;
-    if (
-      !context.sameSite &&
-      !context.topLevel &&
-      !this._crossSiteAllowed(url, context)
-    ) {
-      return null;
-    }
     const now = this._now();
     const parsed = parseSetCookie(text, now);
     if (!parsed) return null;
+    let partition: string | null = null;
+    if (parsed.partitioned) {
+      partition = this._partition(url, context);
+      if (!partition || !parsed.secure) return null;
+    } else if (this._blocked(url, context)) return null;
     let domain = parsed.domain ?? '';
     if (domain && this._isPublicSuffix(domain)) {
       // a public suffix is a host-only cookie where it is the host, and no
@@ -841,6 +916,7 @@ export class CookieJar implements HtmlDocumentCookies {
       sameSite: parsed.sameSite,
       created: 0,
       lastAccess: now,
+      ...(partition && { partition }),
     };
     if (cookie.secure && !target.secure) return null;
     if (cookie.httpOnly && !context.http) return null;
@@ -935,13 +1011,8 @@ export class CookieJar implements HtmlDocumentCookies {
   private _retrieve(url: string, context: CookieContext): HtmlCookie[] {
     const target = targetOf(url);
     if (!target) return [];
-    if (
-      !context.sameSite &&
-      !context.topLevel &&
-      !this._crossSiteAllowed(url, context)
-    ) {
-      return [];
-    }
+    const blocked = this._blocked(url, context);
+    const partition = this._partition(url, context);
     this._fresh();
     const now = this._now();
     const method = (context.method ?? 'GET').toUpperCase();
@@ -950,8 +1021,8 @@ export class CookieJar implements HtmlDocumentCookies {
     let domain = target.host;
     for (;;) {
       for (const c of this._byDomain.get(domain) ?? []) {
-        if (expired(c, now)) continue;
-        if (this._visible(target, c, context, method)) out.push(c);
+        if (expired(c, now) || (blocked && !c.partition)) continue;
+        if (this._visible(target, c, context, partition, method)) out.push(c);
       }
       if (isAddress(domain)) break;
       const dot = domain.indexOf('.');
@@ -969,8 +1040,10 @@ export class CookieJar implements HtmlDocumentCookies {
     target: Target,
     c: HtmlCookie,
     context: CookieContext,
+    partition: string | null,
     method = (context.method ?? 'GET').toUpperCase(),
   ): boolean {
+    if (c.partition && c.partition !== partition) return false;
     if (
       c.hostOnly
         ? c.domain !== target.host
@@ -1075,7 +1148,7 @@ function listItem(c: HtmlCookie): CookieListItem {
     expires: c.expires,
     secure: c.secure,
     sameSite: c.sameSite === 'default' ? 'none' : c.sameSite,
-    partitioned: false,
+    partitioned: !!c.partition,
   };
 }
 
