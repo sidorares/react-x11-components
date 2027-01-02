@@ -7,7 +7,7 @@ import type {
   HtmlBluetoothDevice,
   HtmlBluetoothProperty,
   HtmlBluetoothRequest,
-} from "../src/html/index.js";
+} from '../src/html/index.js';
 
 /** A service, a characteristic or a descriptor of a peripheral's. */
 export interface FakeAttribute {

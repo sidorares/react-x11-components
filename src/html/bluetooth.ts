@@ -39,15 +39,15 @@ export interface HtmlBluetoothConnectionEvents {
 
 /** What a characteristic may be asked (`BluetoothCharacteristicProperties`). */
 export type HtmlBluetoothProperty =
-  | "broadcast"
-  | "read"
-  | "writeWithoutResponse"
-  | "write"
-  | "notify"
-  | "indicate"
-  | "authenticatedSignedWrites"
-  | "reliableWrite"
-  | "writableAuxiliaries";
+  | 'broadcast'
+  | 'read'
+  | 'writeWithoutResponse'
+  | 'write'
+  | 'notify'
+  | 'indicate'
+  | 'authenticatedSignedWrites'
+  | 'reliableWrite'
+  | 'writableAuxiliaries';
 
 /** A service, a characteristic or a descriptor of a connected device. */
 export interface HtmlBluetoothAttribute {
@@ -108,7 +108,7 @@ export interface HtmlBluetoothRequest {
   /** Aborted where the page goes while the chooser is up. */
   signal: {
     readonly aborted: boolean;
-    addEventListener(type: "abort", listener: () => void): void;
+    addEventListener(type: 'abort', listener: () => void): void;
   };
 }
 
