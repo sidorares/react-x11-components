@@ -141,6 +141,7 @@ import {
 } from './scripts/fetch-hops.js';
 import { linksOf } from './link-header.js';
 import { nodeModule } from './scripts/platform.js';
+import { signedKeys } from './sri-signatures.js';
 import { MediaRelay } from './media-relay.js';
 import { lenientFetch, parseFailed, unsendable } from './lenient-http.js';
 import {
@@ -1383,8 +1384,25 @@ export class HtmlNetwork {
       ? { ...asked, headers: withDictionary(asked.headers, dictionary) }
       : asked;
     const requestTime = Date.now();
-    const answered = (response: ResponseLike) =>
-      dictionaryResponse(
+    const answered = async (response: ResponseLike) => {
+      // one signed for its integrity by a key that did not sign it is a
+      // network error, whoever asked (`sri-signatures.ts`)
+      if (
+        response.headers.get('signature-input') &&
+        !(await signedKeys({
+          headers: [...response.headers.entries()],
+          status: response.status,
+          method: init.method ?? 'GET',
+          url,
+        }))
+      ) {
+        response.body
+          ?.getReader()
+          .cancel()
+          .catch(() => {});
+        throw new TypeError('The response is not signed by the key it names.');
+      }
+      return dictionaryResponse(
         this._dictionaries,
         url,
         init.headers,
@@ -1392,6 +1410,7 @@ export class HtmlNetwork {
         dictionary,
         requestTime,
       );
+    };
     if (!clock) {
       return answered(trimmedHeaders(await this._sendNoted(url, init)));
     }
@@ -2499,6 +2518,9 @@ export class HtmlNetwork {
       : null;
     // in them from the start, since a kept response may vary by one
     if (headers) Object.assign(headers, asker.clientHints?.(url));
+    if (headers && asker.acceptSignature) {
+      headers['accept-signature'] = asker.acceptSignature;
+    }
     const clock = asker.timing;
     // what the document's 103 had asked for already is this request, on its
     // way or in, and tells of itself as the fetch it was

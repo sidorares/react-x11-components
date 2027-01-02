@@ -572,6 +572,7 @@ import {
 } from './ranges.js';
 import type { CharacterData } from './ranges.js';
 import { linkOpener, linkTarget, navigableFor } from './target.js';
+import type { RealmProfiler } from './profiler.js';
 import { parseWindowFeatures } from '../popups.js';
 import type { HtmlNavigationSource, HtmlPopup, HtmlPopups } from '../popups.js';
 import type { PopupAsk, WindowGroup, windowOps } from './popups.js';
@@ -598,6 +599,11 @@ import {
 } from './coop.js';
 import type { Hop } from './fetch-hops.js';
 import { integrityViolation } from './integrity-policy.js';
+import {
+  acceptSignature,
+  integrityKeys,
+  signedKeys,
+} from '../sri-signatures.js';
 import type { IntegrityPolicy } from './integrity-policy.js';
 import {
   integrityMatches,
@@ -665,6 +671,8 @@ import type { HtmlWebGPU } from '../webgpu.js';
 import type { HtmlWebNN } from '../webnn.js';
 import { PageML } from './ml.js';
 import { PageMachine } from './machine.js';
+import { PageBluetooth, type BluetoothMessage } from './bluetooth.js';
+import { BLUETOOTH_NAMES } from './bluetooth-names.js';
 import {
   usbConnect,
   type UsbConnect,
@@ -1082,6 +1090,9 @@ export interface WorkerInit {
    *  is a blob or `data:` URL takes, and which a dedicated worker's own
    *  response has to answer with a policy of its own. */
   embedder?: EmbedderPolicy;
+  /** Whether its owner may make a `Profiler` (`DomHost.profiles`), as a
+   *  worker whose script is a blob or `data:` URL then may. */
+  profiles?: boolean;
   /** The policy-controlled features a worker's realm can use that its
    *  owner's document may not: a dedicated worker's policy is its owner's
    *  (Permissions Policy, 9.10). */
@@ -1233,6 +1244,9 @@ export interface FetchResponse {
   /** What its `Unencoded-Digest` says its body is, where the header itself
    *  is none a page may read: the host's alone, told to no realm. */
   digests?: Map<string, string>;
+  /** The keys it is signed with (`signedKeys`), read before the headers that
+   *  say so were kept from the page. */
+  signed?: Promise<string[] | null>;
   /** Where the network answered it from, where that is a cache, a 304's
    *  answer to one it asked about among them: what a page's resource timing
    *  entry says. */
@@ -3236,6 +3250,23 @@ async function checkedIntegrity(
   value: FetchResponse,
 ): Promise<FetchResponse> {
   const metadata = (request.integrity ?? '').trim();
+  // signed with one of the keys it names, where it names any
+  const wanted = integrityKeys(metadata);
+  const signed =
+    value.signed ??
+    signedKeys({
+      headers: value.headers,
+      status: value.status,
+      method: request.method ?? 'GET',
+      url: value.url,
+    });
+  const keys = await signed;
+  if (!keys || (wanted.length && !wanted.some((key) => keys.includes(key)))) {
+    release(value);
+    throw new TypeError(
+      'Failed to fetch: the response is not signed as its integrity says.',
+    );
+  }
   const opaque = value.type === 'opaque' || value.type === 'opaqueredirect';
   // and what the response itself says its body is, where a page may know
   // and there is one: a HEAD's has none to hold
@@ -3247,7 +3278,10 @@ async function checkedIntegrity(
   // or not): nothing to hold it to
   const named =
     !!metadata && !integrityMatches(metadata, new Uint8Array(0), false);
-  if (!named && !digests) return value;
+  if (!named && !digests) {
+    const { signed: _signed, ...rest } = value;
+    return rest;
+  }
   if (opaque) {
     release(value);
     throw new TypeError('Failed to fetch: integrity on an opaque response.');
@@ -3275,7 +3309,12 @@ async function checkedIntegrity(
       'Failed to fetch: the body is not what its integrity says.',
     );
   }
-  const { chunks: _chunks, digests: _digests, ...rest } = value;
+  const {
+    chunks: _chunks,
+    digests: _digests,
+    signed: _signed,
+    ...rest
+  } = value;
   return { ...rest, body: '', bytes };
 }
 
@@ -4734,6 +4773,8 @@ function withDeclaration(
   name: string,
   value: string,
   priority: Primitive,
+  /** Set where the block's declarations come out as they went in. */
+  unchanged?: { same: boolean },
 ): string | null {
   name = blockName(name);
   const closed = closeBrackets(value);
@@ -4787,6 +4828,18 @@ function withDeclaration(
       );
     });
   kept.splice(at < 0 || moves ? kept.length : at, 0, ...set);
+  if (unchanged) {
+    unchanged.same =
+      kept.length === decls.length &&
+      kept.every((d, i) => {
+        const was = decls[i];
+        return (
+          d.prop === was.prop &&
+          d.value === was.value &&
+          d.important === was.important
+        );
+      });
+  }
   return serializeDeclarations(kept);
 }
 
@@ -5414,6 +5467,12 @@ export interface Entries {
   tellRejections?(upTo: number): boolean;
   /** Whether a script whose errors are muted has run (`ScriptEngine`). */
   ranMuted?(): boolean;
+  /** A sampler of the realm's functions (`ScriptEngine.profiler`). */
+  profiler?(
+    interval: number,
+    most: number,
+    full: () => void,
+  ): RealmProfiler | null;
   /** Whether any of the first `upTo` is yet to be told. */
   rejectionsOwed?(upTo: number): boolean;
   /** Whether the realm is in the back-forward cache (`ScriptEngine.frozen`). */
@@ -7553,6 +7612,10 @@ export class DomHost {
   /** The headers of the response this document came in, which its
    *  declared Permissions Policy is read from (`_declaredPolicy`). */
   documentHeaders: [string, string][] = [];
+  /** Whether its Document Policy lets it make a `Profiler`. */
+  profiles = false;
+  /** Those under way, or full and yet to be stopped, by number. */
+  private readonly _profilers = new Map<number, RealmProfiler>();
   /** The document's embedder policy (HTML 7.1.4): its response's
    *  `Cross-Origin-Embedder-Policy` over a secure context, or, for a
    *  document of no response of its own, that of the one that made it. A
@@ -10992,6 +11055,43 @@ export class DomHost {
   }
   private _usb: UsbPort | null = null;
 
+  /** The `bluetooth` op (`bluetooth-apis.ts`), checked again here as USB's
+   *  is. */
+  private _bluetoothOp(what: string, id: number, given: string): void {
+    const args = JSON.parse(given || '{}') as { doc?: number };
+    const doc = args.doc === undefined ? this.document : this._node(args.doc);
+    const origin = this._usbOrigin();
+    const tell = (message: BluetoothMessage): void => {
+      if (!this._disposed) this.entries?.call('__bluetooth', message);
+    };
+    if (
+      !(doc instanceof Document) ||
+      origin === null ||
+      !this._secureContext() ||
+      !this._featureAllowed('bluetooth', doc) ||
+      (what === 'request' && !this._transientlyActive())
+    ) {
+      // told as every answer is, once the op is over
+      void Promise.resolve().then(() =>
+        tell({
+          id,
+          error: 'SecurityError',
+          message: 'Access to the Web Bluetooth API is denied.',
+        }),
+      );
+      return;
+    }
+    this._bluetooth ??= new PageBluetooth(
+      () => this._seams.devices?.bluetooth,
+      origin,
+      tell,
+      base64Of,
+      bytesOf,
+    );
+    this._bluetooth.op(what, id, given);
+  }
+  private _bluetooth: PageBluetooth | null = null;
+
   /** Whether it has a WebSocket of its own open, which its `pagehide` may
    *  close (`ScriptRunner.freeze`). */
   get socketsOpen(): boolean {
@@ -11001,7 +11101,10 @@ export class DomHost {
   /** Whether a connection but its own WebSockets is open. */
   get heldBeside(): boolean {
     return (
-      !!this._peersMade?.open || !!this._usb?.open || !!this.workers?.connected
+      !!this._peersMade?.open ||
+      !!this._usb?.open ||
+      !!this._bluetooth?.open ||
+      !!this.workers?.connected
     );
   }
 
@@ -11020,6 +11123,8 @@ export class DomHost {
     this._preloads.clear();
     // a page's own notifications go with it (Notifications API, 2.4)
     for (const shown of this._shown.values()) closeShown(shown);
+    for (const made of this._profilers.values()) made.stop();
+    this._profilers.clear();
     // and what it kept the screen on for (Screen Wake Lock, 8.3)
     this._wakeLetGo();
     this._shown.clear();
@@ -11033,6 +11138,7 @@ export class DomHost {
     this._machine.dispose();
     this._usb?.dispose();
     this._usb = null;
+    this._bluetooth?.dispose();
     for (const c of this._confirmations.values()) c.abort();
     this._confirmations.clear();
     this._geoWatch?.();
@@ -13683,22 +13789,19 @@ export class DomHost {
         const value = isQuirksDocument(this._ownerOf(el))
           ? quirkyLength(text(b), text(c))
           : text(c);
+        const unchanged = { same: false };
         const written = withDeclaration(
           this._inlineStyle(el) ?? null,
           text(b),
           value,
           d,
+          unchanged,
         );
         if (written === null) return null;
         // a declaration set as it was, or a property removed that was not
         // there, changes nothing, and no record says it did (CSSOM 6.7.2:
         // only an update runs "update style attribute")
-        if (
-          written ===
-          serializeDeclarations(declarationsIn(this._inlineStyle(el)))
-        ) {
-          return null;
-        }
+        if (unchanged.same) return null;
         // the attribute is the block serialized, the empty one included
         el.attribs.style = written;
         // what CSSOM wrote is no inline content a policy holds back (CSP
@@ -15511,6 +15614,7 @@ export class DomHost {
           ...(this.csp.upgrades && { upgrades: true }),
           ...(this.prohibitsMixedContent() && { mixed: true }),
           embedder: this.embedderPolicy,
+          ...(this.profiles && { profiles: true }),
           refused: init.shared
             ? handed.withheld
             : WORKER_FEATURES.filter(
@@ -21215,6 +21319,41 @@ export class DomHost {
     ],
     // and the cross-origin isolated capability of this realm's document, or
     // of one of its frames' it runs, or of a worker (HTML 8.1.3.2)
+    // a page's `Profiler`: made, its number and the interval it samples at,
+    // or nothing where the document may make none
+    [
+      'profilerStart',
+      function (op, a, b, c, d) {
+        if (!this.profiles) return null;
+        const id = Number(a);
+        const made = this.entries?.profiler?.(Number(b), Number(c), () => {
+          if (!this._disposed) this.entries?.call('__profilerFull', id);
+        });
+        if (!made) return null;
+        this._profilers.set(id, made);
+        return made.interval;
+      },
+    ],
+    // and stopped, its trace as JSON, on the page's clock
+    [
+      'profilerStop',
+      function (op, a, b, c, d) {
+        const made = this._profilers.get(Number(a));
+        this._profilers.delete(Number(a));
+        if (!made) return null;
+        const trace = made.stop();
+        const isolated = this._crossOriginIsolated();
+        // as coarse as its clock is (HR Time 3, 4.3)
+        const per = isolated ? 200 : 10;
+        for (const sample of trace.samples) {
+          sample.timestamp =
+            Math.floor((sample.timestamp - this.clockFrom) * per) / per;
+          // only an isolated page is told what the engine was at
+          if (!isolated) delete sample.marker;
+        }
+        return JSON.stringify(trace);
+      },
+    ],
     [
       'htmlInCanvas',
       function () {
@@ -22145,6 +22284,20 @@ export class DomHost {
       function (op, a, b, c, d) {
         this._usbOp(text(a), Number(b), text(c));
         return null;
+      },
+    ],
+    // and `bluetooth-apis.ts` of its Bluetooth devices, and the names it has
+    [
+      'bluetooth',
+      function (op, a, b, c, d) {
+        this._bluetoothOp(text(a), Number(b), text(c));
+        return null;
+      },
+    ],
+    [
+      'bluetoothNames',
+      function (op, a, b, c, d) {
+        return BLUETOOTH_NAMES;
       },
     ],
     // and what `machine-apis.ts` asks of it and of its user
@@ -35420,7 +35573,11 @@ export class DomHost {
           .map(([k, v]) => [String(k), String(v)] as [string, string])
           .filter(([k]) => !forbiddenRequestHeader(k))
       : [];
-    const agent = agentHeaders(raw.uaHeaders, method, headers);
+    // and asks for what its integrity names a key of (`sri-signatures.ts`)
+    const signature = acceptSignature(String(raw.integrity ?? ''));
+    if (signature) headers.push(['accept-signature', signature]);
+    const named = agentHeaders(raw.uaHeaders, method, headers);
+    const agent = signature ? [...(named ?? []), 'accept-signature'] : named;
     return {
       url: this._resolve(String(raw.url ?? '')),
       method,
@@ -37411,6 +37568,12 @@ export class DomHost {
     return {
       ...response,
       ...(digests && { digests }),
+      signed: signedKeys({
+        headers: response.headers,
+        status: response.status,
+        method: request.method,
+        url: response.url,
+      }),
       headers: readable(response.headers).filter(
         ([k]) =>
           all ||

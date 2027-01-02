@@ -4018,6 +4018,13 @@ is already there**, never one that fetches, navigates or writes outside the
 document. `onScript` still runs nothing, for an application with an engine
 of its own.
 
+**A key an `integrity` names is checked where the answer is used, as well as in
+the network** (`sri-signatures.ts`, `signedKeys`). `HtmlNetwork` refuses a
+response whose signature is not its own, whoever asked, but a host may answer
+through a seam of its own, which verified nothing. So **anything new that holds
+a body to `integrity` asks `signedKeys` itself**, and never reads the keys off
+the headers.
+
 **A document's integrity policies are asked before a script or a sheet is
 asked for** (`integrity-policy.ts`, `DomHost.integrityBlocked`; SRI 2):
 `Integrity-Policy` and `Integrity-Policy-Report-Only`, read once a document
@@ -7069,6 +7076,17 @@ A box moved only where its starting point is elsewhere both in the viewport
 and in its layout, which is what leaves a scroll and a transform out: anything
 new that moves a box after its layout is taken off in `shownBoxes`' `dx` and
 `dy`, or a page is told of a shift for it.
+
+**A page's `Profiler` shows a frame only where the runtime says its script ran
+in the page's own realm** (`scripts/profiler.ts`). The runtime samples the
+thread, so every sample has the host's frames in it, the facade's and other
+origins'. Three things are load-bearing. **Whose a script is, its context says,
+never its URL**, and that stands on V8's compilation cache being off
+(`keepCompiledApart`). **What it is called is what the host compiled it as**
+(`embedderName`), since a `//# sourceURL` is the script's to claim: so anything
+new the engine compiles into a realm is named `engine:…`, or a page reads its
+functions in a trace. And **anything new that runs another origin's script with
+its errors muted calls `_noteMuted`**, or that script's functions are told.
 
 **A long animation frame is put together on the host, from notes nobody makes
 until a page observes one** (`LongFrames`, `ScriptRunner.noteFrames`). The
@@ -10886,6 +10904,20 @@ a `DataCloneError`.
   thread one at a time, and by the time the host hears the second the first
   is done. And a grant is kept by the seam object and the top-level page's
   origin, so every `<Html>` handed one seam shares it.
+- **Web Bluetooth is WebUSB's split again** (`scripts/bluetooth.ts` over
+  `HtmlDevices.bluetooth`, the page's classes in `bluetooth-apis.ts`), in a
+  window alone. What a filter matches, what an origin was handed and the
+  blocklist are `PageBluetooth`'s, and what a chooser answers is held to the
+  filters again. Three things are load-bearing. **The seam's id never reaches
+  a page**, which is told one of its origin's own. **A connection is a
+  document's and has a number** (`c`): what an old one tells is dropped on
+  both sides, and one that comes after its page let it go is let go of, so
+  anything new a connection tells carries `c`. And the assigned names are the
+  host's text (`bluetooth-names.ts`), asked for at a page's first touch: never
+  written into `installBluetoothApis`, which every realm parses.
+  What the two share is `device-idl.ts` in the page (Web IDL's conversions, an
+  interface's objects and members) and `device-grants.ts` on the host: a third
+  API of devices takes both.
 - **A payment request reaches no payment handler** (`scripts/payment.ts`):
   what it is made of is checked, and then no method is supported.
   `show()` decides that a task after it returns, once any update it was

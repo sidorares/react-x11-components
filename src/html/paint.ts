@@ -7515,7 +7515,13 @@ export interface RetainedForeground {
   box: Box | null;
   key: string;
   seen: number;
-  kept: { surface: Offscreen; x: number; y: number } | null;
+  kept: {
+    surface: Offscreen;
+    x: number;
+    y: number;
+    /** Nothing was painted over the box: nothing to blit. */
+    blank: boolean;
+  } | null;
   /** The parts of the document claimed for a repaint since the paint
    *  before, in the window's coordinates, which what is kept is made again
    *  in. */
@@ -7674,7 +7680,8 @@ function retainedForeground(
     state.live = live;
     const surface = options.surface(width, height);
     if (!surface) return null;
-    const made = paintAfter(surface, box, tree, options, state.live, {
+    const marks = { drawn: false };
+    const made = paintAfter(surface, marks, box, tree, options, state.live, {
       x,
       y,
       width,
@@ -7685,7 +7692,7 @@ function retainedForeground(
       if (made === 'unfit') state.unfit = true;
       return null;
     }
-    state.kept = { surface, x, y };
+    state.kept = { surface, x, y, blank: !marks.drawn };
   } else if (state.dirty.length) {
     // the parts of the document that changed, made again in it: what is
     // over the box there, as the document has it now
@@ -7696,8 +7703,10 @@ function retainedForeground(
       const x1 = Math.min(x + width, Math.ceil(part.x + part.width));
       const y1 = Math.min(y + height, Math.ceil(part.y + part.height));
       if (x1 <= x0 || y1 <= y0) continue;
+      const marks = { drawn: false };
       const made = paintAfter(
         state.kept.surface,
+        marks,
         box,
         tree,
         options,
@@ -7705,6 +7714,7 @@ function retainedForeground(
         { x: x0, y: y0, width: x1 - x0, height: y1 - y0 },
         { x, y },
       );
+      if (marks.drawn) state.kept.blank = false;
       if (made !== true) {
         const unfit = made === 'unfit';
         releaseRetained(state);
@@ -7722,7 +7732,9 @@ function retainedForeground(
     flush: () => {
       if (hold.blitted) return;
       hold.blitted = true;
-      ctx.drawImage!(kept.surface, kept.x, kept.y);
+      // nothing over the box: a blit of nothing costs what any blit of its
+      // size does, at every frame the box changes
+      if (!kept.blank) ctx.drawImage!(kept.surface, kept.x, kept.y);
     },
   };
   return { hold };
@@ -7803,6 +7815,8 @@ function liveBoxes(
  */
 function paintAfter(
   surface: Offscreen,
+  /** Set where anything was drawn on it. */
+  marks: { drawn: boolean },
   box: Box,
   tree: BoxTree,
   options: PaintOptions,
@@ -7838,14 +7852,17 @@ function paintAfter(
   try {
     paintDocument(
       skippingTo(
-        whole
-          ? on
-          : croppedTo(on, {
-              x: area.x - origin.x,
-              y: area.y - origin.y,
-              width: area.width,
-              height: area.height,
-            }),
+        marking(
+          whole
+            ? on
+            : croppedTo(on, {
+                x: area.x - origin.x,
+                y: area.y - origin.y,
+                width: area.width,
+                height: area.height,
+              }),
+          marks,
+        ),
         skip,
       ),
       tree,
@@ -8016,6 +8033,24 @@ function skippingTo(ctx: PaintContext, skip: SkipUntil): PaintContext {
  * it comes, is dropped, and what keeps the context's state — its saves,
  * paths, clips, matrix and the gradients made for it — goes on.
  */
+function marking(ctx: PaintContext, marks: { drawn: boolean }): PaintContext {
+  // whatever only keeps state draws nothing; anything else is taken to draw
+  return new Proxy(ctx, {
+    get(target, key) {
+      const value: unknown = Reflect.get(target, key);
+      if (typeof value !== 'function') return value;
+      if (typeof key === 'string' && KEEPS_STATE.has(key)) {
+        return value.bind(target);
+      }
+      return (...args: unknown[]) => {
+        marks.drawn = true;
+        return value.apply(target, args);
+      };
+    },
+    set: (target, key, value) => Reflect.set(target, key, value),
+  });
+}
+
 function stoppingAt(
   ctx: PaintContext,
   until: { reached: boolean },
