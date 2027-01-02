@@ -11726,6 +11726,16 @@ connection meets that first.
   site's document sends on keeps none. The flag is read as it is first asked (`_hasStorageAccess`),
   since the host of the next document is made after the navigation that
   brought it.
+- **A `StorageAccessHandle`'s stores are the page's own, asked under another
+  key** (`requestStorageAccess(types)`, `StorageAccessHandle` in `dom.ts`,
+  `DomHost._keyFor`). There is no second copy of a store: each object a handle
+  hands out says so in what it asks the host — an area's kind ends in `!`, a
+  database's name and a file's path start with a mark (`FIRST_DB`, `["/"`), a
+  cache's ask has `first`, a lock's flags `f` — and the host answers from the
+  origin's first-party key. So **a new op of a store takes its key from
+  `_keyFor`**, which refuses one with no grant behind it, and never from
+  `_origin()`; and a blob URL a handle made is of that key, not of the
+  document's (`_firstBlobs`).
 - **IndexedDB's API is the realm's, and its records are the host's**
   (`idb-engine.ts`, over `HtmlIndexedDB`: memory for the document, or the
   profile's `indexeddb.sqlite`). The realm keeps the schema, the

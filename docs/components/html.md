@@ -5682,6 +5682,16 @@ synchronous `XMLHttpRequest`.
 A document whose policy has no `unload` is told `pagehide` and no `unload` as it
 goes.
 
+**A frame of another site asks for its first-party storage with
+`document.requestStorageAccess({ localStorage: true, … })`** (Extending the
+Storage Access API to Non-Cookie Storage), behind the same `storage-access`
+permission.
+It is answered a handle with the stores it named and no others, `all` of them
+where it says so, each its origin's own where the frame's are its partition's:
+the two storage areas, IndexedDB, locks, caches, the file system, `estimate()`,
+blob URLs, `BroadcastChannel` and `SharedWorker`.
+Its cookies come with it only where it asked for `cookies`.
+
 A page reads its policy in `document.permissionsPolicy`, and what an `<iframe>`'s
 attributes would make of its document's in `iframe.permissionsPolicy`.
 `features()` leaves out the features nothing here uses, such as
