@@ -245,6 +245,10 @@ export interface DocumentRun extends TextRun {
    *  (`axes.ts`). Absent where the run's style says none, and for
    *  `ic-height`, which is an em in every face. */
   adjustBy?: 'ex-height' | 'cap-height' | 'ch-width' | 'ic-width';
+  /** How its emoji are shown (`font-variant-emoji`, CSS Fonts 4, 6.11): in
+   *  the face of its list that has them so, below the layout cache
+   *  (`axes.ts`). Absent for `normal`, which leaves it to the engine. */
+  emoji?: 'text' | 'emoji' | 'unicode';
   /** A run of a `break-spaces` line, whose spaces are no-break spaces to the
    *  engine: its text as written (`keptRun`), which says where it may break
    *  (`widestPiece`). Absent for any other run. */
@@ -12788,8 +12792,12 @@ function smallCapsPieces(
     const ch = String.fromCodePoint(text.codePointAt(at)!);
     const upper = ch.toUpperCase();
     // everything, for `all-small-caps`: its spaces are small too
-    const becomes =
-      (all || upper !== ch) && (expand || upper.length === ch.length);
+    // a mark goes with the letter it is on, whose capital an accented one
+    // may be
+    const becomes: boolean =
+      at > 0 && /\p{M}/u.test(ch)
+        ? small
+        : (all || upper !== ch) && (expand || upper.length === ch.length);
     if (becomes !== small) {
       cut(at);
       small = becomes;
@@ -13704,6 +13712,9 @@ export function runFor(
   // where it says one an em is not in each (`axes.ts`)
   const adjust = style.fontSizeAdjust;
   if (adjust && adjust.metric !== 'ic-height') run.adjustBy = adjust.metric;
+  // and how its emoji are shown
+  const emoji = style.fontUnsaidText['font-variant-emoji'];
+  if (emoji) run.emoji = emoji as DocumentRun['emoji'];
   // Hidden text keeps its place on the line and draws nothing, rules
   // included, and the text of a visible element inside it is its own run
   // (CSS 2.1 11.2): drawn in no ink, it is laid out as it was. So is text
