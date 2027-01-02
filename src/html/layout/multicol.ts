@@ -233,6 +233,9 @@ interface Parallel {
    *  strip: one a break falls in is dropped there, and the rows after it
    *  start the next column, whatever item goes on beside them. */
   gaps?: [number, number][];
+  /** Those, and where it is a subgrid's rows, the gaps of the grids around
+   *  it, which its first row may follow. */
+  around?: [number, number][];
   /** Whether a subgrid is among its items: an item of the rows around it as
    *  tall as they are, which a gap dropped inside it makes no shorter. */
   subgrid?: boolean;
@@ -1515,6 +1518,17 @@ function rowGaps(box: Box): [number, number][] | undefined {
     ]);
 }
 
+/** The gaps between a grid's rows, and where it is a subgrid in those, the
+ *  gaps between the rows of each grid around it. */
+function gapsAround(box: Box): [number, number][] | undefined {
+  let gaps = rowGaps(box);
+  for (let at = box; at.parent && rowSubgrid(at); at = at.parent) {
+    const more = rowGaps(at.parent);
+    if (more) gaps = gaps ? [...gaps, ...more] : more;
+  }
+  return gaps;
+}
+
 /**
  * The rows of a grid set down the columns one at a time: each starts where
  * the one before it came to, or the next column where a break comes between
@@ -1605,8 +1619,13 @@ function rowsFill(
         // the next (WPT's css-gaps/grid/fragmentation/
         // grid-gap-decorations-fragmentation-008)
         if (before && at.offset >= tall(k) - EPS) {
-          at = { column: k + 1, offset: 0 };
-          had = false;
+          const foot = columnTop + tall(k);
+          const gap = set.around?.some(([a, b]) => a <= foot + EPS && b > foot);
+          // — and after the grid's own padding as far down it as that goes
+          // on (WPT's css-gaps/grid/fragmentation/
+          // grid-gap-decorations-fragmentation-041)
+          at = { column: k + 1, offset: gap ? 0 : at.offset - tall(k) };
+          had = at.offset > EPS;
         }
       } else {
         const { column, offset } = ends[r - 1];
@@ -2121,6 +2140,7 @@ function laneSets(
               })
             : undefined,
         gaps: parent ? rowGaps(parent) : undefined,
+        around: parent ? gapsAround(parent) : undefined,
         rows:
           parent && lanes.length === row.length
             ? rowsAmong(
