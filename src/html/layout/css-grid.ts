@@ -125,7 +125,7 @@ import { gridLines, placement, subgridLines, withLead } from './grid-lines.js';
 import type { GridLines } from './grid-lines.js';
 import { sizeTracks } from './tracks.js';
 import type { SizingTrack, TrackItem, TrackMax, TrackMin } from './tracks.js';
-import { legendPlacedIn } from './fieldset.js';
+import { isFieldset, legendPlacedIn } from './fieldset.js';
 
 export interface Item {
   box: Box;
@@ -3684,7 +3684,9 @@ export function greatestHeight(box: Box): number | null {
  *  `min-height`, a length or a percentage of a height. */
 export function leastHeight(box: Box): number {
   const style = box.style;
-  if (style.minHeight === AUTO) return 0;
+  // a fieldset's is its own, and not the box's in it that its rows are laid
+  // out in (HTML 15.3.13)
+  if (style.minHeight === AUTO || isFieldset(box)) return 0;
   if (style.aspectRatio !== null && isPct(style.minHeight)) {
     // through its ratio it is a width too, which a `repeat()` is counted by
     // (WPT's grid-auto-repeat-dynamic-003)
