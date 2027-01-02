@@ -1554,7 +1554,9 @@ function holeFor(
     }
     const sorted = [...candidates].sort((a, b) => a - b);
     for (const y of sorted) {
-      if (y >= how.below - EPS) break;
+      // one as high as it would be is as good in an earlier track (WPT's
+      // css-gaps/grid-lanes/column-gap-decorations-007)
+      if (y > how.below + EPS || (y >= how.below - EPS && p >= start)) break;
       let fits = true;
       let hole = false;
       for (let t = p; t < p + span && fits; t += 1) {

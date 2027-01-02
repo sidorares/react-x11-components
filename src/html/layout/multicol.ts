@@ -2028,6 +2028,13 @@ function laneSets(
           stretched.push(tall);
         }
       }
+      // a flex line taller than anything in it, by the box's own height, is
+      // stretched to no item: each is as tall as it says, and what is under
+      // their content is cut with them (WPT's css-gaps/flex/fragmentation/
+      // flex-gap-decorations-fragmentation-021)
+      if (margins && contentEnd(lanes, stretched) < end - EPS) {
+        stretched.fill(false);
+      }
       // a break forced inside one breaks the row, though all of it fits
       // (WPT's css-break/grid/grid-item-fragmentation-040)
       const breaks = lanes.some((lane) =>
@@ -2081,6 +2088,23 @@ function laneSets(
     bottom = Math.max(bottom, Math.min(end, areas?.get(item.box)?.[1] ?? end));
   }
   close();
+}
+
+/** How far down the strip what lanes hold goes, less the room a stretched
+ *  one has under it. */
+function contentEnd(lanes: Unit[][], stretched: boolean[]): number {
+  let end = -Infinity;
+  for (const [i, lane] of lanes.entries()) {
+    let room: Unit | null = null;
+    for (const unit of lane) {
+      if (!room || unit.top > room.top) room = unit;
+    }
+    for (const unit of lane) {
+      if (stretched[i] && unit === room && unit.room) continue;
+      end = Math.max(end, unit.bottom);
+    }
+  }
+  return end;
 }
 
 /**
@@ -3983,6 +4007,8 @@ export function layoutColumns(
   let rowOf: ((c: number) => number) | null = null;
   let rowTop: (j: number) => number = () => top;
   let rowHeight: (j: number) => number = () => 0;
+  /** Whether a row is what the column before had no room for of its last. */
+  let rowGoesOn: (j: number) => boolean = () => false;
   let heights: ((c: number) => number) | undefined;
   let jump: ((c: number, need: number, soft?: boolean) => number) | undefined;
   let reach = 0;
@@ -4007,6 +4033,8 @@ export function layoutColumns(
     }
     const tops: number[] = [];
     const sizes: number[] = [];
+    const more = new Set<number>();
+    rowGoesOn = (j) => more.has(j);
     /** Where the outer column a point down the strip is in ends, for a
      *  container the columns about it cut. */
     const rowEnd = (y: number): number => (nested ? cutAt(y) : Infinity);
@@ -4037,6 +4065,7 @@ export function layoutColumns(
               ? foot + gap
               : Math.max(foot, end);
           h = goesOn ? rest : H;
+          if (goesOn) more.add(tops.length);
         }
         let end = rowEnd(y);
         // a row of its own height starts only where it fits in what is
@@ -4494,6 +4523,7 @@ export function layoutColumns(
           step: rtl ? -step : step,
         },
         wrap,
+        ...(rowGoesOn(j) && { goesOn: true }),
       });
     }
   } else {
