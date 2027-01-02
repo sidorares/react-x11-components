@@ -4719,6 +4719,8 @@ A press on an element with nothing in it, shown by its padding alone, puts the c
 Space on an editable button or summary that has the focus presses it, and is a letter of its label where the focus is in a host around it.
 On a Mac, Option with Backspace or Delete takes a word, as Option with an arrow moves by one.
 
+**A paste puts nothing in** where one of its listeners put something else on the clipboard, as in Chromium.
+
 **`execCommand` is the W3C editing specification's**
 ([execCommand](https://w3c.github.io/editing/docs/execCommand/)): every
 command it defines, `bold` to `insertHTML`, links, lists, `formatBlock`,
