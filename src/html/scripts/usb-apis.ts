@@ -13,6 +13,8 @@
 // device's state is. A call crosses as the `usb` op's text and is answered by
 // the `__usb` entry.
 
+import type { DeviceIdl } from './device-idl.js';
+
 /** What `installDom` hands this. */
 export interface UsbApiDeps {
   call(op: string, a?: unknown, b?: unknown, c?: unknown): unknown;
@@ -25,9 +27,8 @@ export interface UsbApiDeps {
   Map: unknown;
   Uint8Array: unknown;
   DataView: unknown;
-  isView: unknown;
   stringify: unknown;
-  idlAttributes(Interface: unknown): void;
+  idl: DeviceIdl;
   handlerProperty(proto: unknown, type: string): void;
   fire(target: unknown, event: unknown): void;
   /** The document a navigator is that of, or undefined for what is none. */
@@ -60,68 +61,31 @@ export function installUsbApis(deps: UsbApiDeps): UsbApiInternals {
   const EventTarget: Any = D.EventTarget;
   const Event: Any = D.Event;
   const DOMException: Any = D.DOMException;
-  const idlAttributes: Any = D.idlAttributes;
   const handlerProperty: Any = D.handlerProperty;
   const docOf: Any = D.docOf;
   const P: Any = D.Promise;
   const M: Any = D.Map;
   const U8: Any = D.Uint8Array;
   const DV: Any = D.DataView;
-  const isView: Any = D.isView;
   const stringify: Any = D.stringify;
   const freeze: Any = Object.freeze;
-  const tagOf: Any = Object.prototype.toString;
   const classes: Record<string, Any> = {};
   /** The most one transfer moves, as `usb.ts` has it: more is not sent. */
   const MOST = 32 * 1024 * 1024;
 
-  const slots = new WeakMap<object, Any>();
-  const slot = (self: Any, kind: string): Any => {
-    const s = slots.get(self);
-    if (!s || s.kind !== kind) throw new TypeError('Illegal invocation');
-    return s;
-  };
-  let making = false;
-  const illegal = (): void => {
-    if (!making) throw new TypeError('Illegal constructor');
-  };
-  const make = (fn: () => Any): Any => {
-    making = true;
-    try {
-      return fn();
-    } finally {
-      making = false;
-    }
-  };
-  const rejecting = (fn: () => Any): Any => {
-    try {
-      return fn();
-    } catch (error) {
-      return P.reject(error);
-    }
-  };
+  const {
+    slots,
+    slot,
+    illegal,
+    make,
+    rejecting,
+    dictionary,
+    sequenceOf,
+    copyOf,
+  }: DeviceIdl = D.idl;
 
   // --- Web IDL's conversions -------------------------------------------------
 
-  const dictionary = (value: Any, type: string): Any => {
-    if (value === undefined || value === null) return {};
-    if (typeof value !== 'object' && typeof value !== 'function') {
-      throw new TypeError(`The provided value is not of type '${type}'.`);
-    }
-    return value;
-  };
-  const sequenceOf = (value: Any, each: (v: Any) => Any): Any[] => {
-    if (
-      value === null ||
-      typeof value !== 'object' ||
-      typeof value[Symbol.iterator] !== 'function'
-    ) {
-      throw new TypeError(
-        'The provided value cannot be converted to a sequence.',
-      );
-    }
-    return Array.from(value as Iterable<Any>, each);
-  };
   const required = (given: number, needed: number, what: string): void => {
     if (given < needed) {
       throw new TypeError(
@@ -153,27 +117,6 @@ export function installUsbApis(deps: UsbApiDeps): UsbApiInternals {
     }
     return text;
   };
-  /** A copy of a `BufferSource`'s bytes: none of a detached buffer's. */
-  const copyOf = (source: Any): Uint8Array => {
-    let buffer: Any;
-    let offset = 0;
-    let length: number;
-    if (isView(source)) {
-      ({ buffer, byteOffset: offset, byteLength: length } = source);
-    } else if (tagOf.call(source) === '[object ArrayBuffer]') {
-      buffer = source;
-      length = source.byteLength;
-    } else {
-      throw new TypeError(
-        "The provided value is not of type '(ArrayBuffer or ArrayBufferView)'.",
-      );
-    }
-    if (!length) return new U8(0);
-    const copy = new U8(length);
-    copy.set(new U8(buffer, offset, length));
-    return copy;
-  };
-
   // --- the calls -------------------------------------------------------------
 
   /** Each `navigator.usb` made, to tell of what comes and goes. */
@@ -832,7 +775,7 @@ export function installUsbApis(deps: UsbApiDeps): UsbApiInternals {
     enumeration(value, ['ok', 'stall', 'babble'], 'USBTransferStatus');
   const viewOrNull = (value: Any): Any => {
     if (value === undefined || value === null) return null;
-    if (tagOf.call(value) !== '[object DataView]') {
+    if (Object.prototype.toString.call(value) !== '[object DataView]') {
       throw new TypeError("The provided value is not of type 'DataView'.");
     }
     return value;
@@ -993,24 +936,7 @@ export function installUsbApis(deps: UsbApiDeps): UsbApiInternals {
   classes.USB = USB;
   classes.USBDevice = USBDevice;
   classes.USBConnectionEvent = USBConnectionEvent;
-  for (const name of Object.keys(classes)) {
-    const Kind = classes[name];
-    Object.defineProperty(Kind.prototype, Symbol.toStringTag, {
-      value: name,
-      configurable: true,
-    });
-    for (const key of Object.getOwnPropertyNames(Kind.prototype)) {
-      const d = Object.getOwnPropertyDescriptor(Kind.prototype, key)!;
-      if (
-        key !== 'constructor' &&
-        'value' in d &&
-        typeof d.value === 'function'
-      ) {
-        Object.defineProperty(Kind.prototype, key, { ...d, enumerable: true });
-      }
-    }
-    idlAttributes(Kind);
-  }
+  D.idl.finish(classes);
   if (D.worker) delete (USB.prototype as Any).requestDevice;
 
   const made = new WeakMap<object, Any>();

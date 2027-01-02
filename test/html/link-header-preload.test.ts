@@ -115,6 +115,28 @@ scripted(
 );
 
 scripted(
+  "a prefetch in the response's Link header is made once, and one a 103 names is not",
+  async () => {
+    const link = (url: string): [string, string][] => [
+      ['Link', `<${url}>;rel=prefetch;as=document`],
+    ];
+    const shown = await page(
+      `<script>fetch('last').then(() => console.log('done'));</script>`,
+      { headers: link('next.html'), earlyHints: link('early.html') },
+    );
+    await shown.until('done');
+    await shown.until(() =>
+      shown.fetched.includes('https://example.test/dir/next.html'),
+    );
+    assert.deepEqual(shown.fetched.slice().sort(), [
+      'https://example.test/dir/last',
+      'https://example.test/dir/next.html',
+    ]);
+    shown.unmount();
+  },
+);
+
+scripted(
   "a preload as=fetch in the response's Link header, or a 103's, is what a fetch() of its key takes, with no request of its own",
   async () => {
     const link: [string, string][] = [
