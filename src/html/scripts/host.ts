@@ -9479,6 +9479,17 @@ export class DomHost {
     // key after it
     this._lcpWalked = { key: this._handle.contentKey?.() ?? '', found };
     const at = performance.now();
+    // what is rendered no more, as a carousel's slide that went, is timed
+    // again once it is
+    for (const el of this._elementsShown) {
+      const shown = this._handle.checkVisibility?.(el, {
+        opacity: false,
+        visibility: false,
+      });
+      if (shown !== false) continue;
+      this._elementsShown.delete(el);
+      this._elementsTold.delete(el);
+    }
     for (const c of found) {
       if (c.timed) this._timesElements = true;
       if (this._lcpSeen.get(c.el)?.has(c.url)) continue;
@@ -9540,6 +9551,9 @@ export class DomHost {
   private _timesElements = false;
   /** What each such element was told of: an image by its URL, '' its text. */
   private _elementsTold = new WeakMap<Element, Set<string>>();
+
+  /** Those of them that had a box when last looked at. */
+  private _elementsShown = new Set<Element>();
 
   /** Whether a timed candidate has an entry to come: once an image and
    *  once its text, and none in a shadow tree. */
@@ -9644,6 +9658,7 @@ export class DomHost {
     let out: unknown[] | null = null;
     for (const c of this._lcpWalk()) {
       if (!c.timed || !this._elementOwed(c)) continue;
+      this._elementsShown.add(c.el);
       let told = this._elementsTold.get(c.el);
       if (!told) this._elementsTold.set(c.el, (told = new Set()));
       told.add(c.url);

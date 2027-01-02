@@ -904,7 +904,7 @@ import {
   framedDrawingRect,
   framePort,
 } from './paint.js';
-import { cornersOf as boxCorners } from './paint.js';
+import { cornersOf as boxCorners, fragmentsRect } from './paint.js';
 import { cutByCorner } from './css/corner-shape.js';
 import type {
   MarginLength,
@@ -11427,6 +11427,7 @@ export class HtmlViewNode extends Node {
         const z = s * box.style.effectiveZoom;
         return { url, width: size.width * z, height: size.height * z };
       },
+      fragments: fragmentsRect,
       backgroundSize: (url) => {
         const size = this._resources.imageSize(url, false);
         return size && size.width !== null && size.height !== null
@@ -11435,33 +11436,64 @@ export class HtmlViewNode extends Node {
       },
     });
     const out: PaintedContent[] = [];
-    // an SVG `<image>` has no box: where its drawing draws it, for what is
-    // timed alone
+    // an SVG `<image>` has no box: where its drawing draws it, cut to what
+    // the drawing shows
     for (const el of this._source.facts().resources) {
       if (tagOf(el) !== 'image') continue;
-      if (el.attribs.elementtiming === undefined && !containerRootsOf(el)[0]) {
-        continue;
-      }
+      const asked =
+        el.attribs.elementtiming !== undefined || !!containerRootsOf(el)[0];
       const url = this._imageUrl(el);
       const image = url !== undefined ? this._resources.imageSize(url) : null;
       if (!image || this._resources.image(url!) === null) continue;
       const drawn = svgAnswer('drawn', el, this._svgMeasureNow(), 0);
       if (!drawn) continue;
       const [x, y, w, h] = drawn;
-      const left = Math.max(x, view.x / s);
-      const top = Math.max(y, view.y / s);
-      const width = Math.min(x + w, (view.x + view.width) / s) - left;
-      const height = Math.min(y + h, (view.y + view.height) / s) - top;
+      let outer: Element = el;
+      for (let at = el.parent; at instanceof Element; at = at.parent) {
+        if (tagOf(at) === 'svg') outer = at;
+      }
+      const box = this._boxOf(tree, outer);
+      let port = view;
+      if (box && box.style.overflowX !== 'visible') {
+        const { contentX, contentY, contentWidth, contentHeight } = box;
+        const own = {
+          x: contentX,
+          y: contentY,
+          width: contentWidth,
+          height: contentHeight,
+        };
+        const on = throughTransforms(own, box);
+        const px = Math.max(on.x, view.x);
+        const py = Math.max(on.y, view.y);
+        port = {
+          x: px,
+          y: py,
+          width: Math.min(on.x + on.width, view.x + view.width) - px,
+          height: Math.min(on.y + on.height, view.y + view.height) - py,
+        };
+      }
+      // what a matrix's arithmetic leaves of a whole number
+      const near = (n: number): number => Math.round(n * 1e6) / 1e6;
+      const left = Math.max(x, port.x / s);
+      const top = Math.max(y, port.y / s);
+      const width = Math.min(x + w, (port.x + port.width) / s) - left;
+      const height = Math.min(y + h, (port.y + port.height) / s) - top;
       if (!(width > 0 && height > 0)) continue;
+      const natural = (image.width ?? w) * (image.height ?? h);
+      const size = width * height * Math.min(1, natural / (w * h));
+      if (!asked) {
+        out.push({ el, url: url!, size });
+        continue;
+      }
       out.push({
         el,
         url: url!,
-        size: 0,
+        size,
         timed: [
-          left - view.x / s,
-          top - view.y / s,
-          width,
-          height,
+          near(left - view.x / s),
+          near(top - view.y / s),
+          near(width),
+          near(height),
           image.width ?? 0,
           image.height ?? 0,
         ],

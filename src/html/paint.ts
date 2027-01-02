@@ -17463,7 +17463,7 @@ function firstFragmentBox(box: Box): Box | null {
 
 /** The rectangle around an inline box's fragments, which its `<filter>`'s
  *  region is of, in the document's coordinates; null for a box on no line. */
-function fragmentsRect(
+export function fragmentsRect(
   box: Box,
 ): { x: number; y: number; width: number; height: number } | null {
   const pieces = fragmentBoxes(box);
