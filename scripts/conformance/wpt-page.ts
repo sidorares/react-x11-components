@@ -305,6 +305,41 @@ export const DRIVER = `(function () {
       return Promise.reject('error: Action bidi.session.subscribe not implemented');
     };
   }
+  // WebDriver BiDi's bluetooth module: the runner's simulated adapter
+  // (\`fake-bluetooth.ts\`), whose events are asked for from the first
+  // subscription on
+  if (internal.bidi && internal.bidi.bluetooth) {
+    var bluetooth = internal.bidi.bluetooth, listening = {}, asking = false;
+    var nextBluetooth = function () {
+      post('bluetooth-event', {}).then(function (told) {
+        (listening[told.name] || []).slice().forEach(function (fn) { fn(told.event); });
+        nextBluetooth();
+      }, function () {});
+    };
+    ['handle_request_device_prompt', 'simulate_adapter', 'disable_simulation',
+      'simulate_preconnected_peripheral', 'simulate_gatt_connection_response',
+      'simulate_gatt_disconnection', 'simulate_gatt_mtu_change', 'simulate_service',
+      'simulate_characteristic', 'simulate_characteristic_response',
+      'simulate_descriptor', 'simulate_descriptor_response',
+    ].forEach(function (name) {
+      bluetooth[name] = function (params) {
+        return post('bluetooth', { command: name, params: params }).then(function () {});
+      };
+    });
+    ['request_device_prompt_updated', 'gatt_connection_attempted',
+      'characteristic_event_generated', 'descriptor_event_generated',
+    ].forEach(function (name) {
+      bluetooth[name] = bluetooth[name] || {};
+      bluetooth[name].subscribe = function () {
+        if (!asking) { asking = true; nextBluetooth(); }
+        return Promise.resolve(function () { return Promise.resolve(); });
+      };
+      bluetooth[name].on = function (fn) {
+        listening[name] = (listening[name] || []).concat(fn);
+        return function () { listening[name] = listening[name].filter(function (h) { return h !== fn; }); };
+      };
+    });
+  }
   // WebDriver BiDi's log.entryAdded, of the console's calls: each is told
   // with the text the host's log had from it, read back a task later, and
   // one that logged nothing is no entry

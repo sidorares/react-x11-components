@@ -1108,3 +1108,21 @@ test('a delete from the edge of a block says what is between the two blocks it j
   await key(0xff08, ['Control']);
   assert.equal(await shown.until('word'), 'ghi jkl,4,ghi jkl,7');
 });
+
+test('a paste goes where its listener moved the focus', async () => {
+  const shown = await page(
+    `<div id=a contenteditable></div><textarea id=b></textarea><script>
+      const a = document.getElementById('a'), b = document.getElementById('b');
+      a.addEventListener('paste', () => b.focus());
+      addEventListener('keyup', () =>
+        console.log('now', JSON.stringify([a.textContent, b.value])));
+      a.focus();
+    </script>`,
+    {
+      clipboard: memoryClipboard({ 'text/plain': 'copied' }),
+      url: 'http://example.test/',
+    },
+  );
+  await shown.chord('v');
+  assert.equal(await shown.until('now'), '["","copied"]');
+});

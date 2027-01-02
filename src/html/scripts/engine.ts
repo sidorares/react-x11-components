@@ -91,6 +91,8 @@ import { installNavigatorApis } from './navigator-apis.js';
 import { installMachineApis } from './machine-apis.js';
 import { installShapedText } from './shaped-text.js';
 import { installPeripheralApis } from './peripheral-apis.js';
+import { installBluetoothApis } from './bluetooth-apis.js';
+import { installDeviceIdl } from './device-idl.js';
 import { installUsbApis } from './usb-apis.js';
 import { installSensors } from './sensors.js';
 import { installPressure } from './pressure.js';
@@ -99,6 +101,7 @@ import { installPayment } from './payment.js';
 import { installPrivateTokens } from './private-tokens.js';
 import { installSpeech } from './speech.js';
 import { installWebNN } from './webnn.js';
+import { RealmProfiler } from './profiler.js';
 import { webnnOperations } from './webnn-ops.js';
 import { installMediaRecorder } from './mediarecorder.js';
 import { installCsp } from './csp-page.js';
@@ -569,7 +572,9 @@ const INSTALL = `(function () {
   const peripheralApis = (${installPeripheralApis.toString()});
   const machineApis = (${installMachineApis.toString()});
   const shapedText = (${installShapedText.toString()});
+  const deviceIdl = (${installDeviceIdl.toString()});
   const usbApis = (${installUsbApis.toString()});
+  const bluetoothApis = (${installBluetoothApis.toString()});
   const sensors = (${installSensors.toString()});
   const pressure = (${installPressure.toString()});
   const mediaRecorder = (${installMediaRecorder.toString()});
@@ -589,7 +594,7 @@ const INSTALL = `(function () {
   delete globalThis.__bridge;
   delete globalThis.__named;
   delete globalThis.__worker;
-  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, trackStreams, textTracks, csp, smil, storageManager, pathData, worklets, paintImages, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, navigatorApis, peripheralApis, machineApis, shapedText, usbApis, sensors, pressure, mediaRecorder, credentials, payment, speech, background, privateTokens, observable, editContext, boxQuads, webnn, webnnOps, named, worker, stackNatives);
+  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, trackStreams, textTracks, csp, smil, storageManager, pathData, worklets, paintImages, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, navigatorApis, peripheralApis, machineApis, shapedText, deviceIdl, usbApis, bluetoothApis, sensors, pressure, mediaRecorder, credentials, payment, speech, background, privateTokens, observable, editContext, boxQuads, webnn, webnnOps, named, worker, stackNatives);
 })()`;
 
 /**
@@ -2473,7 +2478,7 @@ export class ScriptEngine {
     if (compiled) {
       const mark = this._enter();
       const entered = began ? taskClock.now() : 0;
-      if (muted) this._ranMuted = true;
+      if (muted) this._noteMuted(url);
       if (muted) quiet(true);
       const outer = this.scriptUrl;
       this.scriptUrl = String(url);
@@ -2562,6 +2567,7 @@ export class ScriptEngine {
     }
     const initiating = this._initiating;
     if (initiator) this._initiating = initiator;
+    if (muted) this._noteMuted(url);
     if (muted) quiet(true);
     try {
       compiled.runInContext(this._context, UNDECORATED);
@@ -3344,6 +3350,32 @@ export class ScriptEngine {
     return this._ranMuted;
   }
   private _ranMuted = false;
+  /** The names such scripts were compiled under (`RealmProfiler`). */
+  private readonly _mutedScripts = new Set<string>();
+  private _noteMuted(url: string): void {
+    this._ranMuted = true;
+    this._mutedScripts.add(String(url).replace(/\s/g, '%20'));
+  }
+
+  /** A sampler of the realm's own functions, which a page's `Profiler` is;
+   *  null where there can be none. */
+  profiler(
+    interval: number,
+    most: number,
+    full: () => void,
+  ): RealmProfiler | null {
+    return RealmProfiler.start(
+      {
+        mark: (filename) =>
+          new vm.Script('(() => {})', { filename }).runInContext(this._context),
+        muted: (name) => this._mutedScripts.has(name),
+        ranMuted: () => this._ranMuted,
+      },
+      interval,
+      most,
+      full,
+    );
+  }
 
   /** Whether any of the first `upTo` rejections waits to be told. */
   rejectionsOwed(upTo: number): boolean {

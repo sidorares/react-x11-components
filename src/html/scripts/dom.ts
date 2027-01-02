@@ -48,6 +48,8 @@ import type { installNavigatorApis } from './navigator-apis.js';
 import type { installMachineApis } from './machine-apis.js';
 import type { installShapedText } from './shaped-text.js';
 import type { installPeripheralApis } from './peripheral-apis.js';
+import type { installBluetoothApis } from './bluetooth-apis.js';
+import type { DeviceIdl, installDeviceIdl } from './device-idl.js';
 import type { installUsbApis } from './usb-apis.js';
 import type { installSensors } from './sensors.js';
 import type { installPressure } from './pressure.js';
@@ -157,7 +159,9 @@ export function installDom(
   peripheralApisApi: typeof installPeripheralApis,
   machineApisApi: typeof installMachineApis,
   shapedTextApi: typeof installShapedText,
+  deviceIdlApi: typeof installDeviceIdl,
   usbApisApi: typeof installUsbApis,
+  bluetoothApisApi: typeof installBluetoothApis,
   sensorsApi: typeof installSensors,
   pressureApi: typeof installPressure,
   mediaRecorderApi: typeof installMediaRecorder,
@@ -34189,6 +34193,93 @@ export function installDom(
       enumerable: true,
     });
   }
+  // --- a page's profiler ----------------------------------------------------
+  //
+  // JS Self-Profiling: the host samples the thread and cuts what it finds to
+  // this realm's own functions (`profiler.ts`), and hands over a trace once
+  // it is asked to stop.
+  interface ProfilerState {
+    id: number;
+    interval: number;
+    stopped: boolean;
+  }
+  const PROFILERS = new WeakMap<object, ProfilerState>();
+  /** Those whose buffer may yet fill, which hear of it. */
+  const profiling = new Map<number, Any>();
+  let profilerIds = 0;
+  class Profiler extends EventTarget {
+    constructor(options: Any) {
+      super();
+      const what = "Failed to construct 'Profiler'";
+      if (!arguments.length) {
+        throw new TypeError(
+          `${what}: 1 argument required, but only 0 present.`,
+        );
+      }
+      if (
+        options != null &&
+        typeof options !== 'object' &&
+        typeof options !== 'function'
+      ) {
+        throw new TypeError(
+          `${what}: The provided value is not of type 'ProfilerInitOptions'.`,
+        );
+      }
+      // in the order Web IDL reads a dictionary's members
+      const most = options?.maxBufferSize;
+      if (most === undefined) {
+        throw new TypeError(
+          `${what}: Failed to read the 'maxBufferSize' property from 'ProfilerInitOptions': Required member is undefined.`,
+        );
+      }
+      const held = unsignedLong(most);
+      const given = options.sampleInterval;
+      const interval = Number(given);
+      if (given === undefined || !Number.isFinite(interval)) {
+        throw new TypeError(
+          `${what}: Failed to read the 'sampleInterval' property from 'ProfilerInitOptions': ${given === undefined ? 'Required member is undefined' : 'The provided double value is non-finite'}.`,
+        );
+      }
+      if (interval < 0) {
+        throw new RangeError(`${what}: Expected non-negative sample interval`);
+      }
+      const id = ++profilerIds;
+      const at = call('profilerStart', id, interval, held);
+      if (typeof at !== 'number') {
+        throw new DOMException(
+          `${what}: JS profiling is disabled by Document Policy, or not available.`,
+          'NotAllowedError',
+        );
+      }
+      PROFILERS.set(this, { id, interval: at, stopped: false });
+      profiling.set(id, this);
+    }
+    get sampleInterval(): number {
+      return PROFILERS.get(this)!.interval;
+    }
+    get stopped(): boolean {
+      return PROFILERS.get(this)!.stopped;
+    }
+    stop(): Promise<Any> {
+      const state = PROFILERS.get(this)!;
+      if (state.stopped) {
+        return Promise.reject(
+          new DOMException('Profiler already stopped.', 'InvalidStateError'),
+        );
+      }
+      state.stopped = true;
+      profiling.delete(state.id);
+      const trace = call('profilerStop', state.id);
+      return Promise.resolve(JSON.parse(String(trace)));
+    }
+  }
+  idlAttributes(Profiler);
+  idlOperations(Profiler, {}, ['stop']);
+  Object.defineProperty(Profiler.prototype, Symbol.toStringTag, {
+    value: 'Profiler',
+    configurable: true,
+  });
+
   /** A media element's one `RemotePlayback` (`[SameObject]`). */
   const remotePlaybackOf = (media: Any): Any => {
     let remote = remotePlaybacks.get(media);
@@ -76979,6 +77070,7 @@ export function installDom(
     FontFaceSet,
     FontFaceSetLoadEvent,
     PerformanceObserver,
+    Profiler,
     PerformanceNavigation,
     PerformanceObserverEntryList,
     MessageEvent,
@@ -80124,45 +80216,49 @@ export function installDom(
   const usbIsView = ArrayBuffer.isView;
   const usbStringify = JSON.stringify;
   let usbMade: ReturnType<typeof installUsbApis> | null = null;
-  const usbApis = (): Any =>
-    (usbMade ??= usbApisApi({
-      call: call as Any,
-      EventTarget,
-      Event,
-      DOMException,
+  let deviceIdl: DeviceIdl | null = null;
+  const usbDeps = () => ({
+    call: call as Any,
+    EventTarget,
+    Event,
+    DOMException,
+    Promise: UsbPromise,
+    Map,
+    Uint8Array: UsbBytes,
+    DataView: UsbView,
+
+    stringify: usbStringify,
+    idl: (deviceIdl ??= deviceIdlApi({
       Promise: UsbPromise,
-      Map,
       Uint8Array: UsbBytes,
-      DataView: UsbView,
       isView: usbIsView,
-      stringify: usbStringify,
       idlAttributes,
-      handlerProperty,
-      fire: (target: Any, event: Any) => {
-        dispatch(target, asTrusted(event));
-      },
-      docOf: (nav: Any) => {
-        const of = NAVIGATOR_DOCS.get(nav);
-        return of ? (of() ?? null) : undefined;
-      },
-      active: (doc: Any) =>
-        !!doc &&
-        !doc._unloaded &&
-        (doc === document
-          ? call('fullyActive') !== false
-          : activeToTheTop(doc)),
-      allowed: (feature: string, doc: Any, quiet = false) =>
-        call(
-          quiet ? 'featureAllowed' : 'featureUsed',
-          feature,
-          !doc || doc === document ? undefined : idOf(doc),
-        ) === true,
-      docId: (doc: Any) => (doc ? idOf(doc) : undefined),
-      hasTransientActivation: () => hasTransientActivation(),
-      bytesOfBase64,
-      base64OfBytes,
-      worker: workerGlobal,
-    }));
+    })),
+    handlerProperty,
+    fire: (target: Any, event: Any) => {
+      dispatch(target, asTrusted(event));
+    },
+    docOf: (nav: Any) => {
+      const of = NAVIGATOR_DOCS.get(nav);
+      return of ? (of() ?? null) : undefined;
+    },
+    active: (doc: Any) =>
+      !!doc &&
+      !doc._unloaded &&
+      (doc === document ? call('fullyActive') !== false : activeToTheTop(doc)),
+    allowed: (feature: string, doc: Any, quiet = false) =>
+      call(
+        quiet ? 'featureAllowed' : 'featureUsed',
+        feature,
+        !doc || doc === document ? undefined : idOf(doc),
+      ) === true,
+    docId: (doc: Any) => (doc ? idOf(doc) : undefined),
+    hasTransientActivation: () => hasTransientActivation(),
+    bytesOfBase64,
+    base64OfBytes,
+  });
+  const usbApis = (): Any =>
+    (usbMade ??= usbApisApi({ ...usbDeps(), worker: workerGlobal }));
   // nothing the page has touched, nothing to tell it of
   navigatorEntries.push([
     '__usb',
@@ -80217,6 +80313,60 @@ export function installDom(
     lateInterfaces(USB_INTERFACES, () => usbApis().classes);
   };
   placeUsbApis();
+
+  // --- Web Bluetooth -----------------------------------------------------------
+  //
+  // `bluetooth-apis.ts`: `navigator.bluetooth` over the host's devices (the
+  // `bluetooth` op and `__bluetooth` entry), in a window alone.
+  const bluetoothParse = JSON.parse;
+  let bluetoothMade: ReturnType<typeof installBluetoothApis> | null = null;
+  const bluetoothApis = (): Any =>
+    (bluetoothMade ??= bluetoothApisApi({
+      ...usbDeps(),
+      Set,
+      parse: bluetoothParse,
+      fireAt: (targets: Any[], event: Any) => {
+        fireAt(targets, event);
+      },
+    }));
+  navigatorEntries.push([
+    '__bluetooth',
+    () => {
+      const message = input();
+      bluetoothMade?.told(message);
+    },
+  ]);
+  const BLUETOOTH_INTERFACES = [
+    'Bluetooth',
+    'BluetoothDevice',
+    'BluetoothRemoteGATTServer',
+  ];
+  /** `navigator.bluetooth` and its interfaces, a secure context's alone, and
+   *  `BluetoothUUID`, any window's. */
+  const placeBluetoothApis = (): void => {
+    const own = Object.getPrototypeOf(navigator);
+    const proto = own === Object.prototype ? navigator : own;
+    delete proto.bluetooth;
+    for (const name of BLUETOOTH_INTERFACES) delete G[name];
+    delete G.BluetoothUUID;
+    if (workerGlobal) return;
+    lateInterfaces(['BluetoothUUID'], () => bluetoothApis().classes);
+    if (call('secureContext') !== true) return;
+    const get = function (this: Any): Any {
+      if (NAVIGATOR_DOCS.get(this) === undefined) {
+        throw new TypeError('Illegal invocation');
+      }
+      return bluetoothApis().bluetooth(this);
+    };
+    Object.defineProperty(get, 'name', { value: 'get bluetooth' });
+    Object.defineProperty(proto, 'bluetooth', {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
+    lateInterfaces(BLUETOOTH_INTERFACES, () => bluetoothApis().classes);
+  };
+  placeBluetoothApis();
 
   // --- a device's motion and environment sensors ---------------------------------
   //
@@ -83901,6 +84051,7 @@ export function installDom(
       placePeripheralApis(service);
       placeMachineApis(!shared && !service);
       placeUsbApis(service);
+      placeBluetoothApis();
       // a dedicated worker's alone of the workers' (Generic Sensor,
       // `[Exposed=(DedicatedWorker, Window)]`)
       if (service || shared) {
@@ -85503,6 +85654,13 @@ export function installDom(
   entry('__noteScripts', () => {
     noting = true;
     if (frameTimer) call('frameAt', 'owed');
+  });
+  entry('__profilerFull', () => {
+    const full = profiling.get(input());
+    if (!full) return;
+    const event = new Event('samplebufferfull');
+    event.isTrusted = true;
+    dispatchTask(full, event);
   });
   entry('__longFrame', () => {
     const { whose, frame, ...record } = input();
