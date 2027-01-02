@@ -55,6 +55,9 @@ export interface OpaqueCorp {
   url: string;
   policy: string | null;
   credentialed: boolean;
+  /** What was asked for, where a redirect made it `url`: what a report
+   *  names. */
+  asked?: string;
 }
 
 /** One request and its response, as a store lists them. */

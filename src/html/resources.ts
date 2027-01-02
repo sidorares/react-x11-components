@@ -150,6 +150,11 @@ export interface ResourceRequest {
    *  `Cross-Origin-Resource-Policy` is `same-origin`'s, and refused
    *  (Fetch 3.7). */
   requireCorp?: boolean;
+  /** Told of a `no-cors` response of another origin, where it landed and the
+   *  `Cross-Origin-Resource-Policy` it came with, or null: what an embedder
+   *  policy of the document reports of it (HTML 7.1.4). `HtmlNetwork` tells
+   *  it, of one its memory answered as well. */
+  onOpaque?: (url: string, policy: string | null) => void;
   /** Its destination where its kind does not say it (Fetch, "request
    *  destination"): a worklet's module's, `audioworklet` or `paintworklet`,
    *  where a script's is `script`. What `Sec-Fetch-Dest` says. */
@@ -221,6 +226,7 @@ export type ResourceAsker = Pick<
   | 'credentialless'
   | 'cookiePartition'
   | 'requireCorp'
+  | 'onOpaque'
   | 'referrerPolicy'
   | 'nextHop'
   | 'clientHints'

@@ -237,6 +237,19 @@ export async function throughWorker(
   const apart = doc?.partitionFor(request.element);
   if (apart) request = { ...request, ...apart };
   const destination = destinationOf(request);
+  // what its embedder policies keep, or would keep, is reported (HTML 7.1.4)
+  if (doc && (doc.embedderReporting || doc.isolationReporting)) {
+    const { url, credentialless } = request;
+    request = {
+      ...request,
+      onOpaque: (landed, policy) =>
+        void doc.corpRefuses(
+          { url: landed, policy, credentialed: !credentialless },
+          destination ?? '',
+          url,
+        ),
+    };
+  }
   // what a speculative parse asks for is asked for nowhere a policy holds
   // the document, which the parse's own request is held to and told of
   if (request.speculative && speculationRefused(doc, request)) return null;

@@ -2743,21 +2743,27 @@ export class HtmlNetwork {
   ): Promise<Loaded> {
     if (cors) return loaded;
     const origin = asker.opaqueOrigin ? 'null' : originOf(asker.client ?? page);
-    return loaded.then((answer) =>
-      'fetched' in answer &&
-      answer.fetched.headers &&
-      corpBlocked(
+    return loaded.then((answer) => {
+      if (!('fetched' in answer) || !answer.fetched.headers) return answer;
+      const { url, headers } = answer.fetched;
+      if (asker.onOpaque && originOf(url) !== origin) {
+        const policy = headers.find(
+          ([name]) => name.toLowerCase() === 'cross-origin-resource-policy',
+        );
+        asker.onOpaque(url, policy?.[1] ?? null);
+      }
+      return corpBlocked(
         origin,
-        answer.fetched.url,
-        answer.fetched.headers,
+        url,
+        headers,
         (host) => this._siteOf(`https://${host}/`) ?? host,
         // the document's embedder policy stands in where the response
         // names none (Fetch 3.7, step 4)
         asker.requireCorp ? 'require-corp' : 'unsafe-none',
       )
         ? { refused: true }
-        : answer,
-    );
+        : answer;
+    });
   }
 
   /** Put a body in the cache that arrived some other way — a document that

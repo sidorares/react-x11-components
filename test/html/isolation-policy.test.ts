@@ -470,3 +470,51 @@ test('a credentialless frame’s requests carry its partition’s cookies and no
   ]);
   assert.equal(read, 'apart=2; got=3');
 });
+
+test('what an isolation policy keeps of an image, and of a cache after a redirect, is reported as asked for', async (t) => {
+  const real = globalThis.fetch;
+  t.after(() => void (globalThis.fetch = real));
+  globalThis.fetch = (async (url: string) =>
+    Object.defineProperty(
+      new Response(url.includes('/go') ? null : 'x', {
+        status: url.includes('/go') ? 302 : 200,
+        headers: { location: 'https://other.test/landed' },
+      }),
+      'url',
+      { value: url },
+    )) as typeof fetch;
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const s = await page(
+    `<script>
+      (async () => {
+        const cache = await caches.open('c');
+        await cache.add(new Request('/go', { mode: 'no-cors' })).catch(() => {});
+        await cache.put('/kept', await fetch('/go', { mode: 'no-cors' }));
+        const told = [];
+        const observer = new ReportingObserver((list) => told.push(...list));
+        observer.observe();
+        await cache.match('/kept');
+        const image = new Image();
+        await new Promise((done) => {
+          image.onload = image.onerror = done;
+          image.src = 'https://other.test/image';
+        });
+        told.push(...observer.takeRecords());
+        console.log('told ' + told.map((r) => r.type + ' ' + r.body.blockedURL + ' ' + r.body.disposition + ' ' + r.body.destination));
+      })();
+    </script>`,
+    {},
+    [['Document-Isolation-Policy-Report-Only', 'isolate-and-require-corp']],
+    {
+      fetch: async (request, signal) => ({
+        body: '',
+        ...(await network.request(request, APP, signal)),
+      }),
+    },
+    { onResource: network.resources(APP) },
+  );
+  assert.equal(
+    await s.until('told'),
+    `dip ${APP}go reporting ,dip https://other.test/image reporting image`,
+  );
+});

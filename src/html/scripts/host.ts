@@ -37011,6 +37011,9 @@ export class DomHost {
           // whether its request carried credentials, which a cache's
           // `match` under `credentialless` asks of it (`corp`)
           if (include) this._credentialed.add(answer);
+          if (answer.url !== request.url) {
+            this._askedFor.set(answer, request.url);
+          }
           return this._opaque(answer);
         }
         // a network that followed the redirect itself: where it landed says
@@ -37395,6 +37398,8 @@ export class DomHost {
   /** The opaque responses whose request carried credentials (Fetch 3.7,
    *  "cross-origin resource policy check" under `credentialless`). */
   private _credentialed = new WeakSet<FetchResponse>();
+  /** And what each was asked for as, where a redirect took it elsewhere. */
+  private _askedFor = new WeakMap<FetchResponse, string>();
 
   /** What a page sees of a `no-cors` response another origin answered:
    *  nothing, and a number, in a realm that can do something with it. */
@@ -37428,7 +37433,7 @@ export class DomHost {
     destination: string,
     /** What was asked for, which a report names, where a redirect or a
      *  service worker made it another's. */
-    asked = corp.url,
+    asked = corp.asked ?? corp.url,
   ): boolean {
     const page = this._origin();
     const by = (policy: EmbedderPolicy): boolean =>
@@ -37466,10 +37471,12 @@ export class DomHost {
   private _corpOf(kept: FetchResponse): OpaqueCorp | null {
     if (kept.corp) return kept.corp;
     if (!kept.url) return null;
+    const asked = this._askedFor.get(kept);
     return {
       url: kept.url,
       policy: headerOf(kept.headers, 'cross-origin-resource-policy'),
       credentialed: this._credentialed.has(kept),
+      ...(asked !== undefined && { asked }),
     };
   }
 
