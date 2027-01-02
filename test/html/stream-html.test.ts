@@ -174,3 +174,18 @@ test('a default policy vets innerHTML’s options too, handed copies of what an 
     '<p></p><table></table>',
   ]);
 });
+
+test('a script an insertion may run is no parser’s, and markup put in a shadow root is read in its host', async () => {
+  const out = await run(
+    '<div id="box"></div>',
+    `window.__ran = 3;
+     const out = [window.__ran];
+     box.appendHTMLUnsafe('<script src="https://example.test/none.js"></script>', { runScripts: true });
+     out.push(box.firstChild.async);
+     const root = document.createElement('div').attachShadow({ mode: 'open' });
+     root.appendHTML('<td>x</td>');
+     out.push(root.innerHTML);
+     return out;`.replaceAll('</script>', '<\\/script>'),
+  );
+  assert.deepEqual(out, [3, true, 'x']);
+});

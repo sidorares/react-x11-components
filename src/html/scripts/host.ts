@@ -31183,7 +31183,13 @@ export class DomHost {
       return {
         parent: target,
         before: where === 'prepend' ? (target.children[0] ?? null) : null,
-        context: node instanceof Element ? node : null,
+        // a shadow root's is its host (HTML 8.5.2)
+        context:
+          node instanceof Element
+            ? node
+            : node instanceof ShadowRoot
+              ? node.host
+              : null,
       };
     }
     const parent = node.parent;
@@ -31289,6 +31295,10 @@ export class DomHost {
           this.inert.add(kid);
         }
       }
+    } else {
+      // no parser of the document's made them, so `async` is forced on in
+      // each (HTML 4.12.1)
+      this._unstart(kids);
     }
     return kids;
   }

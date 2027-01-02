@@ -2499,7 +2499,7 @@ export class ScriptEngine {
         if (muted) quiet(false);
       }
     }
-    this.call('__ran', null);
+    this.call('__ranScript', null);
     return ran;
   }
 

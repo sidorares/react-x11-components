@@ -306,7 +306,7 @@ scripted(
     assert.deepEqual((await page.until('out')).split('|'), [
       '<b>s</b> <p>l</p>',
       '- <p>l</p>',
-      '- <p><b>s</b>l</p>',
+      '- <p>l</p>',
       '- <p><template><b>s</b></template>l</p>',
     ]);
     page.unmount();

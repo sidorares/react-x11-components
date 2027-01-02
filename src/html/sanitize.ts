@@ -236,6 +236,8 @@ export function sanitizeNodes(
     declareAgain(node, config, seams, action === 'replace');
     sanitizeInside(node, config, seams);
     if (action === 'replace') {
+      // what a template holds is no child of it, and goes with it
+      if (local === 'template' && ns === HTML_NS) continue;
       const kids = node.children.slice();
       setChildren(node, []);
       for (const kid of kids) {

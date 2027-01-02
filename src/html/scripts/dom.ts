@@ -82185,7 +82185,7 @@ export function installDom(
     namesUnheard = muted === true;
     return true;
   });
-  entry('__ran', () => {
+  entry('__ranScript', () => {
     document._current = outerScripts.length ? outerScripts.pop() : null;
     runningFrom = outerFrom.pop() ?? null;
     namesUnheard = outerMuted.pop() ?? false;
