@@ -2004,6 +2004,7 @@ export function laneSubgridItems(
   from: number,
   span: number,
   axis: 'cols' | 'rows',
+  loose = false,
 ): Item[] {
   const across = axis === 'cols';
   return throughSubgrid(
@@ -2021,6 +2022,7 @@ export function laneSubgridItems(
       height: NaN,
     },
     axis,
+    loose,
   );
 }
 
@@ -2167,7 +2169,14 @@ function sizedBy(items: Item[], axis: 'cols' | 'rows'): Item[] {
  * as an empty item's (`Item.edge`), which takes no part of a gap. The other
  * axis is the subgrid's, and none of the parent's.
  */
-function throughSubgrid(item: Item, axis: 'cols' | 'rows'): Item[] {
+function throughSubgrid(
+  item: Item,
+  axis: 'cols' | 'rows',
+  /** Whether it has no line of its own in the lanes, or is in a subgrid that
+   *  has none: each track it could be in is as large as the largest of its
+   *  own, its gaps' share of an empty one among them (CSS Grid 3, 3.4.1). */
+  loose = false,
+): Item[] {
   const box = item.box;
   const sub = SUBGRIDS.get(box)?.[axis];
   if (!sub?.items) return [];
@@ -2175,7 +2184,7 @@ function throughSubgrid(item: Item, axis: 'cols' | 'rows'): Item[] {
   const inner: Item[] = [];
   for (const child of sub.items) {
     if (SUBGRIDS.get(child.box)?.[axis]) {
-      for (const it of throughSubgrid(child, axis)) {
+      for (const it of throughSubgrid(child, axis, loose || child.auto)) {
         inner.push(child.auto ? { ...it, auto: true } : it);
       }
     } else inner.push(child);
@@ -2204,10 +2213,18 @@ function throughSubgrid(item: Item, axis: 'cols' | 'rows'): Item[] {
       max: -1,
       before:
         it.before +
-        (it.edge === 'end' ? 0 : start === 0 || it.auto ? edgeBefore : half),
+        (it.edge === 'end' && !loose
+          ? 0
+          : start === 0 || it.auto
+            ? edgeBefore
+            : half),
       after:
         it.after +
-        (it.edge === 'start' ? 0 : end === n || it.auto ? edgeAfter : half),
+        (it.edge === 'start' && !loose
+          ? 0
+          : end === n || it.auto
+            ? edgeAfter
+            : half),
     };
     if (across) {
       // in the parent's columns, the other way round where they run the
@@ -2234,6 +2251,7 @@ function throughSubgrid(item: Item, axis: 'cols' | 'rows'): Item[] {
   };
   if (n > 1) {
     add(edge('start'), 0, 1);
+    if (loose && n > 2) add(edge('both'), 1, 1);
     add(edge('end'), n - 1, 1);
   } else add(edge('both'), 0, 1);
   return out;
@@ -2786,7 +2804,7 @@ export function extent(
  * contain-size-grid-003, whose items size an `auto` column the grid is no
  * wider for).
  */
-function emptyGrid(
+export function emptyGrid(
   box: Box,
   contentWidth: number,
   definite: number,
@@ -3733,7 +3751,7 @@ export function autoMargins(box: Box, axis: 'x' | 'y'): [boolean, boolean] {
 
 /** Whether a track's least or greatest size is a percentage. */
 /** What the flex factors of some tracks come to, or 1 where none has one. */
-function fractionOf(defs: readonly GridTrack[]): number {
+export function fractionOf(defs: readonly GridTrack[]): number {
   let sum = 0;
   for (const { max } of defs) {
     if (typeof max === 'object' && 'fr' in max) sum += max.fr;

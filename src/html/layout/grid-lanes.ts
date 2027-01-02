@@ -41,7 +41,7 @@
 //
 // Not here: baseline alignment down a lane.
 import { gapOf, isPct, resolve } from '../css/values.js';
-import { scrolls } from '../css/style.js';
+import { CONTAIN_SIZE, scrolls } from '../css/style.js';
 import type { GridTrack } from '../css/style.js';
 import { AUTO } from '../css/values.js';
 import { Box, GRID_TRACKS, inOrder, isBlank } from './boxes.js';
@@ -52,7 +52,9 @@ import {
   centreButton,
   clampHeight,
   clampWidth,
+  contained,
   heightInArea,
+  intrinsicContained,
   itemsTakeHeight,
   moveTo,
   percentBaseInside,
@@ -71,6 +73,7 @@ import {
   autoMargins,
   clampTo,
   keptIn,
+  emptyGrid,
   extent,
   forgetWidthsAtRows,
   fromParent,
@@ -86,6 +89,7 @@ import {
   layoutItem,
   leadingTracks,
   flexibleTrack,
+  fractionOf,
   greatestHeight,
   leastHeight,
   leastWidth,
@@ -130,6 +134,15 @@ export function layoutGridLanes(
   contentWidth: number,
 ): number {
   const style = box.style;
+  // along row lanes its items are as wide as their content, and it as wide
+  // as they come to one after another, at its narrowest as at its widest
+  if (
+    ctx.probing &&
+    contentWidth === MIN_CONTENT_PROBE &&
+    lanesAreRows(style)
+  ) {
+    contentWidth = Infinity;
+  }
   const boxes: Box[] = [];
   for (const child of wholeAgain(box, ctx)) {
     if (child.kind === 'text' && isBlank(child.text)) continue;
@@ -155,7 +168,15 @@ export function layoutGridLanes(
   const direction = style.gridLanesDirection;
   const fillReverse = direction.includes('fill-reverse');
   const trackReverse = direction.includes('track-reverse');
-  const definite = percentBaseInside(box);
+  let definite = percentBaseInside(box);
+  // under size containment, what its rows come to with nothing in them, or
+  // its `contain-intrinsic-height`, as a grid's (CSS Containment 2, 3.2)
+  if (rows && !Number.isFinite(definite) && contained(box, CONTAIN_SIZE)) {
+    const held =
+      (intrinsicContained(box, 'height') ??
+        emptyGrid(box, contentWidth, definite, ctx).height) + box.verticalExtra;
+    definite = Math.max(0, clampHeight(box, held, held) - box.verticalExtra);
+  }
   const own = Number.isFinite(definite);
   const least = own ? 0 : Math.max(leastHeight(box), USED_HEIGHT.get(box) ?? 0);
   // A subgrid's lanes are its parent's tracks over its span, the parent's
@@ -247,7 +268,13 @@ export function layoutGridLanes(
         // A subgrid sizes them by its items, and not as itself (CSS Grid 2,
         // 9): where it has a line, in the lanes it spans; where it has
         // none, each where it could be in any of them (3.4.1)
-        const inner = laneSubgridItems(item.box, start ?? 0, span, axis);
+        const inner = laneSubgridItems(
+          item.box,
+          start ?? 0,
+          span,
+          axis,
+          start === null,
+        );
         for (const one of inner) {
           const at = rows ? one.row : one.col;
           const across = Math.min(rows ? one.rows : one.cols, n);
@@ -555,7 +582,9 @@ export function layoutGridLanes(
   let content = fromAbove ? fromAbove.size : used;
   if (rows && !own && !fromAbove) {
     const tall = Math.max(used, least);
-    if (kept.some(percentTrack)) {
+    // and flexible rows whose factors come to less than one are shared the
+    // height that makes (12.7.1), which is definite by then
+    if (kept.some(percentTrack) || fractionOf(kept) < 1) {
       sizes = sizeLanes(tall, tall, 0);
       used = sum(sizes, gridGap);
     }
@@ -618,7 +647,8 @@ export function layoutGridLanes(
         : Math.max(
             0,
             isPct(fit)
-              ? resolve(fit, Number.isFinite(gridSize) ? gridSize : 0)
+              ? // of what its tracks come to where it has no size of its own
+                resolve(fit, Number.isFinite(gridSize) ? gridSize : gridRoom)
               : typeof fit === 'number'
                 ? fit
                 : 0,
@@ -734,8 +764,8 @@ export function layoutGridLanes(
           : // and one with a ratio that stretches down its lane is as wide as
             // that height makes it, under `normal` too: nothing stretches it
             // along the lane
-            child.kind !== 'replaced' &&
-            child.style.aspectRatio !== null &&
+            // — and what is replaced, where it is stretched in so many words
+            (child.kind === 'replaced' || child.style.aspectRatio !== null) &&
             child.style.width === AUTO &&
             heightInArea(child, area, true) !== null
       ) {
