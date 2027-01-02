@@ -79694,6 +79694,14 @@ export function installDom(
       shapePixels: async (image: Any) => {
         // a picture of no size has nothing in it, where a bitmap of one is
         // none (Shape Detection, 2.1)
+        // the bitmap sources no detector takes, as in Chrome
+        if (
+          image instanceof Blob ||
+          image instanceof SVGImageElement ||
+          webCodecsOf?.isFrame(image)
+        ) {
+          throw new DOMException('Unsupported source.', 'NotSupportedError');
+        }
         const canvas =
           image instanceof HTMLCanvasElement ||
           image instanceof OffscreenCanvas;
@@ -79822,6 +79830,9 @@ export function installDom(
         return classes;
       },
     );
+    // a host with detectors has them found as plain values, as a page that
+    // looks for one is told by its descriptor
+    for (const name in SHAPE_KINDS) if (name in G) void G[name];
     if (workerGlobal) return;
     const operations = machineOperations(() => document);
     for (const name of Object.keys(operations)) define(name, operations[name]);

@@ -6561,7 +6561,7 @@ Nothing is made up, and what tells a page of the machine or its user is asked fo
 - **EyeDropper API**: `devices.eyeDropper(signal)` picks a colour, after a press. With no seam there is no `EyeDropper`, so that a page draws no button for what would come to nothing.
 - **Shape Detection**: `FaceDetector`, `BarcodeDetector` and `TextDetector` are each there only with `devices.shapes.faces`, `.barcodes` or `.text`, since a page with no detector loads its own.
   The host is handed a picture's pixels and answers with what it found; nothing here finds anything.
-  Another origin's picture is a `SecurityError`, and one of no size has nothing in it.
+  A `Blob`, an SVG `<image>` and a `VideoFrame` are refused, as in Chrome, another origin's picture is a `SecurityError`, and one of no size has nothing in it.
   A worker's ask its page's host.
 - **Contact Picker API**: `navigator.contacts` is there only with `devices.contacts`, as no desktop's browser has one. `select()` is the top-level document's, after a press, and a page is told only the properties it asked for.
 - **Managed Configuration**: `navigator.managed.getManagedConfiguration()` answers `devices.managed(keys, origin)`, and `NotAllowedError` where nothing manages the origin.

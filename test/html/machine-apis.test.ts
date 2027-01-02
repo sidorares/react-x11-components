@@ -457,7 +457,9 @@ test('a page’s detectors are there only where the host has one, and are handed
     log('threw', threw(function () { new BarcodeDetector({ formats: [] }); }),
       threw(function () { new BarcodeDetector({ formats: ['unknown'] }); }),
       await TextDetector.create().catch(function (e) { return e.name; }),
-      await new TextDetector().detect({}).catch(function (e) { return e.name; }));
+      await new TextDetector().detect({}).catch(function (e) { return e.name; }),
+      await new TextDetector().detect(new Blob(['x'])).catch(function (e) { return e.name; }),
+      'value' in Object.getOwnPropertyDescriptor(window, 'TextDetector'));
     })();
     `,
     {
@@ -487,7 +489,10 @@ test('a page’s detectors are there only where the host has one, and are handed
     ['formats', 'qr_code'],
     ['found', '1 hello qr_code 1 true 4'],
     ['no size', '0'],
-    ['threw', 'TypeError TypeError NotSupportedError TypeError'],
+    [
+      'threw',
+      'TypeError TypeError NotSupportedError TypeError NotSupportedError true',
+    ],
   ]) {
     assert.equal(await shown.until(name), said);
   }
