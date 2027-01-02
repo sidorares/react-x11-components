@@ -136,7 +136,6 @@ import {
   type OpenerReporting,
 } from './coop.js';
 import {
-  clusterPolicy,
   agentClusterOf,
   markIsolated,
   requestsOriginKeying,
@@ -729,7 +728,7 @@ export class ScriptRunner {
     // what the next document of its origin in the group is placed in, whatever
     // that one asks (HTML 7.1.2.2)
     if (!_link && this.openerPolicy === 'same-origin-plus-coep') {
-      markIsolated(this.host.shared);
+      markIsolated(this.host.shared, this.host.origin);
     }
     // and the policy its requests' referrers are made under, which a
     // document with no response of its own has from the one around it
@@ -873,8 +872,7 @@ export class ScriptRunner {
                 originOf(url) !== _link.parent.host.origin)) ||
           this.host.domain !== _link.parent.host.domain ||
           // or is under another isolation policy, in a cluster of its own
-          clusterPolicy(this.host.shared, this.host.isolationPolicy) !==
-            clusterPolicy(this.host.shared, _link.parent.host.isolationPolicy));
+          !this.host.sameClusterPolicy(_link.parent.host));
     this.host.foreignParent = foreign;
     this.engine = new ScriptEngine(this.host.bridge, {
       timeout: _options.timeout ?? SCRIPT_TIMEOUT_MS,

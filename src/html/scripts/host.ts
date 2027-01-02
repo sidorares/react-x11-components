@@ -26276,7 +26276,7 @@ export class DomHost {
    */
   sameOriginDomainWith(other: DomHost): boolean {
     // and of one agent cluster, which is its isolation policy's too
-    if (this._clusterPolicy() !== other._clusterPolicy()) return false;
+    if (!this.sameClusterPolicy(other)) return false;
     const a = this._origin();
     const b = other._origin();
     const mine = this.domain;
@@ -27909,10 +27909,15 @@ export class DomHost {
     };
   }
 
+  /** Whether no isolation policy parts this document's cluster from
+   *  another's of its origin. */
+  sameClusterPolicy(other: DomHost): boolean {
+    return this._clusterPolicy() === other._clusterPolicy();
+  }
   /** What parts this document's cluster, or one of `policy` in its group,
    *  from others of its origin (`clusterPolicy`). */
   private _clusterPolicy(policy = this.isolationPolicy): string {
-    return clusterPolicy(this._s, policy);
+    return clusterPolicy(this._s, policy, this._origin());
   }
   /** The embedder policy of a document this realm holds (HTML 7.1.4): its
    *  own response's, or, for a document of no response of its own, that of

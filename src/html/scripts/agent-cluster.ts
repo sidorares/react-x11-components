@@ -23,9 +23,10 @@ export interface AgentCluster {
 /** What each group has placed each origin in (HTML, "historical agent
  *  cluster key map"): true where by its origin. A group is its `DomShared`. */
 const HISTORY = new WeakMap<object, Map<string, boolean>>();
-/** The groups whose top-level document is cross-origin isolated, which puts
+/** The groups whose top-level document is cross-origin isolated, by that
+ *  document's origin, which puts
  *  every origin in a cluster of its own (`markIsolated`). */
-const ISOLATED = new WeakSet<object>();
+const ISOLATED = new WeakMap<object, string>();
 /** A number for each group and each opaque origin, which a key is made of. */
 const NUMBERS = new WeakMap<object, number>();
 let numbered = 0;
@@ -55,18 +56,19 @@ export function requestsOriginKeying(
 export type IsolationMode = 'none' | 'logical' | 'concrete';
 
 /** A group whose top-level document asked for cross-origin isolation. */
-export function markIsolated(group: object): void {
-  ISOLATED.add(group);
+export function markIsolated(group: object, origin: string): void {
+  ISOLATED.set(group, origin);
 }
 
 /** The isolation policy that parts a document's cluster from others of its
- *  origin in a group: none in one its top-level document isolated, where
- *  every document is isolated already. */
+ *  origin in a group: none of the origin of the top-level document that
+ *  isolated the group, which every document of it is isolated as already. */
 export function clusterPolicy<T extends string>(
   group: object,
   policy: T,
+  origin: string,
 ): T | 'unsafe-none' {
-  return ISOLATED.has(group) ? 'unsafe-none' : policy;
+  return ISOLATED.get(group) === origin ? 'unsafe-none' : policy;
 }
 
 /** The cross-origin isolation mode of a group (HTML 7.1.2.1): `none` unless
@@ -116,7 +118,7 @@ export function agentClusterOf(
    *  decides nor remembers. */
   isolation = 'unsafe-none',
 ): AgentCluster {
-  isolation = clusterPolicy(group, isolation);
+  isolation = clusterPolicy(group, isolation, origin);
   const prefix =
     `g${numberOf(group)} ` +
     (isolation === 'unsafe-none' ? '' : `${isolation} `);

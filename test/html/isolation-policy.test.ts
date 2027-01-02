@@ -36,6 +36,7 @@ interface Served {
   body: string;
   headers?: [string, string][];
   chunks?: string[];
+  status?: number;
   /** What it waits for. */
   after?: Promise<unknown>;
 }
@@ -57,7 +58,7 @@ async function page(
     const encoder = new TextEncoder();
     return {
       url,
-      status: found ? 200 : 404,
+      status: found ? (found.status ?? 200) : 404,
       statusText: '',
       redirected: false,
       headers: found?.headers ?? [['content-type', 'text/html']],
@@ -126,7 +127,7 @@ test('a document under an isolation policy is a cluster of its own, keyed by its
   );
   // but not in a group its top-level document isolated already
   const whole = {};
-  markIsolated(whole);
+  markIsolated(whole, 'https://a.test');
   assert.equal(
     agentClusterOf(whole, 'https://a.test', null, false, 'require-corp').key,
     agentClusterOf(whole, 'https://a.test', null, false).key,
@@ -580,4 +581,30 @@ test('a frame another frame’s function sends somewhere is referred from that f
     },
   );
   assert.equal(await s.until('from'), `${APP}by`);
+});
+
+test('a frame’s window is another once it turns credentialless, and a window it opened is opened by it', async () => {
+  const s = await page(
+    `<iframe id="f" src="${APP}gone"></iframe><script>
+      f.contentWindow.modified = true;
+      f.credentialless = true;
+      f.onload = () => console.log('kept ' + f.contentWindow.credentialless + ' ' + f.contentWindow.modified);
+      f.src = '/scripted';
+      const g = document.createElement('iframe');
+      g.src = '/blank';
+      g.onload = () => {
+        const opened = g.contentWindow.open('/blank');
+        console.log('opened ' + (opened.opener === g.contentWindow) + ' ' + f.contentWindow.open('/blank'));
+      };
+      setTimeout(() => document.body.append(g), 50);
+    </script>`,
+    {
+      [`${APP}blank`]: { body: '' },
+      [`${APP}gone`]: { body: '', status: 204 },
+    },
+    [],
+    { popups: { unblocked: true, open: () => true } },
+  );
+  assert.equal(await s.until('kept'), 'true undefined');
+  assert.equal(await s.until('opened'), 'true null');
 });

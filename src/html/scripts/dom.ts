@@ -86110,7 +86110,7 @@ export function installDom(
     parentWindow = global.__frameParent?.(frame) ?? window;
     topWindow = top === global ? window : top;
     frameElementNow = () => global.__frameElement(frame);
-    const kept = global.__frameKept?.(frame);
+    const kept = global.__frameKept?.(frame, call('credentialless') === true);
     if (kept) {
       for (const name of kept.names) {
         const d = Object.getOwnPropertyDescriptor(kept.win, name);
@@ -86456,10 +86456,10 @@ export function installDom(
   // is that window (HTML 7.4.6.2, "initialize the document object"). Once,
   // since the document after that one is another window
   Object.defineProperty(G, '__frameKept', {
-    value: (id: number): Any => {
+    value: (id: number, apart: boolean): Any => {
       const frame = wrap(id);
       const last = frame && keptFrameWindows.get(frame);
-      if (!last?.initial) return null;
+      if (!last?.initial || last.apart !== apart) return null;
       if (last.navigable !== Number(call('frameNavigable', frame._id))) {
         return null;
       }
