@@ -5984,6 +5984,10 @@ page asks from, since the facade runs where a page can replace what it calls.
   flag there keeps nothing from a page, and the host hands over the pixels of
   a CORS-same-origin image alone (the `image` op's `pixels`). Tainting is what
   a page is told.
+- **A `<link rel=stylesheet>`'s `integrity`** holds its sheet as a script's
+  does: one that is not what it says, or of another origin with no
+  `crossorigin`, styles nothing and is its link's `error`.
+  It is held whether or not the document runs scripts.
 - **Not held to any of this:** a stylesheet's own `crossorigin` (a `<link>`'s
   sheet has no rules a script can read, of any origin); a `<video>`'s, whose
   `crossorigin` is taken at its word; the origin a sandboxed document asks for
