@@ -10121,7 +10121,9 @@ closes a way out a DOM binding opens by accident:
   (`__frameParent`): of its origin-domain, the realm's window for that
   document; of another, a window of another origin's (`nestedFrame`) whose
   `location` sends that frame elsewhere (`navigateParent`), refused where
-  the frame is sandboxed, and whose `parent` is the realm's. A frame with a
+  the frame is sandboxed, and whose `parent` is the realm's. A message to
+  it is told at that document's window (`post`'s `nested`), where the page
+  may listen though the document has no script. A frame with a
   realm of its own handed the realm's global for its parent sent the whole
   page elsewhere where it meant the frame it was in. **Anything new that
   links a frame to its parent asks where its element is**, not which realm

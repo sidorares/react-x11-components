@@ -41490,9 +41490,34 @@ test('a frame in an SVG or an XHTML frame loads with the document it is in, whos
   );
   await waitFor(() =>
     assert.deepEqual(
-      logs.toSorted(),
+      [...logs].sort(),
       ['a', 'b'].map((id) => `log: ${id} https://example.test/dir/t.html true`),
       'each frame’s load after its own frame’s',
     ),
   );
+});
+
+test('a sandboxed frame’s post to its parent is heard by the window of the document it is in, and its history.back() moves no window around it', async () => {
+  // WPT's iframe_sandbox_navigate_history_go_back-3: the middle document has
+  // no script, and so no realm, and the page listens on its window
+  const { logs } = await hostedFrames(
+    '<!doctype html><body><iframe id="f" src="p.html"></iframe><script>' +
+      'onmessage = () => console.log("page heard");' +
+      'f.onload = () => { f.onload = null; const w = frames[0];' +
+      'for (let i = 0; i < 3; i++) w.history.pushState(i, "");' +
+      'w.onmessage = (e) => { console.log(e.data, e.origin, e.source === w.frames[0], w.history.state); w.history.go(-2); };' +
+      'w.onpopstate = (e) => console.log("pop", e.state);' +
+      'w.frames[0].postMessage("back", "*"); };</script>',
+    {
+      'p.html':
+        '<!doctype html><iframe sandbox="allow-scripts" src="s.html"></iframe>',
+      's.html':
+        '<!doctype html><script>onmessage = () => { history.back();' +
+        ' parent.postMessage("elsewhere", "https://other.test");' +
+        ' parent.postMessage("called", "https://example.test"); }</script>',
+    },
+    true,
+  );
+  await waitFor(() => assert.match(logs.join(' '), /pop/));
+  assert.deepEqual(logs, ['log: called null true 2', 'log: pop 0']);
 });

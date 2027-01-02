@@ -24875,34 +24875,36 @@ export function installDom(
    * to the origin it is meant for, which it knows of both.
    */
   const postAcross =
-    (name: number) =>
-    (...args: Any[]): void => {
-      messageRequired(args.length, 'Window');
-      const [message, options, transfer] = args;
-      const byOptions = isIdlObject(options);
-      // an origin that is none is thrown here, as for any window
-      originAllowed(options, '');
-      const delegates = delegating;
-      const activation = activationSent;
-      const list = windowTransfer(options, transfer);
-      const later: Array<() => void> = [];
-      const data = serializeClone(message, undefined, {
-        across: realmAcross(name),
-        moving: transfersOf(list),
-        later,
-      });
-      giveUp(list);
-      const target = byOptions
-        ? (options.targetOrigin ?? '/')
-        : options === undefined
-          ? '/'
-          : options;
-      if (delegates || activation) {
-        call('delegate', name, str(target), delegates, activation);
-      }
-      call('realmPost', name, data, str(target));
-      for (const go of later) go();
-    };
+    // `nested` for the frame's document this one's frame is in, whose window
+    // is another than its realm's own
+    (name: number, nested = false) =>
+      (...args: Any[]): void => {
+        messageRequired(args.length, 'Window');
+        const [message, options, transfer] = args;
+        const byOptions = isIdlObject(options);
+        // an origin that is none is thrown here, as for any window
+        originAllowed(options, '');
+        const delegates = delegating;
+        const activation = activationSent;
+        const list = windowTransfer(options, transfer);
+        const later: Array<() => void> = [];
+        const data = serializeClone(message, undefined, {
+          across: realmAcross(name),
+          moving: transfersOf(list),
+          later,
+        });
+        giveUp(list);
+        const target = byOptions
+          ? (options.targetOrigin ?? '/')
+          : options === undefined
+            ? '/'
+            : options;
+        if (delegates || activation) {
+          call('delegate', name, str(target), delegates, activation);
+        }
+        call('realmPost', name, data, str(target), nested);
+        for (const go of later) go();
+      };
   /** Another of the page's realms, as a port can be across it: `name` 0
    *  for this realm's parent, else its frame's id here, or a window's number
    *  made negative. What crosses is a string: to that realm's `__wire`, which
@@ -86468,8 +86470,10 @@ export function installDom(
    * `up` what its `parent` and its `top` are.
    */
   const crossWindowOf = (opts: {
-    /** Null for a window no script can hear a message at. */
-    post: number | null;
+    post: number;
+    /** Its parent, where that is a frame's document of the realm `post`
+     *  names and not that realm's own. */
+    nested?: boolean;
     go: (url: Any, replace?: boolean) => void;
     /** Absent for a document whose one frame that is known here is this. */
     name?: number;
@@ -86487,13 +86491,7 @@ export function installDom(
     // a read of `href` throws, which is how YouTube's embed tells that its
     // top is of another origin before it reads a property of it
     const place = acrossOnly(opts.go);
-    const post =
-      opts.post === null
-        ? (...args: Any[]): void => {
-            messageRequired(args.length, 'Window');
-            originAllowed(args[1], '');
-          }
-        : postAcross(opts.post);
+    const post = postAcross(opts.post, opts.nested);
     const frames =
       opts.name === undefined ? undefined : framesAcross(opts.name);
     // accessors and methods of the names and lengths the IDL gives them,
@@ -86603,9 +86601,11 @@ export function installDom(
         // its frame is in a document of that realm's a frame shows, with no
         // realm of its own: that document's window is its parent, which its
         // `location` sends elsewhere (`navigateParent`), whose parent is the
-        // realm's own, and which has no script to hear a message
+        // realm's own, and which hears a message where that realm listens
+        // on it
         parentWindow = crossWindowOf({
-          post: null,
+          post: 0,
+          nested: true,
           go: (v: Any, replace = false) =>
             void call('navigateParent', str(v), replace),
           up: (key) => (key === 'top' ? topWindow : window),
@@ -86726,6 +86726,7 @@ export function installDom(
     ports: Any[],
     type = 'message',
     key?: string,
+    target: Any = windowTarget,
   ): void => {
     const source = windowByName(from);
     const userActivation = activationSaid(activationHeard);
@@ -86741,7 +86742,7 @@ export function installDom(
         });
         ev.isTrusted = true;
         noteMessageOrigin(ev, origin, key);
-        dispatchTask(windowTarget, ev);
+        dispatchTask(target, ev);
       },
       0,
       [],
@@ -86759,15 +86760,30 @@ export function installDom(
   });
   entry('__messageAcross', () => {
     // `key` is the host's for a sender of an opaque origin (`opaqueKey`)
-    const [text, origin, from, key] = input();
+    const [text, origin, from, key, nested] = input();
     const sender = typeof key === 'string' ? key : '';
+    // to the window of the frame's document the sender's frame is in
+    let target: Any;
+    if (nested) {
+      const doc = wrap(Number(from))?.ownerDocument;
+      if (!doc || !windowOfDocument(doc)) return false;
+      target = frameTargets.get(doc);
+    }
     let made: Any;
     try {
       made = deserializeWith(str(text), realmAcross(Number(from)));
     } catch {
       // HTML 9.3.3, "window post message steps": what could not be made
       // again here is the window's `messageerror`, from where it came
-      tellMessage(null, str(origin), Number(from), [], 'messageerror', sender);
+      tellMessage(
+        null,
+        str(origin),
+        Number(from),
+        [],
+        'messageerror',
+        sender,
+        target,
+      );
       return true;
     }
     tellMessage(
@@ -86777,6 +86793,7 @@ export function installDom(
       made.ports,
       'message',
       sender,
+      target,
     );
     return true;
   });

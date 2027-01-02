@@ -21854,7 +21854,7 @@ export class DomHost {
     [
       'realmPost',
       function (op, a, b, c, d) {
-        this.windows?.post(Number(a), text(b), text(c));
+        this.windows?.post(Number(a), text(b), text(c), d === true);
         return null;
       },
     ],
@@ -30506,6 +30506,13 @@ export class DomHost {
   /** Whether an `href`'s sheet has yet to come. */
   private _sheetPending(el: Element): boolean {
     return this._imageDrawn(el)?.sheetPending?.(el) ?? false;
+  }
+
+  /** The origin of the document a frame is in (`post`): a frame's of this
+   *  realm's, or this realm's own. */
+  originAround(frame: Element): string {
+    const doc = documentHolding(frame);
+    return doc ? this._originOfDocument(doc) : this.origin;
   }
 
   /** A module link's sheet is the one of a number, or none. */

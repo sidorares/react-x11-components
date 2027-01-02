@@ -194,8 +194,14 @@ export interface WindowOps {
   /** A message to another realm, by what this one calls it: `name` is 0 for
    *  a frame's parent, a frame's id here, or a window's number made negative.
    *  Who it is from is the host's to say, and it goes only where the origin
-   *  it is meant for is that realm's. */
-  post(name: number, text: string, targetOrigin: string): void;
+   *  it is meant for is that realm's. `nested` for the parent of a frame in
+   *  a frame's document with no realm of its own: that document's window. */
+  post(
+    name: number,
+    text: string,
+    targetOrigin: string,
+    nested?: boolean,
+  ): void;
   /** What the next message there says besides: that the window may go
    *  fullscreen, and this one's user activation. */
   delegate(
@@ -1605,10 +1611,13 @@ export function windowOps(
         runner.engine.reached(there.engine);
       }
     },
-    post(name, text, targetOrigin) {
+    post(name, text, targetOrigin, nested = false) {
       const to = realmAt(name);
       if (!to) return;
-      const origin = to.runner.host.origin;
+      const origin =
+        nested && runner.frame
+          ? to.runner.host.originAround(runner.frame)
+          : to.runner.host.origin;
       // the message is from the realm whose code posts it (HTML 9.3.3, the
       // incumbent settings object), which may be another realm of this one's
       // origin-domain that reached this one's window for the target
@@ -1628,6 +1637,7 @@ export function windowOps(
         by.host.origin,
         from,
         by.host.opaqueKey ?? '',
+        nested,
       ]);
     },
     delegate(name, targetOrigin, fullscreen, activation) {
