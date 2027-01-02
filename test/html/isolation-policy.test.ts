@@ -242,20 +242,21 @@ test('a scheme a page registers is told to the host, and a link of it goes to th
   const went: string[] = [];
   const s = await page(
     `<a id="a" href="web+tea:a b/\u00e9'">tea</a><script>
-      navigator.registerProtocolHandler('web+tea', '/brew?q=%s#f', 'Tea');
+      let title = 'not read';
+      navigator.registerProtocolHandler('web+tea', '/brew?q=%s#f', { toString() { title = 'read'; } });
       navigator.unregisterProtocolHandler('web+tea', '/old/%s');
       for (const url of ['https://other.test/%s', '/none']) {
-        try { navigator.registerProtocolHandler('web+tea', url, ''); } catch (e) { console.log('threw ' + e.name); }
+        try { navigator.registerProtocolHandler('web+tea', url); } catch (e) { console.log('threw ' + e.name); }
       }
       a.click();
-      console.log('clicked');
+      console.log('title ' + title);
     </script>`,
     {},
     [],
     {
       protocolHandlers: {
-        register: ({ scheme, url, origin, title }) =>
-          void told.push([scheme, url, origin, title].join(' ')),
+        register: ({ scheme, url, origin }) =>
+          void told.push([scheme, url, origin].join(' ')),
         unregister: ({ url }) => void told.push(`not ${url}`),
         handler: (scheme) =>
           scheme === 'web+tea' ? `${APP}brew?q=%s#f` : null,
@@ -263,9 +264,9 @@ test('a scheme a page registers is told to the host, and a link of it goes to th
       navigate: (url) => void went.push(url),
     },
   );
-  await s.until('clicked');
+  assert.equal(await s.until('title'), 'not read');
   assert.deepEqual(told, [
-    `web+tea ${APP}brew?q=%s#f https://app.test Tea`,
+    `web+tea ${APP}brew?q=%s#f https://app.test`,
     `not ${APP}old/%s`,
   ]);
   const end = Date.now() + 5000;
