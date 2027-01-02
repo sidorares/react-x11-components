@@ -380,6 +380,12 @@ export function formElements(form: Element): Element[] {
   );
 }
 
+function inDocument(node: AnyNode): boolean {
+  let top = rootOf(node);
+  while (top instanceof ShadowRoot) top = rootOf(top.host);
+  return !isElement(top);
+}
+
 /** HTML's listed elements (4.10.2). */
 const LISTED = new Set([
   'button',
@@ -391,10 +397,14 @@ const LISTED = new Set([
   'textarea',
 ]);
 
-/** A control's labels, where one may name it from another tree. */
+/** A control's labels, where one may name it from another tree: there only
+ *  while both are in a document, as Chromium has it. */
 export function labelsFor(control: Element): Element[] {
   return everyElement(control).filter(
-    (el) => tagOf(el) === 'label' && labeledControl(el) === control,
+    (el) =>
+      tagOf(el) === 'label' &&
+      (rootOf(el) === rootOf(control) || inDocument(el)) &&
+      labeledControl(el) === control,
   );
 }
 

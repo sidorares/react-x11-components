@@ -114,6 +114,29 @@ scripted(
   },
 );
 
+scripted(
+  'a submission is heard as far as the tree its button is in',
+  async () => {
+    const page = await scriptedPage(
+      `<div id="h"></div><script>
+       var h = document.getElementById('h');
+       var root = h.attachShadow({ mode: 'open' });
+       root.innerHTML = '<form><button>x</button></form>';
+       var heard = [];
+       var hear = function (e) { heard.push(this.nodeName); e.preventDefault(); };
+       root.querySelector('form').addEventListener('submit', hear);
+       root.addEventListener('submit', hear);
+       h.addEventListener('submit', hear);
+       root.querySelector('button').click();
+       console.log('out ' + heard.join());
+       </script>`,
+    );
+    const out = await page.until('out');
+    page.result.unmount();
+    assert.match(out, /FORM,#document-fragment$/);
+  },
+);
+
 test('a shadow root of its own has no reference target', async () => {
   const { node } = await render('<div id="h"></div>');
   const el = view(node);

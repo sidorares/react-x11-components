@@ -15173,6 +15173,18 @@ An application builds a shadow root itself with
 styles and builds the host and all it holds and leaves the rest of the
 document as it is.
 
+**A shadow root's `referenceTarget` is what an id that names its host refers
+to** (WICG's reference target proposal, which experimental Chrome has).
+It is the id of an element in the tree, set by `attachShadow`'s init, by
+`shadowrootreferencetarget` on a declarative root or by a script, and that
+element may be a host that hands the reference on in turn.
+It holds for a label's `for` and what a label holds, a control's `form`,
+`popovertarget`, `commandfor`, `interestfor` and the ARIA references.
+One that names nothing makes the reference none; null, the default, is the
+host itself.
+A page is never handed the element inside: `form`, `control`,
+`popoverTargetElement` and their kin answer the host.
+
 **What is drawn is the flat tree** (CSS Scoping 1, 2.2): a host's shadow
 tree in place of its children, and in each `<slot>` the light children
 assigned to it — an element by its `slot` attribute, to the first slot of

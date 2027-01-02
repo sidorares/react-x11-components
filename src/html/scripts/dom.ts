@@ -3461,7 +3461,7 @@ export function installDom(
       ];
     }
     const given = related instanceof Node;
-    // a toggle's or a command's source ends the path where it retargets to
+    // a toggle's or a command's source, and a submission's submitter, ends the path where it retargets to
     // the node the path would go on to, as a relatedTarget does, and is
     // otherwise no relatedTarget (`event-path.ts`)
     const source =
@@ -3469,7 +3469,9 @@ export function installDom(
       event instanceof ToggleEvent ||
       event instanceof InterestEvent
         ? event._sourceElement
-        : null;
+        : event instanceof SubmitEvent
+          ? event.submitter
+          : null;
     const packed = String(
       call(
         'eventPath',
@@ -20989,7 +20991,7 @@ export function installDom(
         : root.id === id
           ? root
           : root.querySelector?.(`[id="${cssEscape(id)}"]`);
-      return found instanceof HTMLDataListElement ? found : null;
+      return referred(found) instanceof HTMLDataListElement ? found : null;
     }
     /** A checkedness goes with an input from type to type (HTML 4.10.5), and
      *  the widget of a box is what holds a box's. Vue's `v-model` sets
