@@ -135,3 +135,19 @@ test('an import map written into a frame holds for the script after it, before a
   }
   assert.deepEqual(logs, ['from https://example.test/lib/a.js']);
 });
+
+test('a script written into a frame may be a blob URL the page around it made, and holds the parse', async () => {
+  // JetStream 3 writes each of its benchmarks into a frame in a frame, its
+  // files blobs the page made: none ran, and the first said its class was
+  // not defined
+  const logs = await logged(
+    'var end = "</" + "script>", outer = document.body.appendChild(document.createElement("iframe"));' +
+      'outer.contentDocument.body.innerHTML = "<iframe></iframe>";' +
+      'var d = outer.contentDocument.querySelector("iframe").contentDocument;' +
+      'var src = URL.createObjectURL(new Blob(["class FromBlob {}"], { type: "text/javascript" }));' +
+      'd.open(); d.write("<script>var first = 1;" + end + "<script src=\\"" + src + "\\">" + end +' +
+      '  "<script>top.console.log(typeof FromBlob + \' \' + first)" + end); d.close();',
+    1,
+  );
+  assert.deepEqual(logs, ['function 1']);
+});

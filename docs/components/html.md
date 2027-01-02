@@ -1751,7 +1751,7 @@ shows none of its own. A page may set `Error.prepareStackTrace`, by assignment
 or with `Object.defineProperty`, as V8 lets a page in Chrome, and its formatter
 is handed call sites for those frames alone: of the page's own realm, answering
 what V8's do, with `getThis()` and `getFunction()` `undefined`, as V8 answers
-for strict code. An `Error.captureStackTrace` is formatted by it too. Three
+for strict code. An `Error.captureStackTrace` is formatted by it too. Four
 things differ from Chrome:
 
 - reading `Error.prepareStackTrace` gives a function of `<Html>`'s, where the
@@ -1763,6 +1763,13 @@ things differ from Chrome:
 - a stack first read while another is being formatted — inside a page's
   formatter, or a getter on an error's `message` — is the runtime's own format,
   with the host's frames in it, as no formatter is asked for one then.
+- `window.Error` cannot be replaced, so a page's own top-level `class Error`,
+  `let Error` or `const Error` is a `SyntaxError`.
+  Node reads that property to format a stack, and a page that put its own there
+  would be handed the host's frames, file paths and all. A binding can be
+  shadowed by a page's declaration only where it can be replaced too.
+  JetStream 3's `OfflineAssembler` declares such a class, so a full run of the
+  benchmark stops there.
 
 **`EventSource` is built on the page's own requests**, so a stream is held to
 CORS and to the document's network as a `fetch` is, and it connects again after
