@@ -1058,3 +1058,28 @@ test('a percentage `fit-tolerance` is of the height row lanes come to, within th
   const at = [0, 1, 2, 3].map((i) => boxOf(el, `c${i}`).x);
   assert.deepStrictEqual(at, [26, 10, 26, 26]);
 });
+
+test('a grid lanes subgrid sizes its grid by the height its rows give it, and runs up it where its own columns do', async () => {
+  // WPT's css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/column/
+  // grid-lanes-subgrid-004, and alignment/alignment-left-right-writing-modes
+  const turned =
+    'writing-mode:vertical-rl;grid-template-columns:none;grid-template-rows:subgrid;';
+  const { node } = await render(
+    '<!DOCTYPE html><style>body{margin:0}' +
+      '.g{display:inline-grid;grid-template-columns:max-content;height:100px}' +
+      '.l{display:grid-lanes;grid-template-columns:subgrid;grid-area:1/1}' +
+      '.i{height:100%;aspect-ratio:1;min-width:0}</style>' +
+      `<div class="g"><div class="l" id="a"><div class="i"></div></div></div>` +
+      `<div class="g"><div class="l" id="b" style="${turned}"><div class="i"></div></div></div>` +
+      '<div style="display:grid;grid-template:24px 72px/24px 72px;width:96px;direction:rtl">' +
+      `<div class="l" id="c" style="grid-area:1/1/-1/-1;writing-mode:vertical-rl">` +
+      '<div id="d" style="grid-column:2;width:20px;height:20px;justify-self:left"></div></div></div>',
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    [boxOf(el, 'a').width, boxOf(el, 'b').width],
+    [100, 100],
+  );
+  // its second column is the grid's first row, and its left the top of it
+  assert.strictEqual(boxOf(el, 'd').y - boxOf(el, 'c').y, 0);
+});

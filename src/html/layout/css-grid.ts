@@ -611,25 +611,28 @@ export function layoutGrid(
   contentWidth: number,
 ): number {
   const height = layoutGridDown(box, ctx, contentWidth);
-  if (ROWS_UP.has(box)) {
-    const top = box.contentY;
-    // across all of the height it is given, where that is more than its
-    // tracks (WPT's subgrid/grid-gap-009)
-    const given = percentBaseInside(box);
-    const extent = Number.isFinite(given) ? given : height;
-    for (const child of box.children) {
-      // a margin box is put back, its margins the page's sides' already
-      const margins = child.outOfFlow
-        ? 0
-        : child.marginTop - child.marginBottom;
-      translate(
-        child,
-        0,
-        2 * top + extent - 2 * child.y - child.height + margins,
-      );
-    }
-  }
+  putRowsUp(box, height);
   return height;
+}
+
+/** Put back across its content box what a subgrid whose rows run up its
+ *  grid's (`ROWS_UP`) was laid out from the top down as. */
+export function putRowsUp(box: Box, height: number): void {
+  if (!ROWS_UP.has(box)) return;
+  const top = box.contentY;
+  // across all of the height it is given, where that is more than its
+  // tracks (WPT's subgrid/grid-gap-009)
+  const given = percentBaseInside(box);
+  const extent = Number.isFinite(given) ? given : height;
+  for (const child of box.children) {
+    // a margin box is put back, its margins the page's sides' already
+    const margins = child.outOfFlow ? 0 : child.marginTop - child.marginBottom;
+    translate(
+      child,
+      0,
+      2 * top + extent - 2 * child.y - child.height + margins,
+    );
+  }
 }
 
 function layoutGridDown(
@@ -1094,6 +1097,33 @@ function layoutGridDown(
   // — and not in a subgrid row lanes are measuring for their rows, which
   // hands them its items at their content's heights
   const unsized = !givenRows && inUnsizedLanes(box);
+  // — which is as tall as these rows make it: laid out in no height known,
+  // one `height: 100%` or stretched gave its items its content's (WPT's
+  // css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/column/
+  // grid-lanes-subgrid-004, whose reference is a grid)
+  if (!givenCols && !unsized) {
+    for (const item of items) {
+      const child = item.box;
+      if (item.row < 0 || item.row >= cut) continue;
+      if (!SUBGRIDS.get(child)?.cols || !takesHeight(child)) continue;
+      const base = child.percentHeightBase;
+      // whether its items had a height to go by, whatever it came to
+      const known = Number.isFinite(percentBaseInside(child));
+      const tall = extent(heights, tops, item.row, item.rows);
+      child.percentHeightBase = tall;
+      const given = heightGiven(child);
+      if (given === null || (known && Math.abs(given - child.height) < 0.01)) {
+        child.percentHeightBase = base;
+        continue;
+      }
+      FLEXED_HEIGHT.set(child, Math.max(0, given - child.verticalExtra));
+      try {
+        layoutItem(item, extent(widths, lefts, item.col, item.cols), ctx, tall);
+      } finally {
+        FLEXED_HEIGHT.delete(child);
+      }
+    }
+  }
   const takers = givenCols || unsized ? [] : subgridTakers(items, cut);
   if (!givenCols && !unsized && (items.some(takingHeight) || takers.length)) {
     sizedRows = { heights, tops };
@@ -3590,6 +3620,11 @@ export function orthogonalRange(box: Box): {
   most: number;
 } | null {
   if (!orthogonalAuto(box)) return null;
+  // one with a ratio is as tall as its width makes it, its own or its
+  // column's, whatever its lines come to (CSS Sizing 4, 5.1; the reference of WPT's
+  // css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/row/
+  // grid-lanes-subgrid-003)
+  if (box.style.aspectRatio?.ratio) return null;
   // measured before its frame was laid out (`frameInlineSize`): measured
   // here, after, the frame would be left laid out at a probe's width
   const frame = FRAMES.get(box)!;

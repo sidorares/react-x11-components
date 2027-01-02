@@ -1104,4 +1104,480 @@ export const LANE_RECTS: Record<string, [string, string][]> = {
       '0,0,70,85 | 0,0,70,85 | 0,0,50,20 | 0,20,50,20 | 0,45,50,20 | 0,65,50,20',
     ],
   ],
+  nested: [
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:max-content;height:100px"><div class=t style="display:grid;grid-template-columns:subgrid;grid-column:1;grid-row:1;;height:100%"><div class=t style="height:100%;min-width:0;min-height:0;aspect-ratio:1;justify-self:start"></div></div></div>',
+      '0,0,100,100 | 0,0,100,100 | 0,0,100,100',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:max-content;height:100px"><div class=t style="display:grid;grid-template-columns:subgrid;grid-column:1;grid-row:1;;height:50px"><div class=t style="height:100%;min-width:0;min-height:0;aspect-ratio:1;justify-self:start"></div></div><div class=t style="grid-row:1;grid-column:1;width:20px;height:30px"></div></div>',
+      '0,0,50,100 | 0,0,50,50 | 0,0,50,50 | 0,0,20,30',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:max-content;height:100px"><div class=t style="display:grid;grid-template-columns:subgrid;grid-column:1;grid-row:1;;"><div class=t style="min-width:0;min-height:0;aspect-ratio:2;align-self:stretch;justify-self:start"></div></div></div>',
+      '0,0,200,100 | 0,0,200,100 | 0,0,200,100',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:max-content;height:100px"><div class=t style="display:grid;grid-template-columns:subgrid;grid-column:1;grid-row:1;;height:50%"><div class=t style="min-width:0;min-height:0;aspect-ratio:2;align-self:stretch;justify-self:start"></div></div><div class=t style="grid-row:1;grid-column:1;width:20px;height:30px"></div></div>',
+      '0,0,100,100 | 0,0,100,50 | 0,0,100,50 | 0,0,20,30',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:max-content;height:100px"><div class=t style="display:grid;grid-template-columns:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-rl;grid-template-columns:none;grid-template-rows:subgrid;height:50px"><div class=t style="height:100%;min-width:0;min-height:0;aspect-ratio:1;justify-self:start"></div></div></div>',
+      '0,0,50,100 | 0,0,50,50 | 0,0,50,50',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:max-content;height:100px"><div class=t style="display:grid;grid-template-columns:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-rl;grid-template-columns:none;grid-template-rows:subgrid;"><div class=t style="height:100%;min-width:0;min-height:0;aspect-ratio:2"></div></div><div class=t style="grid-row:1;grid-column:1;width:20px;height:30px"></div></div>',
+      '0,0,200,100 | 0,0,200,100 | 0,0,200,100 | 0,0,20,30',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:max-content;height:60px;grid-template-rows:60px"><div class=t style="display:grid;grid-template-columns:subgrid;grid-column:1;grid-row:1;;height:100%"><div class=t style="min-width:0;min-height:0;aspect-ratio:2;align-self:stretch;justify-self:start"></div></div></div>',
+      '0,0,120,60 | 0,0,120,60 | 0,0,120,60',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:max-content;height:60px;grid-template-rows:60px"><div class=t style="display:grid;grid-template-columns:subgrid;grid-column:1;grid-row:1;;height:50px"><div class=t style="min-width:0;min-height:0;aspect-ratio:2;align-self:stretch;justify-self:start"></div></div><div class=t style="grid-row:1;grid-column:1;width:20px;height:30px"></div></div>',
+      '0,0,100,60 | 0,0,100,50 | 0,0,100,50 | 0,0,20,30',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:max-content;height:60px;grid-template-rows:60px"><div class=t style="display:grid;grid-template-columns:subgrid;grid-column:1;grid-row:1;;"><div class=t style="height:100%;min-width:0;min-height:0;aspect-ratio:2"></div></div></div>',
+      '0,0,120,60 | 0,0,120,60 | 0,0,120,60',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:max-content;height:60px;grid-template-rows:60px"><div class=t style="display:grid;grid-template-columns:subgrid;grid-column:1;grid-row:1;;height:50%"><div class=t style="height:100%;min-width:0;min-height:0;aspect-ratio:2"></div></div><div class=t style="grid-row:1;grid-column:1;width:20px;height:30px"></div></div>',
+      '0,0,60,60 | 0,0,60,30 | 0,0,60,30 | 0,0,20,30',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:max-content;height:60px;grid-template-rows:60px"><div class=t style="display:grid;grid-template-columns:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-rl;grid-template-columns:none;grid-template-rows:subgrid;height:50px"><div class=t style="height:100%;min-width:0;min-height:0;aspect-ratio:2"></div></div></div>',
+      '0,0,100,60 | 0,0,100,50 | 0,0,100,50',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:max-content;height:60px;grid-template-rows:60px"><div class=t style="display:grid;grid-template-columns:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-rl;grid-template-columns:none;grid-template-rows:subgrid;height:50%"><div class=t style="height:100%;min-width:0;min-height:0;aspect-ratio:1;justify-self:start"></div></div><div class=t style="grid-row:1;grid-column:1;width:20px;height:30px"></div></div>',
+      '0,0,30,60 | 0,0,30,30 | 0,0,30,30 | 0,0,20,30',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:max-content;grid-template-rows:80px"><div class=t style="display:grid;grid-template-columns:subgrid;grid-column:1;grid-row:1;;height:100%"><div class=t style="height:100%;min-width:0;min-height:0;aspect-ratio:2"></div></div></div>',
+      '0,0,160,80 | 0,0,160,80 | 0,0,160,80',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:max-content;grid-template-rows:80px"><div class=t style="display:grid;grid-template-columns:subgrid;grid-column:1;grid-row:1;;height:50px"><div class=t style="height:100%;min-width:0;min-height:0;aspect-ratio:2"></div></div><div class=t style="grid-row:1;grid-column:1;width:20px;height:30px"></div></div>',
+      '0,0,100,80 | 0,0,100,50 | 0,0,100,50 | 0,0,20,30',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:max-content;grid-template-rows:80px"><div class=t style="display:grid;grid-template-columns:subgrid;grid-column:1;grid-row:1;;height:50%"><div class=t style="height:100%;min-width:0;min-height:0;aspect-ratio:1;justify-self:start"></div></div></div>',
+      '0,0,40,80 | 0,0,40,40 | 0,0,40,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:max-content;grid-template-rows:80px"><div class=t style="display:grid;grid-template-columns:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-rl;grid-template-columns:none;grid-template-rows:subgrid;height:100%"><div class=t style="height:100%;min-width:0;min-height:0;aspect-ratio:1;justify-self:start"></div></div><div class=t style="grid-row:1;grid-column:1;width:20px;height:30px"></div></div>',
+      '0,0,80,80 | 0,0,80,80 | 0,0,80,80 | 0,0,20,30',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:max-content;grid-template-rows:80px"><div class=t style="display:grid;grid-template-columns:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-rl;grid-template-columns:none;grid-template-rows:subgrid;"><div class=t style="height:100%;min-width:0;min-height:0;aspect-ratio:1;justify-self:start"></div></div></div>',
+      '0,0,80,80 | 0,0,80,80 | 0,0,80,80',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:max-content;grid-template-rows:80px"><div class=t style="display:grid;grid-template-columns:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-rl;grid-template-columns:none;grid-template-rows:subgrid;height:50%"><div class=t style="height:100%;min-width:0;min-height:0;aspect-ratio:2"></div></div><div class=t style="grid-row:1;grid-column:1;width:20px;height:30px"></div></div>',
+      '0,0,80,80 | 0,0,80,40 | 0,0,80,40 | 0,0,20,30',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:max-content;"><div class=t style="display:grid;grid-template-columns:subgrid;grid-column:1;grid-row:1;;height:50px"><div class=t style="height:100%;min-width:0;min-height:0;aspect-ratio:1;justify-self:start"></div></div></div>',
+      '0,0,50,50 | 0,0,50,50 | 0,0,50,50',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:max-content;"><div class=t style="display:grid;grid-template-columns:subgrid;grid-column:1;grid-row:1;;"><div class=t style="height:100%;min-width:0;min-height:0;aspect-ratio:1;justify-self:start"></div></div><div class=t style="grid-row:1;grid-column:1;width:20px;height:30px"></div></div>',
+      '0,0,30,30 | 0,0,30,30 | 0,0,30,30 | 0,0,20,30',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:max-content;"><div class=t style="display:grid;grid-template-columns:subgrid;grid-column:1;grid-row:1;;height:50%"><div class=t style="min-width:0;min-height:0;aspect-ratio:2;align-self:stretch;justify-self:start"></div></div></div>',
+      '0,0,0,0 | 0,0,0,0 | 0,0,0,0',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:max-content;"><div class=t style="display:grid;grid-template-columns:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-rl;grid-template-columns:none;grid-template-rows:subgrid;height:100%"><div class=t style="height:100%;min-width:0;min-height:0;aspect-ratio:2"></div></div></div>',
+      '0,0,0,0 | 0,0,0,0 | 0,0,0,0',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:max-content;"><div class=t style="display:grid;grid-template-columns:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-rl;grid-template-columns:none;grid-template-rows:subgrid;"><div class=t style="height:100%;min-width:0;min-height:0;aspect-ratio:1;justify-self:start"></div></div><div class=t style="grid-row:1;grid-column:1;width:20px;height:30px"></div></div>',
+      '0,0,30,30 | 0,0,30,30 | 0,0,30,30 | 0,0,20,30',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:max-content;"><div class=t style="display:grid;grid-template-columns:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-rl;grid-template-columns:none;grid-template-rows:subgrid;height:50%"><div class=t style="height:100%;min-width:0;min-height:0;aspect-ratio:2"></div></div></div>',
+      '0,0,0,0 | 0,0,0,0 | 0,0,0,0',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:60px;height:100px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-rl;height:100%"><div class=t style=""></div></div></div>',
+      '0,0,60,100 | 0,0,60,100 | 0,0,60,100',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:60px;height:100px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-rl;justify-content:start;height:100%"><div class=t style="height:100%"></div></div></div>',
+      '0,0,60,100 | 0,0,60,100 | 0,0,60,0',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:60px;height:100px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-rl;justify-content:center;height:100%"><div class=t style="height:20px"></div></div></div>',
+      '0,0,60,100 | 0,0,60,100 | 0,40,60,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:60px;height:100px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-rl;align-content:start;height:100%"><div class=t style="width:30px;height:100%"></div></div></div>',
+      '0,0,60,100 | 0,0,60,100 | 30,0,30,100',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:60px;height:100px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-rl;height:50px"><div class=t style="width:30px;justify-self:end;height:20px"></div></div></div>',
+      '0,0,60,100 | 0,0,60,50 | 30,30,30,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:60px;height:100px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-rl;justify-content:start;height:50px"><div class=t style="width:30px;align-self:end"></div></div></div>',
+      '0,0,60,100 | 0,0,60,50 | 0,0,30,0',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:60px;height:100px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-rl;align-content:start;height:50px"><div class=t style=""></div></div></div>',
+      '0,0,60,100 | 0,0,60,50 | 0,0,60,50',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:60px;height:100px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-rl;"><div class=t style="height:100%"></div></div></div>',
+      '0,0,60,100 | 0,0,60,100 | 0,0,60,100',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:60px;height:100px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-rl;justify-content:start;"><div class=t style="height:20px"></div></div></div>',
+      '0,0,60,100 | 0,0,60,100 | 0,0,60,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:60px;height:100px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-rl;justify-content:center;"><div class=t style="width:30px;height:100%"></div></div></div>',
+      '0,0,60,100 | 0,0,60,100 | 30,50,30,0',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:60px;height:100px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-rl;align-content:start;"><div class=t style="width:30px;justify-self:end;height:20px"></div></div></div>',
+      '0,0,60,100 | 0,0,60,100 | 30,80,30,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:60px;height:100px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-lr;height:100%"><div class=t style="width:30px;align-self:end"></div></div></div>',
+      '0,0,60,100 | 0,0,60,100 | 30,0,30,100',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:60px;height:100px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-lr;justify-content:center;height:100%"><div class=t style=""></div></div></div>',
+      '0,0,60,100 | 0,0,60,100 | 0,50,60,0',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:60px;height:100px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-lr;align-content:start;height:100%"><div class=t style="height:100%"></div></div></div>',
+      '0,0,60,100 | 0,0,60,100 | 0,0,60,100',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:60px;height:100px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-lr;height:50px"><div class=t style="height:20px"></div></div></div>',
+      '0,0,60,100 | 0,0,60,50 | 0,0,60,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:60px;height:100px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-lr;justify-content:start;height:50px"><div class=t style="width:30px;height:100%"></div></div></div>',
+      '0,0,60,100 | 0,0,60,50 | 0,0,30,0',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:60px;height:100px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-lr;justify-content:center;height:50px"><div class=t style="width:30px;justify-self:end;height:20px"></div></div></div>',
+      '0,0,60,100 | 0,0,60,50 | 0,15,30,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:60px;height:100px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-lr;align-content:start;height:50px"><div class=t style="width:30px;align-self:end"></div></div></div>',
+      '0,0,60,100 | 0,0,60,50 | 30,0,30,50',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:60px;height:100px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-lr;justify-content:start;"><div class=t style=""></div></div></div>',
+      '0,0,60,100 | 0,0,60,100 | 0,0,60,0',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:60px;height:100px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-lr;justify-content:center;"><div class=t style="height:100%"></div></div></div>',
+      '0,0,60,100 | 0,0,60,100 | 0,50,60,0',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-columns:60px;height:100px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-lr;align-content:start;"><div class=t style="height:20px"></div></div></div>',
+      '0,0,60,100 | 0,0,60,100 | 0,0,60,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;width:100px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;;width:100%"><div class=t style="width:100%;min-width:0;min-height:0;aspect-ratio:1;align-self:start"></div></div></div>',
+      '0,0,100,100 | 0,0,100,100 | 0,0,100,100',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;width:100px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;;"><div class=t style="width:100%;min-width:0;min-height:0;aspect-ratio:2"></div></div></div>',
+      '0,0,100,50 | 0,0,100,50 | 0,0,100,50',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;width:100px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-rl;grid-template-rows:none;grid-template-columns:subgrid;width:100%"><div class=t style="height:20px;width:100%"></div></div></div>',
+      '0,0,100,20 | 0,0,100,20 | 0,0,100,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;width:100px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-rl;grid-template-rows:none;grid-template-columns:subgrid;"><div class=t style=""></div></div></div>',
+      '0,0,100,0 | 0,0,100,0 | 0,0,100,0',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;width:100px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-lr;grid-template-rows:none;grid-template-columns:subgrid;width:50px"><div class=t style="width:100%;min-width:0;min-height:0;aspect-ratio:1;align-self:start"></div></div></div>',
+      '0,0,100,50 | 0,0,50,50 | 0,0,50,50',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;width:100px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-lr;grid-template-rows:none;grid-template-columns:subgrid;width:50%"><div class=t style="width:100%;min-width:0;min-height:0;aspect-ratio:2"></div></div></div>',
+      '0,0,100,25 | 0,0,50,25 | 0,0,50,25',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;width:90px;grid-template-columns:90px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;;width:50px"><div class=t style="height:20px;width:100%"></div></div></div>',
+      '0,0,90,20 | 0,0,50,20 | 0,0,50,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;width:90px;grid-template-columns:90px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;;width:50%"><div class=t style=""></div></div></div>',
+      '0,0,90,0 | 0,0,45,0 | 0,0,45,0',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;width:90px;grid-template-columns:90px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-rl;grid-template-rows:none;grid-template-columns:subgrid;"><div class=t style="width:100%;min-width:0;min-height:0;aspect-ratio:1;align-self:start"></div></div></div>',
+      '0,0,90,90 | 0,0,90,90 | 0,0,90,90',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;width:90px;grid-template-columns:90px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-lr;grid-template-rows:none;grid-template-columns:subgrid;width:100%"><div class=t style="width:100%;min-width:0;min-height:0;aspect-ratio:2"></div></div></div>',
+      '0,0,90,45 | 0,0,90,45 | 0,0,90,45',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;width:90px;grid-template-columns:90px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-lr;grid-template-rows:none;grid-template-columns:subgrid;"><div class=t style="height:20px;width:100%"></div></div></div>',
+      '0,0,90,20 | 0,0,90,20 | 0,0,90,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;grid-template-columns:80px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;;width:100%"><div class=t style=""></div></div></div>',
+      '0,0,80,0 | 0,0,80,0 | 0,0,80,0',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;grid-template-columns:80px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;;width:50%"><div class=t style="width:100%;min-width:0;min-height:0;aspect-ratio:1;align-self:start"></div></div></div>',
+      '0,0,80,40 | 0,0,40,40 | 0,0,40,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;grid-template-columns:80px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-rl;grid-template-rows:none;grid-template-columns:subgrid;width:50px"><div class=t style="width:100%;min-width:0;min-height:0;aspect-ratio:2"></div></div></div>',
+      '0,0,80,25 | 0,0,50,25 | 0,0,50,25',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;grid-template-columns:80px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-rl;grid-template-rows:none;grid-template-columns:subgrid;width:50%"><div class=t style="height:20px;width:100%"></div></div></div>',
+      '0,0,80,20 | 0,0,40,20 | 0,0,40,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;grid-template-columns:80px"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-lr;grid-template-rows:none;grid-template-columns:subgrid;width:50px"><div class=t style=""></div></div></div>',
+      '0,0,80,0 | 0,0,50,0 | 0,0,50,0',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;;width:100%"><div class=t style="width:100%;min-width:0;min-height:0;aspect-ratio:1;align-self:start"></div></div></div>',
+      '0,0,0,0 | 0,0,0,0 | 0,0,0,0',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;;"><div class=t style="width:100%;min-width:0;min-height:0;aspect-ratio:2"></div></div></div>',
+      '0,0,0,0 | 0,0,0,0 | 0,0,0,0',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-rl;grid-template-rows:none;grid-template-columns:subgrid;width:100%"><div class=t style="height:20px;width:100%"></div></div></div>',
+      '0,0,0,20 | 0,0,0,20 | 0,0,0,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-rl;grid-template-rows:none;grid-template-columns:subgrid;"><div class=t style=""></div></div></div>',
+      '0,0,0,0 | 0,0,0,0 | 0,0,0,0',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-lr;grid-template-rows:none;grid-template-columns:subgrid;width:50px"><div class=t style="width:100%;min-width:0;min-height:0;aspect-ratio:1;align-self:start"></div></div></div>',
+      '0,0,50,50 | 0,0,50,50 | 0,0,50,50',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;"><div class=t style="display:grid;grid-template-rows:subgrid;grid-column:1;grid-row:1;writing-mode:vertical-lr;grid-template-rows:none;grid-template-columns:subgrid;width:50%"><div class=t style="width:100%;min-width:0;min-height:0;aspect-ratio:2"></div></div></div>',
+      '0,0,0,0 | 0,0,0,0 | 0,0,0,0',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-columns:24px 72px;grid-template-rows:24px 72px;width:96px;height:96px;writing-mode:horizontal-tb"><div class=t style="display:grid;grid-template-columns:subgrid;grid-area:1/1/-1/-1;writing-mode:horizontal-tb;direction:ltr"><div class=t style="grid-column:2;width:20px;height:20px;justify-self:left"></div></div></div>',
+      '0,0,96,96 | 0,0,96,96 | 24,0,20,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-columns:24px 72px;grid-template-rows:24px 72px;width:96px;height:96px;writing-mode:horizontal-tb"><div class=t style="display:grid;grid-template-columns:subgrid;grid-area:1/1/-1/-1;writing-mode:horizontal-tb;direction:rtl"><div class=t style="grid-column:2;width:20px;height:20px;justify-self:left"></div></div></div>',
+      '0,0,96,96 | 0,0,96,96 | 0,0,20,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-columns:24px 72px;grid-template-rows:24px 72px;width:96px;height:96px;writing-mode:horizontal-tb"><div class=t style="display:grid;grid-template-columns:subgrid;grid-area:1/1/-1/-1;writing-mode:vertical-rl;direction:ltr"><div class=t style="grid-column:2;width:20px;height:20px;justify-self:left"></div></div></div>',
+      '0,0,96,96 | 0,0,96,96 | 76,24,20,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-columns:24px 72px;grid-template-rows:24px 72px;width:96px;height:96px;writing-mode:horizontal-tb"><div class=t style="display:grid;grid-template-columns:subgrid;grid-area:1/1/-1/-1;writing-mode:vertical-rl;direction:rtl"><div class=t style="grid-column:2;width:20px;height:20px;justify-self:left"></div></div></div>',
+      '0,0,96,96 | 0,0,96,96 | 76,0,20,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-columns:24px 72px;grid-template-rows:24px 72px;width:96px;height:96px;writing-mode:horizontal-tb"><div class=t style="display:grid;grid-template-columns:subgrid;grid-area:1/1/-1/-1;writing-mode:vertical-lr;direction:ltr"><div class=t style="grid-column:2;width:20px;height:20px;justify-self:left"></div></div></div>',
+      '0,0,96,96 | 0,0,96,96 | 0,24,20,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-columns:24px 72px;grid-template-rows:24px 72px;width:96px;height:96px;writing-mode:horizontal-tb"><div class=t style="display:grid;grid-template-columns:subgrid;grid-area:1/1/-1/-1;writing-mode:vertical-lr;direction:rtl"><div class=t style="grid-column:2;width:20px;height:20px;justify-self:left"></div></div></div>',
+      '0,0,96,96 | 0,0,96,96 | 0,0,20,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-columns:24px 72px;grid-template-rows:24px 72px;width:96px;height:96px;writing-mode:horizontal-tb"><div class=t style="display:grid;grid-template-columns:subgrid;grid-area:1/1/-1/-1;writing-mode:sideways-lr;direction:ltr"><div class=t style="grid-column:2;width:20px;height:20px;justify-self:left"></div></div></div>',
+      '0,0,96,96 | 0,0,96,96 | 0,4,20,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-columns:24px 72px;grid-template-rows:24px 72px;width:96px;height:96px;writing-mode:horizontal-tb"><div class=t style="display:grid;grid-template-columns:subgrid;grid-area:1/1/-1/-1;writing-mode:sideways-lr;direction:rtl"><div class=t style="grid-column:2;width:20px;height:20px;justify-self:left"></div></div></div>',
+      '0,0,96,96 | 0,0,96,96 | 0,76,20,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-columns:24px 72px;grid-template-rows:24px 72px;width:96px;height:96px;writing-mode:vertical-rl"><div class=t style="display:grid;grid-template-columns:subgrid;grid-area:1/1/-1/-1;writing-mode:horizontal-tb;direction:ltr"><div class=t style="grid-column:2;width:20px;height:20px;justify-self:left"></div></div></div>',
+      '0,0,96,96 | 0,0,96,96 | 72,0,20,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-columns:24px 72px;grid-template-rows:24px 72px;width:96px;height:96px;writing-mode:vertical-rl"><div class=t style="display:grid;grid-template-columns:subgrid;grid-area:1/1/-1/-1;writing-mode:horizontal-tb;direction:rtl"><div class=t style="grid-column:2;width:20px;height:20px;justify-self:left"></div></div></div>',
+      '0,0,96,96 | 0,0,96,96 | 0,0,20,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-columns:24px 72px;grid-template-rows:24px 72px;width:96px;height:96px;writing-mode:vertical-rl"><div class=t style="display:grid;grid-template-columns:subgrid;grid-area:1/1/-1/-1;writing-mode:vertical-rl;direction:ltr"><div class=t style="grid-column:2;width:20px;height:20px;justify-self:left"></div></div></div>',
+      '0,0,96,96 | 0,0,96,96 | 76,24,20,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-columns:24px 72px;grid-template-rows:24px 72px;width:96px;height:96px;writing-mode:vertical-rl"><div class=t style="display:grid;grid-template-columns:subgrid;grid-area:1/1/-1/-1;writing-mode:vertical-rl;direction:rtl"><div class=t style="grid-column:2;width:20px;height:20px;justify-self:left"></div></div></div>',
+      '0,0,96,96 | 0,0,96,96 | 76,0,20,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-columns:24px 72px;grid-template-rows:24px 72px;width:96px;height:96px;writing-mode:vertical-rl"><div class=t style="display:grid;grid-template-columns:subgrid;grid-area:1/1/-1/-1;writing-mode:vertical-lr;direction:ltr"><div class=t style="grid-column:2;width:20px;height:20px;justify-self:left"></div></div></div>',
+      '0,0,96,96 | 0,0,96,96 | 0,24,20,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-columns:24px 72px;grid-template-rows:24px 72px;width:96px;height:96px;writing-mode:vertical-rl"><div class=t style="display:grid;grid-template-columns:subgrid;grid-area:1/1/-1/-1;writing-mode:vertical-lr;direction:rtl"><div class=t style="grid-column:2;width:20px;height:20px;justify-self:left"></div></div></div>',
+      '0,0,96,96 | 0,0,96,96 | 0,0,20,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-columns:24px 72px;grid-template-rows:24px 72px;width:96px;height:96px;writing-mode:vertical-lr"><div class=t style="display:grid;grid-template-columns:subgrid;grid-area:1/1/-1/-1;writing-mode:horizontal-tb;direction:ltr"><div class=t style="grid-column:2;width:20px;height:20px;justify-self:left"></div></div></div>',
+      '0,0,96,96 | 0,0,96,96 | 24,0,20,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-columns:24px 72px;grid-template-rows:24px 72px;width:96px;height:96px;writing-mode:vertical-lr"><div class=t style="display:grid;grid-template-columns:subgrid;grid-area:1/1/-1/-1;writing-mode:horizontal-tb;direction:rtl"><div class=t style="grid-column:2;width:20px;height:20px;justify-self:left"></div></div></div>',
+      '0,0,96,96 | 0,0,96,96 | 0,0,20,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-columns:24px 72px;grid-template-rows:24px 72px;width:96px;height:96px;writing-mode:vertical-lr"><div class=t style="display:grid;grid-template-columns:subgrid;grid-area:1/1/-1/-1;writing-mode:vertical-rl;direction:ltr"><div class=t style="grid-column:2;width:20px;height:20px;justify-self:left"></div></div></div>',
+      '0,0,96,96 | 0,0,96,96 | 76,24,20,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-columns:24px 72px;grid-template-rows:24px 72px;width:96px;height:96px;writing-mode:vertical-lr"><div class=t style="display:grid;grid-template-columns:subgrid;grid-area:1/1/-1/-1;writing-mode:vertical-rl;direction:rtl"><div class=t style="grid-column:2;width:20px;height:20px;justify-self:left"></div></div></div>',
+      '0,0,96,96 | 0,0,96,96 | 76,0,20,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-columns:24px 72px;grid-template-rows:24px 72px;width:96px;height:96px;writing-mode:vertical-lr"><div class=t style="display:grid;grid-template-columns:subgrid;grid-area:1/1/-1/-1;writing-mode:vertical-lr;direction:ltr"><div class=t style="grid-column:2;width:20px;height:20px;justify-self:left"></div></div></div>',
+      '0,0,96,96 | 0,0,96,96 | 0,24,20,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;grid-template-columns:24px 72px;grid-template-rows:24px 72px;width:96px;height:96px;writing-mode:vertical-lr"><div class=t style="display:grid;grid-template-columns:subgrid;grid-area:1/1/-1/-1;writing-mode:vertical-lr;direction:rtl"><div class=t style="grid-column:2;width:20px;height:20px;justify-self:left"></div></div></div>',
+      '0,0,96,96 | 0,0,96,96 | 0,0,20,20',
+    ],
+  ],
+  turned: [
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;width:100px"><div class=t style="writing-mode:vertical-rl;aspect-ratio:1;align-self:start;line-height:0;width:100%"></div></div>',
+      '0,0,100,100 | 0,0,100,100',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;width:100px"><div class=t style="writing-mode:vertical-rl;aspect-ratio:2;align-self:start;line-height:0;min-height:0;width:40px;height:30px"></div></div>',
+      '0,0,100,30 | 0,0,40,30',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;width:100px"><div class=t style="writing-mode:vertical-rl;aspect-ratio:auto 1;align-self:start;line-height:0;"><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i></div></div>',
+      '0,0,100,100 | 0,0,100,100',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;width:100px"><div class=t style="writing-mode:vertical-lr;aspect-ratio:1;align-self:start;line-height:0;min-height:0;width:40px;height:30px"><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i></div></div>',
+      '0,0,100,30 | 0,0,40,30',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;width:100px"><div class=t style="writing-mode:vertical-lr;aspect-ratio:auto 1;align-self:start;line-height:0;"></div></div>',
+      '0,0,100,100 | 0,0,100,100',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;width:100px"><div class=t style="writing-mode:horizontal-tb;aspect-ratio:1;align-self:start;line-height:0;min-height:0;width:40px;height:30px"></div></div>',
+      '0,0,100,30 | 0,0,40,30',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;width:100px"><div class=t style="writing-mode:horizontal-tb;aspect-ratio:2;align-self:start;line-height:0;"><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i></div></div>',
+      '0,0,100,50 | 0,0,100,50',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:min-content;width:100px"><div class=t style="writing-mode:vertical-rl;aspect-ratio:auto 1;align-self:start;line-height:0;min-height:0;width:40px"><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i></div></div>',
+      '0,0,100,40 | 0,0,40,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:min-content;width:100px"><div class=t style="writing-mode:vertical-rl;aspect-ratio:2;align-self:start;line-height:0;"></div></div>',
+      '0,0,100,50 | 0,0,100,50',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:min-content;width:100px"><div class=t style="writing-mode:vertical-lr;aspect-ratio:auto 1;align-self:start;line-height:0;min-height:0;width:40px"></div></div>',
+      '0,0,100,40 | 0,0,40,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:min-content;width:100px"><div class=t style="writing-mode:vertical-lr;aspect-ratio:1;align-self:start;line-height:0;"><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i></div></div>',
+      '0,0,100,100 | 0,0,100,100',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:min-content;width:100px"><div class=t style="writing-mode:horizontal-tb;aspect-ratio:2;align-self:start;line-height:0;min-height:0;width:40px"><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i></div></div>',
+      '0,0,100,20 | 0,0,40,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:min-content;width:100px"><div class=t style="writing-mode:horizontal-tb;aspect-ratio:1;align-self:start;line-height:0;"></div></div>',
+      '0,0,100,100 | 0,0,100,100',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;grid-template-columns:60px"><div class=t style="writing-mode:vertical-rl;aspect-ratio:2;align-self:start;line-height:0;min-height:0;width:40px"></div></div>',
+      '0,0,60,20 | 0,0,40,20',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;grid-template-columns:60px"><div class=t style="writing-mode:vertical-rl;aspect-ratio:auto 1;align-self:start;line-height:0;width:50%;padding:5px"><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i></div></div>',
+      '0,0,60,40 | 0,0,40,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;grid-template-columns:60px"><div class=t style="writing-mode:vertical-lr;aspect-ratio:1;align-self:start;line-height:0;min-height:0;width:40px"><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i></div></div>',
+      '0,0,60,40 | 0,0,40,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;grid-template-columns:60px"><div class=t style="writing-mode:vertical-lr;aspect-ratio:auto 1;align-self:start;line-height:0;width:50%;padding:5px"></div></div>',
+      '0,0,60,40 | 0,0,40,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;grid-template-columns:60px"><div class=t style="writing-mode:horizontal-tb;aspect-ratio:1;align-self:start;line-height:0;min-height:0;width:40px"></div></div>',
+      '0,0,60,40 | 0,0,40,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content;grid-template-columns:60px"><div class=t style="writing-mode:horizontal-tb;aspect-ratio:2;align-self:start;line-height:0;width:50%;padding:5px"><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i></div></div>',
+      '0,0,60,25 | 0,0,40,25',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:auto"><div class=t style="writing-mode:vertical-rl;aspect-ratio:1;align-self:start;line-height:0;min-height:0;width:40px"></div></div>',
+      '0,0,40,40 | 0,0,40,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:auto"><div class=t style="writing-mode:vertical-rl;aspect-ratio:1;align-self:start;line-height:0;"></div></div>',
+      '0,0,0,0 | 0,0,0,0',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:auto"><div class=t style="writing-mode:vertical-lr;aspect-ratio:auto 1;align-self:start;line-height:0;min-height:0;width:40px"></div></div>',
+      '0,0,40,40 | 0,0,40,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:auto"><div class=t style="writing-mode:vertical-lr;aspect-ratio:auto 1;align-self:start;line-height:0;"><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i></div></div>',
+      '0,0,30,30 | 0,0,30,30',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:auto"><div class=t style="writing-mode:horizontal-tb;aspect-ratio:1;align-self:start;line-height:0;min-height:0;width:40px;height:30px"><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i></div></div>',
+      '0,0,40,30 | 0,0,40,30',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:auto"><div class=t style="writing-mode:horizontal-tb;aspect-ratio:auto 1;align-self:start;line-height:0;"></div></div>',
+      '0,0,0,0 | 0,0,0,0',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content 1fr;width:80px"><div class=t style="writing-mode:vertical-rl;aspect-ratio:1;align-self:start;line-height:0;min-height:0;width:40px;height:30px"></div></div>',
+      '0,0,80,30 | 0,0,40,30',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content 1fr;width:80px"><div class=t style="writing-mode:vertical-rl;aspect-ratio:2;align-self:start;line-height:0;"><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i></div></div>',
+      '0,0,80,40 | 0,0,80,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content 1fr;width:80px"><div class=t style="writing-mode:vertical-lr;aspect-ratio:auto 1;align-self:start;line-height:0;min-height:0;width:40px"><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i></div></div>',
+      '0,0,80,40 | 0,0,40,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content 1fr;width:80px"><div class=t style="writing-mode:vertical-lr;aspect-ratio:2;align-self:start;line-height:0;"></div></div>',
+      '0,0,80,40 | 0,0,80,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content 1fr;width:80px"><div class=t style="writing-mode:horizontal-tb;aspect-ratio:auto 1;align-self:start;line-height:0;min-height:0;width:40px"></div></div>',
+      '0,0,80,40 | 0,0,40,40',
+    ],
+    [
+      '<div class=t style="display:inline-grid;vertical-align:top;grid-template-rows:max-content 1fr;width:80px"><div class=t style="writing-mode:horizontal-tb;aspect-ratio:1;align-self:start;line-height:0;"><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i><i style="display:inline-block;width:10px;height:10px"></i></div></div>',
+      '0,0,80,80 | 0,0,80,80',
+    ],
+  ],
 };

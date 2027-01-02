@@ -84,7 +84,7 @@ import {
   handedQuirk,
   noContentSize,
 } from './block.js';
-import { layoutGrid } from './css-grid.js';
+import { layoutGrid, putRowsUp } from './css-grid.js';
 import { layoutGridLanes } from './grid-lanes.js';
 import { balancedLines } from './flex-balance.js';
 import { LineNode, onOneLine } from './flex-line.js';
@@ -184,7 +184,11 @@ export function layoutFlex(
   struts?: ReadonlyMap<Box, number> | 'lines',
 ): number {
   // a grid container is one of these to the box tree, and laid out apart
-  if (box.style.gridLanes) return layoutGridLanes(box, ctx, contentWidth);
+  if (box.style.gridLanes) {
+    const height = layoutGridLanes(box, ctx, contentWidth);
+    putRowsUp(box, height);
+    return height;
+  }
   if (box.style.grid) return layoutGrid(box, ctx, contentWidth);
   if (!layoutLoaded()) return layoutAsBlockFallback(box, ctx, contentWidth);
   // Each flex box in a flex item runs its Yoga pass inside the measure of

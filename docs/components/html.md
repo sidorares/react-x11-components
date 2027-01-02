@@ -9492,6 +9492,9 @@ vertical item or one with a ratio, is measured again for the parent's columns
 at the height the subgrid's rows gave it, those the subgrid sizes itself as
 much as those it takes from its parent, once the subgrid has sized them (CSS
 Grid 1, 12.1, steps 3 and 4).
+A subgrid that has no rows of its parent's is laid out first at the height
+its parent's rows give it, so that what its items take a percentage of is
+known by then.
 Column lanes do the same once their items are laid out, and place the items
 again where it moves a lane.
 A box with layout or paint containment, and an item of a box that is no grid,

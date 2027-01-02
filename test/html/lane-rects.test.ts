@@ -58,6 +58,9 @@ const SAYS: Record<string, string> = {
     "a multicol container's least width is its columns' and the gaps between them, whatever asks for it",
   legends:
     "no break falls in a fieldset's legend, and a box whose bottom border goes on alone ends with its content",
+  nested:
+    "a column subgrid's items have the height its parent's rows give it, and an orthogonal one's are aligned and stretched on its own axes",
+  turned: 'an orthogonal item with a ratio is as tall as its width makes it',
   lanes: "grid lanes' tolerance, containment, shares and repeats",
 };
 
