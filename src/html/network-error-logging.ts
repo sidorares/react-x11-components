@@ -101,6 +101,15 @@ function failureOf(error: unknown): { type: string; phase: string } {
   return { type: 'unknown', phase: 'application' };
 }
 
+declare const setTimeout: (run: () => void, ms: number) => unknown;
+
+interface QueuedReport {
+  at: number;
+  report: object;
+}
+/** How long a report waits for others to go with. */
+const DELIVERY_MS = 100;
+
 export class NetworkErrorLog {
   private readonly _origins = new Map<string, Kept>();
 
@@ -108,6 +117,7 @@ export class NetworkErrorLog {
     private readonly _sendReport: SendReport,
     private readonly _userAgent: () => string,
     private readonly _random: () => number = Math.random,
+    private readonly _delay = DELIVERY_MS,
   ) {}
 
   /** A hop came to an end: what its headers ask for is kept, and it is
@@ -227,27 +237,52 @@ export class NetworkErrorLog {
     const reported = url.href
       .replace(/#.*$/, '')
       .replace(/^(https:\/\/)[^/?#]*@/, '$1');
-    const body = JSON.stringify([
-      {
-        age: 0,
-        type: 'network-error',
-        url: reported,
-        user_agent: this._userAgent(),
-        body: {
-          sampling_fraction: sampling,
-          referrer: outcome.referrer,
-          // the address is not known here, so it is said to be none
-          server_ip: '',
-          protocol: '',
-          method: outcome.method,
-          status_code: status,
-          elapsed_time: Math.max(0, Math.round(outcome.elapsed)),
-          phase,
-          type,
-        },
+    this._queue(url.origin, endpoints.urls[0], {
+      type: 'network-error',
+      url: reported,
+      user_agent: this._userAgent(),
+      body: {
+        sampling_fraction: sampling,
+        referrer: outcome.referrer,
+        // the address is not known here, so it is said to be none
+        server_ip: '',
+        protocol: '',
+        method: outcome.method,
+        status_code: status,
+        elapsed_time: Math.max(0, Math.round(outcome.elapsed)),
+        phase,
+        type,
       },
-    ]);
-    void this._deliver(url.origin, endpoints.urls[0], body).catch(() => {});
+    });
+  }
+
+  /** What waits to be delivered, by its origin and endpoint. */
+  private readonly _queued = new Map<
+    string,
+    { origin: string; endpoint: string; reports: QueuedReport[] }
+  >();
+
+  /** Reports go together, one delivery an origin and endpoint for all a
+   *  page's requests came to in a moment (Reporting API 3.5), as browsers
+   *  send them. */
+  private _queue(origin: string, endpoint: string, report: object): void {
+    if (!this._queued.size) setTimeout(() => this._send(), this._delay);
+    const key = `${origin} ${endpoint}`;
+    const batch = this._queued.get(key) ?? { origin, endpoint, reports: [] };
+    this._queued.set(key, batch);
+    batch.reports.push({ at: Date.now(), report });
+  }
+
+  private _send(): void {
+    const batches = [...this._queued.values()];
+    this._queued.clear();
+    const now = Date.now();
+    for (const { origin, endpoint, reports } of batches) {
+      const body = JSON.stringify(
+        reports.map(({ at, report }) => ({ age: now - at, ...report })),
+      );
+      void this._deliver(origin, endpoint, body).catch(() => {});
+    }
   }
 
   /** A report delivered (Reporting API 3.5.2): a CORS request with no
