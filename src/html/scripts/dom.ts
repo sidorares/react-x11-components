@@ -8202,9 +8202,17 @@ export function installDom(
       super();
       this._origin = Number(options?.originTime ?? 0);
     }
+    /** Where this realm's clock counts from, for the stand-in another
+     *  realm makes of the timeline. */
+    get _clockFrom(): number {
+      return clockFrom;
+    }
     override _time(): number | null {
       if (this._doc && !windowOfDocument(this._doc)) return null;
-      return taskNow() - this._origin;
+      // another realm's timeline reads its own document's time, which
+      // counts from a time origin of its own
+      const apart = this._for ? clockFrom - this._for._clockFrom : 0;
+      return taskNow() + apart - this._origin;
     }
   }
   const documentTimeline = new DocumentTimeline();
