@@ -11587,7 +11587,9 @@ export class HtmlViewNode extends Node {
   contentKey(): string {
     // `_staleness`, not `_stale`: the key is asked after every paint, and
     // reading `_stale` makes a compared build owed to the frame
-    return `${this._geometry} ${this._staleness}${this._compared ? '+' : ''} ${this._resources.arrivals} ${this.abs.width}x${this.abs.height}`;
+    // and where the pane's scroll has it, which brings into view what was
+    // painted nowhere
+    return `${this._geometry} ${this._staleness}${this._compared ? '+' : ''} ${this._resources.arrivals} ${this.abs.x},${this.abs.y} ${this.abs.width}x${this.abs.height}`;
   }
 
   /** Whether the document changed since it was laid out at its width, so

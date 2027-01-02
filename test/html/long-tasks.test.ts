@@ -226,3 +226,21 @@ test('what an element paints is timed as it shows: a first letter’s ground by 
   // ten pixels of a thirty-pixel line, in its middle
   assert.ok(top('f') > 5 && top('k') > 55, out);
 });
+
+test('a timed element a page scrolls into view is told of, with nothing laid out', async () => {
+  const page = await scriptedPage(
+    `<div style="height:200px"></div><p elementtiming="p">words</p>
+    <script>
+      new PerformanceObserver(function (l) { console.log('got ' + l.getEntries()[0].identifier); }).observe({ type: 'element', buffered: true });
+      onload = function () { scrollTo(0, document.scrollingElement.scrollHeight); };
+    </script>`,
+    5000,
+    {},
+    1,
+    '<!doctype html>',
+    {},
+    {},
+    true,
+  );
+  assert.equal(await page.until('got '), 'p');
+});
