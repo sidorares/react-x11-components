@@ -648,8 +648,21 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
   const SCALABILITY_MODE =
     /^(?:L1T[123]|[LS][23]T[123]h?|L2T[23]_KEY(?:_SHIFT)?|L3T[123]_KEY|L3T[23]_KEY_SHIFT)$/;
   const PRIORITIES = ['very-low', 'low', 'medium', 'high'];
-  /** `RTCDegradationPreference` (mst-content-hint, 5): what a sender with too
-   *  little room gives up. Held, and nothing here gives anything up yet. */
+  /** `RTCEncodingComplexity` (WebRTC Extensions): a hint of how hard an
+   *  encoder may work, held for the page, as the encoders here have the one
+   *  speed they keep up with a call at. */
+  const COMPLEXITIES = ['low', 'normal', 'high', 'very-high', 'maximum'];
+  const complexityOf = (e: Any): string | undefined =>
+    e?.encodingComplexity === undefined
+      ? undefined
+      : enumOf(
+          e.encodingComplexity,
+          COMPLEXITIES,
+          'RTCEncodingComplexity',
+          'normal',
+        );
+  /** `RTCDegradationPreference` (mst-content-hint, 5): what a sender gives up
+   *  to keep to its `maxBitrate`. */
   const DEGRADATIONS = [
     'maintain-framerate',
     'maintain-resolution',
@@ -733,6 +746,7 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
     if (new Set(rids).size !== rids.length) {
       throw typeError('Two encodings have one rid.');
     }
+    const complexities = given.map(complexityOf);
     const caps = capabilitiesOf(kind, 'sender');
     const out: Any[] = [];
     // audio sends one encoding, and what only video has is dropped
@@ -801,6 +815,7 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
           );
         }
         if (to) enc.scaleResolutionDownTo = to;
+        if (complexities[i]) enc.encodingComplexity = complexities[i];
         if (e.maxFramerate !== undefined)
           enc.maxFramerate = Number(e.maxFramerate);
         enc.scaleResolutionDownBy =
@@ -1015,6 +1030,12 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
         );
       }
       const encodings = [...(p.encodings ?? [])];
+      let complexities: Any[];
+      try {
+        complexities = encodings.map(complexityOf);
+      } catch (error) {
+        return rejected(error);
+      }
       if (
         encodings.length !== last.encodings.length ||
         encodings.some(
@@ -1117,7 +1138,7 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
         }
         keyFrames = list.map((o: Any) => !!o?.keyFrame);
       }
-      const next = encodings.map((e: Any) => {
+      const next = encodings.map((e: Any, i: number) => {
         const enc: Any = {
           active: e.active === undefined ? true : !!e.active,
           priority: PRIORITIES.includes(e.priority) ? e.priority : 'low',
@@ -1135,6 +1156,7 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
         if (video) {
           const to = restrictionOf(e.scaleResolutionDownTo);
           if (to) enc.scaleResolutionDownTo = to;
+          if (complexities[i]) enc.encodingComplexity = complexities[i];
           if (e.maxFramerate !== undefined) {
             enc.maxFramerate = Number(e.maxFramerate);
           }
@@ -1153,8 +1175,8 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
             req,
             stringify(
               keyFrames.some((k) => k)
-                ? { encodings: next, keyFrames }
-                : { encodings: next },
+                ? { encodings: next, degradation, keyFrames }
+                : { encodings: next, degradation },
             ),
           ),
         ),
@@ -1953,6 +1975,14 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
       // WebRTC Extensions: an m-section for data in every offer, as though
       // a data channel had been made with the connection
       alwaysNegotiateDataChannels: !!c.alwaysNegotiateDataChannels,
+      // whether RTP headers are encrypted (RFC 9335), which no stack here
+      // does: `negotiate` goes on without, and `require` takes no media
+      rtpHeaderEncryptionPolicy: enumOf(
+        c.rtpHeaderEncryptionPolicy,
+        ['disable', 'negotiate', 'require'],
+        'RTCRtpHeaderEncryptionPolicy',
+        'negotiate',
+      ),
       certificates,
     };
   };
@@ -2525,6 +2555,20 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
       return rejected(
         invalidState(
           `Cannot set a ${remote ? 'remote' : 'local'} ${type} in state ${s.signaling}.`,
+        ),
+      );
+    }
+    // media whose RTP headers would go in the clear, which the page said no to
+    if (
+      remote &&
+      type !== 'rollback' &&
+      s.config.rtpHeaderEncryptionPolicy === 'require' &&
+      sectionsOf(sdp).some((m) => m.kind !== 'application' && m.port !== 0)
+    ) {
+      return rejected(
+        domError(
+          'The connection requires RTP header encryption, which was not negotiated.',
+          'InvalidAccessError',
         ),
       );
     }
@@ -3273,6 +3317,7 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
         rtcpMuxPolicy: c.rtcpMuxPolicy,
         iceCandidatePoolSize: c.iceCandidatePoolSize,
         targetLatency: c.targetLatency,
+        rtpHeaderEncryptionPolicy: c.rtpHeaderEncryptionPolicy,
         alwaysNegotiateDataChannels: c.alwaysNegotiateDataChannels,
         certificates: c.certificates.slice(),
       };

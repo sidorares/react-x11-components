@@ -152,21 +152,56 @@ test('the navigation entry and performance.timing say what the host timed the do
   }
   const out = JSON.parse(logs.find((l) => l.startsWith('out '))!.slice(4));
   assert.deepEqual(out, [
-    5,
-    5,
-    9,
-    12,
-    1,
-    1,
+    // each as long after the navigation's start, which is at 1: a time that
+    // is the start itself is still one, and not the 0 of none
     4,
+    4,
+    8,
+    11,
+    1,
+    0.005,
+    3,
     'http/1.1',
     2000,
-    5,
-    5,
-    12,
-    5,
+    4,
+    4,
+    11,
+    4,
     1,
     // the frame's document came in no fetch of the host's
     0,
   ]);
+});
+
+test('performance.now() counts from the document’s own time origin, in the page and in each frame', async () => {
+  // a process that has been running a while, which no document counts
+  await new Promise((r) => setTimeout(r, 1500));
+  const page = await scriptedPage(
+    `<iframe srcdoc="<script>parent.inner = [performance.now(), performance.timeOrigin]</script>"></iframe>
+    <script>
+      var first = performance.now();
+      addEventListener('load', function () {
+        setTimeout(function () {
+          var e = performance.getEntriesByType('navigation')[0];
+          requestAnimationFrame(function (at) {
+            console.log('out ' + JSON.stringify([first, inner[0], at,
+              inner[1] >= performance.timeOrigin,
+              performance.timeOrigin + performance.now(),
+              new Event('x').timeStamp <= performance.now(), e.responseEnd < 1000]));
+          });
+        }, 0);
+      });
+    </script>`,
+  );
+  const [first, inner, frame, later, absolute, stamped, response] = JSON.parse(
+    await page.until('out'),
+  );
+  page.result.unmount();
+  for (const time of [first, inner, frame]) {
+    assert.ok(time >= 0 && time < 1500, `${time} is past the document's start`);
+  }
+  // and `timeOrigin + now()` is still the instant it was
+  const host = performance.timeOrigin + performance.now();
+  assert.ok(Math.abs(host - absolute) < 1000, `${absolute} against ${host}`);
+  assert.deepEqual([later, stamped, response], [true, true, true]);
 });

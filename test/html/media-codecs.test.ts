@@ -23,10 +23,13 @@ import {
   loadLibAV,
   qualityOf,
   videoDecoder,
+  bitRateFor,
+  cappedRate,
   videoEncoder,
   webVideoDecoder,
   webVideoEncoder,
 } from '../../src/html/media-codecs.js';
+import { bitRateScale } from '../../src/html/werift-media.js';
 import type { MediaVideoFrame } from '../../src/html/media-devices.js';
 
 const libav = await loadLibAV();
@@ -356,4 +359,15 @@ test('a VP8 or VP9 frame comes with its quantizer and its PSNR, on the thread an
     (10 * Math.log10(255 * 255 * 32 * 24)).toFixed(2),
   );
   assert.equal(q.psnr!.v.toFixed(2), (20 * Math.log10(25.5)).toFixed(2));
+});
+
+test('a bit rate cap under a bit a pixel makes frames smaller, unless the resolution is to be kept', () => {
+  assert.equal(bitRateScale(640, 480, undefined, undefined), 1);
+  assert.equal(bitRateScale(640, 480, 307_200, undefined), 1);
+  assert.equal(bitRateScale(640, 480, 76_800, 'maintain-framerate'), 2);
+  assert.equal(bitRateScale(640, 480, 76_800, 'maintain-resolution'), 1);
+  // down to some 160 by 120 and no further
+  assert.equal(bitRateScale(640, 480, 1, 'balanced'), 4);
+  assert.equal(cappedRate(640, 480), bitRateFor(640, 480));
+  assert.equal(cappedRate(640, 480, 100_000), 100_000);
 });
