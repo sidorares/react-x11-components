@@ -28260,7 +28260,10 @@ export class DomHost {
     doc: Document | undefined,
     read: typeof embedderPolicyOf,
   ): EmbedderPolicy | null {
-    for (let at = doc; at && at !== this.document;) {
+    let at = doc;
+    // bounded, since a page may move a frame into the document it shows
+    for (let depth = 0; depth < MAX_FRAME_DEPTH; depth++) {
+      if (!at || at === this.document) break;
       const holder = this._frameOf.get(at);
       if (!holder) break;
       const address = this._frameAt.get(holder) ?? 'about:blank';
