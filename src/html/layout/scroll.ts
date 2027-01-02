@@ -1562,8 +1562,17 @@ function reachOf(
           edge.y2,
           Math.max(inner.bottom, inner.plainBottom, inner.outBottom),
         );
-        if (x2 > x1 && y2 > y1)
+        if (x2 > x1 && y2 > y1) {
           take(x1 + dx, y1 + dy, x2 + dx, y2 + dy, outOfFlow, true);
+        } else if (y2 > y1 && edge.y2 === Infinity) {
+          // all of it cut across, and it reaches down all the same where
+          // only that axis clips, as Chromium has it (WPT's clip-003)
+          const x = child.x + dx;
+          take(x, y1 + dy, x + child.width, y2 + dy, outOfFlow, true);
+        } else if (x2 > x1 && edge.x2 === Infinity) {
+          const y = child.y + dy;
+          take(x1 + dx, y, x2 + dx, y + child.height, outOfFlow, true);
+        }
       }
       return;
     }

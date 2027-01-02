@@ -231,3 +231,22 @@ test('a click on the text of a scroll marker that makes no box scrolls to its el
   await settle();
   assert.equal(at(), was - 300);
 });
+
+test('what a box clips away on one axis still reaches down the axis it does not clip', async () => {
+  // css-overflow/clip-003
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}.s{overflow:auto;width:50px;height:50px}' +
+      '.c{width:50px;height:50px}.i{position:relative;left:-10px;' +
+      'top:-10px;width:1px;height:100px}#t .i{width:100px;height:1px}' +
+      '</style><div class="s" id="s"><div class="c" style="overflow-x:clip">' +
+      '<div class="i"></div></div></div><div class="s" id="t">' +
+      '<div class="c" style="overflow-y:clip"><div class="i"></div></div>' +
+      '</div>',
+    300,
+  );
+  await settle();
+  const down = node.scrollStateOf(findById(node.document, 's')!)!;
+  assert.deepEqual([down.width, down.height], [50, 90]);
+  const across = node.scrollStateOf(findById(node.document, 't')!)!;
+  assert.deepEqual([across.width, across.height], [90, 50]);
+});

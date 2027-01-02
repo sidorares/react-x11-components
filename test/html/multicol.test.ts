@@ -7115,6 +7115,17 @@ test("a multicol fieldset's legend is in its border, and in none of its columns"
   assert.ok(a.y >= l.y + l.height, 'under the legend');
 });
 
+test("a multicol fieldset's narrowest width has its legend's once, and not a column's share of it", async () => {
+  // WPT's css-overflow/scroll-markers/column-scroll-marker-004
+  const { node } = await render(
+    '<style>body{margin:0}</style><div style="width:100px">' +
+      '<fieldset id="f" style="columns:3;gap:0;margin:0;padding:0;' +
+      'border:15px solid"><legend style="width:50px;height:15px;padding:0">' +
+      '</legend><div style="height:30px"></div></fieldset></div>',
+  );
+  assert.strictEqual(boxOf(view(node), 'f').width, 100);
+});
+
 test('a line of no height after a block that broke an inline box is no line of the paragraph for orphans and widows', async () => {
   // WPT's css-masking/mask-image/mask-image-ib-split: an inline box with a
   // mask is laid out apart, and its piece after the block has such a line,
