@@ -2131,6 +2131,32 @@ test('every sandbox would be one table of locks, so a sandbox has none', async (
   assert.ok(!s.logs.join('\n').includes('a-secret-name'), s.logs.join('\n'));
 });
 
+test("a frame of another site that goes lets its locks go, which are its partition's", async () => {
+  const s = await scene(
+    `<iframe src="${OTHER}a"></iframe>
+     <script>
+       onmessage = () => {
+         document.querySelector('iframe').remove();
+         const next = document.createElement('iframe');
+         next.src = '${OTHER}b';
+         document.body.append(next);
+       };
+     </script>`,
+    {
+      [`${OTHER}a`]: script(`
+        navigator.locks.request('l', () => {
+          parent.postMessage('held', '*');
+          return new Promise(() => {});
+        });
+      `),
+      [`${OTHER}b`]: script(`
+        navigator.locks.request('l', { ifAvailable: true }, (lock) => console.log('next', lock ? 'has it' : 'waits'));
+      `),
+    },
+  );
+  assert.equal(await until(s, 'next'), 'has it');
+});
+
 test('a sandbox asks nobody for anything: no permission is by no origin', async () => {
   const asked: string[] = [];
   const s = await scene(
