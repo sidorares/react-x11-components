@@ -2568,7 +2568,7 @@ export class HtmlNetwork {
                   ? { credentialless: true }
                   : null),
                 ...(asker.clientHints && { hints: asker.clientHints }),
-                ...(apart && { jar: apart.jar }),
+                ...(apart && { jar: apart.jar as CookieJar }),
               },
               asker.nextHop,
               clock,
@@ -3839,7 +3839,7 @@ export class HtmlNetwork {
               : {}),
             ...(request.clientHints && { hints: request.clientHints }),
             ...(request.cookiePartition && {
-              jar: request.cookiePartition.jar,
+              jar: request.cookiePartition.jar as CookieJar,
             }),
           },
           request.nextHop ?? null,

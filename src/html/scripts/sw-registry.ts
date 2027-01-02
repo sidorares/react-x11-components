@@ -2432,7 +2432,28 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     signal: AbortSignalLike,
     event: () => Promise<FetchResponse | null>,
   ): Promise<FetchResponse | null> {
-    const network = this._network(version.registration.scope, request, signal);
+    const from = originOf(version.registration.scope);
+    const far = request.mode === 'no-cors' && originOf(request.url) !== from;
+    const credentials =
+      far && request.credentialless ? 'omit' : request.credentials;
+    const network = this._network(
+      version.registration.scope,
+      { ...request, credentials },
+      signal,
+    ).then((response): FetchResponse => {
+      // what its client may read of it: nothing of another origin's that no
+      // CORS asked for, which its policies hold all the same (`corp`)
+      const url = response.url || request.url;
+      if (!far && originOf(url) === from) return { ...response, type: 'basic' };
+      if (request.mode !== 'no-cors') return response;
+      const policy = headerIn(response.headers, 'cross-origin-resource-policy');
+      const credentialed = credentials === 'include';
+      return {
+        ...response,
+        type: 'opaque',
+        corp: { url, policy, credentialed },
+      };
+    });
     // a network error is the worker's turn to answer, and nobody's to hear
     network.catch(() => {});
     return new Promise<FetchResponse | null>((resolve, reject) => {

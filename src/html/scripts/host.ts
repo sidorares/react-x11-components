@@ -8960,8 +8960,7 @@ export class DomHost {
     },
     scriptMade: (el) => this._forceAsync.has(el),
     // in a shadow tree of it as well
-    connected: (el) =>
-      this._inDocument(el) && this._ownerOf(el) === this.document,
+    connected: (el) => this._inDocument(el),
     // a frame's document has its parse kept by it, and a page's its view
     open: (el) =>
       parseOf(this.document)?.isOpen(el) ??
@@ -37355,6 +37354,7 @@ export class DomHost {
           : (determineReferrer(source, request.url, policy) ?? ''),
       referrerPolicy: policy,
       destination: request.destination ?? '',
+      ...(this._credentialless && { credentialless: true }),
     };
   }
 

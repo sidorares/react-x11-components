@@ -77474,7 +77474,8 @@ export function installDom(
           `Failed to execute '${method}' on 'SpellCheckCustomDictionary': The provided value cannot be converted to a sequence.`,
         );
       }
-      for (const word of value) str(word);
+      // a symbol is no string (Web IDL 3.2.9)
+      for (const word of value) str(`${word}`);
     };
     class SpellCheckCustomDictionary {
       constructor() {
