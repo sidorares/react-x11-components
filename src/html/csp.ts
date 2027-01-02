@@ -227,6 +227,7 @@ function hostSourceMatches(
   source: string,
   url: Parsed,
   self: Parsed | null,
+  redirected: boolean,
 ): boolean {
   const m = HOST_SOURCE.exec(source);
   if (!m) return false;
@@ -238,7 +239,9 @@ function hostSourceMatches(
     return false;
   }
   if (host !== '*' && !hostMatches(host, url.hostname)) return false;
-  return portMatches(port, url) && pathMatches(path, url);
+  // where a redirect led says nothing of its path, which the page that
+  // wrote the policy could else find out (CSP 3, 6.7.2.8 and 7.6)
+  return portMatches(port, url) && (redirected || pathMatches(path, url));
 }
 
 /** `'self'` matched (6.7.2.7): the document's origin, or its host on the
@@ -266,6 +269,8 @@ export function matchesSourceList(
   list: readonly string[],
   url: string,
   self: string,
+  /** Whether it is where a redirect led. */
+  redirected = false,
 ): boolean {
   const u = parse(url);
   if (!u) return false;
@@ -290,7 +295,7 @@ export function matchesSourceList(
       if (schemeMatches(e, u.protocol)) return true;
       continue;
     }
-    if (hostSourceMatches(source, u, s)) return true;
+    if (hostSourceMatches(source, u, s, redirected)) return true;
   }
   return false;
 }
@@ -503,7 +508,7 @@ export function requestMatches(
     }
     if (namesHash(list, 'url')) return false;
   }
-  return matchesSourceList(list, url, self);
+  return matchesSourceList(list, url, self, url !== request.url);
 }
 
 /** What a URL hash is the hash of: the URL as written, with no fragment. */

@@ -802,7 +802,7 @@ export function installServiceWorkers(
     _dispatching = false;
     _refused = false;
     _settled: Any = null;
-    constructor(type: Any, init?: Any) {
+    constructor(type: Any, init: Any = undefined) {
       super(type, init);
     }
     waitUntil(promise: Any): void {
@@ -1020,7 +1020,7 @@ export function installServiceWorkers(
   /** Service Workers 1, 4.5: `install`, whose listeners may add the routes
    *  the worker being installed is asked through. */
   class InstallEvent extends ExtendableEvent {
-    constructor(type: Any, init?: Any) {
+    constructor(type: Any, init: Any = undefined) {
       super(type, init);
     }
     addRoutes(rules: Any): Any {
@@ -1125,6 +1125,12 @@ export function installServiceWorkers(
       }
       this._source = source;
       if (init?.ports === null) {
+        throw new TypeError(
+          "Failed to construct 'ExtendableMessageEvent': The provided value cannot be converted to a sequence.",
+        );
+      }
+      // a sequence is an object's (Web IDL 3.2.19), and '' is none
+      if (init?.ports !== undefined && Object(init.ports) !== init.ports) {
         throw new TypeError(
           "Failed to construct 'ExtendableMessageEvent': The provided value cannot be converted to a sequence.",
         );
@@ -1894,14 +1900,6 @@ export function installServiceWorkers(
       }).then((answer: Any) => freeze(answer.clients.map(clientOf)));
     }
     openWindow(url: Any): Any {
-      if (windowAllowed < 1) {
-        return rejected(
-          new DOMException(
-            'Not allowed to open a window.',
-            'InvalidAccessError',
-          ),
-        );
-      }
       let target: Any;
       try {
         target = new D.URL(`${url}`, D.base());
@@ -1909,6 +1907,15 @@ export function installServiceWorkers(
         return rejected(
           new TypeError(
             "Failed to execute 'openWindow' on 'Clients': The URL provided is invalid.",
+          ),
+        );
+      }
+      // after its URL is read (Service Workers 1, 4.2.8, steps 1 to 4)
+      if (windowAllowed < 1) {
+        return rejected(
+          new DOMException(
+            'Not allowed to open a window.',
+            'InvalidAccessError',
           ),
         );
       }
@@ -2211,6 +2218,17 @@ export function installServiceWorkers(
     Clients,
   ]) {
     Object.defineProperty(Kind, 'length', { value: 0 });
+  }
+  for (const [name, Kind] of [
+    ['Clients', Clients],
+    ['ExtendableEvent', ExtendableEvent],
+    ['InstallEvent', InstallEvent],
+    ['FetchEvent', FetchEvent],
+  ] as const) {
+    Object.defineProperty(Kind.prototype, Symbol.toStringTag, {
+      value: name,
+      configurable: true,
+    });
   }
 
   return {

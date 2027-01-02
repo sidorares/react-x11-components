@@ -65793,6 +65793,9 @@ export function installDom(
        *  promises as they are (`__unload`). */
       away?: boolean;
     } | null;
+    /** The `navigate` event of the navigation that last left the document,
+     *  whose restore callbacks a document shown again runs. */
+    leftBy?: Any;
     transition: Any;
     /** What a same-document navigation under way commits as its entry
      *  changes (`navigateWith`), told before `currententrychange`. */
@@ -66530,6 +66533,11 @@ export function installDom(
     readonly sourceElement: Any;
     _intercepts: Any[] = [];
     _precommits: Any[] = [];
+    /** What a navigation to another document waits for, and what undoes it
+     *  where the document is not left after all (`deferPageSwap()`). */
+    _deferrals: Any[] = [];
+    _restores: Any[] = [];
+    _sameDocument = false;
     _intercepted = false;
     _dispatching = false;
     /** `intercept()`'s `scroll`: after the handlers, or the page's. */
@@ -66636,6 +66644,31 @@ export function installDom(
       }
       this._intercepted = true;
     }
+    /** `deferPageSwap()` (WICG, tentative in WPT): a navigation to another
+     *  document leaves this one only once the handler's promise settles, so
+     *  the page can draw what comes next before it goes. */
+    deferPageSwap(options: Any = {}): void {
+      const fail = (message: string, name: string): never => {
+        throw new DOMException(
+          `Failed to execute 'deferPageSwap' on 'NavigateEvent': ${message}`,
+          name,
+        );
+      };
+      if (!this.isTrusted) fail('The event is not trusted.', 'SecurityError');
+      if (!this._dispatching) {
+        fail('The event is not being dispatched.', 'InvalidStateError');
+      }
+      if (this._canceled) fail('The event was canceled.', 'InvalidStateError');
+      if (this._sameDocument) {
+        fail('The navigation stays in the document.', 'InvalidStateError');
+      }
+      if (typeof options?.handler !== 'function') {
+        throw new TypeError(
+          "Failed to execute 'deferPageSwap' on 'NavigateEvent': handler is not a function.",
+        );
+      }
+      this._deferrals.push(options.handler);
+    }
     /** HTML 7.2.6.9, `scroll()`: what the end of an intercepted navigation
      *  would have scrolled, now, once it has committed and before it has
      *  scrolled. */
@@ -66658,6 +66691,64 @@ export function installDom(
       this._scroller();
     }
   }
+
+  /** What a `deferPageSwap()` handler is handed. */
+  class NavigationPageSwapController {
+    declare _event: Any;
+    constructor(token?: Any, event?: Any) {
+      if (token !== TOKEN) throw new TypeError('Illegal constructor');
+      Object.defineProperty(this, '_event', { value: event });
+    }
+    /** Called where the document is shown on: the navigation was aborted, or
+     *  the document came back from the back-forward cache. */
+    addRestoreCallback(callback: Any): void {
+      if (typeof callback !== 'function') {
+        throw new TypeError(
+          "Failed to execute 'addRestoreCallback': The callback is not a function.",
+        );
+      }
+      this._event._restores.push(callback);
+    }
+  }
+  const runRestores = (event: Any): void => {
+    for (const callback of event?._restores.splice(0) ?? []) {
+      try {
+        callback();
+      } catch (e) {
+        report(e);
+      }
+    }
+  };
+  /**
+   * Goes on to another document: at once, or where the page deferred it, once
+   * every handler has settled, whichever way, unless the navigation was
+   * aborted in the meantime. Whether it went at once.
+   */
+  const leaveOnceReady = (s: Session, leave: () => void): boolean => {
+    const event = s.ongoing?.event;
+    s.leftBy = event ?? null;
+    if (!event?._deferrals.length) {
+      leave();
+      return true;
+    }
+    const controller = new NavigationPageSwapController(TOKEN, event);
+    let waiting = event._deferrals.length;
+    const settled = (): void => {
+      waiting -= 1;
+      if (waiting || s.ongoing?.event !== event || !s.ctx.active()) return;
+      leave();
+    };
+    for (const handler of event._deferrals) {
+      let made: Any;
+      try {
+        made = Promise.resolve(handler(controller));
+      } catch (e) {
+        made = Promise.reject(e);
+      }
+      made.then(settled, settled);
+    }
+    return false;
+  };
 
   /** HTML 7.2.6.10.2, what a precommit handler is handed: a navigation it
    *  may send elsewhere before it commits, and handlers it may add. */
@@ -66931,6 +67022,7 @@ export function installDom(
     if (running.transition) s.transition = null;
     running.tracker?.fail(reason);
     running.transition?.fail(reason);
+    runRestores(running.event);
   };
 
   /** The sessions with a navigation under way or a traversal on its way,
@@ -67068,6 +67160,7 @@ export function installDom(
           params.downloadRequest !== undefined ? params.downloadRequest : null,
       }),
     );
+    event._sameDocument = params.sameDocument;
     const tracker = params.tracker ?? null;
     s.ongoing = { controller, tracker, event, transition: null };
     tellSource(s);
@@ -67941,25 +68034,31 @@ export function installDom(
     }
     // the document it goes to is the next of the host's session, where the
     // session is the host's, with the state the page gave it
-    if (went === 'other') {
+    if (went !== 'other') return went;
+    let waits = true;
+    const leave = (): void => {
       planAway(s, { type, url, navState: options.navState });
-    }
-    // and in a frame's realm, of the history above it: a step, or the place
-    // of the frame's last entry (`__frameStepped`)
-    if (went === 'other' && !jointOn && s === pageSession.session) {
-      call('frameStepped', type === 'replace' ? 'replace' : 'away', url);
-    }
-    // the host hears of another document where nothing kept the navigation
-    // in this one
-    if (went === 'other' && !options.hostFollows) {
-      s.ctx.away(
-        url,
-        type === 'replace',
-        linkReferrerPolicy(options),
-        options.initiator,
-      );
-    }
-    return went;
+      // and in a frame's realm, of the history above it: a step, or the place
+      // of the frame's last entry (`__frameStepped`)
+      if (!jointOn && s === pageSession.session) {
+        call('frameStepped', type === 'replace' ? 'replace' : 'away', url);
+      }
+      // the host hears of another document where nothing kept the navigation
+      // in this one, and where it would have gone itself but for a wait
+      if (waits || !options.hostFollows) {
+        s.ctx.away(
+          url,
+          type === 'replace',
+          linkReferrerPolicy(options),
+          options.initiator,
+        );
+      }
+    };
+    waits = !!s.ongoing?.event?._deferrals.length;
+    // a host that follows a link itself does not where the page goes later
+    return leaveOnceReady(s, leave) || !options.hostFollows
+      ? 'other'
+      : 'canceled';
   };
 
   /**
@@ -68887,14 +68986,13 @@ export function installDom(
       );
       if (went !== 'other') return 'canceled';
     }
-    const delta = s.entries.indexOf(target) - s.index;
-    s.leaving = true;
-    planAway(s, {
-      type: 'traverse',
-      key: target.key,
-      step: steppingTo ?? stepFor(s, target),
+    const step = steppingTo ?? stepFor(s, target);
+    leaveOnceReady(s, () => {
+      const delta = s.entries.indexOf(target) - s.index;
+      s.leaving = true;
+      planAway(s, { type: 'traverse', key: target.key, step });
+      s.ctx.traverseAway?.(delta);
     });
-    s.ctx.traverseAway?.(delta);
     return 'other';
   };
   /**
@@ -69200,7 +69298,7 @@ export function installDom(
           entryChanged(s, 'reload', from);
         },
       );
-      if (went === 'other') s.ctx.reload(navState);
+      if (went === 'other') leaveOnceReady(s, () => s.ctx.reload(navState));
       return resultOf(tracker);
     }
     traverseTo(key: Any, options: Any = {}): Any {
@@ -70180,6 +70278,9 @@ export function installDom(
           asTrusted(new Event('visibilitychange', { bubbles: true })),
         );
       }
+      const shown =
+        d === document ? pageSession.session : frameSessions.get(d)?.session;
+      if (shown) runRestores(shown.leftBy);
       if (!d._pageShowing) {
         d._pageShowing = true;
         dispatchOverridden(
@@ -83975,9 +84076,13 @@ export function installDom(
         },
       );
     }
-    define('close', function close(): void {
-      call('workerClose');
-    });
+    // which a service worker, whose life is the browser's to end, has none of
+    if (service) delete (G as Any).close;
+    else {
+      define('close', function close(): void {
+        call('workerClose');
+      });
+    }
     // each script fetched and run in turn, before this returns (HTML
     // 10.3.4): the host waits for it, the thread it is in being the
     // worker's own
