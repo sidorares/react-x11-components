@@ -52,6 +52,8 @@ const SAYS: Record<string, string> = {
   rows: "a grid's rows are set down the columns one at a time",
   breaks:
     'a break avoided or forced at a row or a line goes where Chromium has it',
+  hanging:
+    'what comes after a piece that hangs out of its column starts the next, and ends the boxes beside it at the foot',
   legends:
     "no break falls in a fieldset's legend, and a box whose bottom border goes on alone ends with its content",
   lanes: "grid lanes' tolerance, containment, shares and repeats",

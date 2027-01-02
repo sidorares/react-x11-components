@@ -220,6 +220,8 @@ interface Parallel {
    *  stretches it to: what it holds under its content is no room it takes
    *  in a column, where the row is taller by being broken. */
   stretched: boolean[];
+  /** The units of its items that hold nothing. */
+  empty?: Set<Unit>;
   /** Where a flex box of one line and a height of its own ends its content:
    *  a break that pushed an item on makes it no taller (`laneFill`). */
   foot?: number;
@@ -2115,6 +2117,22 @@ function laneSets(
       if (margins && contentEnd(lanes, stretched) < end - EPS) {
         stretched.fill(false);
       }
+      // and the items with nothing in them, beside one that makes the row as
+      // tall as it is: each ends where the row does
+      const hollow = row.map(({ box, units }) => {
+        const unit = units.length === 1 ? into.boxes.get(box) : undefined;
+        return !!unit?.sliced && unit === units[0];
+      });
+      const empty =
+        lanes.length === row.length &&
+        hollow.includes(true) &&
+        contentEnd(
+          lanes.filter((_, n) => !hollow[n]),
+          stretched.filter((_, n) => !hollow[n]),
+        ) >=
+          end - EPS
+          ? new Set(lanes.filter((_, n) => hollow[n]).map(([unit]) => unit))
+          : undefined;
       // a break forced inside one breaks the row, though all of it fits
       // (WPT's css-break/grid/grid-item-fragmentation-040)
       const breaks = lanes.some((lane) =>
@@ -2131,6 +2149,7 @@ function laneSets(
         forces: breaks,
         margins,
         foot,
+        empty,
         tall:
           lanes.length === row.length && margins
             ? row.map((item) => {
@@ -3009,6 +3028,8 @@ function fill(
       let content = sorted.length;
       if (set.stretched[index]) {
         while (content > 0 && sorted[content - 1].room) content -= 1;
+        // — and one with nothing in it holds nothing at all
+        if (content === 1 && set.empty?.has(sorted[0])) content = 0;
       }
       const put = (unit: Unit, first: number): void => {
         own.set(unit, { first, last: column, tops, set, end: 0 });
@@ -3078,6 +3099,23 @@ function fill(
         if (unit.bottom - top <= tall(column) + EPS || unit.size <= EPS) {
           put(unit, column);
           continue;
+        }
+        // what comes after something that hangs out of its column, which
+        // cannot break, starts the next (WPT's css-break/table/
+        // monolithic-overflow-006)
+        const over = n > 0 ? sorted[n - 1] : undefined;
+        if (
+          over &&
+          !over.sliced &&
+          own.get(over)?.last === column &&
+          over.bottom - top > tall(column) + EPS &&
+          unit.top >= over.bottom - EPS
+        ) {
+          on(over.bottom);
+          if (unit.bottom - top <= tall(column) + EPS) {
+            put(unit, column);
+            continue;
+          }
         }
         if (unit.sliced) {
           // cut at the foot of each column it reaches; where the whole row
@@ -3248,7 +3286,19 @@ function fill(
         end = Math.max(end, done.column);
       }
     }
-    if (!set.rows && end === k) return false;
+    // with a break in no lane the row goes as a whole, but where something
+    // in it hangs out of the column, which ends the boxes beside it there
+    if (!set.rows && end === k) {
+      if (!hung) return false;
+      let past = -Infinity;
+      for (const [unit, { tops: at }] of placed.flatMap((p) => [...p])) {
+        if (unit.sliced || unit.area) continue;
+        past = Math.max(past, unit.bottom - at.get(k)! + columnTop);
+      }
+      // — and not a row with more under it, which goes on
+      if (past < set.bottom - EPS) return false;
+      hang[k] = Math.max(hang[k] ?? -Infinity, past);
+    }
     if (short < shortage) shortage = short;
     if (hung) over = true;
     if (set.flow !== undefined) {
@@ -3311,7 +3361,8 @@ function fill(
     const hangsOf = new Map<Map<Unit, LanePlace>, number[]>();
     for (const own of placed) {
       for (const [unit, { first: c, last, tops: at }] of own) {
-        if (unit.sliced || unit.area || c === end || c !== last) continue;
+        if (unit.sliced || unit.area || c !== last) continue;
+        if (c === end && end > k) continue;
         const by = unit.bottom - at.get(c)! - tall(c);
         if (!(by > EPS)) continue;
         past[c] = Math.max(past[c] ?? 0, by);
@@ -3322,8 +3373,12 @@ function fill(
     let used = columnTop;
     for (let c = k; c < end; c += 1) {
       used += tall(c) + (past[c] ?? 0);
-      if (past[c]) hang[c] = Math.max(hang[c] ?? -Infinity, used);
     }
+    const hangs = (c: number, from: number): void => {
+      if (!past[c]) return;
+      hang[c] = Math.max(hang[c] ?? -Infinity, from + tall(c) + past[c]);
+    };
+    hangs(k, columnTop);
     const within = reach;
     if (set.subgrid) reach = Math.max(reach, set.bottom - used);
     for (const own of placed) {
@@ -3345,6 +3400,7 @@ function fill(
           if (t !== undefined) from = Math.min(from, t);
         }
         if (!Number.isFinite(from)) from = columnTop + tall(c - 1);
+        hangs(c, from);
       }
       next(row, from, true, from);
     }
@@ -4689,6 +4745,8 @@ export function layoutColumns(
     !done.trims[0] &&
     !gathered.loose.size &&
     (!groups.length || done.starts.length === 1) &&
+    // and no box beside what hangs out of it, which ends at its foot
+    !(done.hang.length && done.lanes.size) &&
     !gathered.units.some(
       (unit) =>
         unit.below !== undefined &&
@@ -7387,6 +7445,20 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
     // nor an item its rows end in this column, whose content goes on past it
     !(stop && (to.lanes?.get(span[1])?.last ?? last) > last)
   ) {
+    // one beside what hangs out of the column, which the row is as tall as,
+    // ends at the column's foot
+    if (
+      stretched &&
+      !laned.set.rows &&
+      first === laned.end &&
+      LANE_BOXES.has(box) &&
+      (to.base ?? to).hang?.[first] !== undefined &&
+      laned.hang?.[first] === undefined &&
+      box.y + box.height > to.room(first) + EPS
+    ) {
+      box.height = Math.max(0, to.room(first) - box.y);
+      box.layoutSerial = -Math.abs(box.layoutSerial);
+    }
     // a box that goes whole for the breaks, and overflows a box that ends
     // it sooner for them (`clipped`) past the room of its column: what runs
     // on is cut into the columns after it, as an out-of-flow box's is
@@ -7644,7 +7716,14 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       // max-block-size)
       const goesOn = c < last && to.tops[c + 1] < end - EPS;
       let until =
-        c === last ? end : toRowEnd || goesOn ? foot : Math.min(end, foot);
+        c !== last
+          ? toRowEnd || goesOn
+            ? foot
+            : Math.min(end, foot)
+          : // one beside what hangs out of the column ends at its foot
+            toRowEnd && laned && !laned.set.rows && first === laned.end
+            ? Math.min(end, foot)
+            : end;
       // — but one whose end edges alone go on, which no break falls in, ends
       // where what it holds does (WPT's css-break/fieldset-003)
       if (
