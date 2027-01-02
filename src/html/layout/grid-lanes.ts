@@ -651,6 +651,14 @@ export function layoutGridLanes(
 
   // the tie threshold: `normal` is 1em here, a percentage is of the grid
   // axis's content size (4.2)
+  // — which for rows is the height the container comes to: what they do,
+  // within its limits, where it has none of its own (WPT's css-grid/
+  // grid-lanes/item-placement/fit-tolerance/
+  // fit-tolerance-percentage-intrinsic-row-002)
+  const tallest =
+    rows && !own
+      ? Math.min(gridRoom, greatestHeight(box) ?? Infinity)
+      : gridRoom;
   const fit = style.fitTolerance;
   const tolerance =
     fit === 'infinite'
@@ -661,7 +669,10 @@ export function layoutGridLanes(
             0,
             isPct(fit)
               ? // of what its tracks come to where it has no size of its own
-                resolve(fit, Number.isFinite(gridSize) ? gridSize : gridRoom)
+                resolve(
+                  fit,
+                  rows || !Number.isFinite(gridSize) ? tallest : gridSize,
+                )
               : typeof fit === 'number'
                 ? fit
                 : 0,

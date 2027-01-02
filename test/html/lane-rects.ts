@@ -962,4 +962,146 @@ export const LANE_RECTS: Record<string, [string, string][]> = {
       '0,0,100,130 110,0,100,70 | 0,0,100,130 | 110,0,100,100',
     ],
   ],
+  columns: [
+    [
+      '<div class=t style="width:min-content"><div class=t style="columns:3;column-gap:25px"><div class=t style="width:50px;height:20px"></div><div class=t style="width:50px;height:20px"></div><div class=t style="width:50px;height:20px"></div></div></div>',
+      '0,0,200,20 | 0,0,200,20 | 0,0,50,20 | 75,0,50,20 | 150,0,50,20',
+    ],
+    [
+      '<div class=t style="display:grid-lanes;width:10px"><div class=t style="columns:3;column-gap:25px"><div class=t style="width:50px;height:20px"></div><div class=t style="width:50px;height:20px"></div><div class=t style="width:50px;height:20px"></div></div></div>',
+      '0,0,10,20 | 0,0,200,20 | 0,0,50,20 | 75,0,50,20 | 150,0,50,20',
+    ],
+    [
+      '<div class=t style="display:grid;width:10px"><div class=t style="columns:3;column-gap:25px"><div class=t style="float:left;width:50px;height:20px"></div><div class=t style="float:left;width:50px;height:20px"></div><div class=t style="float:left;width:50px;height:20px"></div><div class=t style="float:left;width:50px;height:20px"></div></div></div>',
+      '0,0,10,27 | 0,0,200,27 | 0,0,50,20 | 0,20,50,7 75,0,50,13 | 75,13,50,13 150,0,50,7 | 150,7,50,20',
+    ],
+    [
+      '<div class=t style="width:max-content"><div class=t style="columns:3;column-gap:25px"><div class=t style="display:flex;flex-wrap:wrap"><div style="width:50px;height:20px"></div><div style="width:50px;height:20px"></div></div></div></div>',
+      '0,0,350,7 | 0,0,350,7 | 0,0,100,7 125,0,100,7 250,0,100,7',
+    ],
+    [
+      '<div class=t style="display:table;width:10px"><div class=t style="columns:3;column-gap:25px"><div class=t style="display:flex;flex-wrap:wrap"><div style="width:50px;height:20px"></div><div style="width:50px;height:20px"></div></div></div></div>',
+      '0,0,200,13 | 0,0,200,13 | 0,0,50,13 75,0,50,13 150,0,50,13',
+    ],
+    [
+      '<div class=t style="display:flex;width:10px"><div class=t style="columns:3 40px;column-gap:25px"><div class=t style="width:50px;height:20px"></div><div class=t style="width:50px;height:20px"></div><div class=t style="width:50px;height:20px"></div></div></div>',
+      '0,0,10,60 | 0,0,40,60 | 0,0,50,20 | 0,20,50,20 | 0,40,50,20',
+    ],
+    [
+      '<div style="width:100px;display:flow-root"><div class=t style="float:left"><div class=t style="columns:3 40px;column-gap:25px"><div class=t style="float:left;width:50px;height:20px"></div><div class=t style="float:left;width:50px;height:20px"></div><div class=t style="float:left;width:50px;height:20px"></div><div class=t style="float:left;width:50px;height:20px"></div></div></div></div>',
+      '0,0,100,40 | 0,0,100,40 | 0,0,50,20 | 50,0,50,20 | 0,20,50,20 | 50,20,50,20',
+    ],
+    [
+      '<div class=t style="width:min-content"><div class=t style="columns:3 40px;column-gap:25px"><div class=t style="display:flex;flex-wrap:wrap"><div style="width:50px;height:20px"></div><div style="width:50px;height:20px"></div></div></div></div>',
+      '0,0,40,40 | 0,0,40,40 | 0,0,40,40',
+    ],
+    [
+      '<div class=t style="display:grid-lanes;width:10px"><div class=t style="columns:3 40px;column-gap:25px"><div class=t style="display:flex;flex-wrap:wrap"><div style="width:50px;height:20px"></div><div style="width:50px;height:20px"></div></div></div></div>',
+      '0,0,10,40 | 0,0,40,40 | 0,0,40,40',
+    ],
+    [
+      '<div class=t style="display:grid;width:10px"><div class=t style="columns:40px;column-gap:25px"><div class=t style="width:50px;height:20px"></div><div class=t style="width:50px;height:20px"></div><div class=t style="width:50px;height:20px"></div></div></div>',
+      '0,0,10,60 | 0,0,40,60 | 0,0,50,20 | 0,20,50,20 | 0,40,50,20',
+    ],
+    [
+      '<div class=t style="width:max-content"><div class=t style="columns:40px;column-gap:25px"><div class=t style="float:left;width:50px;height:20px"></div><div class=t style="float:left;width:50px;height:20px"></div><div class=t style="float:left;width:50px;height:20px"></div><div class=t style="float:left;width:50px;height:20px"></div></div></div>',
+      '0,0,200,27 | 0,0,200,27 | 0,0,50,20 | 0,20,50,7 75,0,50,13 | 75,13,50,13 150,0,50,7 | 150,7,50,20',
+    ],
+    [
+      '<div class=t style="display:table;width:10px"><div class=t style="columns:40px;column-gap:25px"><div class=t style="float:left;width:50px;height:20px"></div><div class=t style="float:left;width:50px;height:20px"></div><div class=t style="float:left;width:50px;height:20px"></div><div class=t style="float:left;width:50px;height:20px"></div></div></div>',
+      '0,0,40,80 | 0,0,40,80 | 0,0,50,20 | 0,20,50,20 | 0,40,50,20 | 0,60,50,20',
+    ],
+    [
+      '<div class=t style="display:flex;width:10px"><div class=t style="columns:40px;column-gap:25px"><div class=t style="display:flex;flex-wrap:wrap"><div style="width:50px;height:20px"></div><div style="width:50px;height:20px"></div></div></div></div>',
+      '0,0,10,40 | 0,0,40,40 | 0,0,40,40',
+    ],
+    [
+      '<div style="width:100px;display:flow-root"><div class=t style="float:left"><div class=t style="columns:80px;column-gap:25px"><div class=t style="width:50px;height:20px"></div><div class=t style="width:50px;height:20px"></div><div class=t style="width:50px;height:20px"></div></div></div></div>',
+      '0,0,80,60 | 0,0,80,60 | 0,0,50,20 | 0,20,50,20 | 0,40,50,20',
+    ],
+    [
+      '<div class=t style="width:min-content"><div class=t style="columns:80px;column-gap:25px"><div class=t style="float:left;width:50px;height:20px"></div><div class=t style="float:left;width:50px;height:20px"></div><div class=t style="float:left;width:50px;height:20px"></div><div class=t style="float:left;width:50px;height:20px"></div></div></div>',
+      '0,0,50,80 | 0,0,50,80 | 0,0,50,20 | 0,20,50,20 | 0,40,50,20 | 0,60,50,20',
+    ],
+    [
+      '<div class=t style="display:grid-lanes;width:10px"><div class=t style="columns:80px;column-gap:25px"><div class=t style="float:left;width:50px;height:20px"></div><div class=t style="float:left;width:50px;height:20px"></div><div class=t style="float:left;width:50px;height:20px"></div><div class=t style="float:left;width:50px;height:20px"></div></div></div>',
+      '0,0,10,80 | 0,0,50,80 | 0,0,50,20 | 0,20,50,20 | 0,40,50,20 | 0,60,50,20',
+    ],
+    [
+      '<div class=t style="display:grid;width:10px"><div class=t style="columns:80px;column-gap:25px"><div class=t style="display:flex;flex-wrap:wrap"><div style="width:50px;height:20px"></div><div style="width:50px;height:20px"></div></div></div></div>',
+      '0,0,10,40 | 0,0,50,40 | 0,0,50,40',
+    ],
+    [
+      '<div class=t style="width:max-content"><div class=t style="columns:2;column-gap:10px;padding:5px"><div class=t style="width:50px;height:20px"></div><div class=t style="width:50px;height:20px"></div><div class=t style="width:50px;height:20px"></div></div></div>',
+      '0,0,120,40 | 0,0,120,40 | 5,5,50,20 | 5,25,50,10 65,5,50,10 | 65,15,50,20',
+    ],
+    [
+      '<div class=t style="display:table;width:10px"><div class=t style="columns:2;column-gap:10px;padding:5px"><div class=t style="width:50px;height:20px"></div><div class=t style="width:50px;height:20px"></div><div class=t style="width:50px;height:20px"></div></div></div>',
+      '0,0,120,40 | 0,0,120,40 | 5,5,50,20 | 5,25,50,10 65,5,50,10 | 65,15,50,20',
+    ],
+    [
+      '<div class=t style="display:flex;width:10px"><div class=t style="columns:2;column-gap:10px;padding:5px"><div class=t style="float:left;width:50px;height:20px"></div><div class=t style="float:left;width:50px;height:20px"></div><div class=t style="float:left;width:50px;height:20px"></div><div class=t style="float:left;width:50px;height:20px"></div></div></div>',
+      '0,0,10,50 | 0,0,120,50 | 5,5,50,20 | 5,25,50,20 | 65,5,50,20 | 65,25,50,20',
+    ],
+    [
+      '<div style="width:100px;display:flow-root"><div class=t style="float:left"><div class=t style="columns:2;column-gap:10px;padding:5px"><div class=t style="display:flex;flex-wrap:wrap"><div style="width:50px;height:20px"></div><div style="width:50px;height:20px"></div></div></div></div></div>',
+      '0,0,120,30 | 0,0,120,30 | 5,5,50,20 65,5,50,20',
+    ],
+    [
+      '<div style="display:flow-root;position:relative;width:500px;height:150px"><div class=t style="width:max-content;column-width:40px;column-gap:20px"><div class=t style="width:50px;height:20px"></div><div class=t style="width:50px;height:20px"></div></div></div>',
+      '0,0,50,40 | 0,0,50,20 | 0,20,50,20',
+    ],
+    [
+      '<div style="display:flow-root;position:relative;width:500px;height:150px"><div class=t style="display:inline-block"><div class=t style="column-width:40px;column-gap:20px"><div class=t style="width:50px;height:20px"></div><div class=t style="width:50px;height:20px"></div></div></div></div>',
+      '0,0,50,40 | 0,0,50,40 | 0,0,50,20 | 0,20,50,20',
+    ],
+    [
+      '<div style="display:flow-root;position:relative;width:500px;height:150px"><div class=t style="width:min-content;column-width:40px;column-gap:20px"><div style="display:flex;flex-wrap:wrap"><div style="width:50px;height:20px"></div><div style="width:50px;height:20px"></div><div style="width:50px;height:20px"></div></div></div></div>',
+      '0,0,40,60',
+    ],
+    [
+      '<div style="display:grid;justify-content:start;grid-template-columns:auto;width:500px"><div class=t style="column-width:40px;column-gap:20px"><div style="display:flex;flex-wrap:wrap"><div style="width:50px;height:20px"></div><div style="width:50px;height:20px"></div><div style="width:50px;height:20px"></div></div></div></div>',
+      '0,0,150,30',
+    ],
+    [
+      '<div style="display:flow-root;position:relative;width:500px;height:150px"><div class=t style="float:left"><div class=t style="column-width:40px;column-gap:20px"><div class=t style="width:50px;height:20px"></div><div class=t style="width:50px;height:20px"></div><div style="column-span:all;width:20px;height:5px"></div><div class=t style="width:50px;height:20px"></div><div class=t style="width:50px;height:20px"></div></div></div></div>',
+      '0,0,50,85 | 0,0,50,85 | 0,0,50,20 | 0,20,50,20 | 0,45,50,20 | 0,65,50,20',
+    ],
+    [
+      '<div style="display:flow-root;position:relative;width:500px;height:150px"><div class=t style="display:inline-block;columns:2 40px;column-gap:20px"><div class=t style="width:50px;height:20px"></div><div class=t style="width:50px;height:20px"></div></div></div>',
+      '0,0,120,20 | 0,0,50,20 | 70,0,50,20',
+    ],
+    [
+      '<div style="display:flex;width:500px"><div class=t style="columns:2 40px;column-gap:20px"><div class=t style="width:50px;height:20px"></div><div class=t style="width:50px;height:20px"></div></div></div>',
+      '0,0,120,20 | 0,0,50,20 | 70,0,50,20',
+    ],
+    [
+      '<div style="display:flow-root;position:relative;width:500px;height:150px"><div class=t style="float:left"><div class=t style="columns:2 40px;column-gap:20px"><div style="display:flex;flex-wrap:wrap"><div style="width:50px;height:20px"></div><div style="width:50px;height:20px"></div><div style="width:50px;height:20px"></div></div></div></div></div>',
+      '0,0,320,10 | 0,0,320,10',
+    ],
+    [
+      '<div style="display:flow-root;position:relative;width:500px;height:150px"><div class=t style="width:min-content;columns:2 40px;column-gap:20px"><div class=t style="width:50px;height:20px"></div><div class=t style="width:50px;height:20px"></div><div style="column-span:all;width:20px;height:5px"></div><div class=t style="width:50px;height:20px"></div><div class=t style="width:50px;height:20px"></div></div></div>',
+      '0,0,40,85 | 0,0,50,20 | 0,20,50,20 | 0,45,50,20 | 0,65,50,20',
+    ],
+    [
+      '<div style="display:grid;justify-content:start;grid-template-columns:auto;width:500px"><div class=t style="columns:2 40px;column-gap:20px"><div class=t style="width:50px;height:20px"></div><div class=t style="width:50px;height:20px"></div><div style="column-span:all;width:20px;height:5px"></div><div class=t style="width:50px;height:20px"></div><div class=t style="width:50px;height:20px"></div></div></div>',
+      '0,0,120,45 | 0,0,50,20 | 70,0,50,20 | 0,25,50,20 | 70,25,50,20',
+    ],
+    [
+      '<div style="display:flow-root;position:relative;width:500px;height:150px"><div class=t style="float:left"><div class=t style="column-width:70px;column-gap:20px"><div class=t style="width:50px;height:20px"></div><div class=t style="width:50px;height:20px"></div></div></div></div>',
+      '0,0,70,40 | 0,0,70,40 | 0,0,50,20 | 0,20,50,20',
+    ],
+    [
+      '<div style="display:flow-root;position:relative;width:500px;height:150px"><div class=t style="display:inline-block;column-width:70px;column-gap:20px"><div style="display:flex;flex-wrap:wrap"><div style="width:50px;height:20px"></div><div style="width:50px;height:20px"></div><div style="width:50px;height:20px"></div></div></div></div>',
+      '0,0,150,20',
+    ],
+    [
+      '<div style="display:flex;width:500px"><div class=t style="column-width:70px;column-gap:20px"><div style="display:flex;flex-wrap:wrap"><div style="width:50px;height:20px"></div><div style="width:50px;height:20px"></div><div style="width:50px;height:20px"></div></div></div></div>',
+      '0,0,150,20',
+    ],
+    [
+      '<div style="display:flow-root;position:relative;width:500px;height:150px"><div class=t style="width:fit-content"><div class=t style="column-width:70px;column-gap:20px"><div class=t style="width:50px;height:20px"></div><div class=t style="width:50px;height:20px"></div><div style="column-span:all;width:20px;height:5px"></div><div class=t style="width:50px;height:20px"></div><div class=t style="width:50px;height:20px"></div></div></div></div>',
+      '0,0,70,85 | 0,0,70,85 | 0,0,50,20 | 0,20,50,20 | 0,45,50,20 | 0,65,50,20',
+    ],
+  ],
 };

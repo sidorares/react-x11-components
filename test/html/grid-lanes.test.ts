@@ -1031,3 +1031,30 @@ test('a rule between two lanes is drawn beside the lanes an item stands in, and 
     [[82, 46, 110, 8]],
   );
 });
+
+test('a percentage `fit-tolerance` is of the height row lanes come to, within their limits or from their ratio', async () => {
+  // WPT's css-grid/grid-lanes/item-placement/fit-tolerance/
+  // fit-tolerance-percentage-row-002 and -intrinsic-row-002: the third item
+  // goes in the first lane where the 16px it is longer by is no more than a
+  // tenth of the height
+  const { node } = await render(
+    '<style>body{margin:0}.l{display:grid-lanes;fit-tolerance:10%;' +
+      'grid-template-rows:repeat(2,100px)}.l>*{width:10px}' +
+      '.l>:first-child{width:26px}</style>' +
+      [
+        '',
+        'max-height:100px',
+        'min-height:300px',
+        'width:200px;aspect-ratio:2/1',
+      ]
+        .map(
+          (style, i) =>
+            `<div class="l" style="${style}"><div></div><div></div>` +
+            `<div id="c${i}"></div></div>`,
+        )
+        .join(''),
+  );
+  const el = view(node);
+  const at = [0, 1, 2, 3].map((i) => boxOf(el, `c${i}`).x);
+  assert.deepStrictEqual(at, [26, 10, 26, 26]);
+});

@@ -727,12 +727,12 @@ test('a multicol flex item a row stretches has columns as tall as the row', asyn
 });
 
 test('a multicol container with a column-width is as wide as its columns, and one column at its narrowest', async () => {
-  // WPT's css-multicol/multicol-width-004 and -005, as Firefox and Chromium
-  // have them: a column is as wide as `column-width` says, whatever its
-  // content, and at its narrowest the container is one column, no wider
-  // than its content, however many `column-count` allows. But with a
-  // `column-count` as well, each is as wide as its content at least, as in
-  // Chromium and WebKit
+  // WPT's css-multicol/multicol-width-004: at its narrowest the container
+  // is one column, no wider than its content, however many `column-count`
+  // allows. At its widest a column is as wide as its content where that is
+  // wider than `column-width`, as Chromium, WebKit, Servo and Ladybird have it
+  // (multicol-shrink-to-fit-wrappable-content): Firefox alone has 80 for the
+  // first, which is what multicol-width-005 still asks for
   const { node } = await render(
     '<style>body{margin:0}article{column-gap:10px}' +
       '.n{width:min-content}.x{width:max-content}</style>' +
@@ -749,7 +749,7 @@ test('a multicol container with a column-width is as wide as its columns, and on
   const widths = (which: string) =>
     [0, 1, 2, 3].map((i) => boxOf(el, `${which}${i}`).width);
   assert.deepStrictEqual(widths('n'), [80, 100, 80, 100], 'at its narrowest');
-  assert.deepStrictEqual(widths('x'), [80, 120, 210, 230], 'at its widest');
+  assert.deepStrictEqual(widths('x'), [100, 120, 210, 230], 'at its widest');
 });
 
 test('a box that spans the columns from inside blocks makes the container as wide as it, and no column wider', async () => {

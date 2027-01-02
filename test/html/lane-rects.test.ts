@@ -54,6 +54,8 @@ const SAYS: Record<string, string> = {
     'a break avoided or forced at a row or a line goes where Chromium has it',
   hanging:
     'what comes after a piece that hangs out of its column starts the next, and ends the boxes beside it at the foot',
+  columns:
+    "a multicol container's least width is its columns' and the gaps between them, whatever asks for it",
   legends:
     "no break falls in a fieldset's legend, and a box whose bottom border goes on alone ends with its content",
   lanes: "grid lanes' tolerance, containment, shares and repeats",

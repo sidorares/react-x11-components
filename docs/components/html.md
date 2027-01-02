@@ -9211,9 +9211,10 @@ block, its rows one after another down the strip, and cut into the columns of
 each row it reaches.
 Its static position is where the row it is in has the block, so one after a
 spanner starts under it.
-One its content sizes has each column as wide as its `column-width`, or with
-a `column-count` as well as wide as its content where that is wider, as in
-Chromium and WebKit.
+One its content sizes has each column as wide as its content at its widest, or
+its `column-width` where that is wider, and at its narrowest is one column no
+wider than its `column-width`, or as many as its `column-count` says with no
+`column-width`, and the gaps between them.
 Under size containment it is as wide as its `column-width`s and the gaps
 between them.
 One with no `<summary>` is given one, "Details" after a disclosure triangle, which a press opens and shuts it by, and Tab stops at the details for it.

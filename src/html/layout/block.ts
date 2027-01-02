@@ -10663,6 +10663,13 @@ export function exactMinContent(
   if (framed.any && FRAMES.has(box)) return null;
   const inner = exactInner(box, fonts);
   if (inner === null) return null;
+  // a multicol container's is its columns', and no narrower than a box that
+  // spans them, which is measured apart
+  if (isMulticol(box)) {
+    if (spannedRows(box)) return null;
+    minContentsAnswered += 1;
+    return columnsWide(box, inner, true) + box.horizontalExtra;
+  }
   minContentsAnswered += 1;
   return inner + box.horizontalExtra;
 }
@@ -11866,7 +11873,8 @@ function wordBound(
       : child.width;
     widest = Math.max(widest, inner + edges);
   }
-  return widest;
+  // as many columns of that as a multicol container says it has
+  return columnsWide(box, widest, true);
 }
 
 /**
@@ -12283,10 +12291,10 @@ function columnsWide(box: Box, widest: number, least = false): number {
   // — but one that says how many there are as well has each as wide as what
   // it holds where that is wider, as Chromium and WebKit have it (WPT's
   // css-grid/grid-lanes/baseline/column-grid-lanes-container-baseline-003b)
-  const column =
-    style.columnCount === null
-      ? (style.columnWidth ?? widest)
-      : Math.max(widest, style.columnWidth ?? 0);
+  // — and one that says only how wide they are is at its widest what it
+  // holds is on one line, or a column where that is wider (w3c/csswg-drafts
+  // #4952; WPT's css-multicol/multicol-shrink-to-fit-wrappable-content)
+  const column = Math.max(widest, style.columnWidth ?? 0);
   return column * count + gap * (count - 1);
 }
 
