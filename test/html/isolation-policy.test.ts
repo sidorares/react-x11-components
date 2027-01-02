@@ -5,8 +5,13 @@ import assert from 'node:assert/strict';
 import { afterEach, test as nodeTest } from 'node:test';
 import { act, cleanup, renderX11, screen, userEvent } from 'react-x11/test';
 
-import { CookieJar, Html, preloadHtmlScripts } from '../../src/html/index.js';
-import type { HtmlScripts } from '../../src/html/index.js';
+import {
+  CookieJar,
+  Html,
+  HtmlNetwork,
+  preloadHtmlScripts,
+} from '../../src/html/index.js';
+import type { HtmlProps, HtmlScripts } from '../../src/html/index.js';
 import {
   agentClusterOf,
   markIsolated,
@@ -39,6 +44,7 @@ async function page(
   served: Record<string, Served>,
   headers: [string, string][] = [],
   more: Partial<HtmlScripts> = {},
+  props: Partial<HtmlProps> = {},
 ) {
   const logs: string[] = [];
   const asked: FetchRequest[] = [];
@@ -68,6 +74,7 @@ async function page(
       partial: false,
       baseUrl: APP,
       headers,
+      ...props,
       scripts: {
         log: (level: string, text: string) =>
           void logs.push(`${level}: ${text}`),
@@ -182,7 +189,7 @@ test('a credentialless iframe says so, and has storage and cookies of its own, s
   assert.equal(await s.until('one'), 'true,apart,c=apart,');
   assert.equal(await s.until('two'), 'true,apart,c=apart,');
   assert.equal(await s.until('page'), 'false,page,c=page');
-  assert.equal(s.asked.find((r) => r.url === `${APP}f`)?.credentials, 'omit');
+  assert.ok(s.asked.find((r) => r.url === `${APP}f`)?.cookiePartition);
 });
 
 test('a <template for src> patches its markers with what it fetches, sanitized unless it says unsafe, and a response of another type leaves them', async () => {
@@ -409,4 +416,57 @@ test('window.stop() as a document is parsed ends its parse, and it is complete a
     },
   );
   assert.equal(await s.until('heard'), 'interactive,complete,stopped a');
+});
+
+test('a credentialless frame’s requests carry its partition’s cookies and no others', async (t) => {
+  const jar = new CookieJar();
+  jar.store(APP, ['own=1; Secure'], { http: true, sameSite: true });
+  const sent: string[] = [];
+  const real = globalThis.fetch;
+  t.after(() => void (globalThis.fetch = real));
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    const path = new URL(url).pathname;
+    sent.push(`${path} ${new Headers(init.headers).get('cookie')}`);
+    const body =
+      path === '/frame'
+        ? `<script>
+            document.cookie = 'apart=2; Secure';
+            fetch('/fetched').then(() => {
+              const img = new Image();
+              img.onerror = () => parent.postMessage(document.cookie, '*');
+              img.src = '/image';
+            });
+          </script>`
+        : 'none';
+    // whose own constructor takes no `Set-Cookie`
+    return Object.defineProperty(new Response(body), 'headers', {
+      value: new Headers({
+        'content-type': path === '/image' ? 'image/png' : 'text/html',
+        ...(path === '/fetched' && { 'set-cookie': 'got=3; Secure' }),
+      }),
+    });
+  }) as typeof fetch;
+  const network = new HtmlNetwork({ connectTimeout: null, cookies: jar });
+  const s = await page(
+    `<iframe credentialless src="${APP}frame"></iframe><script>
+      onmessage = (e) => console.log('cookies ' + e.data);
+    </script>`,
+    {},
+    [],
+    {
+      cookies: jar,
+      fetch: async (request, signal) => ({
+        body: '',
+        ...(await network.request(request, APP, signal)),
+      }),
+    },
+    { onResource: network.resources(APP) },
+  );
+  const read = await s.until('cookies');
+  assert.deepEqual(sent, [
+    '/frame null',
+    '/fetched apart=2',
+    '/image apart=2; got=3',
+  ]);
+  assert.equal(read, 'apart=2; got=3');
 });

@@ -1428,7 +1428,7 @@ export class ScriptRunner {
     // script graph": its outside settings), so its policies hold them to
     // `worker-src`, and tell what they refuse here
     const { importer, ...rest } = request;
-    request = rest;
+    request = { ...rest, ...this.host.partitionFor() };
     const destination = request.destination ?? '';
     const asked = request.url;
     if (destination === 'worker' || destination === 'sharedworker') {
@@ -3326,6 +3326,7 @@ export class ScriptRunner {
       client: this.host.url,
       ...(/^about:/i.test(this.host.url) && { clientOrigin: origin }),
       ...(this.host.sandbox & SB_ORIGIN && { opaqueOrigin: true }),
+      ...this.host.partitionFor(),
       // a worklet's module is no `script` to the server (`Sec-Fetch-Dest`)
       ...(worklet && { destination: worklet.destination }),
       // under what its importer's response said, its element's referrer

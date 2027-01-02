@@ -699,6 +699,7 @@ import type { PaintAnswer, PaintAsk } from '../painted.js';
 import { PageWorklets } from './worklet-host.js';
 import type { CookieListItem, HtmlDocumentCookies } from '../cookies.js';
 import { CookieJar, publicSuffixList, publicSuffixNow } from '../cookies.js';
+import type { CookiePartition } from '../cookies.js';
 import { MemoryStorageArea, defaultStorage } from '../storage.js';
 import { askCaches } from '../cache-storage.js';
 import type {
@@ -952,6 +953,9 @@ export interface FetchRequest {
    *  Access API 3.1): a request to that document's own origin carries its
    *  unpartitioned cookies where the network blocks another site's. */
   storageAccess?: boolean;
+  /** The jar its cookies are in, in place of the network's: a credentialless
+   *  iframe's, whose document it is made for or is. */
+  cookiePartition?: CookiePartition;
   /**
    * Whether a redirect is followed, or answered as it is so that the host
    * can take the next hop itself (`fetch-hops.ts`), which is how a page's
@@ -5645,7 +5649,15 @@ export interface PolicyContainer {
 }
 
 /** Each page's partition for its credentialless frames (`_partition`). */
-const PARTITIONS = new WeakMap<Document, { nonce: string; jar: CookieJar }>();
+const PARTITIONS = new WeakMap<Document, CookiePartition>();
+/** And each by its number, which a service worker's registration is found by
+ *  in its storage key. */
+const PARTITIONS_BY_NONCE = new Map<string, WeakRef<CookiePartition>>();
+/** The partition a storage key is in (`DomHost.storageKey`), or null. */
+export function partitionOfKey(key: string): CookiePartition | null {
+  const nonce = /\^credentialless (\w+)$/.exec(key)?.[1];
+  return (nonce && PARTITIONS_BY_NONCE.get(nonce)?.deref()) || null;
+}
 
 /** Whose policies the document of a `blob:` response takes: those of the
  *  document that made the blob (HTML 7.4.2.3, "determine navigation params
@@ -7221,6 +7233,9 @@ export class DomHost {
   ): Promise<FetchResponse> {
     const site = this._requestSite;
     let sent = site.site ? { ...request, ...site } : request;
+    // a navigation says the partition of the document it brings itself
+    const apart = request.mode === 'navigate' ? null : this._partition();
+    if (apart) sent = { ...sent, cookiePartition: apart };
     // a navigation's storage access is the document it brings's, which the
     // frame's navigation says itself
     if (this._hasStorageAccess && request.mode !== 'navigate') {
@@ -7720,8 +7735,8 @@ export class DomHost {
    */
   private _partition(
     doc: Document = this.document,
-  ): { nonce: string; jar: CookieJar } | null {
-    let found = false;
+    found = false,
+  ): CookiePartition | null {
     let top = doc;
     for (let depth = 0; depth < MAX_FRAME_DEPTH; depth++) {
       const frame = this._s.frameOf.get(top);
@@ -7736,11 +7751,21 @@ export class DomHost {
     if (!kept) {
       const nonce = Math.random().toString(36).slice(2);
       PARTITIONS.set(top, (kept = { nonce, jar: new CookieJar() }));
+      PARTITIONS_BY_NONCE.set(nonce, new WeakRef(kept));
     }
     return kept;
   }
   get credentialless(): boolean {
     return !!this._partition();
+  }
+  /** What a request of the document `el` is in is marked with for it, where
+   *  it is a credentialless iframe's: this one's for no element. */
+  partitionFor(
+    el: Element | null = null,
+  ): { cookiePartition: CookiePartition } | null {
+    const doc = (el && documentHolding(el)) ?? this.document;
+    const apart = this._partition(doc);
+    return apart && { cookiePartition: apart };
   }
 
   /** The storage key a document of `url` would have in a frame of this
@@ -27334,6 +27359,10 @@ export class DomHost {
     const requires: [string, string][] = required.size
       ? [['Sec-Required-Document-Policy', policyText(required)]]
       : [];
+    const partition = this._partition(
+      this._ownerOf(frame),
+      frame.name === 'iframe' && frame.attribs.credentialless !== undefined,
+    );
     const landed = /^blob:/i.test(src)
       ? blob
         ? Promise.resolve(blob)
@@ -27360,13 +27389,9 @@ export class DomHost {
               // request's credentials mode is `include`): left `same-origin`,
               // a frame of another origin was fetched with none
               mode: 'navigate',
-              // and a credentialless iframe's none
-              credentials:
-                this._partition(this._ownerOf(frame)) ||
-                (frame.name === 'iframe' &&
-                  frame.attribs.credentialless !== undefined)
-                  ? 'omit'
-                  : 'include',
+              // and a credentialless iframe's those of its partition
+              credentials: 'include',
+              ...(partition && { cookiePartition: partition }),
               destination: frameDestination(frame),
               ...(reload ? { reload: true, cache: 'no-cache' } : {}),
               // the cookies of a document that keeps its storage access
@@ -36881,7 +36906,6 @@ export class DomHost {
         (!opaqueOrigin && tainting === 'basic');
       const include =
         embedderAllows &&
-        !this.credentialless &&
         (request.credentials === 'include' ||
           (request.credentials === 'same-origin' && tainting === 'basic'));
       // a Basic authentication the user agent keeps for where it goes, sent
@@ -36891,7 +36915,7 @@ export class DomHost {
         ([name]) => name.toLowerCase() === 'authorization',
       );
       const entry =
-        include && !authored && !request.userinfo
+        include && !authored && !request.userinfo && !this.credentialless
           ? authEntryFor(hop.url)
           : null;
       const asked: FetchRequest = {

@@ -23710,6 +23710,9 @@ export function installDom(
       initial: boolean;
       /** The frame's navigable it is of (`frameNavigable`). */
       navigable: number;
+      /** Whether its document is a credentialless iframe's: the next that
+       *  is not as it is has a window of its own. */
+      apart: boolean;
       /** What it was made with, which is none of a page's. */
       madeWith: Set<PropertyKey>;
       setDoc: (doc: Any, fresh: boolean) => void;
@@ -23798,7 +23801,9 @@ export function installDom(
       // a window HTML would make new, where what it showed was no initial
       // `about:blank` (7.4.6.2): what a page kept of the one before is of
       // the document before
-      last.setDoc(doc, !wasInitial);
+      const apart = call('credentialless', doc._id) === true;
+      last.setDoc(doc, !wasInitial || apart !== last.apart);
+      last.apart = apart;
       last.initial = call('frameInitialBlank', frame._id) === true;
       const made = frameSessions.get(previous);
       if (made) {
@@ -24502,7 +24507,12 @@ export function installDom(
           frameLocationOf(frame).assign(str(url));
           return proxy;
         }
-        return G.open(url, target, features);
+        // and the window it opens is opened by this one: none by a
+        // credentialless iframe's, which is apart from its page's
+        const apart = call('credentialless', current._id) === true;
+        const opened = G.open(url, target, apart ? 'noopener' : features);
+        if (opened) WINDOWS!.openedBy(opened, proxy);
+        return opened;
       },
       // its timers are its document's tasks, which run only while that is
       // fully active (HTML 8.6): a removed frame's never do
@@ -24595,6 +24605,7 @@ export function installDom(
       doc,
       initial,
       navigable: Number(call('frameNavigable', frame._id)),
+      apart: call('credentialless', doc._id) === true,
       madeWith,
       setDoc: (d: Any, fresh: boolean) => {
         if (fresh) {

@@ -58,7 +58,7 @@ import {
   sniffDocumentEncoding,
   sniffXmlEncoding,
 } from './encoding.js';
-import type { CookieJar } from './cookies.js';
+import type { CookieJar, CookiePartition } from './cookies.js';
 import type { HtmlClientHints, HtmlClientHintValues } from './client-hints.js';
 import { NetworkErrorLog } from './network-error-logging.js';
 import type { NetworkOutcome } from './network-error-logging.js';
@@ -1726,7 +1726,8 @@ export class HtmlNetwork {
      *  from its host, which asked with the credentials apart. */
     authenticate = false,
   ): Promise<ResponseLike> {
-    const jar = cookies?.credentials === 'omit' ? null : this._cookies;
+    const jar =
+      cookies?.credentials === 'omit' ? null : (metadata?.jar ?? this._cookies);
     const carrying = jar && cookies ? { jar, cookies } : null;
     if (!carrying && !hops && !cors && !metadata && !nextHop && !authenticate) {
       return this._send(url, {
@@ -2487,7 +2488,10 @@ export class HtmlNetwork {
     }
     // nor is a sandbox's the site's: what it was answered with, cookies and
     // all, is kept apart, and what the site's own pages were is none of it
-    const key = this._keyOf(url, page, cors, opaque, !!asker.credentialless);
+    const apart = asker.cookiePartition;
+    const key =
+      this._keyOf(url, page, cors, opaque, !!asker.credentialless) +
+      (apart ? ` partition ${apart.nonce}` : '');
     // only what goes to a server is sent with header fields, and a
     // `data:` URL of megabytes is not parsed again to make them
     // under the policy its element or its document says (Referrer Policy)
@@ -2564,6 +2568,7 @@ export class HtmlNetwork {
                   ? { credentialless: true }
                   : null),
                 ...(asker.clientHints && { hints: asker.clientHints }),
+                ...(apart && { jar: apart.jar }),
               },
               asker.nextHop,
               clock,
@@ -3531,6 +3536,9 @@ export class HtmlNetwork {
       /** Whether its document has storage access
        *  (`FetchRequest.storageAccess`). */
       storageAccess?: boolean;
+      /** The jar its cookies are in, in place of the network's
+       *  (`FetchRequest.cookiePartition`). */
+      cookiePartition?: CookiePartition;
       /** A shared worker's that has only `SameSite=None` cookies
        *  (`FetchRequest.sameSiteCookies`). */
       sameSiteCookies?: 'none';
@@ -3824,6 +3832,9 @@ export class HtmlNetwork {
               ? { referrer, referrerPolicy }
               : {}),
             ...(request.clientHints && { hints: request.clientHints }),
+            ...(request.cookiePartition && {
+              jar: request.cookiePartition.jar,
+            }),
           },
           request.nextHop ?? null,
         );

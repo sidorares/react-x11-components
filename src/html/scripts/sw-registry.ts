@@ -57,7 +57,7 @@ import {
 import type { ResourceKind } from '../network.js';
 import type { ResourceResult } from '../resources.js';
 import type { CorsMode } from '../url.js';
-import { joinBytes, wholeBytes } from './host.js';
+import { joinBytes, partitionOfKey, wholeBytes } from './host.js';
 import {
   corpBlocked,
   corsAllows,
@@ -1102,9 +1102,10 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       fetch: (request, signal, thread) => {
         const version =
           thread === undefined ? null : this._byThread.get(thread);
+        const apart = version && partitionOfKey(version.registration.key);
         return this._network(
           version?.registration.scope ?? '',
-          request,
+          apart ? { ...request, cookiePartition: apart } : request,
           signal,
         );
       },

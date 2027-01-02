@@ -13,6 +13,7 @@
 // these requests", which an application cannot audit and a user did not ask
 // for. The host already knows its proxy, its cache, its offline policy and
 // whether this document is trusted; this does not.
+import type { CookiePartition } from './cookies.js';
 import { paintOf } from './css/paint-image.js';
 import { fadeOf, fadeUrls } from './css/cross-fade.js';
 import type { CrossFade } from './css/cross-fade.js';
@@ -141,6 +142,9 @@ export interface ResourceRequest {
    *  credentialless`, from its response: a host sends a `no-cors` request
    *  of another origin with no cookies (HTML 7.1.4). */
   credentialless?: boolean;
+  /** The document that asked is a credentialless iframe's, whose cookies are
+   *  in a jar of their own. */
+  cookiePartition?: CookiePartition;
   /** The document that asked is under `Cross-Origin-Embedder-Policy:
    *  require-corp`: a `no-cors` response of another origin that names no
    *  `Cross-Origin-Resource-Policy` is `same-origin`'s, and refused
@@ -215,6 +219,7 @@ export type ResourceAsker = Pick<
   | 'referrer'
   | 'opaqueOrigin'
   | 'credentialless'
+  | 'cookiePartition'
   | 'requireCorp'
   | 'referrerPolicy'
   | 'nextHop'

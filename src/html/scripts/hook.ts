@@ -234,6 +234,8 @@ export async function throughWorker(
   if (doc?.saysHints) {
     request = { ...request, clientHints: (to) => doc.clientHintsFor(to) };
   }
+  const apart = doc?.partitionFor(request.element);
+  if (apart) request = { ...request, ...apart };
   const destination = destinationOf(request);
   // what a speculative parse asks for is asked for nowhere a policy holds
   // the document, which the parse's own request is held to and told of
