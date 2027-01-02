@@ -625,7 +625,8 @@ export class ScriptRunner {
     this.host.navigationTiming = _options.navigationTiming ?? null;
     // the document's time origin, its navigation's start where its fetch
     // was timed: read by the realm as it is made
-    const started = _options.navigationTiming?.start ?? 0;
+    const timed = _options.navigationTiming;
+    const started = timed?.navigated ?? timed?.start ?? 0;
     const now = performance.now();
     this.host.clockFrom = started > 0 && started <= now ? started : now;
     // what the session reads of the document as it is left: its entries'

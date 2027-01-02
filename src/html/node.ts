@@ -1523,6 +1523,8 @@ export interface DocumentInteraction {
    *  that stop's and owes nothing: what the fixup asks about at each
    *  rendering update, whatever the stop report has said since. */
   focusHeld(): Element | null;
+  /** Whether widgets reported are still to be mounted. */
+  mounting(): boolean;
   /** Whether core's focus is somewhere in the window outside the document:
    *  the application's own, which autofocus does not take. */
   focusOutside(): boolean;

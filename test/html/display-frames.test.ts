@@ -118,3 +118,31 @@ test("a page's frame runs the document's animations due by it, on no clock of th
   );
   assert.deepEqual(logs, ['start', 'done']);
 });
+
+test('a field keeps the focus as a script changes its type, whatever its widget is swapped for', async () => {
+  // the swap comes as the widget before has just taken the focus it was
+  // owed, which a page reaches within two frames
+  const logs = await onDisplay(
+    16,
+    `<script>
+       var tick = function () { return new Promise(function (r) { requestAnimationFrame(function () { requestAnimationFrame(r); }); }); };
+       addEventListener('load', async function () {
+         var lost = [];
+         for (var k = 0; k < 4; k++) for (var [from, to] of [['submit', 'text'], ['text', 'color'], ['image', 'text'], ['text', 'image']]) {
+           var i = document.createElement('input');
+           i.type = from; document.body.append(i); i.focus();
+           i.onblur = function () { lost.push('blur'); };
+           i.type = to; await tick();
+           if (document.activeElement !== i || !i.matches(':focus')) lost.push(from + ' to ' + to);
+           i.onblur = null;
+         }
+         console.log('lost ' + lost.join()); console.log('done');
+       });
+     </script>`,
+    0,
+  );
+  assert.deepEqual(
+    logs.filter((l) => l !== 'paint'),
+    ['lost ', 'done'],
+  );
+});

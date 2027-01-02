@@ -180,6 +180,47 @@ test('the navigation entry and performance.timing say what the host timed the do
   ]);
 });
 
+test('a navigation made again for a critical client hint starts where it first did', async () => {
+  const at = performance.now();
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source: `<!doctype html><script>addEventListener('load', function () { setTimeout(function () {
+         var e = performance.getEntriesByType('navigation')[0];
+         console.log(JSON.stringify([e.startTime, e.criticalCHRestart, e.fetchStart]));
+       }, 0); });</script>`,
+      partial: false,
+      baseUrl: 'https://example.test/',
+      scripts: {
+        log: (_level: string, text: string) => void logs.push(text),
+        navigationTiming: {
+          navigated: at - 9,
+          restarted: at - 6,
+          start: at - 5,
+          hops: [
+            {
+              url: 'https://example.test/',
+              sent: at - 5,
+              answered: at - 2,
+              status: 200,
+              headers: [],
+            },
+          ],
+          end: at - 1,
+        },
+      },
+    }),
+    { backend: 'mock' },
+  );
+  for (let i = 0; i < 1000 && !logs.length; i += 1) {
+    await act(() => new Promise((r) => setTimeout(r, 5)));
+  }
+  const [start, restart, fetch] = JSON.parse(logs[0]!);
+  assert.equal(start, 0);
+  assert.ok(Math.abs(restart - 3) < 0.01, `restarted at ${restart}`);
+  assert.ok(Math.abs(fetch - 4) < 0.01, `fetched at ${fetch}`);
+});
+
 test('performance.now() counts from the document’s own time origin, in the page and in each frame', async () => {
   // a process that has been running a while, which no document counts
   await new Promise((r) => setTimeout(r, 1500));

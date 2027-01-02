@@ -170,7 +170,9 @@ nodeTest(
     };
     const first = await go(`${APP}/critical`);
     assert.deepEqual(first.asked, [false, true]);
-    assert.ok(first.page.timing!.restarted! < first.page.timing!.start);
+    const { navigated, restarted, start } = first.page.timing!;
+    // the navigation is the whole of it, and its fetch the second one
+    assert.ok(navigated! <= restarted! && restarted! < start);
     assert.equal(first.page.timing!.hops.length, 1);
     assert.deepEqual((await go(`${APP}/critical`)).asked, [true]);
     // each origin on the way once

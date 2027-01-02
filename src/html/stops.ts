@@ -150,7 +150,11 @@ export function useFocusStops(options: StopsOptions): Stops {
         // core forgets a node that unmounts with the focus, and tells no
         // one: the document is told here
         const node = view.current;
-        if (node?.focusedElement === el) node.setFocus(null);
+        // but for one a widget comes for, as a button's `type` made a
+        // field's brings: the focus is owed to the widget, nothing told
+        const stop = orderNow.current[stopIndex.current.get(el) ?? -1];
+        const swapped = box.focused && !!stop?.widget;
+        if (node?.focusedElement === el && !swapped) node.setFocus(null);
         // and the keys stay the document's, as they go to its body once
         // what had the focus has gone (HTML 6.6.2, the focus fixup), where
         // core would send them to the window, whose Tab starts again at
@@ -162,7 +166,7 @@ export function useFocusStops(options: StopsOptions): Stops {
           // update's fixup (HTML 8.1.7.3), as it does in a browser; one
           // taken out has lost it already, and one whose stop went as Tab
           // moved on is still a stop
-          if (!stopIndex.current.has(el)) formsNow.current.lose(el);
+          if (!stop || swapped) formsNow.current.lose(el);
           standIn.current?.focus();
         }
       }),
@@ -182,6 +186,8 @@ export function useFocusStops(options: StopsOptions): Stops {
   // a new object each render (`boxes`)
   const stopIndex = React.useRef(index);
   stopIndex.current = index;
+  const orderNow = React.useRef(order);
+  orderNow.current = order;
   const formsNow = React.useRef(forms);
   formsNow.current = forms;
 

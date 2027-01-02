@@ -1645,6 +1645,12 @@ async function show(element: React.ReactElement | null): Promise<void> {
           });
     const { windowNode } = harness as { windowNode?: unknown };
     if (windowNode) oneFrameAtATime(windowNode as FrameNode);
+    // a display at 60Hz, as the browsers wpt.fyi runs have: the 16 ms a window
+    // that knows none takes makes fifteen frames 240 ms, and a test that
+    // waits them for a wheel's gesture to be over found it under way
+    const paced = (windowNode as { window?: { frameInterval?: number } } | null)
+      ?.window;
+    if (paced?.frameInterval === 16) paced.frameInterval = 1000 / 60;
     // the in-process server has no platform codecs, so a page's peer
     // connections would offer no H.264, which WPT's WebRTC tests and Interop
     // 2026 count: react-x11/test's codecs stand in for VideoToolbox, Annex-B

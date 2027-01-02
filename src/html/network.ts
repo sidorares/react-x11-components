@@ -1973,7 +1973,10 @@ export class HtmlNetwork {
         }
         hinting();
         // whose fetch is the second, and starts after it
-        if (init.clock) init.clock.start = timingNow();
+        if (init.clock) {
+          init.clock.navigated ??= init.clock.start;
+          init.clock.start = timingNow();
+        }
         response = await send(headers);
         keep(response);
       }

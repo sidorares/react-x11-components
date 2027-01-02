@@ -392,8 +392,12 @@ export const CLICK_SLOP = 4;
  *  its event manager is on its `root`, which core's declarations leave out. */
 function coreFocused(view: HtmlViewNode | null): boolean {
   const root = (view as unknown as { root?: unknown } | null)?.root as
-    { events?: { focused?: unknown } } | null | undefined;
-  return !!root?.events?.focused;
+    | { events?: { focused?: { destroyed?: boolean } | null } }
+    | null
+    | undefined;
+  // what it has just taken down is still said to have it
+  const focused = root?.events?.focused;
+  return !!focused && !focused.destroyed;
 }
 
 /** How long a validation message stays, as a browser's bubble does. */

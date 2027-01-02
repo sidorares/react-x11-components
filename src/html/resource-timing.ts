@@ -44,6 +44,8 @@ export interface ResourceClock {
   /** When a navigation was made again for a `Critical-CH` hint, with no hop
    *  before it kept. */
   restarted?: number;
+  /** When the navigation started, where a restart moved `start` past it. */
+  navigated?: number;
   /** When the last of the body came, or the fetch failed. */
   end?: number;
   /** How many bytes of body came, decoded. */
