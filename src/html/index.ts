@@ -153,7 +153,7 @@ import { linkTarget, navigableFor } from './scripts/target.js';
 import { corsSetting, fontAllowed } from './scripts/script-origin.js';
 import { isOwnAddress, NO_ADDRESS, originAt, serializedOrigin } from './url.js';
 import type { DocumentOrigin } from './url.js';
-import { embedderPolicyOf } from './scripts/coop.js';
+import { resourcePolicyOf } from './scripts/coop.js';
 import { trustworthy } from './fetch-metadata.js';
 import type {
   ConsoleProperty,
@@ -1676,7 +1676,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     // subresources' cookies (HTML 7.1.4), in a secure context alone
     const embedder =
       headers && baseUrl
-        ? embedderPolicyOf(headers, trustworthy(baseUrl))
+        ? resourcePolicyOf(headers, trustworthy(baseUrl))
         : 'unsafe-none';
     const credentialless = embedder === 'credentialless';
     return (resource: ResourceRequest) => {

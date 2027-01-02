@@ -101,13 +101,22 @@ export function agentClusterOf(
   origin: string,
   opaque: object | null,
   requests: boolean,
+  /** Its document's isolation policy, where it has one: its cluster is then
+   *  its origin's and that policy's, which the group's history neither
+   *  decides nor remembers. */
+  isolation = 'unsafe-none',
 ): AgentCluster {
-  const prefix = `g${numberOf(group)} `;
+  const prefix =
+    `g${numberOf(group)} ` +
+    (isolation === 'unsafe-none' ? '' : `${isolation} `);
   if (origin === 'null' || opaque) {
     return {
       key: `${prefix}o${opaque ? numberOf(opaque) : ++numbered}`,
       originKeyed: true,
     };
+  }
+  if (isolation !== 'unsafe-none') {
+    return { key: `${prefix}${origin}`, originKeyed: true };
   }
   let history = HISTORY.get(group);
   if (!history) HISTORY.set(group, (history = new Map()));

@@ -92,7 +92,7 @@ import { expectsNoLinkedResources } from '../speculate.js';
 import { speculationRefused, throughWorker, useScripts } from './hook.js';
 import type { ScriptProps } from './hook.js';
 import type { DocumentHop } from './coop.js';
-import { embedderPolicyOf } from './coop.js';
+import { resourcePolicyOf } from './coop.js';
 import { trustworthy } from '../fetch-metadata.js';
 import type {
   DomHost,
@@ -1389,7 +1389,7 @@ export function useScriptedHtml(
           const base = latest.current.props.baseUrl;
           const headers = config.headers ?? latest.current.props.headers;
           if (mode || !base || !headers) return {};
-          const coep = embedderPolicyOf(headers, trustworthy(base));
+          const coep = resourcePolicyOf(headers, trustworthy(base));
           return coep === 'require-corp'
             ? { requireCorp: true }
             : coep === 'credentialless'

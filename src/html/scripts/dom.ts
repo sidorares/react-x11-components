@@ -24218,6 +24218,7 @@ export function installDom(
       origin: () => str(call('originOfDocument', current._id)),
       crossOriginIsolated: () =>
         call('crossOriginIsolated', current._id) === true,
+      credentialless: () => call('credentialless', current._id) === true,
       // the event its own callbacks handle (`handles`)
       event: () =>
         FRAME_EVENTS.get(target) ??
@@ -78398,6 +78399,8 @@ export function installDom(
   // the capability a page has where its agent cluster is isolated and its
   // host's process may give it (`HtmlScripts.crossOriginIsolation`)
   getter('crossOriginIsolated', () => call('crossOriginIsolated') === true);
+  // whether its document is a credentialless iframe's
+  readonlyAttribute('credentialless', () => call('credentialless') === true);
   // whether this window's agent cluster is its origin's (HTML 7.1.2.2),
   // which its group and its response's `Origin-Agent-Cluster` decided
   readonlyAttribute(

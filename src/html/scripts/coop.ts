@@ -269,6 +269,58 @@ export function embedderReportingOf(
   return { value, reportTo, reportOnly, reportOnlyTo };
 }
 
+/** What a response's `Document-Isolation-Policy` holds its document's
+ *  subresources to, as the embedder policy of the same kind would (WICG's
+ *  Document Isolation Policy): nothing outside a secure context. A document
+ *  with one is cross-origin isolated by itself, in an agent cluster of its
+ *  origin and its policy, whatever is around it and whatever it frames. */
+const ISOLATION_POLICIES: Record<string, EmbedderPolicy | undefined> = {
+  'isolate-and-require-corp': 'require-corp',
+  'isolate-and-credentialless': 'credentialless',
+};
+
+/** A response's isolation policy and its report-only one, as
+ *  `embedderReportingOf` reads the embedder's. */
+export function isolationReportingOf(
+  headers: [string, string][],
+  secure: boolean,
+): EmbedderReporting {
+  const read = (name: string): [EmbedderPolicy, string | null] => {
+    const raw = secure ? headerList(headers, name) : null;
+    const value = ISOLATION_POLICIES[(raw !== null && itemToken(raw)) || ''];
+    return value ? [value, reportToOf(raw!)] : ['unsafe-none', null];
+  };
+  const [value, reportTo] = read('document-isolation-policy');
+  const [reportOnly, reportOnlyTo] = read(
+    'document-isolation-policy-report-only',
+  );
+  return { value, reportTo, reportOnly, reportOnlyTo };
+}
+
+export function isolationPolicyOf(
+  headers: [string, string][],
+  secure: boolean,
+): EmbedderPolicy {
+  return isolationReportingOf(headers, secure).value;
+}
+
+/** What a response's two policies hold its document's own `no-cors`
+ *  subresources to: the stricter. */
+export function resourcePolicyOf(
+  headers: [string, string][],
+  secure: boolean,
+): EmbedderPolicy {
+  const both = [
+    embedderPolicyOf(headers, secure),
+    isolationPolicyOf(headers, secure),
+  ];
+  return both.includes('require-corp')
+    ? 'require-corp'
+    : both.includes('credentialless')
+      ? 'credentialless'
+      : 'unsafe-none';
+}
+
 /**
  * What a response asks of the windows around it (HTML, "obtain an opener
  * policy"). `secure` is whether its address is a secure context, which COOP

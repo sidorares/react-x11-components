@@ -593,6 +593,7 @@ import {
 import {
   embedderPolicyOf,
   embedderReportingOf,
+  isolationPolicyOf,
   type EmbedderPolicy,
   type EmbedderReporting,
 } from './coop.js';
@@ -695,7 +696,7 @@ import type { CspPolicy, CspRequest } from '../csp.js';
 import type { PaintAnswer, PaintAsk } from '../painted.js';
 import { PageWorklets } from './worklet-host.js';
 import type { CookieListItem, HtmlDocumentCookies } from '../cookies.js';
-import { publicSuffixList, publicSuffixNow } from '../cookies.js';
+import { CookieJar, publicSuffixList, publicSuffixNow } from '../cookies.js';
 import { MemoryStorageArea, defaultStorage } from '../storage.js';
 import { askCaches } from '../cache-storage.js';
 import type {
@@ -1082,6 +1083,9 @@ export interface WorkerInit {
    *  is a blob or `data:` URL takes, and which a dedicated worker's own
    *  response has to answer with a policy of its own. */
   embedder?: EmbedderPolicy;
+  /** Its owner's isolation policy, which a dedicated worker has, with what
+   *  it reports (`DomHost.isolationPolicy`). */
+  isolating?: { policy: EmbedderPolicy; reporting: EmbedderReporting | null };
   /** The policy-controlled features a worker's realm can use that its
    *  owner's document may not: a dedicated worker's policy is its owner's
    *  (Permissions Policy, 9.10). */
@@ -5619,7 +5623,11 @@ export interface PolicyContainer {
   readonly policies: PageCsp['policies'];
   readonly upgradeInherited: boolean;
   readonly embedder: EmbedderPolicy;
+  readonly isolation: EmbedderPolicy;
 }
+
+/** Each page's partition for its credentialless frames (`_partition`). */
+const PARTITIONS = new WeakMap<Document, { nonce: string; jar: CookieJar }>();
 
 /** Whose policies the document of a `blob:` response takes: those of the
  *  document that made the blob (HTML 7.4.2.3, "determine navigation params
@@ -7562,6 +7570,19 @@ export class DomHost {
   /** What the document's own response's embedder policies report to
    *  (`_coepReport`), or null for a document of no response of its own. */
   embedderReporting: EmbedderReporting | null = null;
+  /** The document's isolation policy (`isolationReportingOf`), by the
+   *  embedder policy it holds its subresources to, and what it reports to:
+   *  a frame's document is held to none of it. */
+  isolationPolicy: EmbedderPolicy = 'unsafe-none';
+  isolationReporting: EmbedderReporting | null = null;
+  /** Whether a `no-cors` request to another origin carries no credentials,
+   *  by either policy. */
+  private get _credentialless(): boolean {
+    return (
+      this.embedderPolicy === 'credentialless' ||
+      this.isolationPolicy === 'credentialless'
+    );
+  }
   /** Whether the document came from a prefetch, which its navigation
    *  entry's `deliveryType` says (`HtmlScripts.prefetched`). */
   prefetched = false;
@@ -7587,6 +7608,7 @@ export class DomHost {
       this._origin(),
       this.opaqueOrigin,
       false,
+      this.isolationPolicy,
     ));
   }
 
@@ -7665,8 +7687,44 @@ export class DomHost {
    */
   storageKey(): string {
     if (this.storagePartition) return this.storagePartition;
+    // a credentialless iframe's is its page's own, for as long as that page
+    // is there, and no page's that comes after finds it
+    const apart = this._origin() === 'null' ? null : this._partition();
+    if (apart) return `${this._origin()}^credentialless ${apart.nonce}`;
     return this._keyFrom(this._origin(), this.frameParent);
   }
+  /**
+   * What a credentialless document (HTML's tentative credentialless iframes)
+   * keeps its storage and its cookies in, apart from every other's: one for
+   * all of them in a page, by its top-level document. Null for any other
+   * document: one is where its frame said so as the navigation that brought
+   * it began, or the document around its frame is.
+   */
+  private _partition(
+    doc: Document = this.document,
+  ): { nonce: string; jar: CookieJar } | null {
+    let found = false;
+    let top = doc;
+    for (let depth = 0; depth < MAX_FRAME_DEPTH; depth++) {
+      const frame = this._s.frameOf.get(top);
+      if (!frame) break;
+      found ||= !!this._s.containers.get(top)?.credentialless;
+      const around = documentHolding(frame);
+      if (!around) break;
+      top = around;
+    }
+    if (!found) return null;
+    let kept = PARTITIONS.get(top);
+    if (!kept) {
+      const nonce = Math.random().toString(36).slice(2);
+      PARTITIONS.set(top, (kept = { nonce, jar: new CookieJar() }));
+    }
+    return kept;
+  }
+  get credentialless(): boolean {
+    return !!this._partition();
+  }
+
   /** The storage key a document of `url` would have in a frame of this
    *  document's: what a navigation of the frame is answered by. */
   storageKeyOfFrame(url: string): string {
@@ -15511,6 +15569,12 @@ export class DomHost {
           ...(this.csp.upgrades && { upgrades: true }),
           ...(this.prohibitsMixedContent() && { mixed: true }),
           embedder: this.embedderPolicy,
+          ...(!init.shared && {
+            isolating: {
+              policy: this.isolationPolicy,
+              reporting: this.isolationReporting,
+            },
+          }),
           refused: init.shared
             ? handed.withheld
             : WORKER_FEATURES.filter(
@@ -21205,6 +21269,14 @@ export class DomHost {
         return this._cluster.originKeyed;
       },
     ],
+    // whether a document is a credentialless iframe's (`_partition`)
+    [
+      'credentialless',
+      function (op, a) {
+        const doc = a ? this._node(a) : this.document;
+        return doc instanceof Document && !!this._partition(doc);
+      },
+    ],
     // and its cross-origin isolation mode (HTML 7.1.2.1), which decides
     // whether the realm has the `SharedArrayBuffer` constructor
     [
@@ -26078,6 +26150,8 @@ export class DomHost {
    * keeps, never in the facade, whose every builtin a page may replace.
    */
   sameOriginDomainWith(other: DomHost): boolean {
+    // and of one agent cluster, which is its isolation policy's too
+    if (this.isolationPolicy !== other.isolationPolicy) return false;
     const a = this._origin();
     const b = other._origin();
     const mine = this.domain;
@@ -26372,6 +26446,7 @@ export class DomHost {
     if (!this._reaches(frame)) return false;
     const doc = this._frames.get(frame);
     if (!doc || this._originWalk(doc).initiated) return true;
+    if (this._isolationPolicyOfDoc(doc) !== this.isolationPolicy) return false;
     return this._domainOf(this.document) === this._domainOf(doc);
   }
 
@@ -27185,7 +27260,13 @@ export class DomHost {
               // request's credentials mode is `include`): left `same-origin`,
               // a frame of another origin was fetched with none
               mode: 'navigate',
-              credentials: 'include',
+              // and a credentialless iframe's none
+              credentials:
+                this._partition(this._ownerOf(frame)) ||
+                (frame.name === 'iframe' &&
+                  frame.attribs.credentialless !== undefined)
+                  ? 'omit'
+                  : 'include',
               destination: frameDestination(frame),
               ...(reload ? { reload: true, cache: 'no-cache' } : {}),
               // the cookies of a document that keeps its storage access
@@ -27702,19 +27783,25 @@ export class DomHost {
    *  own response's, or, for a document of no response of its own, that of
    *  the one around its frame; the realm's own document's is the host's. */
   private _embedderPolicyOfDoc(doc: Document | undefined): EmbedderPolicy {
+    return this._policyOfDoc(doc, embedderPolicyOf) ?? this.embedderPolicy;
+  }
+  private _isolationPolicyOfDoc(doc: Document | undefined): EmbedderPolicy {
+    return this._policyOfDoc(doc, isolationPolicyOf) ?? this.isolationPolicy;
+  }
+  private _policyOfDoc(
+    doc: Document | undefined,
+    read: typeof embedderPolicyOf,
+  ): EmbedderPolicy | null {
     for (let at = doc; at && at !== this.document;) {
       const holder = this._frameOf.get(at);
       if (!holder) break;
       const address = this._frameAt.get(holder) ?? 'about:blank';
       if (!/^(about:(blank|srcdoc)\b|blob:|data:)/i.test(address)) {
-        return embedderPolicyOf(
-          this.responseHeadersOf(at),
-          trustworthy(address),
-        );
+        return read(this.responseHeadersOf(at), trustworthy(address));
       }
       at = this._ownerOf(holder);
     }
-    return this.embedderPolicy;
+    return null;
   }
 
   /**
@@ -27807,6 +27894,7 @@ export class DomHost {
     blocked: string,
     disposition: 'enforce' | 'reporting',
     destination = 'iframe',
+    kind: 'coep' | 'dip' = 'coep',
   ): void {
     const own = !doc || doc === this.document;
     const holder = own ? undefined : this._frameOf.get(doc);
@@ -27824,7 +27912,7 @@ export class DomHost {
     // names a group to send it to (HTML 7.1.4; Reporting 1, "generate and
     // queue a report")
     if (own) {
-      this._observeReport('coep', reportedUrl(docUrl), JSON.stringify(body));
+      this._observeReport(kind, reportedUrl(docUrl), JSON.stringify(body));
     }
     const endpoint =
       group === null ? null : endpointUrl(endpoints.get(group), docUrl);
@@ -27833,7 +27921,7 @@ export class DomHost {
       endpoint,
       JSON.stringify([
         {
-          type: 'coep',
+          type: kind,
           age: 0,
           url: reportedUrl(docUrl),
           user_agent: '',
@@ -31352,7 +31440,14 @@ export class DomHost {
     const made = by._blankInitiator(by.document).by;
     // a `blob:` document's policies are those of what made the blob
     const blob = /^blob:/i.test(url) ? this._blobPolicies(url) : null;
-    return blob ? { ...made, csp: blob, embedderPolicy: blob.embedder } : made;
+    return blob
+      ? {
+          ...made,
+          csp: blob,
+          embedderPolicy: blob.embedder,
+          isolationPolicy: blob.isolation,
+        }
+      : made;
   }
 
   /** What a document of this realm's is as it navigates a window or a frame
@@ -31383,6 +31478,7 @@ export class DomHost {
         creatorDocument: root,
         csp: this.csp,
         embedderPolicy: this.embedderPolicy,
+        isolationPolicy: this._isolationPolicyOfDoc(doc),
         referrerPolicy: own
           ? this.documentReferrerPolicy()
           : this.referrerPolicyOfDocument(doc),
@@ -32417,10 +32513,14 @@ export class DomHost {
   private _isolationMode(): IsolationMode {
     const worker = this._seams.workerIsolation?.();
     if (worker) return worker.mode;
-    return isolationModeOf(
-      this.shared,
-      SHARES_MEMORY && this._seams.crossOriginIsolation === 'concrete',
-    );
+    const may =
+      SHARES_MEMORY && this._seams.crossOriginIsolation === 'concrete';
+    // a document with an isolation policy is isolated by itself, and one
+    // without is not by a group that is not
+    if (this.isolationPolicy !== 'unsafe-none') {
+      return may ? 'concrete' : 'logical';
+    }
+    return isolationModeOf(this.shared, may);
   }
 
   /** The agent cluster this realm shares memory in, by a key that is the
@@ -33441,7 +33541,7 @@ export class DomHost {
     const sameSite = site(origin) !== null && site(origin) === site(topOrigin);
     if (what === 'has') {
       if (origin === 'null' || !this._secureContext()) return false;
-      if (topOrigin === 'null') return false;
+      if (topOrigin === 'null' || this.credentialless) return false;
       if (topLevel || origin === topOrigin) return true;
       if (sameSite) return this._hasStorageAccess;
       if (this._permissionState('storage-access') === 'granted') {
@@ -33450,7 +33550,7 @@ export class DomHost {
       return false;
     }
     if (what !== 'request') return null;
-    if (!this._secureContext()) return 'denied';
+    if (!this._secureContext() || this.credentialless) return 'denied';
     if (!this._featureAllowed('storage-access')) return 'denied';
     if (origin === 'null' || topOrigin === 'null') return 'denied';
     if (this.sandbox & SB_STORAGE_ACCESS) return 'denied';
@@ -34484,6 +34584,7 @@ export class DomHost {
       policies: [...csp.policies],
       upgradeInherited: csp.upgradeInherited,
       embedder: this.embedderPolicy,
+      isolation: this._isolationPolicyOfDoc(doc),
     };
   }
 
@@ -34661,6 +34762,10 @@ export class DomHost {
     }
     return {
       iframe,
+      ...(iframe &&
+        frame.attribs.credentialless !== undefined && {
+          credentialless: true,
+        }),
       allow: frame.attribs.allow ?? '',
       allowfullscreen: frame.attribs.allowfullscreen !== undefined,
       declared,
@@ -34963,7 +35068,8 @@ export class DomHost {
    * other document is cookie-averse, and reads ''.
    */
   private _cookie(op: string, given: string, arg: string): Primitive {
-    const jar = this._seams.cookies;
+    const jar =
+      this._seams.cookies && (this._partition()?.jar ?? this._seams.cookies);
     if (op === 'enabled') return !!jar;
     // an `about:blank` or `about:srcdoc` document's cookies are those of
     // its creator's address, whose origin it has (HTML 7.1.1): a frame's
@@ -36074,10 +36180,7 @@ export class DomHost {
                   stream: true,
                   // a media element's request is `no-cors`, with its cookies
                   // but where the embedder policy keeps them to the origin
-                  credentials:
-                    this.embedderPolicy === 'credentialless'
-                      ? 'same-origin'
-                      : 'include',
+                  credentials: this._credentialless ? 'same-origin' : 'include',
                   mode: 'no-cors',
                   destination,
                   nextHop,
@@ -36511,10 +36614,11 @@ export class DomHost {
       // credentials")
       const embedderAllows =
         request.mode !== 'no-cors' ||
-        this.embedderPolicy !== 'credentialless' ||
+        !this._credentialless ||
         (!opaqueOrigin && tainting === 'basic');
       const include =
         embedderAllows &&
+        !this.credentialless &&
         (request.credentials === 'include' ||
           (request.credentials === 'same-origin' && tainting === 'basic'));
       // a Basic authentication the user agent keeps for where it goes, sent
@@ -37051,15 +37155,21 @@ export class DomHost {
         policy,
         corp.credentialed,
       );
-    const enforced = this.embedderPolicy;
-    const refused = by(enforced);
     // what its own policy keeps is no embedder policy's to report
-    if (this.embedderReporting && !by('unsafe-none')) {
-      const { reportTo, reportOnly, reportOnlyTo } = this.embedderReporting;
+    const own = by('unsafe-none');
+    let refused = own;
+    for (const [enforced, reporting, kind] of [
+      [this.embedderPolicy, this.embedderReporting, 'coep'],
+      [this.isolationPolicy, this.isolationReporting, 'dip'],
+    ] as const) {
+      const kept = by(enforced);
+      if (kept) refused = true;
+      if (!reporting || own) continue;
+      const { reportTo, reportOnly, reportOnlyTo } = reporting;
       const tell = (to: string | null, how: 'enforce' | 'reporting') =>
-        this._coepReport(undefined, to, 'corp', asked, how, destination);
+        this._coepReport(undefined, to, 'corp', asked, how, destination, kind);
       if (by(reportOnly)) tell(reportOnlyTo, 'reporting');
-      if (refused) tell(reportTo, 'enforce');
+      if (kept) tell(reportTo, 'enforce');
     }
     return refused;
   }

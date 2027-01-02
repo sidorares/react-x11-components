@@ -226,6 +226,8 @@ export interface ContainerAttributes {
   /** Whether the frame is an `<iframe>`: no other container has one
    *  (9.4, step 1). */
   readonly iframe: boolean;
+  /** Whether its `credentialless` was set, an `<iframe>`'s alone. */
+  readonly credentialless?: boolean;
   readonly allow: string;
   readonly allowfullscreen: boolean;
   /** The frame's declared origin (7.2), `'null'` for an opaque one. */

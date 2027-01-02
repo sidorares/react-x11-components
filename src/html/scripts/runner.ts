@@ -127,6 +127,7 @@ import { documentPolicyAsks } from '../speculate.js';
 import {
   embedderPolicyOf,
   embedderReportingOf,
+  isolationReportingOf,
   openerPolicyOf,
   openerReportingOf,
   type DocumentHop,
@@ -714,18 +715,13 @@ export class ScriptRunner {
     // document's own response said of itself
     const sandbox = (slot?.sandbox ?? 0) | sandboxOfPolicy(headers);
     if (sandbox) this.host.shared.sandboxes.set(document, sandbox);
-    // and its agent cluster, as it is made: what it is placed in is what the
-    // next document of its origin in the group is placed in, whatever that
-    // one asks (HTML 7.1.2.2)
+    // and its group's isolation, before its agent cluster, which is worked
+    // out as it is made, once its policies are known: what it is placed in is
+    // what the next document of its origin in the group is placed in, whatever
+    // that one asks (HTML 7.1.2.2)
     if (!_link && this.openerPolicy === 'same-origin-plus-coep') {
       markIsolated(this.host.shared);
     }
-    this.host.agentCluster = agentClusterOf(
-      this.host.shared,
-      this.host.origin,
-      this.host.opaqueOrigin,
-      requestsOriginKeying(headers, trustworthy(url)),
-    );
     // and the policy its requests' referrers are made under, which a
     // document with no response of its own has from the one around it
     // (HTML 7.4.2.3, a local scheme's policy container is its creator's)
@@ -784,6 +780,27 @@ export class ScriptRunner {
         trustworthy(url),
       );
     }
+    // and its isolation policy, which goes the same way
+    if (container) {
+      this.host.isolationPolicy = container.isolation;
+    } else if (initiated && _link) {
+      this.host.isolationPolicy = initiated.isolationPolicy as EmbedderPolicy;
+    } else if (local && _link) {
+      this.host.isolationPolicy = _link.parent.host.isolationPolicy;
+    } else if (local && popup && slot?.auxiliary) {
+      this.host.isolationPolicy = popup.creatorIsolation;
+    } else {
+      const own = isolationReportingOf(headers, trustworthy(url));
+      this.host.isolationPolicy = own.value;
+      this.host.isolationReporting = own;
+    }
+    this.host.agentCluster = agentClusterOf(
+      this.host.shared,
+      this.host.origin,
+      this.host.opaqueOrigin,
+      requestsOriginKeying(headers, trustworthy(url)),
+      this.host.isolationPolicy,
+    );
     // and a frame's document upgrades insecure requests where the one it is
     // in does (Upgrade Insecure Requests, 3.3)
     if (_link?.frame && _link.parent.host.csp.upgrades) {
