@@ -9717,13 +9717,23 @@ export class DomHost {
   /** When the user last pressed or typed: a shift within half a second of
    *  one is theirs (2.2, `hadRecentInput`). */
   private _inputAt = 0;
+  private _shiftLater: ReturnType<typeof setTimeout> | null = null;
 
   /** The document painted: how it shifted since the paint before is told
-   *  to a page that observes it. One a layout is owed for has a paint to
-   *  come, which asks again. */
-  shiftPainted(): void {
+   *  to a page that observes it. One a layout is owed for is looked at once
+   *  that is made, by the paint it brings or by a later look where it moved
+   *  nothing anyone sees and brings none; for a second at most. */
+  shiftPainted(looks = 30): void {
     if (this._shiftsAt === null || this._disposed || !this.entries) return;
-    if (this._handle.layoutPending?.()) return;
+    if (this._handle.layoutPending?.()) {
+      if (looks > 0) {
+        this._shiftLater ??= setTimeout(() => {
+          this._shiftLater = null;
+          this.shiftPainted(looks - 1);
+        }, 32);
+      }
+      return;
+    }
     const key = this._handle.contentKey?.() ?? '';
     if (key === this._shiftsAt) return;
     this._shiftsAt = key;
