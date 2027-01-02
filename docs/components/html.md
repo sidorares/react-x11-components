@@ -6157,6 +6157,14 @@ something asks, and is `NotReadableError` where the file changed after it was
 made, and `NotFoundError` where it went. A handle crosses `postMessage` and
 IndexedDB as its kind and its path.
 
+**`FileSystemObserver` is Chrome's**, in a window and in a dedicated or a shared
+worker: `observe()` a file or a directory, with `recursive` for all that is under
+it, and the callback is told what appeared, disappeared, moved or was modified
+there, whichever window or worker of the process did it.
+Changes are gathered for some 20 ms and told together, in the order they were
+made, and a move into or out of what is observed is an appearance or a
+disappearance.
+
 **Locks are per file, by mode.** A writable is `siloed` by default, which any
 number share, or `exclusive`; a sync access handle is `readwrite` by default and
 alone, or `read-only` or `readwrite-unsafe`, which share with their own kind.
@@ -6707,7 +6715,7 @@ Nothing is made up, and what tells a page of the machine or its user is asked fo
   A page reaches what `show()` answered and what is in it, by name, and is told no path: an entry is its last name, and what the host throws is told without its words.
   A change waits for `mayWrite()` to say true, once for each entry picked, and what a page writes replaces the file as its stream closes.
   `<Html>` opens no dialog and reads no disk of its own, so a host's `get()` has to answer null for a link that leads out of a directory.
-  A handle cannot be cloned, so one is not kept in IndexedDB nor sent to a worker yet, and `move()` and a handle's own `remove()` are `NotSupportedError`.
+  A handle cannot be cloned, so one is not kept in IndexedDB nor sent to a worker yet, and `move()`, a handle's own `remove()` and a `FileSystemObserver` of one are `NotSupportedError`.
 - **Managed Configuration**: `navigator.managed.getManagedConfiguration()` answers `devices.managed(keys, origin)`, and `NotAllowedError` where nothing manages the origin.
 - **Badging API**: `navigator.setAppBadge()` and `clearAppBadge()`, in a window and any worker, tell `devices.badge` a count, `'flag'` or null, with the origin. They resolve whether or not anything shows one, and a frame of another origin than its page's is refused.
 - **Window Management**: `getScreenDetails()`, behind `window-management`, answers `devices.screens()`, or the one screen the page's `screen` measures. `screen.isExtended` says whether there are more than one without a permission. `requestFullscreen({ screen })` stays on the screen the window is on.

@@ -192,6 +192,10 @@ test('a directory gives what is in it, and its private namesake nothing', async 
         await sub.isSameEntry(await d.getDirectoryHandle('sub')));
       const own = await navigator.storage.getDirectory();
       log('own', await name(own.getDirectoryHandle('sub')), await own.resolve(b), await own.isSameEntry(d));
+      await own.getFileHandle('a.txt', { create: true });
+      const o = new FileSystemObserver(() => {});
+      o.unobserve(d);
+      log('seen', await name(o.observe(await d.getFileHandle('a.txt'))), await name(o.observe(d)));
       log('not', await name(d.getFileHandle('none')), await name(d.getFileHandle('sub')),
         await name(d.removeEntry('sub')), await name(d.getFileHandle('..')));
       const n = await sub.getFileHandle('new.txt', { create: true });
@@ -205,6 +209,11 @@ test('a directory gives what is in it, and its private namesake nothing', async 
   await shown.press();
   assert.equal(await shown.until('in'), 'work a.txt,sub b sub/b.txt true');
   assert.equal(await shown.until('own'), 'NotFoundError  false');
+  // what was picked is not the private file system's entry of its path
+  assert.equal(
+    await shown.until('seen'),
+    'NotSupportedError NotSupportedError',
+  );
   assert.equal(
     await shown.until('not'),
     'NotFoundError TypeMismatchError InvalidModificationError TypeError',

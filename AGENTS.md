@@ -11875,6 +11875,9 @@ connection meets that first.
   or by filling its cache. Never less than they hold, or the quota bounds
   nothing. So anything new it counts goes by the storage
   key, and through the `usage` ask where a worker's page process holds it.
+  **Anything new that changes the tree calls `changed`** with the entry's
+  path, or a `FileSystemObserver` misses it; what it tells is gathered by
+  owner and told later, never from inside the op.
 - **Run it on Bun too.** `test/html/scripts.test.ts` runs on Node, and
   Bun's `vm` differs in ways no probe found until the whole browser ran
   there: its `DONT_CONTEXTIFY` context drops a script's `var`s, its

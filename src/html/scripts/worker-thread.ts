@@ -1268,6 +1268,8 @@ port.on('message', (m: ToWorker) => {
     followPage();
   } else if (m.kind === 'lock') {
     engine.call(m.stolen ? '__lockStolen' : '__lockGranted', [m.id]);
+  } else if (m.kind === 'fs') {
+    if (!closing) engine.call('__fsChanged', [m.changes]);
   } else if (m.kind === 'codec') {
     host.codecSaid(m.id, m.said, m.what);
   } else if (m.kind === 'bc') {
