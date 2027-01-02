@@ -683,6 +683,11 @@ export class ScriptRunner {
         setTimeout(() => _link.parent.host.frameAborted(_link.frame), 0);
       }
     };
+    this.host.parserIdle = () => !!this._blocking && !this._blockRuns;
+    this.host.onParseAborted = () => {
+      this._blocking = null;
+      this._queue = [];
+    };
     this.host.onLoadDelayed = (on, left) => {
       if (left) this.abortLoad();
       if (on) this._delaying += 1;
@@ -2365,8 +2370,14 @@ export class ScriptRunner {
       const code = await queued.source;
       if (this._disposed) return;
       await this._unblocked(queued);
-      if (this._disposed) return;
-      await this._run(queued, code, true);
+      // the document was opened again meanwhile, and its parse is over
+      if (this._disposed || this._blocking !== element) return;
+      this._blockRuns = true;
+      try {
+        await this._run(queued, code, true);
+      } finally {
+        this._blockRuns = false;
+      }
       if (this._disposed) return;
     }
     this._blocking = null;
@@ -2375,6 +2386,8 @@ export class ScriptRunner {
   }
   /** The script the parse waits at while it is fetched and run (`blocked`). */
   private _blocking: Element | null = null;
+  /** And whether it has come to run. */
+  private _blockRuns = false;
 
   /**
    * What constructs the page's custom elements as the parser meets their

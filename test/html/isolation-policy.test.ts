@@ -653,3 +653,47 @@ test('a link’s and a form’s windowfeatures open a window where there is no t
     ['/f', false, undefined],
   ]);
 });
+
+test('document.open() ends a parse that waits at a script still to come, which never runs, and opens again a document being written', async () => {
+  // WPT's abort-active-parser
+  let come = (_: { kind: 'script'; text: string }) => {};
+  const script = new Promise<{ kind: 'script'; text: string }>(
+    (resolve) => (come = resolve),
+  );
+  const s = await page(
+    `<iframe id="f" src="${APP}f"></iframe><iframe id="g"></iframe><script>
+      window.ready = () => {
+        const doc = f.contentDocument, win = f.contentWindow;
+        const had = !!doc.getElementById('first');
+        doc.open();
+        const gone = !doc.getElementById('first');
+        doc.write('<p id="from">open</p>');
+        doc.close();
+        console.log('opened ' + [had, gone]);
+        setTimeout(() => console.log('after ' + [!!win.ran, !!doc.getElementById('rest'), doc.getElementById('from').textContent, doc.readyState]), 100);
+      };
+      const d = g.contentDocument;
+      d.open();
+      d.write('<div id="one"><span>unclosed');
+      d.open();
+      const cleared = !d.getElementById('one') && d.readyState === 'loading';
+      d.write('<div id="two">ok</div>');
+      d.close();
+      console.log('again ' + cleared + ' ' + d.body.innerHTML);
+    </script>`,
+    {
+      [`${APP}f`]: {
+        body:
+          '<!DOCTYPE html><div id="first"></div><script>setTimeout(() => parent.ready(), 0);</script>' +
+          '<script src="/slow.js"></script><div id="rest"></div>',
+      },
+    },
+    [],
+    {},
+    { onResource: (r) => (r.kind === 'script' ? script : null) },
+  );
+  assert.equal(await s.until('again'), 'true <div id="two">ok</div>');
+  assert.equal(await s.until('opened'), 'true,true');
+  come({ kind: 'script', text: 'window.ran = true' });
+  assert.equal(await s.until('after'), 'false,false,open,complete');
+});

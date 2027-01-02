@@ -9234,6 +9234,12 @@ export class DomHost {
   onFramesLoaded: (() => void) | null = null;
   /** `window.stop()` ended the document's load (the `loadAborted` op). */
   onLoadAborted: (() => void) | null = null;
+  /** Whether the parse waits at a script that has yet to run, its source on
+   *  its way: what a task opens then is a document opened again, as no
+   *  script of the parser's is running (HTML 8.4.2, step 6). */
+  parserIdle: (() => boolean) | null = null;
+  /** `document.open()` ended the parse, and the script it waited at with it. */
+  onParseAborted: (() => void) | null = null;
   /** A frame whose document's load its own script ended: it hears no `load`,
    *  and holds the page's no more. */
   frameAborted(frame: Element): void {
@@ -17229,13 +17235,14 @@ export class DomHost {
     [
       'parserWaits',
       function () {
-        return this._parserWaits;
+        return this._parserWaits || !!this.parserIdle?.();
       },
     ],
     [
       'abortParse',
       function () {
         parseOf(this.document)?.stop();
+        this.onParseAborted?.();
         return null;
       },
     ],
@@ -17591,6 +17598,20 @@ export class DomHost {
       'frameWrite',
       function (op, a, b, c, d) {
         return this._frameWrite(this._node(a) as Document, text(b));
+      },
+    ],
+    // a document opened again while it is written into, by no script of what
+    // is written: what reads it is let go of (HTML 8.4.2)
+    [
+      'frameReopen',
+      function (op, a) {
+        const doc = this._node(a) as Document;
+        const parser = this._openParsers.get(doc);
+        if (!parser || parser.running.length || this._writtenRealms.has(doc)) {
+          return false;
+        }
+        parser.source.stop();
+        return this._openParsers.delete(doc);
       },
     ],
     [
