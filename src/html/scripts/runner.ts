@@ -123,7 +123,10 @@ import {
 import { openApart, slotFor, windowOps } from './popups.js';
 import type { WindowSlot } from './popups.js';
 import type { HtmlNavigationSource } from '../popups.js';
-import { documentPolicyAsks } from '../speculate.js';
+import {
+  documentPolicyAsks,
+  documentPolicyProfiles,
+} from '../document-policy.js';
 import {
   embedderPolicyOf,
   embedderReportingOf,
@@ -610,6 +613,7 @@ export class ScriptRunner {
     if (refresh) this.host.refresh = refresh[1];
     this.host.serverTiming = serverTimingOf(headers);
     this.host.documentHeaders = headers;
+    this.host.profiles = documentPolicyProfiles(headers);
     // the compression dictionaries its response names (HTML 4.6.4)
     this.host.headerDictionaries(headers, url);
     this.host.prefetched = _options.prefetched === true;
