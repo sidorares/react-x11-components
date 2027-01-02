@@ -50,6 +50,8 @@ const SAYS: Record<string, string> = {
   positioned:
     'what is positioned in a broken flex box, a grid or a lane is in the column its place is in',
   rows: "a grid's rows are set down the columns one at a time",
+  breaks:
+    'a break avoided or forced at a row or a line goes where Chromium has it',
   lanes: "grid lanes' tolerance, containment, shares and repeats",
 };
 
