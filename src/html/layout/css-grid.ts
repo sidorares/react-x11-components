@@ -1561,6 +1561,12 @@ export function measuresAgainAt(
  *  (`subgridTakers`). */
 const AREA_HEIGHT = new WeakMap<Box, number>();
 
+/** Note the height of the area an item of a subgrid of its parent's columns
+ *  is laid out in (`AREA_HEIGHT`). */
+export function noteAreaHeight(child: Box, tall: number): void {
+  AREA_HEIGHT.set(child, tall);
+}
+
 /**
  * The items of a grid's subgrids of its columns, at any depth, that may be
  * wider for the height their rows give them — an orthogonal flow, a ratio —

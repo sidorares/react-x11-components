@@ -103,6 +103,7 @@ import {
   tracksOf,
   leastAlong,
   measuresAgainAt,
+  noteAreaHeight,
   mostAlong,
   subgridTakers,
 } from './css-grid.js';
@@ -177,6 +178,10 @@ export function layoutGridLanes(
         emptyGrid(box, contentWidth, definite, ctx).height) + box.verticalExtra;
     definite = Math.max(0, clampHeight(box, held, held) - box.verticalExtra);
   }
+  const bare =
+    rows && !subgridAxisOf(box, 'rows') && contained(box, CONTAIN_SIZE)
+      ? emptyGrid(box, contentWidth, definite, ctx)
+      : undefined;
   const own = Number.isFinite(definite);
   const least = own ? 0 : Math.max(leastHeight(box), USED_HEIGHT.get(box) ?? 0);
   // A subgrid's lanes are its parent's tracks over its span, the parent's
@@ -246,6 +251,8 @@ export function layoutGridLanes(
       minimum: () => leastWidth(placed, tracks, gridGap, measure, ctx, shim),
     };
   };
+  /** Where each track `auto-fit` left is among all of them. */
+  let stays: number[] | null = null;
   /** What sizes the tracks (3.4): an item where its line puts it, and one
    *  with none at every start it could have — those of a span as one
    *  virtual item, as large as the largest of them (3.4.2). */
@@ -288,6 +295,8 @@ export function layoutGridLanes(
     });
     for (const [span, group] of groups) {
       for (let p = 0; p + span <= n; p += 1) {
+        // not where it would span what `auto-fit` collapsed
+        if (stays && stays[p + span - 1] - stays[p] !== span - 1) continue;
         const each = group.map((item) => single(item, p, span, tracks));
         const most = (size: (one: TrackItem) => number) => () => {
           let largest = 0;
@@ -458,7 +467,10 @@ export function layoutGridLanes(
     const fill = Number.isFinite(fits) ? Math.floor : Math.ceil;
     const room =
       (Number.isFinite(fits) ? fits : leastSize) - others - gridGap * outer;
-    const count = each > 0 ? Math.max(1, fill((room + gridGap) / each)) : 1;
+    // a repetition of nothing is a pixel, so that there is an end of them
+    // (CSS Grid 1, 7.2.3.2)
+    each = Math.max(each, ctx.scale ?? 1);
+    const count = Math.max(1, fill((room + gridGap) / each));
     ({ template, explicit, lines, lead } = lay(count));
     setUpSubgrids(lead + explicit, ledTracks());
     layOutAcross((child) => subgridded[boxes.indexOf(child)]);
@@ -502,6 +514,7 @@ export function layoutGridLanes(
     if (!collapsed) keep = null;
   }
   const at = indexOfKept(keep);
+  if (keep) stays = keep.flatMap((kept, t) => (kept ? [t] : []));
   const kept = keep ? defs.filter((_, t) => keep![t]) : defs;
   const n = kept.length;
   if (at) {
@@ -782,6 +795,8 @@ export function layoutGridLanes(
       item.col = from;
       item.cols = span;
       child.percentHeightBase = definite;
+      // what a parent whose columns these are sizes them again with
+      if (sub) noteAreaHeight(child, definite);
       // a subgrid is laid out in the lanes it spans, sized
       if (subgridded[i]) {
         laneSubgridPlaced(
@@ -1194,6 +1209,8 @@ export function layoutGridLanes(
     first,
     firsts: [...firsts],
     lasts: [...lasts],
+    empty: bare,
+    subgridded: sub ? { cols: !rows, rows } : undefined,
     atNarrowest: 0,
     mirror: rtl ? mirror : undefined,
     lanes: {
