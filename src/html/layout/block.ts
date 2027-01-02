@@ -189,6 +189,7 @@ import {
   stripOf,
   stripStatic,
   acrossBreaks,
+  columnIn,
   heldStrip,
   sameColumns,
 } from './multicol.js';
@@ -319,7 +320,7 @@ import {
   svgShapeSubpaths,
 } from '../css/motion.js';
 import type { TextRun } from '../../richtext/index.js';
-import { forgetGridItem, subgridsColumns } from './css-grid.js';
+import { forgetGridItem, lanesAreRows, subgridsColumns } from './css-grid.js';
 import {
   balancedWidest,
   columnLines,
@@ -9173,6 +9174,10 @@ function stretchedDown(box: Box, normalStretches: boolean): boolean {
   const style = box.style;
   if (style.marginTop === AUTO || style.marginBottom === AUTO) return false;
   if (style.heightKeyword === 'stretch') return true;
+  // and no alignment stretches an item down the lanes it stacks in (CSS Grid
+  // 3, 6.4)
+  const around = box.parent?.style;
+  if (around?.gridLanes && !lanesAreRows(around)) return false;
   const align =
     style.alignSelf === AUTO ? box.parent?.style.alignItems : style.alignSelf;
   return (
@@ -10658,6 +10663,13 @@ export function exactMinContent(
   if (framed.any && FRAMES.has(box)) return null;
   const inner = exactInner(box, fonts);
   if (inner === null) return null;
+  // a multicol container's is its columns', and no narrower than a box that
+  // spans them, which is measured apart
+  if (isMulticol(box)) {
+    if (spannedRows(box)) return null;
+    minContentsAnswered += 1;
+    return columnsWide(box, inner, true) + box.horizontalExtra;
+  }
   minContentsAnswered += 1;
   return inner + box.horizontalExtra;
 }
@@ -11861,7 +11873,8 @@ function wordBound(
       : child.width;
     widest = Math.max(widest, inner + edges);
   }
-  return widest;
+  // as many columns of that as a multicol container says it has
+  return columnsWide(box, widest, true);
 }
 
 /**
@@ -12278,10 +12291,10 @@ function columnsWide(box: Box, widest: number, least = false): number {
   // — but one that says how many there are as well has each as wide as what
   // it holds where that is wider, as Chromium and WebKit have it (WPT's
   // css-grid/grid-lanes/baseline/column-grid-lanes-container-baseline-003b)
-  const column =
-    style.columnCount === null
-      ? (style.columnWidth ?? widest)
-      : Math.max(widest, style.columnWidth ?? 0);
+  // — and one that says only how wide they are is at its widest what it
+  // holds is on one line, or a column where that is wider (w3c/csswg-drafts
+  // #4952; WPT's css-multicol/multicol-shrink-to-fit-wrappable-content)
+  const column = Math.max(widest, style.columnWidth ?? 0);
   return column * count + gap * (count - 1);
 }
 
@@ -15578,6 +15591,28 @@ function positionedIn(
                 : corner?.bottom
                   ? cbY + cbHeight - box.height - box.marginBottom
                   : (at ? at.from.y + at.y : cbY) + box.marginTop;
+  }
+  // placed by its static position in a flex box or a grid the columns broke,
+  // against a box that is in none of them: in the column its place down the
+  // strip is in (WPT's css-break/flexbox/flex-container-fragmentation-010)
+  if (
+    columned.any &&
+    room &&
+    at &&
+    ((top === null && bottom === null) || (left === null && right === null)) &&
+    (COLUMN_PIECES.get(at.from)?.length ?? 0) > 1 &&
+    !inColumns(box, containing)
+  ) {
+    const strip = stripOf(at.from);
+    const held = strip && heldStrip(at.from, strip);
+    if (held) {
+      // the position is the point it is aligned by: one at the end of the
+      // room has its foot there
+      const point = room.y + room.height * room.down;
+      const c = columnIn(held.geometry, point, room.down > 0);
+      if (top === null && bottom === null) y += held.geometry.dy(c);
+      if (left === null && right === null) x += held.geometry.dx(c);
+    }
   }
   moveTo(box, x, y);
   if (containing.kind === 'inline') {

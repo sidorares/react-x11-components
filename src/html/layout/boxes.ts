@@ -1077,6 +1077,9 @@ export interface GridTracks {
     cols: [number, number][];
     rows: [number, number][];
     areas: [number, number, number, number][];
+    /** Whether each row's greatest size is a length, which a break in it
+     *  makes no taller. */
+    heldRows?: boolean[];
     /** The item each area is, which `grid-rows` and `grid-columns` read in
      *  the order their areas are (`inReadingOrder`). */
     items: Box[];
@@ -1147,6 +1150,9 @@ export interface ColumnRow {
    *  columns are as many as hold something, which `every` may count past,
    *  and a container whose columns are filled has all it asks for. */
   exists?: number;
+  /** Whether it is the rest of the row before, which a column about the
+   *  container ended in the middle of: no gap is between the two. */
+  goesOn?: boolean;
 }
 export const COLUMN_BOXES = new WeakMap<Box, ColumnRow[]>();
 
@@ -4687,7 +4693,18 @@ function transposeSubgrid(
   const own = box.style;
   const across = axisOn(own, false);
   const down = axisOn(own, true);
-  const out = swapGridAxes(copyStyle(own));
+  const rtl = own.direction === 'rtl';
+  const out = copyStyle(own);
+  // `left` and `right` are its own line's, which its columns run along (CSS
+  // Box Alignment 3, 4.1): said as a start and an end before the turn, whose
+  // layout reads them against the `direction` it is given here (WPT's
+  // css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/alignment/
+  // alignment-left-right-writing-modes)
+  if (rtl) {
+    out.justifyItems = lineSided(out.justifyItems, out.justifyItemsText);
+    out.justifyContent = lineSided(out.justifyContent, out.justifyContentText);
+  }
+  swapGridAxes(out);
   out.writingMode = 'horizontal-tb';
   // a frame's left is the page's top, and its bottom the page's left, but
   // for a `sideways-lr` one, where each is the other end
@@ -4698,7 +4715,11 @@ function transposeSubgrid(
   else ROWS_UP.delete(box);
   box.style = out;
   for (const child of box.children) {
-    child.style = swapItemAxes(copyStyle(child.style));
+    const item = copyStyle(child.style);
+    if (rtl) {
+      item.justifySelf = lineSided(item.justifySelf, item.justifySelfText);
+    }
+    child.style = swapItemAxes(item);
   }
 }
 
@@ -4710,6 +4731,14 @@ export const ROWS_UP = new WeakSet<Box>();
  *  (`transposeSubgrid`): the tracks their layout has for columns are their
  *  rows. */
 export const TRANSPOSED = new WeakSet<Box>();
+
+/** The start or the end an alignment's keyword stands for in a box that runs
+ *  right to left, where its text is `left` or `right`. */
+function lineSided<T extends string>(keyword: T, text: string): T {
+  if (/(^|\s)left$/.test(text)) return 'flex-end' as T;
+  if (/(^|\s)right$/.test(text)) return 'flex-start' as T;
+  return keyword;
+}
 
 const GRID_AXIS_PAIRS = [
   ['gridColumns', 'gridRows'],
@@ -4742,6 +4771,11 @@ function swapPairs(
 
 function swapGridAxes(style: ComputedStyle): ComputedStyle {
   swapPairs(style, GRID_AXIS_PAIRS);
+  // `normal` is kept as itself across the columns and as the `stretch` it is
+  // down the rows, which is where it is now (CSS Grid 1, 12.8)
+  if ((style.alignContent as string) === 'normal') {
+    style.alignContent = 'stretch';
+  }
   const flow = style.gridAutoFlow;
   style.gridAutoFlow = (
     flow.startsWith('row')

@@ -9144,6 +9144,20 @@ counts it: its height is not pushed on by what the break left at the column's
 foot, down to the height its content needs, and what follows it starts that
 much higher.
 A row flex box's items are not taken so yet.
+A grid's rows are set down the columns one at a time, as Blink sets them: each
+starts where the one before it ends, a row with a length for its height is as
+tall as that whatever a break left in it, one its content sizes grows by what
+a break pushed on in its items, and an item that fills its rows ends where
+they do.
+Grid lanes in rows break as a grid's rows do.
+No break falls in a fieldset's legend or the border it is in, and a box whose
+bottom border alone goes on to the next column ends before it with its content.
+What comes after a piece no break can fall in that hangs past its column's foot
+starts the next column, in a flex row, a grid or a table row as in a block.
+What stands between two items of a flex box, the room `justify-content` or a
+gap leaves, is dropped where a break falls in it.
+An item a flex line stretches past its content is cut with the line.
+Balanced columns are as tall as lets in a row a break is avoided before.
 The columns balance, and CSS leaves how to the user agent; this does as Blink
 does — the content's height shared out between the columns, no less than the
 tallest thing that cannot break, then as much taller as lets the next line or
@@ -9243,9 +9257,10 @@ block, its rows one after another down the strip, and cut into the columns of
 each row it reaches.
 Its static position is where the row it is in has the block, so one after a
 spanner starts under it.
-One its content sizes has each column as wide as its `column-width`, or with
-a `column-count` as well as wide as its content where that is wider, as in
-Chromium and WebKit.
+One its content sizes has each column as wide as its content at its widest, or
+its `column-width` where that is wider, and at its narrowest is one column no
+wider than its `column-width`, or as many as its `column-count` says with no
+`column-width`, and the gaps between them.
 Under size containment it is as wide as its `column-width`s and the gaps
 between them.
 One with no `<summary>` is given one, "Details" after a disclosure triangle, which a press opens and shuts it by, and Tab stops at the details for it.
@@ -9485,6 +9500,9 @@ vertical item or one with a ratio, is measured again for the parent's columns
 at the height the subgrid's rows gave it, those the subgrid sizes itself as
 much as those it takes from its parent, once the subgrid has sized them (CSS
 Grid 1, 12.1, steps 3 and 4).
+A subgrid that has no rows of its parent's is laid out first at the height
+its parent's rows give it, so that what its items take a percentage of is
+known by then.
 Column lanes do the same once their items are laid out, and place the items
 again where it moves a lane.
 A box with layout or paint containment, and an item of a box that is no grid,
@@ -10028,6 +10046,8 @@ its left, as its rows are.
 A row of columns balanced shorter than its row, before a spanner, has rules as
 tall as its columns, and under `column-rule-break: none` a gap's rule runs on
 through the spanner and every row.
+The row gaps are counted on past a spanner, and a row the columns around the
+container cut has none inside it.
 
 A grid, a flex container or a multicol container that columns break has its
 rules drawn in each piece, as the whole box has them, where its pieces stand;
@@ -10036,6 +10056,8 @@ or ends with, since a break comes straight before or after it.
 A rule's end at a break is a cap.
 A grid's column rule runs on to the break through a gap the break falls in,
 and a flex container's ends where its line does.
+A grid's rules go as far down as its rows in every column, past the end of a
+height of its own.
 An empty grid, a grid's empty rows and a subgrid break between their rows, as
 rows with something in them do, and the gap at the break is dropped.
 A piece that clones its edges has its part of the rules inside them, where

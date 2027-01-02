@@ -958,3 +958,128 @@ test('an item as tall as its row lane is as wide as its ratio makes that, which 
     c: [60, 0, 20, 10],
   });
 });
+
+test("dense packing takes a hole as high as the item's own place, in an earlier lane", async () => {
+  // css-gaps/grid-lanes/column-gap-decorations-007
+  const item = (h: number, more = '') =>
+    `<div style="height:${h}px;${more}"></div>`;
+  assert.deepStrictEqual(
+    await rulesIn(
+      '<div style="display:grid-lanes;grid-template-columns:repeat(3,80px);' +
+        'grid-lanes-pack:dense;gap:10px;width:max-content;row-rule:4px solid #ff0000">' +
+        `${item(110)}${item(40)}${item(40)}${item(40, 'grid-column:1/span 2')}` +
+        `${item(60)}${item(40)}${item(40)}</div>`,
+      '#ff0000',
+    ),
+    [
+      [0, 113, 80, 4],
+      [90, 43, 80, 4],
+      [90, 113, 80, 4],
+      [180, 43, 80, 4],
+      [180, 93, 80, 4],
+    ],
+  );
+});
+
+test('a rule between two lanes is drawn beside the lanes an item stands in, and its ends join the rules that cross there', async () => {
+  const lanes = (style: string, items: string) =>
+    `<div style="display:grid-lanes;gap:20px;width:max-content;${style}">${items}</div>`;
+  // css-gaps/grid-lanes/column-gap-decorations-rule-visibility-items-between-003
+  assert.deepStrictEqual(
+    await rulesIn(
+      lanes(
+        'grid-template-columns:repeat(4,60px);column-rule:4px solid #0000ff;' +
+          'column-rule-visibility-items:between',
+        '<div style="height:60px;grid-column:1"></div>' +
+          '<div style="height:60px;grid-column:2/span 2;justify-self:start;width:60px"></div>' +
+          '<div style="height:60px;grid-column:4"></div>',
+      ),
+      '#0000ff',
+    ),
+    [[68, 0, 4, 60]],
+  );
+  // column-gap-decorations-inset-overlap-join-multi-width: past the wider of
+  // the two rules that meet it
+  const two = '<div style="grid-column:2;height:20px"></div>';
+  assert.deepStrictEqual(
+    await rulesIn(
+      lanes(
+        'grid-template-columns:repeat(2,80px);column-rule:8px solid #0000ff;' +
+          'row-rule-style:solid;row-rule-width:4px,12px;' +
+          'column-rule-inset-junction-end:overlap-join',
+        `<div style="grid-column:1;height:60px"></div>${two}${two}` +
+          '<div style="grid-column:1/-1;height:60px"></div>',
+      ),
+      '#0000ff',
+    ),
+    [[86, 0, 8, 76]],
+  );
+  // row-gap-decorations-inset-overlap-join-track-reverse.tentative: the
+  // lanes' rules are counted from the last
+  const of = (lane: number, h: number) =>
+    `<div style="grid-column:${lane};height:${h}px"></div>`;
+  assert.deepStrictEqual(
+    await rulesIn(
+      lanes(
+        'grid-template-columns:repeat(3,80px);grid-lanes-direction:column track-reverse;' +
+          'column-rule:solid #0000ff;column-rule-width:4px,16px;' +
+          'row-rule:8px solid #ff0000;row-rule-inset-junction:overlap-join',
+        of(1, 100) + of(2, 40) + of(2, 40) + of(3, 100),
+      ),
+      '#ff0000',
+    ),
+    [[82, 46, 110, 8]],
+  );
+});
+
+test('a percentage `fit-tolerance` is of the height row lanes come to, within their limits or from their ratio', async () => {
+  // WPT's css-grid/grid-lanes/item-placement/fit-tolerance/
+  // fit-tolerance-percentage-row-002 and -intrinsic-row-002: the third item
+  // goes in the first lane where the 16px it is longer by is no more than a
+  // tenth of the height
+  const { node } = await render(
+    '<style>body{margin:0}.l{display:grid-lanes;fit-tolerance:10%;' +
+      'grid-template-rows:repeat(2,100px)}.l>*{width:10px}' +
+      '.l>:first-child{width:26px}</style>' +
+      [
+        '',
+        'max-height:100px',
+        'min-height:300px',
+        'width:200px;aspect-ratio:2/1',
+      ]
+        .map(
+          (style, i) =>
+            `<div class="l" style="${style}"><div></div><div></div>` +
+            `<div id="c${i}"></div></div>`,
+        )
+        .join(''),
+  );
+  const el = view(node);
+  const at = [0, 1, 2, 3].map((i) => boxOf(el, `c${i}`).x);
+  assert.deepStrictEqual(at, [26, 10, 26, 26]);
+});
+
+test('a grid lanes subgrid sizes its grid by the height its rows give it, and runs up it where its own columns do', async () => {
+  // WPT's css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/column/
+  // grid-lanes-subgrid-004, and alignment/alignment-left-right-writing-modes
+  const turned =
+    'writing-mode:vertical-rl;grid-template-columns:none;grid-template-rows:subgrid;';
+  const { node } = await render(
+    '<!DOCTYPE html><style>body{margin:0}' +
+      '.g{display:inline-grid;grid-template-columns:max-content;height:100px}' +
+      '.l{display:grid-lanes;grid-template-columns:subgrid;grid-area:1/1}' +
+      '.i{height:100%;aspect-ratio:1;min-width:0}</style>' +
+      `<div class="g"><div class="l" id="a"><div class="i"></div></div></div>` +
+      `<div class="g"><div class="l" id="b" style="${turned}"><div class="i"></div></div></div>` +
+      '<div style="display:grid;grid-template:24px 72px/24px 72px;width:96px;direction:rtl">' +
+      `<div class="l" id="c" style="grid-area:1/1/-1/-1;writing-mode:vertical-rl">` +
+      '<div id="d" style="grid-column:2;width:20px;height:20px;justify-self:left"></div></div></div>',
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    [boxOf(el, 'a').width, boxOf(el, 'b').width],
+    [100, 100],
+  );
+  // its second column is the grid's first row, and its left the top of it
+  assert.strictEqual(boxOf(el, 'd').y - boxOf(el, 'c').y, 0);
+});

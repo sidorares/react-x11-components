@@ -41,7 +41,7 @@
 //
 // Not here: baseline alignment down a lane.
 import { gapOf, isPct, resolve } from '../css/values.js';
-import { scrolls } from '../css/style.js';
+import { CONTAIN_SIZE, scrolls } from '../css/style.js';
 import type { GridTrack } from '../css/style.js';
 import { AUTO } from '../css/values.js';
 import { Box, GRID_TRACKS, inOrder, isBlank } from './boxes.js';
@@ -52,6 +52,9 @@ import {
   centreButton,
   clampHeight,
   clampWidth,
+  contained,
+  heightInArea,
+  intrinsicContained,
   itemsTakeHeight,
   moveTo,
   percentBaseInside,
@@ -70,7 +73,9 @@ import {
   autoMargins,
   clampTo,
   keptIn,
+  emptyGrid,
   extent,
+  forgetWidthsAtRows,
   fromParent,
   indexOfKept,
   inherited,
@@ -84,6 +89,7 @@ import {
   layoutItem,
   leadingTracks,
   flexibleTrack,
+  fractionOf,
   greatestHeight,
   leastHeight,
   leastWidth,
@@ -97,6 +103,7 @@ import {
   tracksOf,
   leastAlong,
   measuresAgainAt,
+  noteAreaHeight,
   mostAlong,
   subgridTakers,
 } from './css-grid.js';
@@ -128,6 +135,15 @@ export function layoutGridLanes(
   contentWidth: number,
 ): number {
   const style = box.style;
+  // along row lanes its items are as wide as their content, and it as wide
+  // as they come to one after another, at its narrowest as at its widest
+  if (
+    ctx.probing &&
+    contentWidth === MIN_CONTENT_PROBE &&
+    lanesAreRows(style)
+  ) {
+    contentWidth = Infinity;
+  }
   const boxes: Box[] = [];
   for (const child of wholeAgain(box, ctx)) {
     if (child.kind === 'text' && isBlank(child.text)) continue;
@@ -153,7 +169,19 @@ export function layoutGridLanes(
   const direction = style.gridLanesDirection;
   const fillReverse = direction.includes('fill-reverse');
   const trackReverse = direction.includes('track-reverse');
-  const definite = percentBaseInside(box);
+  let definite = percentBaseInside(box);
+  // under size containment, what its rows come to with nothing in them, or
+  // its `contain-intrinsic-height`, as a grid's (CSS Containment 2, 3.2)
+  const sized = rows && contained(box, CONTAIN_SIZE);
+  const nothing = sized
+    ? emptyGrid(box, contentWidth, definite, ctx)
+    : undefined;
+  if (nothing && !Number.isFinite(definite)) {
+    const held =
+      (intrinsicContained(box, 'height') ?? nothing.height) + box.verticalExtra;
+    definite = Math.max(0, clampHeight(box, held, held) - box.verticalExtra);
+  }
+  const bare = subgridAxisOf(box, 'rows') ? undefined : nothing;
   const own = Number.isFinite(definite);
   const least = own ? 0 : Math.max(leastHeight(box), USED_HEIGHT.get(box) ?? 0);
   // A subgrid's lanes are its parent's tracks over its span, the parent's
@@ -223,6 +251,8 @@ export function layoutGridLanes(
       minimum: () => leastWidth(placed, tracks, gridGap, measure, ctx, shim),
     };
   };
+  /** Where each track `auto-fit` left is among all of them. */
+  let stays: number[] | null = null;
   /** What sizes the tracks (3.4): an item where its line puts it, and one
    *  with none at every start it could have — those of a span as one
    *  virtual item, as large as the largest of them (3.4.2). */
@@ -245,7 +275,13 @@ export function layoutGridLanes(
         // A subgrid sizes them by its items, and not as itself (CSS Grid 2,
         // 9): where it has a line, in the lanes it spans; where it has
         // none, each where it could be in any of them (3.4.1)
-        const inner = laneSubgridItems(item.box, start ?? 0, span, axis);
+        const inner = laneSubgridItems(
+          item.box,
+          start ?? 0,
+          span,
+          axis,
+          start === null,
+        );
         for (const one of inner) {
           const at = rows ? one.row : one.col;
           const across = Math.min(rows ? one.rows : one.cols, n);
@@ -259,6 +295,8 @@ export function layoutGridLanes(
     });
     for (const [span, group] of groups) {
       for (let p = 0; p + span <= n; p += 1) {
+        // not where it would span what `auto-fit` collapsed
+        if (stays && stays[p + span - 1] - stays[p] !== span - 1) continue;
         const each = group.map((item) => single(item, p, span, tracks));
         const most = (size: (one: TrackItem) => number) => () => {
           let largest = 0;
@@ -429,7 +467,10 @@ export function layoutGridLanes(
     const fill = Number.isFinite(fits) ? Math.floor : Math.ceil;
     const room =
       (Number.isFinite(fits) ? fits : leastSize) - others - gridGap * outer;
-    const count = each > 0 ? Math.max(1, fill((room + gridGap) / each)) : 1;
+    // a repetition of nothing is a pixel, so that there is an end of them
+    // (CSS Grid 1, 7.2.3.2)
+    each = Math.max(each, ctx.scale ?? 1);
+    const count = Math.max(1, fill((room + gridGap) / each));
     ({ template, explicit, lines, lead } = lay(count));
     setUpSubgrids(lead + explicit, ledTracks());
     layOutAcross((child) => subgridded[boxes.indexOf(child)]);
@@ -473,6 +514,7 @@ export function layoutGridLanes(
     if (!collapsed) keep = null;
   }
   const at = indexOfKept(keep);
+  if (keep) stays = keep.flatMap((kept, t) => (kept ? [t] : []));
   const kept = keep ? defs.filter((_, t) => keep![t]) : defs;
   const n = kept.length;
   if (at) {
@@ -553,7 +595,9 @@ export function layoutGridLanes(
   let content = fromAbove ? fromAbove.size : used;
   if (rows && !own && !fromAbove) {
     const tall = Math.max(used, least);
-    if (kept.some(percentTrack)) {
+    // and flexible rows whose factors come to less than one are shared the
+    // height that makes (12.7.1), which is definite by then
+    if (kept.some(percentTrack) || fractionOf(kept) < 1) {
       sizes = sizeLanes(tall, tall, 0);
       used = sum(sizes, gridGap);
     }
@@ -607,6 +651,14 @@ export function layoutGridLanes(
 
   // the tie threshold: `normal` is 1em here, a percentage is of the grid
   // axis's content size (4.2)
+  // — which for rows is the height the container comes to: what they do,
+  // within its limits, where it has none of its own (WPT's css-grid/
+  // grid-lanes/item-placement/fit-tolerance/
+  // fit-tolerance-percentage-intrinsic-row-002)
+  const tallest =
+    rows && !own
+      ? Math.min(gridRoom, greatestHeight(box) ?? Infinity)
+      : gridRoom;
   const fit = style.fitTolerance;
   const tolerance =
     fit === 'infinite'
@@ -616,7 +668,11 @@ export function layoutGridLanes(
         : Math.max(
             0,
             isPct(fit)
-              ? resolve(fit, Number.isFinite(gridSize) ? gridSize : 0)
+              ? // of what its tracks come to where it has no size of its own
+                resolve(
+                  fit,
+                  rows || !Number.isFinite(gridSize) ? tallest : gridSize,
+                )
               : typeof fit === 'number'
                 ? fit
                 : 0,
@@ -640,6 +696,10 @@ export function layoutGridLanes(
     for (let t = start; t < start + span; t += 1) at = Math.max(at, running[t]);
     return at;
   };
+  // A subgrid of row lanes its parent has yet to size is being measured for
+  // them: what it holds is as tall as its content makes it, and stretched in
+  // no lane, which would hand the rows back what they gave
+  const unsized = rows && !!sub && !fromAbove;
   const placeOne = (item: Item, i: number) => {
     const span = Math.min(spanOf(item), n);
     const own = given[i];
@@ -689,14 +749,17 @@ export function layoutGridLanes(
         child.intrinsicMinContent = -1;
         child.intrinsicMaxContent = -1;
         layoutItem(item, contentWidth, ctx, NaN, true);
-      } else if (subgridded[i] && Number.isFinite(contentWidth)) {
+      } else if (unsized) {
+        // as measured, across them
+      } else if (subgridded[i]) {
         // A subgrid of the lanes is laid out across them before it is
         // placed, in the lanes it was measured against, the first where it
         // has no line of its own; it is laid out again in the lanes it was
         // placed in, sized, which its rows are (CSS Grid 3, 3.2). An item of
         // it `height: 100%` with a ratio was as wide as the first lane made
         // it, in a lane twice as tall (WPT's
-        // row-auto-placed-subgrid-inherited-tracks-001)
+        // row-auto-placed-subgrid-inherited-tracks-001). While the container's
+        // own width is being found as well, and then at its widest there
         laneSubgridPlaced(
           child,
           'rows',
@@ -708,10 +771,27 @@ export function layoutGridLanes(
           gridGap,
         );
         child.percentHeightBase = area;
-        layoutItem(item, contentWidth, ctx, NaN, true);
+        // what it measured of its own widths was in the lanes before
+        forgetWidthsAtRows(child);
+        layoutItem(
+          item,
+          Number.isFinite(contentWidth)
+            ? contentWidth
+            : trackContributions(child, ctx)[1],
+          ctx,
+          NaN,
+          true,
+        );
       } else if (
-        percentOwn(child) &&
-        (child.kind === 'replaced' || child.style.aspectRatio !== null)
+        percentOwn(child)
+          ? child.kind === 'replaced' || child.style.aspectRatio !== null
+          : // and one with a ratio that stretches down its lane is as wide as
+            // that height makes it, under `normal` too: nothing stretches it
+            // along the lane
+            // — and what is replaced, where it is stretched in so many words
+            (child.kind === 'replaced' || child.style.aspectRatio !== null) &&
+            child.style.width === AUTO &&
+            heightInArea(child, area, true) !== null
       ) {
         // a percentage of its lane's height is a width along it, through
         // its ratio, which places what comes after it: an image `height:
@@ -726,6 +806,8 @@ export function layoutGridLanes(
       item.col = from;
       item.cols = span;
       child.percentHeightBase = definite;
+      // what a parent whose columns these are sizes them again with
+      if (sub) noteAreaHeight(child, definite);
       // a subgrid is laid out in the lanes it spans, sized
       if (subgridded[i]) {
         laneSubgridPlaced(
@@ -739,7 +821,7 @@ export function layoutGridLanes(
           gridGap,
         );
       }
-      layoutItem(item, area, ctx, NaN);
+      layoutItem(item, area, ctx, definite);
     }
     // Its margin box's length down the lanes, which a negative margin can
     // make less than nothing: the running position of a track never goes
@@ -750,7 +832,6 @@ export function layoutGridLanes(
       ? child.width + child.marginLeft + child.marginRight
       : child.height + child.marginTop + child.marginBottom;
     let pos = highest(start, span);
-    let moved = false;
     if (dense) {
       // a hole above it, in tracks as wide as its own, that it fits
       const hole = holeFor(
@@ -769,17 +850,19 @@ export function layoutGridLanes(
         },
       );
       if (hole) {
-        // the running positions and the cursor as they were before it
+        // the cursor as it was before it
         start = hole.start;
         pos = hole.pos;
-        moved = true;
         cursor = cursorWas;
       }
     }
     const end = Math.max(pos, pos + outer + stackGap);
     for (let t = start; t < start + span; t += 1) {
       insertHeld(held[t], [pos, end]);
-      if (!moved) running[t] = Math.max(running[t], end);
+      // — which a hole's own tracks are past already, and one open beside it
+      // is not (WPT's css-break/grid/grid-lanes/
+      // row-multi-lane-fragmentation-018)
+      running[t] = Math.max(running[t], end);
     }
     if (rows) {
       item.row = physical(start, span);
@@ -808,7 +891,7 @@ export function layoutGridLanes(
   // are; `subgridTakers`)
   if (!rows && !fromAbove && subgridded.some(Boolean)) {
     const takers = subgridTakers(
-      items.filter((_, i) => subgridded[i]),
+      items.filter((_, i) => subgridded[i] && given[i] !== null),
       Infinity,
     );
     const again: { child: Box; base: number; serial: number }[] = [];
@@ -1138,6 +1221,8 @@ export function layoutGridLanes(
     first,
     firsts: [...firsts],
     lasts: [...lasts],
+    empty: bare,
+    subgridded: sub ? { cols: !rows, rows } : undefined,
     atNarrowest: 0,
     mirror: rtl ? mirror : undefined,
     lanes: {
@@ -1152,6 +1237,9 @@ export function layoutGridLanes(
         return rows ? [0, 1, from, p.span] : [from, p.span, 0, 1];
       }),
       items: placed.map((p) => p.item.box),
+      heldRows: rows
+        ? kept.map((track) => typeof sizing(track, definite).max === 'number')
+        : undefined,
       stack: {
         areas: placed.map((p, k) => [
           p.pos,
@@ -1477,7 +1565,9 @@ function holeFor(
     }
     const sorted = [...candidates].sort((a, b) => a - b);
     for (const y of sorted) {
-      if (y >= how.below - EPS) break;
+      // one as high as it would be is as good in an earlier track (WPT's
+      // css-gaps/grid-lanes/column-gap-decorations-007)
+      if (y > how.below + EPS || (y >= how.below - EPS && p >= start)) break;
       let fits = true;
       let hole = false;
       for (let t = p; t < p + span && fits; t += 1) {
