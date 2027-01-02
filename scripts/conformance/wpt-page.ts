@@ -305,6 +305,34 @@ export const DRIVER = `(function () {
       return Promise.reject('error: Action bidi.session.subscribe not implemented');
     };
   }
+  // WebDriver BiDi's bluetooth module: the runner's simulated adapter
+  // (\`fake-bluetooth.ts\`), whose events are asked for from the first
+  // subscription on
+  if (internal.bidi && internal.bidi.bluetooth) {
+    var bluetooth = internal.bidi.bluetooth, listening = {}, asking = false;
+    var nextBluetooth = function () {
+      post('bluetooth-event', {}).then(function (told) {
+        (listening[told.name] || []).slice().forEach(function (fn) { fn(told.event); });
+        nextBluetooth();
+      }, function () {});
+    };
+    Object.keys(bluetooth).forEach(function (name) {
+      if (typeof bluetooth[name] === 'function') {
+        bluetooth[name] = function (params) {
+          return post('bluetooth', { command: name, params: params }).then(function () {});
+        };
+        return;
+      }
+      bluetooth[name].subscribe = function () {
+        if (!asking) { asking = true; nextBluetooth(); }
+        return Promise.resolve(function () { return Promise.resolve(); });
+      };
+      bluetooth[name].on = function (fn) {
+        listening[name] = (listening[name] || []).concat(fn);
+        return function () { listening[name] = listening[name].filter(function (h) { return h !== fn; }); };
+      };
+    });
+  }
   // WebDriver BiDi's log.entryAdded, of the console's calls: each is told
   // with the text the host's log had from it, read back a task later, and
   // one that logged nothing is no entry
