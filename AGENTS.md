@@ -9739,6 +9739,19 @@ closes a way out a DOM binding opens by accident:
   no realm of its own from its headers (`_embedderReportingOfDoc`), so
   **anything new that refuses for an embedder policy reports through
   `_coepReport`**.
+- **A document's isolation policy goes wherever its embedder policy does**
+  (`DomHost.isolationPolicy`, Document Isolation Policy): set beside it in the
+  runner, in a `PolicyContainer` and a `WorkerInit`, and what a resource is held
+  to is the stricter of the two (`resourcePolicyOf`). **Anything that compares
+  two documents by origin-domain compares it as well**, since each policy is a
+  cluster apart: `sameOriginDomainWith`, `_scriptable` and the runner's
+  `foreign`. And a frame's document under another policy than its page's has a
+  realm of its own, or its own frames take the page's.
+- **A credentialless frame's storage is a partition of its page's**
+  (`DomHost._partition`), worked out up its frames from what each navigation
+  began with (`ContainerAttributes.credentialless`). `storageKey()` says it, so
+  anything kept by storage key is apart with no more said, and **anything new
+  that reaches the jar for a document asks `_partition()` for its**.
 - **What a resource of another origin hands a page is judged on the host, by
   where it landed.** `script-origin.ts` says whether a script runs and whether
   its errors are muted, and `fetch-hops.ts` what each hop of a page's request

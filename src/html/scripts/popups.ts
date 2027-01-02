@@ -196,8 +196,14 @@ export interface WindowOps {
    *  Who it is from is the host's to say, and it goes only where the origin
    *  it is meant for is that realm's. */
   post(name: number, text: string, targetOrigin: string): void;
-  /** A message there hands that window this one's leave to go fullscreen. */
-  delegate(name: number, targetOrigin: string): void;
+  /** What the next message there says besides: that the window may go
+   *  fullscreen, and this one's user activation. */
+  delegate(
+    name: number,
+    targetOrigin: string,
+    fullscreen: boolean,
+    activation: string,
+  ): void;
   /** Who a message this realm's window posts to a realm of its origin-domain,
    *  by what it calls that one, is from (HTML 9.3.3, the incumbent settings
    *  object), where that is another realm's code: the origin, and what the
@@ -1622,14 +1628,14 @@ export function windowOps(
         by.host.opaqueKey ?? '',
       ]);
     },
-    delegate(name, targetOrigin) {
+    delegate(name, targetOrigin, fullscreen, activation) {
       const to = realmAt(name);
       const meant =
         targetOrigin === '/' ? runner.host.origin : originOfUrl(targetOrigin);
       if (!to || (targetOrigin !== '*' && meant !== to.runner.host.origin)) {
         return;
       }
-      to.runner.engine.call('__delegated', []);
+      to.runner.engine.call('__delegated', [fullscreen, activation]);
     },
     postsAs(name) {
       const there = incumbentRunner(runner);

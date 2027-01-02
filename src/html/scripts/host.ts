@@ -21519,11 +21519,12 @@ export class DomHost {
         return null;
       },
     ],
-    // a message that delegates fullscreen to the window it goes to
+    // what the next message to a window says besides: that it may go
+    // fullscreen, and its sender's user activation
     [
       'delegate',
-      function (op, a, b) {
-        this.windows?.delegate(Number(a), typeof b === 'string' ? b : '*');
+      function (op, a, b, c, d) {
+        this.windows?.delegate(Number(a), text(b), c === true, text(d));
         return null;
       },
     ],

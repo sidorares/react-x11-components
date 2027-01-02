@@ -5349,6 +5349,31 @@ An application that shows a page in its own process should not say it, and the e
 browser does not ([the design](../prd-cross-origin-isolation.md)).
 On Bun it does nothing.
 
+**A `Document-Isolation-Policy` isolates a document by itself.**
+Over a secure context, `isolate-and-require-corp` and
+`isolate-and-credentialless` hold what it loads as the embedder policy of that
+name does, and hold none of its frames.
+It is in an agent cluster of its origin and that policy alone, so a document of
+its origin under another policy is another origin's to it: `contentDocument` is
+null, and a window says what crosses origins.
+Its dedicated workers and its documents of no response have its policy, and what
+it refuses is a `dip` report.
+
+**A `<iframe credentialless>` has storage of its own.**
+Its storage, its cookies, its locks and its shared workers are its page's
+credentialless frames' and nobody else's, and go with the page; its navigations
+carry no credentials, it is granted no storage access, and a window it opens has
+no opener.
+`window.credentialless` says so, in a frame inside it as well.
+
+**A message may hand over leave to go fullscreen** (WICG's Capability
+Delegation): `postMessage(data, { targetOrigin, delegate: 'fullscreen' })`
+spends the sender's user activation, and the window it goes to may go fullscreen
+with none, for as long as an activation lasts.
+No other capability is delegated.
+`includeUserActivation: true` has the message's `userActivation` say what the
+sender's was.
+
 **A followed link pings what its `ping` names** (HTML 4.6.6, hyperlink
 auditing), where the document's scripts run: each `http:` or `https:` URL in
 it is sent a POST of `PING` as `text/ping`, with `Ping-To` saying where the

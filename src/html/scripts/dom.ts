@@ -2138,8 +2138,12 @@ export function installDom(
     readonly lastEventId: string;
     readonly source: Any;
     readonly ports: Any[];
+    /** Its sender's user activation as it posted, where it said so
+     *  (`includeUserActivation`, whatwg/html#1983). */
+    readonly userActivation: Any;
     constructor(type: string, init: Any = {}) {
       super(type, init);
+      this.userActivation = init.userActivation ?? null;
       this.data = init.data === undefined ? null : init.data;
       this.origin = String(init.origin ?? '');
       this.lastEventId = String(init.lastEventId ?? '');
@@ -24722,7 +24726,9 @@ export function installDom(
       });
       const moving = listed.filter((item) => item instanceof MessagePort);
       if (!allowed) return;
-      if (delegating) call('delegate', name);
+      if (delegating || activationSent) {
+        call('delegate', name, '*', delegating, activationSent);
+      }
       const named = moving.map(() => `${WIRE_REALM}.${++wireSeq}`);
       // a track goes over as what it is, and a port back to its source
       const tracks = listed.filter(isTrack);
@@ -24823,6 +24829,7 @@ export function installDom(
       // an origin that is none is thrown here, as for any window
       originAllowed(options, '');
       const delegates = delegating;
+      const activation = activationSent;
       const list = windowTransfer(options, transfer);
       const later: Array<() => void> = [];
       const data = serializeClone(message, undefined, {
@@ -24836,7 +24843,9 @@ export function installDom(
         : options === undefined
           ? '/'
           : options;
-      if (delegates) call('delegate', name, str(target));
+      if (delegates || activation) {
+        call('delegate', name, str(target), delegates, activation);
+      }
       call('realmPost', name, data, str(target));
       for (const go of later) go();
     };
@@ -56384,10 +56393,14 @@ export function installDom(
       if (key !== ACTIVATION_KEY) throw new TypeError('Illegal constructor');
     }
     get hasBeenActive(): boolean {
+      const said = ACTIVATIONS_SAID.get(this);
+      if (said) return said[1] === '1';
       const doc = ACTIVATION_DOCS.get(this)?.();
       return doc ? documentActivations.has(doc) : stickyActivation;
     }
     get isActive(): boolean {
+      const said = ACTIVATIONS_SAID.get(this);
+      if (said) return said[0] === '1';
       const doc = ACTIVATION_DOCS.get(this)?.();
       if (!doc) return hasTransientActivation();
       const at = documentActivations.get(doc);
@@ -56396,6 +56409,18 @@ export function installDom(
       );
     }
   }
+
+  /** A message's `userActivation`: its sender's as it posted, which
+   *  moves no more, or null where it said nothing of it. */
+  const ACTIVATIONS_SAID = new WeakMap<object, string>();
+  const activationSaid = (said: string): Any => {
+    if (!said) return null;
+    const activation = new UserActivation(ACTIVATION_KEY);
+    ACTIVATIONS_SAID.set(activation, said);
+    return activation;
+  };
+  /** What the message about to come from another realm says of it. */
+  let activationHeard = '';
 
   /** Line endings as this platform has them (File API 3.1, "convert line
    *  endings to native"). */
@@ -79069,7 +79094,14 @@ export function installDom(
    * says whether the message being posted does, until the next is.
    */
   let delegating = false;
+  /** And what it says of this window's activation: whether it is active,
+   *  then whether it has been, each `1` or `0`, or nothing. */
+  let activationSent = '';
   const takeDelegation = (options: Any, target: string): void => {
+    activationSent =
+      isIdlObject(options) && options.includeUserActivation
+        ? `${hasTransientActivation() ? 1 : 0}${stickyActivation ? 1 : 0}`
+        : '';
     const asked = isIdlObject(options) ? options.delegate : undefined;
     if (asked === undefined || str(asked) === '') return;
     const capability = str(asked);
@@ -79121,6 +79153,7 @@ export function installDom(
     giveUp(list);
     if (!allowed) return;
     let source = incumbentWindow ?? G;
+    const userActivation = activationSaid(activationSent);
     // the document's own (`deliverInto`)
     let origin = documentOrigin();
     // but of the realm that added the listener this is, where a method of
@@ -79138,6 +79171,7 @@ export function installDom(
           origin,
           source,
           ports,
+          userActivation,
         });
         ev.isTrusted = true;
         dispatchTask(to, ev);
@@ -86068,9 +86102,17 @@ export function installDom(
     key?: string,
   ): void => {
     const source = windowByName(from);
+    const userActivation = activationSaid(activationHeard);
+    activationHeard = '';
     setTimer(
       () => {
-        const ev = deliveredMessage(type, { data, origin, source, ports });
+        const ev = deliveredMessage(type, {
+          data,
+          origin,
+          source,
+          ports,
+          userActivation,
+        });
         ev.isTrusted = true;
         noteMessageOrigin(ev, origin, key);
         dispatchTask(windowTarget, ev);
@@ -86084,7 +86126,9 @@ export function installDom(
   // says the origin and the source of (`postAcross`): a string made again
   // here, the ports in it each at the end of a wire back to that realm
   entry('__delegated', () => {
-    fullscreenDelegated = now();
+    const [fullscreen, activation] = input();
+    if (fullscreen) fullscreenDelegated = now();
+    activationHeard = str(activation);
     return true;
   });
   entry('__messageAcross', () => {

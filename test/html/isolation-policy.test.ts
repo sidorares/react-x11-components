@@ -256,7 +256,7 @@ test('a scheme a page registers is told to the host, and a link of it goes to th
   assert.deepEqual(went, [`${APP}brew?q=web%2Btea%3Aa%20b%2F%25C3%25A9%27#f`]);
 });
 
-test('a message delegates fullscreen from a window the user pressed in, and no other way', async () => {
+test('a message delegates fullscreen from a window the user pressed in, and no other way, and says its activation where it is asked to', async () => {
   const s = await page(
     `<iframe id="f" src="https://other.test/" allow="fullscreen"></iframe><script>
       const send = (options) => {
@@ -270,6 +270,8 @@ test('a message delegates fullscreen from a window the user pressed in, and no o
       };
       onclick = async () => {
         const out = [send({ targetOrigin: '*', delegate: 'fullscreen' }), navigator.userActivation.isActive];
+        send({ targetOrigin: to, includeUserActivation: true });
+        out.push(await answer());
         send({ targetOrigin: to });
         out.push(await answer());
         out.push(send({ targetOrigin: to, delegate: 'fullscreen' }), navigator.userActivation.isActive);
@@ -280,7 +282,7 @@ test('a message delegates fullscreen from a window the user pressed in, and no o
     {
       'https://other.test/': {
         body: `<script>
-          onmessage = () => document.body.requestFullscreen().then(() => document.exitFullscreen()).then(() => 'full', () => 'refused').then((said) => top.postMessage(said, '*'));
+          onmessage = (e) => { const a = e.userActivation; if (a) return top.postMessage([a.isActive, a.hasBeenActive, a instanceof UserActivation] + '', '*'); document.body.requestFullscreen().then(() => document.exitFullscreen()).then(() => 'full', () => 'refused').then((said) => top.postMessage(said, '*')); };
         </script>`,
       },
     },
@@ -289,7 +291,7 @@ test('a message delegates fullscreen from a window the user pressed in, and no o
   await s.press();
   assert.equal(
     await s.until('pressed'),
-    'NotAllowedError,true,refused,sent,false,full',
+    'NotAllowedError,true,true,true,true,refused,sent,false,full',
   );
 });
 
