@@ -6724,6 +6724,20 @@ metric(
   },
 );
 
+test('a switch at appearance: none has its initial display, and a checkbox is an inline block still', async () => {
+  // WPT's input-checkbox-switch.window
+  const page = await scriptedPage(
+    '<input type="checkbox" switch id="s"><input type="checkbox" id="c" style="appearance:none"><script>' +
+      'const r = [], d = (e) => r.push(getComputedStyle(e).display);' +
+      'd(s); s.style.appearance = "none"; d(s); d(c); s.style.display = "block"; d(s);' +
+      'console.log("R " + r.join(" "));</script>',
+  );
+  assert.strictEqual(
+    await page.until('R'),
+    'inline-block inline inline-block block',
+  );
+});
+
 test('a customizable drop-down’s own styles read as Chromium’s do, and a disabled one’s button takes no focus', async () => {
   // WPT's select-base-appearance-computed-style and select-disabled
   const page = await scriptedPage(

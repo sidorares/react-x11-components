@@ -7342,6 +7342,11 @@ each styled all of the page again. Six things are load-bearing:
   timer runs is this realm's to it, which is what is left of
   url-entry-document.window.
 
+**What the adoption agency takes out of the tree is told before and after**
+(`ParserCustom.leaving` and `left`, through `_moving`), since a page's script
+may have a live range, an iterator or the selection in it, or have slotted it:
+**anything new the parser moves out of where it is goes through `_moving`**.
+
 **The parser constructs a custom element its page defined as it meets the
 start tag** (`ParserCustom`, HTML 13.2.6.1, "create an element for the
 token", where "will execute script"): the handler asks the runner, which

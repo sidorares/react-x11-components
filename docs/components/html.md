@@ -5260,6 +5260,10 @@ history, as a tab's, and keeps its `opener` across them.
 answers null. A `target` that is a name, or `_blank` with `rel=opener`, has an
 opener, so `<a target=side>` opens a window as `window.open(url, 'side')` does,
 and a form's `target` carries its POST there (`navigate`'s third argument).
+A link's `windowfeatures` (tentative) says what its window is, as `window.open`'s
+third argument does: `popup` with a size and a place, or `split`, which is a plain
+window here.
+One with either and no `target` opens a window, and so does a form.
 A link's own `referrerpolicy`, and its `rel=noreferrer`, is the policy of the
 `source` the host is handed, for a tab, for a window it opens and for one its
 `target` names.

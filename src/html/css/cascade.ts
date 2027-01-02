@@ -520,6 +520,7 @@ const BASE_DROPDOWN_DECLARATIONS = {
 };
 
 const SHUT_PICKER = parseDeclarations('display: none;');
+const SWITCH_BARE = parseDeclarations('display: inline;');
 
 /** A select that says `appearance: base`, whose cursor says it is disabled. */
 const BASE_CURSOR = {
@@ -17625,6 +17626,22 @@ export class Cascade {
           tree.root,
         );
       }
+    }
+    // a switch with no look of its own has its initial `display`, where a
+    // checkbox stays an inline block, as Blink and WebKit have it (WPT's
+    // input-checkbox-switch)
+    if (
+      attr(el, 'switch') !== undefined &&
+      isCheckable(el) &&
+      authorAppearance(out) === 'none'
+    ) {
+      pushRule(
+        out,
+        baseRule(SWITCH_BARE),
+        Origin.UserAgent,
+        tree.depth,
+        tree.root,
+      );
     }
 
     out.sort(byCascade);
