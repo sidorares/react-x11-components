@@ -11326,6 +11326,16 @@ export class HtmlViewNode extends Node {
     return window.frameInterval ?? app?.frameIntervalFor?.(window) ?? null;
   }
 
+  /** Whether the document asked its window for a repaint that has not come. */
+  paintOwed(): boolean {
+    return (
+      !!this.root &&
+      (this._claims !== this._claimsPainted ||
+        this._compared !== null ||
+        this._staleness !== Stale.Nothing)
+    );
+  }
+
   /**
    * What the document has painted as Paint Timing asks it
    * (`paint-timing.ts`): 0 nothing, 1 something paintable, 2 something
@@ -24885,7 +24895,7 @@ export class HtmlViewNode extends Node {
    * for a paint that is late (`_makeFrame`), while a page's callbacks go on:
    * on a slow machine two of them ran, and read the style, before it. So it
    * is made here and now, whatever paint is owed, and only where a timeline
-   * moved. With a change still to be built there is nothing to do: what
+   * moved, or its own frame is due about now. With a change still to be built there is nothing to do: what
    * reads a style builds it, at its timelines as they are.
    */
   updateScrollAnimations(): void {
@@ -24903,9 +24913,18 @@ export class HtmlViewNode extends Node {
       this._timelinesAt = at;
       this._restyleScrolled();
     }
-    if (!this._timeline.scrolledOwed()) return;
+    if (this._timeline.scrolledOwed()) {
+      this._disarmFrame();
+      this._counted(() => this._makeFrame(true));
+      return;
+    }
+    // and the rest of them, where their own frame is the nearer to this one
+    // of the two: on a clock apart, a page that waits two frames for an
+    // animation to move, or to tell `animationstart`, might see neither
+    if (this._frameTimer === null) return;
+    if (this._frameAt - animationClock.now() > FRAME_SOON_MS / 2) return;
     this._disarmFrame();
-    this._counted(() => this._makeFrame(true));
+    this._frame();
   }
 
   /** Whether a page's script changed an animation since the last frame. */

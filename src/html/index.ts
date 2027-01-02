@@ -2534,6 +2534,7 @@ export function makeHtmlHandle(
     rememberSizes: () => nodeRef.current?.rememberSizes(),
     paintTiming: () => nodeRef.current?.paintTiming() ?? null,
     framePeriod: () => nodeRef.current?.framePeriod() ?? null,
+    paintOwed: () => nodeRef.current?.paintOwed() ?? false,
     layoutShift: () => nodeRef.current?.layoutShift() ?? null,
     timeWork: (told) => nodeRef.current?.timeWork(told),
     contentCandidates: () => nodeRef.current?.contentCandidates() ?? [],

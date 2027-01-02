@@ -1,0 +1,120 @@
+// A page's frames beside its window's: what a page waits for by frames is
+// there by them, whatever rate the display has (WPT's dom/events/scrolling and
+// css/css-transitions ask it at 60Hz).
+import { afterEach, test as nodeTest } from 'node:test';
+import assert from 'node:assert/strict';
+import React from 'react';
+import { act, cleanup, renderX11 } from 'react-x11/test';
+
+import { animationClock } from '../../src/html/animation-clock.js';
+import { Html } from '../../src/html/index.js';
+import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
+import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+
+afterEach(cleanup);
+await preloadHtmlScripts();
+
+const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
+
+/** A page in a window whose display keeps its own rate, on the wall clock:
+ *  what it logged by the time it logs `done`. */
+async function onDisplay(
+  period: number,
+  source: string,
+  painted?: number,
+): Promise<string[]> {
+  const logs: string[] = [];
+  const view = await renderX11(
+    React.createElement(Html, {
+      source: `<!doctype html><body>${source}`,
+      partial: false,
+      scripts: {
+        log: (level: string, text: string) =>
+          void logs.push(level === 'log' ? text : level + text),
+      },
+    }),
+  );
+  (
+    view.windowNode as unknown as { window: { frameInterval: number } }
+  ).window.frameInterval = period;
+  // and one that paints `painted` ms after it is asked to, where given
+  if (painted !== undefined) {
+    (
+      view.windowNode as unknown as {
+        window: { requestAnimationFrame(step: () => void): void };
+      }
+    ).window.requestAnimationFrame = (step) =>
+      void setTimeout(() => {
+        logs.push('paint');
+        step();
+      }, painted);
+  }
+  for (let i = 0; i < 3000 && !logs.includes('done'); i += 1) {
+    const turn = () => new Promise<void>((r) => setTimeout(r, 0));
+    // `act` paints the window as it ends, ahead of its own clock
+    await (painted === undefined ? act(turn) : turn());
+  }
+  return logs;
+}
+
+test("a scroll's events are told by the page's frames on any display: its scroll in the first and its scrollend before the second", async () => {
+  const logs = await onDisplay(
+    4,
+    `<div id=d style="overflow:auto;width:50px;height:50px"><div style="height:500px"></div></div>
+     <div style="height:5000px"></div>
+     <script>
+       var wait = function (n, then) { n ? requestAnimationFrame(function () { wait(n - 1, then); }) : then(); };
+       addEventListener('load', function () { wait(3, function () {
+         d.onscroll = function () { console.log('scroll'); };
+         d.onscrollend = function () { console.log('scrollend'); };
+         d.scrollTop = 40;
+         wait(1, function () { console.log('frame'); wait(1, function () { console.log('done'); }); });
+       }); });
+     </script>`,
+  );
+  assert.deepEqual(logs, ['scroll', 'frame', 'scrollend', 'done']);
+});
+
+test('a frame waits for the window to paint what the one before it changed', async () => {
+  const logs = await onDisplay(
+    60,
+    `<div id=d>x</div>
+     <script>
+       // once what the load left to paint is painted
+       addEventListener('load', function () { setTimeout(function () {
+         requestAnimationFrame(function () {
+           // most of a frame spent in it, so that the next one is due soon
+           for (var until = performance.now() + 40; performance.now() < until;);
+           console.log('change');
+           d.style.color = 'red';
+           requestAnimationFrame(function () { console.log('done'); });
+         });
+       }, 300); });
+     </script>`,
+    45,
+  );
+  assert.deepEqual(logs.slice(logs.indexOf('change')), [
+    'change',
+    'paint',
+    'done',
+  ]);
+});
+
+test("a page's frame runs the document's animations due by it, on no clock of theirs", async (t) => {
+  // the document's own frames, asked for and never come
+  t.mock.method(animationClock, 'arm', () => ({}));
+  const logs = await onDisplay(
+    16,
+    `<style>@keyframes m { to { margin-left: 9px } }</style><div id=d>x</div>
+     <script>
+       addEventListener('load', function () {
+         d.onanimationstart = function () { console.log('start'); };
+         d.style.animation = 'm 60s';
+         requestAnimationFrame(function () { requestAnimationFrame(function () {
+           requestAnimationFrame(function () { console.log('done'); });
+         }); });
+       });
+     </script>`,
+  );
+  assert.deepEqual(logs, ['start', 'done']);
+});

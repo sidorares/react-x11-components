@@ -32415,7 +32415,7 @@ export function installDom(
         since: null,
         ticker: null,
         stallTimer: null,
-        progressed: 0,
+        progressed: -Infinity,
         flags: '',
         stream: null,
         handle: null,
@@ -33106,7 +33106,7 @@ export function installDom(
    *  its bytes: another origin's are not the page's to read. */
   const mediaFetch = (el: Any, url: string): void => {
     const ask = askOf(el);
-    ask.progressed = 0;
+    ask.progressed = -Infinity;
     ask.abort = () => call('mediaAbort', el._id);
     mediaWatch(el);
     call('mediaFetch', el._id, ask.load, url);
@@ -78345,21 +78345,22 @@ export function installDom(
     );
   }
   /** Navigation Timing 1's `PerformanceTiming`, from the page's
-   *  navigation entry: each time since the epoch, and 0 for what has not
-   *  happened. */
+   *  navigation entry: each time in whole milliseconds since the epoch, and
+   *  0 for what has not happened. */
   const legacyTiming = (): Record<string, number> => {
     const nav = workerGlobal
       ? null
       : navigationTimingOf(document, String(call('location')), pageArrival());
     const at = (field: string): number => {
       const v = Number(nav?.[field] ?? 0);
-      return v > 0 ? timeOrigin + v : 0;
+      return v > 0 ? Math.floor(timeOrigin + v) : 0;
     };
+    const origin = Math.floor(timeOrigin);
     // what the fetch says, where its host timed it, and no earlier than the
     // navigation's start where it did not
-    const fetched = (field: string): number => at(field) || timeOrigin;
+    const fetched = (field: string): number => at(field) || origin;
     return {
-      navigationStart: timeOrigin,
+      navigationStart: origin,
       unloadEventStart: at('unloadEventStart'),
       unloadEventEnd: at('unloadEventEnd'),
       redirectStart: at('redirectStart'),

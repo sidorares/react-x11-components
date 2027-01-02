@@ -139,7 +139,9 @@ export const DRIVER = `(function () {
     } else if (el && el.focus) {
       // and an editing host that did not have the focus takes its caret after
       // what it holds ("set the text insertion caret")
-      var fresh = el.isContentEditable && el.getRootNode().activeElement !== el;
+      // — one the focus is in already, in a host inside it, keeps its caret
+      var active = el.getRootNode().activeElement;
+      var fresh = el.isContentEditable && !el.contains(active);
       el.focus();
       if (fresh && el.hasAttribute('contenteditable')) {
         var sel = doc.getSelection();

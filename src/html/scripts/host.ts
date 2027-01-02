@@ -1435,6 +1435,8 @@ export interface HandleInternals {
   /** The frame period of the display the document's window is on, in ms,
    *  null where no window says one. */
   framePeriod?(): number | null;
+  /** Whether the window has yet to paint something the document changed. */
+  paintOwed?(): boolean;
   /** `setControlValue` of a checkbox or a radio button for a page's script:
    *  what it changed is handed to `tell`, to be said with the rest of the
    *  task's changes, where `setControlValue` tells the document at once. */
@@ -10518,6 +10520,8 @@ export class DomHost {
   /** The targets whose `scroll` the realm has told (`scrolls`), whose
    *  `scrollend` the runner owes a frame on. */
   onScrollsTold: ((told: (Element | Document)[]) => void) | null = null;
+  /** A rendering update is about to run. */
+  onFrame: (() => void) | null = null;
   /** A page's scroll of the viewport moved it (`scrollTo`): its `scroll`
    *  and `scrollend` are owed whatever the pane comes to by its next pass,
    *  which a scroll there and back in one task leaves where it was. */
@@ -10842,6 +10846,37 @@ export class DomHost {
     const now = timerClock.now();
     this._frameSlot =
       now - this._frameSlot < 2 * period ? this._frameSlot + period : now;
+  }
+
+  /** The frame that waits for a paint (`_holdFrame`), by its timer. */
+  private _frameHeld: { id: number; fire: () => void } | null = null;
+
+  /**
+   * Hold a frame whose time has come where the window has yet to paint what
+   * the one before it changed, and say so: a browser paints between two
+   * frames, and what a paint starts or mounts — a transition, a widget for
+   * the focus — is there by a page's second. The window keeps a clock of its
+   * own, so on the display's grid alone the next frame came ahead of it. Held
+   * to `until` at most, since a window that is hidden paints nothing.
+   */
+  private _holdFrame(id: number, fire: () => void, until: number): boolean {
+    const view = this._seams.handle as
+      (HtmlHandle & Partial<HandleInternals>) | null;
+    const left = until - timerClock.now();
+    if (left < 1 || !view?.paintOwed?.()) return false;
+    this._frameHeld = { id, fire };
+    this._arm(id, fire, Math.ceil(left));
+    return true;
+  }
+
+  /** The window painted: the frame that waited for it goes on. */
+  framePainted(): void {
+    const held = this._frameHeld;
+    this._frameHeld = null;
+    const timer = held && this._timers.get(held.id);
+    if (!held || timer === undefined || timer === null) return;
+    timerClock.disarm(timer);
+    this._arm(held.id, held.fire, 0);
   }
 
   /** The order timers were armed in, which breaks a tie in when they are
@@ -17809,6 +17844,7 @@ export class DomHost {
           const times = fields as unknown as Record<string, number>;
           if (times[key]) times[key] = this.local(times[key]);
         }
+        fields.criticalCHRestart = this.local(fields.criticalCHRestart);
         return JSON.stringify(fields);
       },
     ],
@@ -21971,8 +22007,14 @@ export class DomHost {
         const frame = !!(bits & 8);
         const period = frame ? this._framePeriod() : 0;
         if (frame) ms = this._frameWait(period);
+        const until = timerClock.now() + period;
         const fire = () => {
-          if (frame) this._frameCame(period);
+          if (frame) {
+            if (this._holdFrame(id, fire, until)) return;
+            this._frameHeld = null;
+            this._frameCame(period);
+            this.onFrame?.();
+          }
           // an interval is armed again as it fires, from before its
           // callback runs, as Node arms one
           if (repeat) {
@@ -35963,9 +36005,13 @@ export class DomHost {
   clockFrom = 0;
 
   /** A time of this thread's clock as the realm's; 0, which says there was
-   *  no such time, stays 0, and no time comes to it. */
+   *  no such time, stays 0, and no time comes to it. To five microseconds,
+   *  as the realm reads its clock (`now`): taken off as it is, the origin
+   *  leaves a time the page had already a hair off the one it read. */
   local(at: number): number {
-    return at && this.clockFrom ? Math.max(at - this.clockFrom, 0.005) : at;
+    return at && this.clockFrom
+      ? Math.max(Math.floor((at - this.clockFrom) * 200 + 1e-3) / 200, 0.005)
+      : at;
   }
 
   /** A resource timing entry told, its times moved from `later` before this

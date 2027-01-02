@@ -634,6 +634,7 @@ export class ScriptRunner {
       arrival.referrerPolicy = () => this.host.documentReferrerPolicy();
     }
     this.host.onScrollsTold = this._scrollsTold;
+    this.host.onFrame = this._frameComes;
     // once the document has loaded: before then the pane's own move tells
     // it, as it did, and a scroll there and back as the parse runs is told
     // a frame after the page's first rendering updates, inside what the
@@ -2614,8 +2615,9 @@ export class ScriptRunner {
     // most one a frame: a page that draws for the scroll in a worker (a glass
     // panel over the text) was told a frame late, and its panel with it
     const wait = Math.max(0, this._scrollToldAt + FRAME_MS - Date.now());
-    this._scrollOwed = setTimeout(() => {
+    const tell = () => {
       this._scrollOwed = null;
+      this._tellScroll = null;
       if (this._disposed) return;
       this._scrollToldAt = Date.now();
       this._toldAt = this._byPage ? this._viewportAt() : null;
@@ -2626,6 +2628,7 @@ export class ScriptRunner {
       // user's scroll has snapped (CSSOM View 13.1, "scrollend")
       const end = () => {
         this._scrollEndOwed = null;
+        this._scrollEnd = null;
         if (this._disposed) return;
         if (this.host.scrollGestureOwed(null)) {
           this._scrollEndOwed = setTimeout(end, FRAME_MS);
@@ -2635,8 +2638,46 @@ export class ScriptRunner {
         this.engine.call('__scrollended', null);
       };
       this._scrollEndOwed = setTimeout(end, FRAME_MS);
-    }, wait);
+      // told in the frame that is coming, where one is
+      this._scrollEnd = { end, after: this._frames + 1 };
+    };
+    this._tellScroll = tell;
+    this._scrollOwed = setTimeout(tell, wait);
   }
+  /** The viewport's `scroll` that waits for its time, and its `scrollend`
+   *  with the frame it comes after. */
+  private _tellScroll: (() => void) | null = null;
+  private _scrollEnd: { end: () => void; after: number } | null = null;
+  /** The page's frames so far. */
+  private _frames = 0;
+  /**
+   * A frame of the page's comes: what a scroll owes is told by it, its
+   * `scroll` in the frame and its `scrollend` ahead of the next. A page waits
+   * for either by frames, and on a display faster than `FRAME_MS` two of them
+   * came before the timers did.
+   */
+  private readonly _frameComes = (): void => {
+    this._frames += 1;
+    const ends: (() => void)[] = [];
+    if (
+      this._scrollEndOwed &&
+      this._scrollEnd &&
+      this._scrollEnd.after < this._frames
+    ) {
+      clearTimeout(this._scrollEndOwed);
+      ends.push(this._scrollEnd.end);
+    }
+    for (const { timer, end, after } of this._elementScrollEnds.values()) {
+      if (after >= this._frames) continue;
+      clearTimeout(timer);
+      ends.push(end);
+    }
+    for (const end of ends) end();
+    if (this._scrollOwed && this._tellScroll) {
+      clearTimeout(this._scrollOwed);
+      this._tellScroll();
+    }
+  };
   private _scrollToldAt = -1e9;
   /** Whether the `scroll` owed is a page's own scroll's that the pane has
    *  not said yet, and where the viewport was as one such was told. */
@@ -2660,6 +2701,7 @@ export class ScriptRunner {
       this.host.shiftPainted();
       this.host.lazyFramesPainted();
       this.host.renderingMoved();
+      this.host.framePainted();
       this.host.othersPainted();
       // and the other windows of its group, whose observers may watch what
       // it draws (WPT's target-in-different-window)
@@ -2695,7 +2737,7 @@ export class ScriptRunner {
    *  `scroll` was told (`scrollsTold`), and a frame's document's. */
   private _elementScrollEnds = new Map<
     Element | Document,
-    ReturnType<typeof setTimeout>
+    { timer: ReturnType<typeof setTimeout>; end: () => void; after: number }
   >();
 
   /**
@@ -2731,7 +2773,7 @@ export class ScriptRunner {
     if (this._disposed) return;
     this._scrolledAt = Date.now();
     const owed = this._elementScrollEnds.get(target);
-    if (owed) clearTimeout(owed);
+    if (owed) clearTimeout(owed.timer);
     this._elementScrollEnds.delete(target);
     this.host.scrollPending(target);
     // a turn later, since a script's scroll is told from inside its op
@@ -2746,18 +2788,24 @@ export class ScriptRunner {
   private readonly _scrollsTold = (told: (Element | Document)[]): void => {
     for (const target of told) {
       const owed = this._elementScrollEnds.get(target);
-      if (owed) clearTimeout(owed);
+      if (owed) clearTimeout(owed.timer);
+      const wait = () =>
+        this._elementScrollEnds.set(target, {
+          timer: setTimeout(end, FRAME_MS),
+          end,
+          after: this._frames,
+        });
       // and not before the user's scroll of it has snapped
       const end = () => {
         if (this._disposed) return;
         if (this.host.scrollGestureOwed(target)) {
-          this._elementScrollEnds.set(target, setTimeout(end, FRAME_MS));
+          wait();
           return;
         }
         this._elementScrollEnds.delete(target);
         this.host.elementsScrolledEnd([target]);
       };
-      this._elementScrollEnds.set(target, setTimeout(end, FRAME_MS));
+      wait();
     }
   };
 
@@ -3030,7 +3078,9 @@ export class ScriptRunner {
     if (this._cssWake) clearTimeout(this._cssWake);
     if (this._scrollEndOwed) clearTimeout(this._scrollEndOwed);
     if (this._paintSeen) clearTimeout(this._paintSeen);
-    for (const owed of this._elementScrollEnds.values()) clearTimeout(owed);
+    for (const { timer } of this._elementScrollEnds.values()) {
+      clearTimeout(timer);
+    }
     for (const seat of this._seats.values()) {
       seat.runner.dispose(null, false, gone);
     }

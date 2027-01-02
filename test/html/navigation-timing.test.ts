@@ -10,6 +10,8 @@ import { act, cleanup, renderX11 } from 'react-x11/test';
 import { Html, preloadHtmlScripts } from '../../src/html/index.js';
 import type { ResourceClock } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { DomHost } from '../../src/html/scripts/host.js';
+import { mulberry32 } from '../mulberry32.js';
 import { scriptedPage } from './harness.js';
 
 afterEach(cleanup);
@@ -106,6 +108,7 @@ test('the navigation entry and performance.timing say what the host timed the do
   // what `HtmlNetwork.document` stamps: a same-origin redirect, then the page
   const timing: ResourceClock = {
     start: 1,
+    restarted: 1.5,
     hops: [
       {
         url: 'https://example.test/old',
@@ -133,7 +136,7 @@ test('the navigation entry and performance.timing say what the host timed the do
         "addEventListener('load', function () { setTimeout(function () {" +
         "  var e = performance.getEntriesByType('navigation')[0], t = performance.timing;" +
         "  console.log('out ' + JSON.stringify([e.fetchStart, e.requestStart, e.responseStart, e.responseEnd, e.redirectCount, e.redirectStart, e.redirectEnd, e.nextHopProtocol, e.encodedBodySize, e.secureConnectionStart," +
-        '    t.fetchStart - t.navigationStart, t.responseEnd - t.navigationStart, t.secureConnectionStart - t.navigationStart, performance.navigation.redirectCount, typeof window.frameNav === "number" ? window.frameNav : "none"]))' +
+        '    t.fetchStart - t.navigationStart, t.responseEnd - t.navigationStart, t.secureConnectionStart - t.navigationStart, performance.navigation.redirectCount, e.criticalCHRestart, Number.isInteger(t.fetchStart), typeof window.frameNav === "number" ? window.frameNav : "none"]))' +
         '}, 0) });' +
         '</script></body></html>',
       partial: false,
@@ -168,6 +171,10 @@ test('the navigation entry and performance.timing say what the host timed the do
     11,
     4,
     1,
+    // a restart for a critical client hint is on the same clock
+    0.5,
+    // the older interface's times are whole milliseconds
+    true,
     // the frame's document came in no fetch of the host's
     0,
   ]);
@@ -204,4 +211,15 @@ test('performance.now() counts from the document’s own time origin, in the pag
   const host = performance.timeOrigin + performance.now();
   assert.ok(Math.abs(host - absolute) < 1000, `${absolute} against ${host}`);
   assert.deepEqual([later, stamped, response], [true, true, true]);
+});
+
+test('a time the page read comes back from the host the time it was', () => {
+  const random = mulberry32(1);
+  for (let i = 0; i < 2000; i += 1) {
+    const clockFrom = random() * 1e5;
+    // `performance.now()` is to five microseconds
+    const read = Math.ceil(random() * 1e6) / 200;
+    const back = DomHost.prototype.local.call({ clockFrom }, read + clockFrom);
+    assert.equal(back, read);
+  }
 });

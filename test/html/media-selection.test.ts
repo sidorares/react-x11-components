@@ -286,6 +286,17 @@ test('what a media element fetches is a resource timing entry of its own name, o
   ]);
 });
 
+test('a source that arrives at once still tells progress, however young the document', async () => {
+  const told = await page(
+    `<script>${OUT}
+       var v = document.createElement('video'), seen = [];
+       v.onprogress = function () { seen.push('progress'); };
+       v.oncanplaythrough = function () { out(seen); };
+       v.src = 'clip.mp4'; document.body.append(v);</script>`,
+  );
+  assert.deepEqual(told, ['progress']);
+});
+
 test("a cue's enter is told before its exit where both fall at one time, a cue that ends before it starts among them", async () => {
   // HTML 4.8.11.8, "time marches on", step 13: by time, then by the cues'
   // order, then enter before exit (WPT's track-cue-negative-duration)
