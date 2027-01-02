@@ -66029,6 +66029,8 @@ export function installDom(
       /** Whether it went on to another document, whose arrival leaves its
        *  promises as they are (`__unload`). */
       away?: boolean;
+      /** The link or the form that started it, where it is. */
+      source: Any;
     } | null;
     /** The `navigate` event of the navigation that last left the document,
      *  whose restore callbacks a document shown again runs. */
@@ -67227,7 +67229,7 @@ export function installDom(
    *  element `:navigation-source` matches (CSS Navigation 1): its
    *  `sourceElement`, from the `navigate` event until it ends, or none. */
   const tellSource = (s: Session): void => {
-    const el = s.ongoing?.event?.sourceElement ?? null;
+    const el = s.ongoing?.source ?? null;
     if ((toldSources.get(s) ?? null) === el) return;
     toldSources.set(s, el);
     call('navigationSource', el ? el._id : 0);
@@ -67323,6 +67325,19 @@ export function installDom(
     downloadRequest?: string | null;
   }
 
+  /** The link a click on a `<use>` follows, which that `<use>` draws a copy
+   *  of, while it is followed. */
+  let copiedLink: { use: Any; link: Any } | null = null;
+  /** What an event says a navigation's source is: as the document sees it,
+   *  the host of a shadow tree it is in, or the `<use>` whose shadow tree
+   *  has the copy of it that was clicked. */
+  const sourceSeen = (el: Any): Any =>
+    el &&
+    retargetTo(
+      copiedLink?.link === el ? copiedLink!.use : el,
+      el.ownerDocument ?? document,
+    );
+
   /**
    * Fire `navigate` for a navigation and, where it goes on in the document,
    * do it (HTML 7.2.6.10, "inner navigate event firing algorithm"): an
@@ -67391,7 +67406,7 @@ export function installDom(
         signal: controller.signal,
         info: params.info,
         userInitiated: !!params.userInitiated,
-        sourceElement: params.sourceElement ?? null,
+        sourceElement: sourceSeen(params.sourceElement ?? null),
         formData: params.formData ?? null,
         downloadRequest:
           params.downloadRequest !== undefined ? params.downloadRequest : null,
@@ -67400,7 +67415,13 @@ export function installDom(
     event._sameDocument = params.sameDocument;
     event._foreign = new URL(params.url).origin !== new URL(from.url).origin;
     const tracker = params.tracker ?? null;
-    s.ongoing = { controller, tracker, event, transition: null };
+    s.ongoing = {
+      controller,
+      tracker,
+      event,
+      transition: null,
+      source: params.sourceElement ?? null,
+    };
     tellSource(s);
     s.focusChanged = false;
     noteBusy(s);
@@ -67506,7 +67527,7 @@ export function installDom(
       const results: Any[] = [];
       for (const handler of event._intercepts) {
         try {
-          results.push(handler());
+          results.push(runnable(handler)());
         } catch (error) {
           results.push(Promise.reject(error));
         }
@@ -67569,7 +67590,7 @@ export function installDom(
     const waiting: Any[] = [];
     for (const handler of event._precommits) {
       try {
-        waiting.push(handler(precommit));
+        waiting.push(runnable(handler)(precommit));
       } catch (error) {
         waiting.push(Promise.reject(error));
       }
@@ -67592,6 +67613,19 @@ export function installDom(
       return;
     }
     if (!scrollToFragment(s.ctx.doc(), url)) s.ctx.scrollTo(0, 0);
+  };
+
+  /** A page's callback, which is refused where the document of the window
+   *  that made it is no longer fully active (Web IDL 3.11, "invoke a callback
+   *  function"): one that answers a promise rejects, and is never run. */
+  const runnable = (callback: Any): Any => {
+    if (!callbackRuns(callback)) {
+      throw new DOMException(
+        'The provided callback is no longer runnable.',
+        'InvalidStateError',
+      );
+    }
+    return callback;
   };
 
   /** WebIDL's "wait for all": `success` once every one of `values` has
@@ -67643,6 +67677,10 @@ export function installDom(
     );
   };
 
+  /** How many entries a navigable's session history has, as in every
+   *  browser. */
+  const HISTORY_ENTRIES = 50;
+
   /** The current entry made another, or put in place of it, by a
    *  same-document navigation (HTML 7.4.6.2, "URL and history update
    *  steps"), and `currententrychange` told. */
@@ -67676,6 +67714,11 @@ export function installDom(
       s.entries.push(entry);
       s.index = s.entries.length - 1;
       others = jointPush(s, entry);
+      // a history has room for so many, and the oldest goes to make it
+      while (s.entries.length > HISTORY_ENTRIES) {
+        dropped.push(s.entries.shift()!);
+        s.index -= 1;
+      }
     } else {
       dropped = [old];
       s.entries[s.index] = entry;
@@ -68964,8 +69007,15 @@ export function installDom(
         );
         return;
       }
-      // the entry it went to is the one shown already: nothing to take
-      if (target === currentOf(s)) return;
+      // the entry it went to is the one shown already, a traversal before this
+      // one having gone there: nothing to take, and what a method of its own
+      // handed back is not left waiting
+      if (target === currentOf(s)) {
+        tracker?.fail(
+          new DOMException('The navigation was aborted.', 'AbortError'),
+        );
+        return;
+      }
       // a frame whose document runs in a realm of its own has the page's
       // realm say what the step moves, which a sandbox may not let it move
       // (`stepAllowed`): nothing is told of it, and the promises reject
@@ -83362,8 +83412,18 @@ export function installDom(
             !e.scrolls && path.find((at) => at.matches('a[href], area[href]'));
           // and one that is being edited goes nowhere, here or by the host
           // (WPT's anchor-contenteditable-navigate)
-          if (anchor && (anchor.isContentEditable || !followLink(anchor, true)))
-            return false;
+          if (anchor && anchor !== target && anchor === path[0]) {
+            copiedLink = { use: target, link: anchor };
+          }
+          try {
+            if (
+              anchor &&
+              (anchor.isContentEditable || !followLink(anchor, true))
+            )
+              return false;
+          } finally {
+            copiedLink = null;
+          }
         }
         return go;
       }
