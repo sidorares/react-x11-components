@@ -3561,6 +3561,7 @@ const HELD_MAX = 4096;
  *  timer, by its id, the rendering steps, a scroll, the context's queue. */
 const HELD_ONCE = new Set([
   '__timer',
+  '__again',
   '__rendering',
   '__scrolled',
   '__scrollended',

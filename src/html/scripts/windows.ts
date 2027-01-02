@@ -100,6 +100,9 @@ export interface FramesAcross {
 /** What `installDom` has of this. */
 export interface WindowInternals {
   open(url: unknown, target: unknown, features: unknown): unknown;
+  /** `win`, which `open` handed back, was opened by the window of a frame
+   *  of this realm's. */
+  openedBy(win: unknown, by: unknown): void;
   close(): void;
   focus(): void;
   /** Whether this window has closed, or is closing. */
@@ -179,6 +182,8 @@ export function installWindows(deps: WindowDeps): WindowInternals {
   /** Each proxy's number, for a window read through another realm: the one
    *  object a page compares (`seen`). */
   const proxied = new WeakMap<object, number>();
+  /** The windows of this realm's frames that opened one, by its number. */
+  const openers = new Map<number, Any>();
   /** The windows closing or closed, whose `closed` is true from the moment
    *  `close()` is called, and those discarded. */
   const closing = new Set<number>();
@@ -322,6 +327,11 @@ export function installWindows(deps: WindowDeps): WindowInternals {
             return null;
           }
           if (key === 'length') return 0;
+        }
+        // opened by the window of a frame of this realm's, which is its
+        // opener here as long as it has one
+        if (key === 'opener' && value && openers.has(id)) {
+          return openers.get(id);
         }
         if (
           typeof key !== 'string' ||
@@ -652,6 +662,10 @@ export function installWindows(deps: WindowDeps): WindowInternals {
 
   return {
     open,
+    openedBy(win, by) {
+      const id = proxied.get(win as object);
+      if (id && id !== selfId && !openers.has(id)) openers.set(id, by);
+    },
     openPictureInPicture(
       width: number,
       height: number,

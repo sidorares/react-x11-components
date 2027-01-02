@@ -514,7 +514,9 @@ const BASE_DROPDOWN_DECLARATIONS = {
   active: BASE_DROPDOWN(
     'background-color: color-mix(currentColor 20%, transparent);',
   ),
-  disabled: BASE_DROPDOWN('color: color-mix(currentColor 50%, transparent);'),
+  disabled: BASE_DROPDOWN(
+    'color: color-mix(currentColor 50%, transparent); cursor: not-allowed;',
+  ),
 };
 
 const SHUT_PICKER = parseDeclarations('display: none;');
@@ -15548,6 +15550,7 @@ export class Cascade {
       !style.styledControl &&
       style.appearance !== 'none' &&
       tagOf(el) === 'select' &&
+      !BASE_SELECTS.has(el) &&
       isDropDown(el) &&
       !isMultiple(el)
     ) {

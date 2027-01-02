@@ -865,6 +865,9 @@ if (/^(blob|data):/i.test(init.url) || init.service) {
 // and its owner's embedder policy, which one fetched has from its response
 // instead (`importScript`)
 host.embedderPolicy = init.embedder ?? 'unsafe-none';
+// and its owner's isolation policy, which its own response says nothing of
+host.isolationPolicy = init.isolating?.policy ?? 'unsafe-none';
+host.isolationReporting = init.isolating?.reporting ?? null;
 // and its owner's Document Policy, the same way
 host.profiles = !!init.profiles && /^(blob|data):/i.test(init.url);
 // and its owner's insecure requests policy, whatever its own says

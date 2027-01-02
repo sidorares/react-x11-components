@@ -58,7 +58,11 @@ import {
   sniffDocumentEncoding,
   sniffXmlEncoding,
 } from './encoding.js';
-import type { CookieJar, CookieJarOptions } from './cookies.js';
+import type {
+  CookieJar,
+  CookieJarOptions,
+  CookiePartition,
+} from './cookies.js';
 import type { HtmlClientHints, HtmlClientHintValues } from './client-hints.js';
 import { NetworkErrorLog } from './network-error-logging.js';
 import type { NetworkOutcome } from './network-error-logging.js';
@@ -1791,7 +1795,8 @@ export class HtmlNetwork {
      *  from its host, which asked with the credentials apart. */
     authenticate = false,
   ): Promise<ResponseLike> {
-    const jar = cookies?.credentials === 'omit' ? null : this._cookies;
+    const jar =
+      cookies?.credentials === 'omit' ? null : (metadata?.jar ?? this._cookies);
     const carrying = jar && cookies ? { jar, cookies } : null;
     if (!carrying && !hops && !cors && !metadata && !nextHop && !authenticate) {
       return this._send(url, {
@@ -2553,7 +2558,10 @@ export class HtmlNetwork {
     }
     // nor is a sandbox's the site's: what it was answered with, cookies and
     // all, is kept apart, and what the site's own pages were is none of it
-    const key = this._keyOf(url, page, cors, opaque, !!asker.credentialless);
+    const apart = asker.cookiePartition;
+    const key =
+      this._keyOf(url, page, cors, opaque, !!asker.credentialless) +
+      (apart ? ` partition ${apart.nonce}` : '');
     // only what goes to a server is sent with header fields, and a
     // `data:` URL of megabytes is not parsed again to make them
     // under the policy its element or its document says (Referrer Policy)
@@ -2633,6 +2641,7 @@ export class HtmlNetwork {
                   ? { credentialless: true }
                   : null),
                 ...(asker.clientHints && { hints: asker.clientHints }),
+                ...(apart && { jar: apart.jar as CookieJar }),
               },
               asker.nextHop,
               clock,
@@ -2807,21 +2816,27 @@ export class HtmlNetwork {
   ): Promise<Loaded> {
     if (cors) return loaded;
     const origin = asker.opaqueOrigin ? 'null' : originOf(asker.client ?? page);
-    return loaded.then((answer) =>
-      'fetched' in answer &&
-      answer.fetched.headers &&
-      corpBlocked(
+    return loaded.then((answer) => {
+      if (!('fetched' in answer) || !answer.fetched.headers) return answer;
+      const { url, headers } = answer.fetched;
+      if (asker.onOpaque && originOf(url) !== origin) {
+        const policy = headers.find(
+          ([name]) => name.toLowerCase() === 'cross-origin-resource-policy',
+        );
+        asker.onOpaque(url, policy?.[1] ?? null);
+      }
+      return corpBlocked(
         origin,
-        answer.fetched.url,
-        answer.fetched.headers,
+        url,
+        headers,
         (host) => this._siteOf(`https://${host}/`) ?? host,
         // the document's embedder policy stands in where the response
         // names none (Fetch 3.7, step 4)
         asker.requireCorp ? 'require-corp' : 'unsafe-none',
       )
         ? { refused: true }
-        : answer,
-    );
+        : answer;
+    });
   }
 
   /** Put a body in the cache that arrived some other way — a document that
@@ -3608,6 +3623,9 @@ export class HtmlNetwork {
       /** Whether its document has storage access
        *  (`FetchRequest.storageAccess`). */
       storageAccess?: boolean;
+      /** The jar its cookies are in, in place of the network's
+       *  (`FetchRequest.cookiePartition`). */
+      cookiePartition?: CookiePartition;
       /** A shared worker's that has only `SameSite=None` cookies
        *  (`FetchRequest.sameSiteCookies`). */
       sameSiteCookies?: 'none';
@@ -3902,6 +3920,9 @@ export class HtmlNetwork {
               ? { referrer, referrerPolicy }
               : {}),
             ...(request.clientHints && { hints: request.clientHints }),
+            ...(request.cookiePartition && {
+              jar: request.cookiePartition.jar as CookieJar,
+            }),
           },
           request.nextHop ?? null,
         );
@@ -4095,7 +4116,7 @@ export class HtmlNetwork {
           // a broken image, as one that failed to load
           return null;
         }
-        return resourceResult(
+        const result = resourceResult(
           fetched,
           kind,
           request.quirks ? page : null,
@@ -4107,6 +4128,14 @@ export class HtmlNetwork {
             (kind === 'stylesheet' &&
               request.element.attribs.crossorigin !== undefined),
         );
+        // what a `<style>` imports that is no sheet by its type is one with
+        // no rules, and the element loads all the same, as Blink has it
+        // (WPT's style-load-after-mutate)
+        return !result &&
+          kind === 'stylesheet' &&
+          request.element.name === 'style'
+          ? { kind, text: '' }
+          : result;
       });
     };
   }

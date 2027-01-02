@@ -9,6 +9,7 @@
  * Pure, and imported by `network.ts`, which every request goes through: no
  * host and no realm.
  */
+import type { CookieJar } from './cookies.js';
 import type { ReferrerPolicy } from './referrer.js';
 import type { UrlClass, UrlLike } from './scripts/platform.js';
 
@@ -43,6 +44,9 @@ export interface FetchMetadata {
    *  follows its redirects itself: the URL it is made from, null for none.
    *  Absent, the `Referer` its header fields carry is sent as it is. */
   referrer?: string | null;
+  /** The jar its cookies are in, in place of the network's: a credentialless
+   *  iframe's (`CookiePartition`). */
+  jar?: CookieJar;
   /** The policy that is worked out under, which a redirect's
    *  `Referrer-Policy` changes from there on. */
   referrerPolicy?: ReferrerPolicy;

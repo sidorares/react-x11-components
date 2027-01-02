@@ -140,6 +140,7 @@ export interface SessionInitiator {
   readonly creatorDocument: object | null;
   readonly csp: unknown;
   readonly embedderPolicy: unknown;
+  readonly isolationPolicy: unknown;
   readonly referrerPolicy: string;
 }
 

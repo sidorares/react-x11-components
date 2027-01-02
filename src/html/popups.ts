@@ -223,6 +223,8 @@ export function popupRequested(tokens: Map<string, string>): boolean {
   if (tokens.size === 0) return false;
   const popup = tokens.get('popup');
   if (popup !== undefined) return featureBoolean(popup);
+  // a split view beside its opener is a tab where a host shows none
+  if (featureSet(tokens, 'split', false)) return false;
   if (
     !featureSet(tokens, 'location', false) &&
     !featureSet(tokens, 'toolbar', false)

@@ -5055,6 +5055,8 @@ class Handler extends TreeHandler {
     context: number,
   ): number | null {
     const name = attribs.for;
+    // one with a `src` is patched by what its fetch brings (`patchTarget`)
+    if (attribs.src !== undefined) return null;
     if (!name || !this.patching || this.tagStack.length > MAX_DEPTH) {
       return null;
     }
@@ -7178,32 +7180,37 @@ class DocumentParser extends Parser {
       this.oncdata(start + CDATA_OPEN.length, endIndex, 0);
       return;
     }
-    if (offset === 0 && this._markerAt(start, endIndex)) return;
+    if (offset === 0 && this._instructionAt(start, endIndex)) return;
     this._comment(() => super.oncomment(start, endIndex, offset));
   }
 
-  /** A bogus comment `<?` opened that is a declarative partial update's
-   *  marker, made the processing instruction it is (WICG's declarative
-   *  partial updates: `<?start name>`, `<?end>`, `<?marker name>`, their
-   *  targets in this case alone). Any other stays a comment, as HTML has
-   *  it. */
-  private _markerAt(start: number, endIndex: number): boolean {
+  /** What `<?` opened, made the processing instruction it is where a target
+   *  follows (HTML 13.2.5, the "processing instruction open" state): a
+   *  letter or `_`, then those, digits and `-`, up to white space, a `?` or
+   *  the end, and no `xml` or `xml-stylesheet`. Any other is a bogus
+   *  comment. */
+  private _instructionAt(start: number, endIndex: number): boolean {
     const self = this as unknown as ParserInternals & {
       getSlice(start: number, end: number): string;
     };
     let value: string;
+    let ended: boolean;
     try {
       if (self.getSlice(start - 1, start + 1) !== '<?') return false;
       value = self.getSlice(start + 1, endIndex);
+      ended = self.getSlice(endIndex, endIndex + 1) !== '>';
     } catch {
       return false;
     }
-    const target = MARKER_PI.exec(value)?.[1];
+    const target = HTML_PI.exec(value)?.[1];
+    // one the input ends in is nothing at all
+    if (ended && (target || !value)) return true;
     if (!target) return false;
     const data = value
       .slice(target.length)
       .replace(/\?$/, '')
-      .replace(/^[\t\n\f\r ]+/, '');
+      .replace(/^[\t\n\f\r ]+/, '')
+      .replace(/\0/g, '\uFFFD');
     this._comment(() => {
       const cbs = self.cbs as unknown as {
         onprocessinginstruction(name: string, data: string): void;
@@ -7955,8 +7962,7 @@ class DocumentParser extends Parser {
         this._framesetOk = false;
         return;
       case 'input':
-        if (this._holder === 'select') return;
-        if (this._inScope('select') >= 0) this._popTo('select');
+        // in a `<select>` as anywhere else (whatwg/html#12050)
         this._reconstruct();
         this._insert(name, attribs);
         this._pop();
@@ -9468,9 +9474,9 @@ function decodeEntities(value: string): string | null {
   return bad ? null : text;
 }
 
-/** The target of a processing instruction a declarative partial update
- *  is marked with, at the start of its value. */
-const MARKER_PI = /^(start|end|marker)(?=[\t\n\f\r ?]|$)/;
+/** A processing instruction's target in HTML, at the start of its value. */
+const HTML_PI =
+  /^(?!xml(?:-stylesheet)?(?![\w-]))([a-z_][\w-]*)(?=[\t\n\f\r ?]|$)/i;
 
 /** A processing instruction's target, or '' for any other node. */
 function piTarget(node: AnyNode): string {
@@ -9510,6 +9516,7 @@ function isPatchTemplate(node: AnyNode | undefined | null): boolean {
     node instanceof Element &&
     node.name === 'template' &&
     !!node.attribs.for &&
+    !('src' in node.attribs) &&
     !('is' in node.attribs) &&
     (node.namespace === undefined || node.namespace === HTML_NAMESPACE)
   );
@@ -9550,6 +9557,26 @@ function findPatchMarkers(
     }
   }
   return null;
+}
+
+/** What a `<template for src>` patches with what it fetches: its markers and
+ *  the element they are in, which is HTML's, or null for none. Straight in
+ *  the body it patches the head too, as one the parser patches with does. */
+export function patchTarget(
+  template: Element,
+): { parent: Element; start: ChildNode; end: ChildNode | null } | null {
+  const name = template.attribs.for;
+  if (!name || 'is' in template.attribs || !template.parent) return null;
+  const at = template.parent;
+  const scope =
+    at instanceof Element && at.name === 'body' && at.parent ? at.parent : at;
+  const markers = findPatchMarkers(scope, name);
+  const parent = markers?.start.parent;
+  return markers &&
+    parent instanceof Element &&
+    namespaceOf(parent) === HTML_NAMESPACE
+    ? { parent, ...markers }
+    : null;
 }
 
 /** A script copied a node, which may hold a marker where there are any. */

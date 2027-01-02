@@ -94,6 +94,35 @@ test('a document that arrives a character at a time is the tree it would be whol
   assert.match(shape(chunked), /x\.dtd/);
 });
 
+test('a <? with a target is a processing instruction, any other a comment, and one the input ends in nothing', () => {
+  const read = (markup: string): string =>
+    parseFragment(markup)
+      .map((n) => {
+        const { type, name, data } = n as unknown as Record<string, string>;
+        return type === 'directive' ? `pi ${name}|${data}` : `${type} ${data}`;
+      })
+      .join(',');
+  for (const [markup, expected] of [
+    ['<?foo  bar ?>', 'pi ?foo|bar '],
+    ['<?foo?>', 'pi ?foo|'],
+    ['<?foo??>', 'pi ?foo|?'],
+    ['<?_Foo-2 a\0b>', 'pi ?_Foo-2|a\uFFFDb'],
+    ['<?xmlfoo?>', 'pi ?xmlfoo|'],
+    ['<?XML x?>', 'comment ?XML x?'],
+    ['<?xml-stylesheet x?>', 'comment ?xml-stylesheet x?'],
+    ['<? foo?>', 'comment ? foo?'],
+    ['<?f=oo?>', 'comment ?f=oo?'],
+    ['<??>', 'comment ??'],
+    ['x<?', 'text x'],
+    ['x<?foo', 'text x'],
+    ['x<?foo bar?', 'text x'],
+    ['x<?#', 'text x,comment ?#'],
+    ['x<? ', 'text x,comment ? '],
+  ]) {
+    assert.equal(read(markup), expected, markup);
+  }
+});
+
 test('a source that is not an extension re-parses', () => {
   const source = new HtmlSource();
   source.setSource('<p>one</p>', false);
@@ -1722,8 +1751,8 @@ test('a form control closes no other form control', () => {
 
 test('a <select>, an <option> and a <button> close what HTML’s rules for each say', () => {
   holds([
-    ['<select><input>x', 'select() input() x'],
-    ['<select><div><input>x', 'select(div()) input() x'],
+    ['<select><input>x', 'select(input() x)'],
+    ['<select><div><input>x', 'select(div(input() x))'],
     ['<select><select>x', 'select() x'],
     ['<select><div><select>x', 'select(div()) x'],
     ['<select><button>x<select>y', 'select(button(x)) y'],

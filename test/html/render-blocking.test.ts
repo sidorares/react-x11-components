@@ -216,6 +216,32 @@ for (const [what, open, close] of [
   });
 }
 
+for (const [what, script] of [
+  [
+    'for the top of the document waits for the end of the parse',
+    "const link = document.createElement('link'); link.rel = 'expect'; link.blocking = 'render'; link.href = '#'; document.head.append(link);",
+  ],
+  [
+    'moved into a shadow tree goes on waiting',
+    "const link = document.createElement('link'); link.rel = 'expect'; link.blocking = 'render'; link.href = '#last';" +
+      "const host = document.createElement('div'); host.attachShadow({ mode: 'open' }); document.head.append(host, link); host.shadowRoot.moveBefore(link, null);",
+  ],
+]) {
+  test(`an expect link ${what}`, async () => {
+    const held = new Held();
+    const doc = await hosted(
+      `<html id="root"><head><script>${NOTE}${script}` +
+        "requestAnimationFrame(function () { note('raf:' + !!document.getElementById('last')) });" +
+        '</script></head><body><script src="held.js"></script><p id="last">last</p></body></html>',
+      { held, heldUrls: [HELD] },
+    );
+    await settle(100);
+    assert.equal(doc.log(), '', 'no frame before it is met');
+    await held.release(HELD);
+    assert.equal(await logOf(doc, (l) => l.includes('raf')), 'raf:true');
+  });
+}
+
 test('an expect link the parser meets in the body blocks nothing', async () => {
   const held = new Held();
   const doc = await hosted(

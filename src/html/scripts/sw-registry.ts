@@ -57,7 +57,7 @@ import {
 import type { ResourceKind } from '../network.js';
 import type { ResourceResult } from '../resources.js';
 import type { CorsMode } from '../url.js';
-import { joinBytes, wholeBytes } from './host.js';
+import { joinBytes, partitionOfKey, wholeBytes } from './host.js';
 import {
   corpBlocked,
   corsAllows,
@@ -223,7 +223,7 @@ export interface ServiceClientSeams {
   mayConnect?(url: string): boolean;
   /** Whether another origin's `no-cors` response is kept from it
    *  (`DomHost.corpRefuses`). */
-  corpRefuses?(corp: OpaqueCorp, destination: string, asked: string): boolean;
+  corpRefuses?(corp: OpaqueCorp, destination: string, asked?: string): boolean;
 }
 
 interface Version {
@@ -484,12 +484,10 @@ export class ServiceClient {
       .then((response) => {
         // another origin's, which the worker could have and this client may
         // not (Fetch 4.3, "HTTP fetch", the cross-origin resource policy
-        // check of a response a service worker answered with)
+        // check of a response a service worker answered with). A report names
+        // what the worker asked for, which need not be what it was asked
         const corp = response?.type === 'opaque' ? response.corp : undefined;
-        if (
-          corp &&
-          this.seams.corpRefuses?.(corp, request.destination ?? '', request.url)
-        ) {
+        if (corp && this.seams.corpRefuses?.(corp, request.destination ?? '')) {
           void response!.chunks?.[Symbol.asyncIterator]().return?.();
           throw new TypeError('Failed to fetch: Cross-Origin-Resource-Policy.');
         }
@@ -1103,9 +1101,10 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       fetch: (request, signal, thread) => {
         const version =
           thread === undefined ? null : this._byThread.get(thread);
+        const apart = version && partitionOfKey(version.registration.key);
         return this._network(
           version?.registration.scope ?? '',
-          request,
+          apart ? { ...request, cookiePartition: apart } : request,
           signal,
         );
       },
@@ -2435,7 +2434,28 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     signal: AbortSignalLike,
     event: () => Promise<FetchResponse | null>,
   ): Promise<FetchResponse | null> {
-    const network = this._network(version.registration.scope, request, signal);
+    const from = originOf(version.registration.scope);
+    const far = request.mode === 'no-cors' && originOf(request.url) !== from;
+    const credentials =
+      far && request.credentialless ? 'omit' : request.credentials;
+    const network = this._network(
+      version.registration.scope,
+      { ...request, credentials },
+      signal,
+    ).then((response): FetchResponse => {
+      // what its client may read of it: nothing of another origin's that no
+      // CORS asked for, which its policies hold all the same (`corp`)
+      const url = response.url || request.url;
+      if (!far && originOf(url) === from) return { ...response, type: 'basic' };
+      if (request.mode !== 'no-cors') return response;
+      const policy = headerIn(response.headers, 'cross-origin-resource-policy');
+      const credentialed = credentials === 'include';
+      return {
+        ...response,
+        type: 'opaque',
+        corp: { url, policy, credentialed },
+      };
+    });
     // a network error is the worker's turn to answer, and nobody's to hear
     network.catch(() => {});
     return new Promise<FetchResponse | null>((resolve, reject) => {

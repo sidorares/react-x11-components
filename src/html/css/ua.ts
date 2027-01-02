@@ -587,7 +587,7 @@ select:-rx-base-dropdown:disabled {
 }
 select:-rx-base-dropdown > button:first-child { all: unset; display: contents; }
 select:-rx-base-dropdown::picker-icon {
-  content: counter(-rx-picker-icon, disclosure-open);
+  content: counter(fake-counter-name, disclosure-open);
   display: block; margin-inline-start: auto;
 }
 select:-rx-base-dropdown::picker(select) {
@@ -611,7 +611,7 @@ select:-rx-base-picker::picker(select) { color: CanvasText; }
    every tick of a radio in the document */
 option:-rx-base-option:not(:-rx-option-selected)::checkmark { visibility: hidden; }
 optgroup:-rx-base-option legend {
-  padding-inline: 0.5em; min-block-size: 1lh; font-weight: bolder;
+  padding-inline: 0.5em; min-block-size: 1lh;
 }
 select:enabled optgroup:-rx-base-option:disabled legend {
   color: color-mix(currentColor 50%, transparent);
@@ -636,8 +636,11 @@ button, input[type=button], input[type=submit], input[type=reset],
   color: ButtonText;
   text-align: center;
 }
-/* an input button's label is one line, which it does not wrap */
-input[type=button], input[type=submit], input[type=reset] { white-space: pre; }
+/* an input button's label is one line, which it does not wrap, and is cut
+   at its edge */
+input[type=button], input[type=submit], input[type=reset] {
+  white-space: pre; overflow: clip;
+}
 button[disabled], input[type=button][disabled], input[type=submit][disabled],
 input[type=reset][disabled], ::scroll-button(*):disabled { color: GrayText; }
 /* HTML's (15.3.13): a groove in the system's face colour, and as wide as

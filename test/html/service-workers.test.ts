@@ -1456,6 +1456,39 @@ Promise.all(['/direct', '/cached', '/refused', '/other'].map(function (path) {
   assert.ok(!site.asked.includes('/cached'), 'nor of what the cache had');
 });
 
+test('what the network wins of a race is opaque where it is another origin’s, and the page’s own where it is its', async (t) => {
+  if (
+    typeof (globalThis as { URLPattern?: unknown }).URLPattern !== 'function'
+  ) {
+    t.skip('this runtime has no URLPattern');
+    return;
+  }
+  const other = await serve({ '/far': ['text/plain', 'far'] }, t);
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': `<!doctype html><p id="out"></p><script>
+Promise.all(['/near', ${JSON.stringify(other.url('/far'))}].map(function (url) {
+  return fetch(url, { mode: 'no-cors' }).then(function (r) { return r.type + ' ' + r.status; }, String);
+})).then(function (texts) {
+  document.getElementById('out').textContent = texts.join(' | ');
+});
+</script>`,
+      '/near': ['text/plain', 'near'],
+      '/sw.js': `self.addEventListener('install', function (e) {
+        e.waitUntil(e.addRoutes({ condition: { requestMode: 'no-cors' }, source: 'race-network-and-fetch-handler' }));
+      });
+      self.addEventListener('fetch', function () {});`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(await page.text('out'), 'basic 200 | opaque 0');
+});
+
 test('a module worker imports a JSON and a text module statically, and nothing with import()', async (t) => {
   const site = await serve(
     {
@@ -2799,9 +2832,16 @@ test("another origin's opaque answer a service worker gives a page is refused by
         }));
       });`,
       '/page': `<!doctype html><p id="out"></p><script>
+        var told = [];
+        var hear = function (all) { told = told.concat(all.map(function (r) { return r.body.blockedURL; })); };
+        var watch = new ReportingObserver(hear);
+        watch.observe();
         Promise.all(['/via/plain', '/via/open', '/via/plain?kept', '/via/open?kept'].map(function (url) {
           return fetch(url, { mode: 'no-cors' }).then(function (r) { return r.type; }, function (e) { return e.name; });
-        })).then(function (said) { document.getElementById('out').textContent = said.join(' '); });
+        })).then(function (said) {
+          hear(watch.takeRecords());
+          document.getElementById('out').textContent = said.concat(told).join(' ');
+        });
         </script>`,
     },
     t,
@@ -2815,7 +2855,12 @@ test("another origin's opaque answer a service worker gives a page is refused by
   const held = await show(site.url('/page'), network, keeper, {
     headers: [['cross-origin-embedder-policy', 'require-corp']],
   });
-  assert.equal(await held.text('out'), 'TypeError opaque TypeError opaque');
+  // and its reports name what the worker asked for, not what it was asked
+  // (WPT's reporting-cached-and-service-worker-responses)
+  assert.equal(
+    await held.text('out'),
+    `TypeError opaque TypeError opaque ${other}plain ${other}plain`,
+  );
 });
 
 test("a service worker under require-corp imports no script of another origin's that names no Cross-Origin-Resource-Policy", async (t) => {
