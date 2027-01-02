@@ -323,9 +323,12 @@ export type {
 export type {
   HtmlBluetooth,
   HtmlBluetoothAdvertisement,
+  HtmlBluetoothAttribute,
+  HtmlBluetoothCharacteristic,
   HtmlBluetoothConnection,
   HtmlBluetoothConnectionEvents,
   HtmlBluetoothDevice,
+  HtmlBluetoothProperty,
   HtmlBluetoothRequest,
 } from './bluetooth.js';
 export type {

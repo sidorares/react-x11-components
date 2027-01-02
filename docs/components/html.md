@@ -6918,14 +6918,17 @@ const bluetooth = {
 No Bluetooth library is behind it, and none is bundled: an adapter for one is the application's.
 Without one, `getAvailability()` is false and `requestDevice()` finds no adapter (`NotFoundError`).
 
-What a page has so far is choosing a device, the devices it was given before, and connecting to one.
-Services, characteristics and descriptors are not here yet.
-
 - **A page is given the device the user picks.** `requestDevice()` needs a user gesture, and `choose()` is handed a `matches(device)` that knows the page's filters, for a chooser to show devices by as it finds them. A device the filters leave out is never the page's, whatever the chooser answers.
 - **The choice is kept** for the origin of the top-level page, with the services the page named, for as long as the process runs. The page knows the device by an id of its origin's own, never the host's. `forget()` takes it back.
 - **What no page asks for**: the services on [Web Bluetooth's blocklist](https://github.com/WebBluetoothCG/registries/blob/master/gatt_blocklist.txt), security keys and firmware updates among them, and the data iBeacons send (`SecurityError`). One in `optionalServices` is left out.
 - **A connection** is a document's own: it ends as the page lets go of it, as the device goes (`gattserverdisconnected`, which bubbles to `navigator.bluetooth`) and as the document goes. A document with one open is not kept in the back-forward cache.
 - `gatt.maxWriteWithoutResponseSize` follows the size the two ends settled on, as the host tells it.
+- **What a connected device has** is its primary services of those the page named in a filter or in `optionalServices`, their characteristics and the descriptors of those. Any other service is a `SecurityError`, and with none named every one is. What the blocklist names is left out of a list, and is a `SecurityError` asked for by name; what it marks against reading or writing is found and refused that.
+- **Reading and writing** go to the connection's `read()` and `write()`, once the characteristic's properties allow it (`NotSupportedError`) and the value is 512 bytes at most (`InvalidModificationError`). `writeValue()` asks for a response wherever the characteristic gives one.
+- **A value tells `characteristicvaluechanged`**, read or notified, at the characteristic, and it bubbles to its service, the device and `navigator.bluetooth`. A notification the page has not asked for with `startNotifications()` is not told.
+- **What a page holds of a device goes with the connection**: after a reconnection the services are asked for again, and an old one is an `InvalidStateError`, as is one the host says was `removed()`. A call under way as the connection ends is a `NetworkError`.
+- An adapter's own failure is the `DOMException` its `Error`'s `name` says, or a `NetworkError`.
+- Services a service includes are not here, nor are `serviceadded` and its kin.
 - A filter's `serviceData` is not read, `watchAdvertisements()` is `NotSupportedError`, and there is no `requestLEScan()`.
 
 The permissions policy feature is `bluetooth`. `BluetoothUUID` is in any window.

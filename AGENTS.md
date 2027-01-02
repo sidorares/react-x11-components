@@ -10920,6 +10920,11 @@ a `DataCloneError`.
   anything new a connection tells carries `c`. And the assigned names are the
   host's text (`bluetooth-names.ts`), asked for at a page's first touch: never
   written into `installBluetoothApis`, which every realm parses.
+  What a connected device has goes by the link as well (`Link.known`): a call on
+  a service, a characteristic or a descriptor is `_gatt`'s, which asks the grant,
+  the blocklist and the properties before the seam, and the page's half fails
+  those under way as the connection ends (`gatt`), so **anything new asked of a
+  device goes through both**.
   What the two share is `device-idl.ts` in the page (Web IDL's conversions, an
   interface's objects and members) and `device-grants.ts` on the host: a third
   API of devices takes both.

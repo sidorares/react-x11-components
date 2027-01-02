@@ -80553,6 +80553,10 @@ export function installDom(
     'Bluetooth',
     'BluetoothDevice',
     'BluetoothRemoteGATTServer',
+    'BluetoothRemoteGATTService',
+    'BluetoothRemoteGATTCharacteristic',
+    'BluetoothRemoteGATTDescriptor',
+    'BluetoothCharacteristicProperties',
   ];
   /** `navigator.bluetooth` and its interfaces, a secure context's alone, and
    *  `BluetoothUUID`, any window's. */
