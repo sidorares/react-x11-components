@@ -34157,6 +34157,93 @@ export function installDom(
       enumerable: true,
     });
   }
+  // --- a page's profiler ----------------------------------------------------
+  //
+  // JS Self-Profiling: the host samples the thread and cuts what it finds to
+  // this realm's own functions (`profiler.ts`), and hands over a trace once
+  // it is asked to stop.
+  interface ProfilerState {
+    id: number;
+    interval: number;
+    stopped: boolean;
+  }
+  const PROFILERS = new WeakMap<object, ProfilerState>();
+  /** Those whose buffer may yet fill, which hear of it. */
+  const profiling = new Map<number, Any>();
+  let profilerIds = 0;
+  class Profiler extends EventTarget {
+    constructor(options: Any) {
+      super();
+      const what = "Failed to construct 'Profiler'";
+      if (!arguments.length) {
+        throw new TypeError(
+          `${what}: 1 argument required, but only 0 present.`,
+        );
+      }
+      if (
+        options != null &&
+        typeof options !== 'object' &&
+        typeof options !== 'function'
+      ) {
+        throw new TypeError(
+          `${what}: The provided value is not of type 'ProfilerInitOptions'.`,
+        );
+      }
+      // in the order Web IDL reads a dictionary's members
+      const most = options?.maxBufferSize;
+      if (most === undefined) {
+        throw new TypeError(
+          `${what}: Failed to read the 'maxBufferSize' property from 'ProfilerInitOptions': Required member is undefined.`,
+        );
+      }
+      const held = unsignedLong(most);
+      const given = options.sampleInterval;
+      const interval = Number(given);
+      if (given === undefined || !Number.isFinite(interval)) {
+        throw new TypeError(
+          `${what}: Failed to read the 'sampleInterval' property from 'ProfilerInitOptions': ${given === undefined ? 'Required member is undefined' : 'The provided double value is non-finite'}.`,
+        );
+      }
+      if (interval < 0) {
+        throw new RangeError(`${what}: Expected non-negative sample interval`);
+      }
+      const id = ++profilerIds;
+      const at = call('profilerStart', id, interval, held);
+      if (typeof at !== 'number') {
+        throw new DOMException(
+          `${what}: JS profiling is disabled by Document Policy, or not available.`,
+          'NotAllowedError',
+        );
+      }
+      PROFILERS.set(this, { id, interval: at, stopped: false });
+      profiling.set(id, this);
+    }
+    get sampleInterval(): number {
+      return PROFILERS.get(this)!.interval;
+    }
+    get stopped(): boolean {
+      return PROFILERS.get(this)!.stopped;
+    }
+    stop(): Promise<Any> {
+      const state = PROFILERS.get(this)!;
+      if (state.stopped) {
+        return Promise.reject(
+          new DOMException('Profiler already stopped.', 'InvalidStateError'),
+        );
+      }
+      state.stopped = true;
+      profiling.delete(state.id);
+      const trace = call('profilerStop', state.id);
+      return Promise.resolve(JSON.parse(String(trace)));
+    }
+  }
+  idlAttributes(Profiler);
+  idlOperations(Profiler, {}, ['stop']);
+  Object.defineProperty(Profiler.prototype, Symbol.toStringTag, {
+    value: 'Profiler',
+    configurable: true,
+  });
+
   /** A media element's one `RemotePlayback` (`[SameObject]`). */
   const remotePlaybackOf = (media: Any): Any => {
     let remote = remotePlaybacks.get(media);
@@ -76858,6 +76945,7 @@ export function installDom(
     FontFaceSet,
     FontFaceSetLoadEvent,
     PerformanceObserver,
+    Profiler,
     PerformanceNavigation,
     PerformanceObserverEntryList,
     MessageEvent,
@@ -85428,6 +85516,13 @@ export function installDom(
   entry('__noteScripts', () => {
     noting = true;
     if (frameTimer) call('frameAt', 'owed');
+  });
+  entry('__profilerFull', () => {
+    const full = profiling.get(input());
+    if (!full) return;
+    const event = new Event('samplebufferfull');
+    event.isTrusted = true;
+    dispatchTask(full, event);
   });
   entry('__longFrame', () => {
     const { whose, frame, ...record } = input();

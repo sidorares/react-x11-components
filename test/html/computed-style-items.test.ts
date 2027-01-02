@@ -48,3 +48,23 @@ test('a computed style lists font-width, and reads font-stretch, its legacy name
   );
   assert.equal(await page.until('read'), 'true false 50% 50% 50%');
 });
+
+test('a style property set to what it holds records no change, and one set to another value records one', async () => {
+  const page = await scriptedPage(
+    '<div id="d" style="margin: 0 4px; color:red"></div>' +
+      '<script>var d = document.getElementById("d");' +
+      'var seen = new MutationObserver(function () {});' +
+      'seen.observe(d, { attributes: true });' +
+      'function records() { return seen.takeRecords().length; }' +
+      'd.style.color = "red"; d.style.marginLeft = "4px";' +
+      'd.style.removeProperty("width");' +
+      'var same = records();' +
+      'd.style.color = "blue"; d.style.marginLeft = "8px";' +
+      'console.log("records " + same + " " + records() + " " + d.getAttribute("style"));' +
+      '</script>',
+  );
+  assert.equal(
+    await page.until('records'),
+    '0 2 margin: 0px 4px 0px 8px; color: blue;',
+  );
+});
