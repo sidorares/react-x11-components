@@ -316,13 +316,20 @@ export const DRIVER = `(function () {
         nextBluetooth();
       }, function () {});
     };
-    Object.keys(bluetooth).forEach(function (name) {
-      if (typeof bluetooth[name] === 'function') {
-        bluetooth[name] = function (params) {
-          return post('bluetooth', { command: name, params: params }).then(function () {});
-        };
-        return;
-      }
+    ['handle_request_device_prompt', 'simulate_adapter', 'disable_simulation',
+      'simulate_preconnected_peripheral', 'simulate_gatt_connection_response',
+      'simulate_gatt_disconnection', 'simulate_gatt_mtu_change', 'simulate_service',
+      'simulate_characteristic', 'simulate_characteristic_response',
+      'simulate_descriptor', 'simulate_descriptor_response',
+    ].forEach(function (name) {
+      bluetooth[name] = function (params) {
+        return post('bluetooth', { command: name, params: params }).then(function () {});
+      };
+    });
+    ['request_device_prompt_updated', 'gatt_connection_attempted',
+      'characteristic_event_generated', 'descriptor_event_generated',
+    ].forEach(function (name) {
+      bluetooth[name] = bluetooth[name] || {};
       bluetooth[name].subscribe = function () {
         if (!asking) { asking = true; nextBluetooth(); }
         return Promise.resolve(function () { return Promise.resolve(); });
