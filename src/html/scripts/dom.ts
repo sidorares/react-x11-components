@@ -8938,7 +8938,7 @@ export function installDom(
   let paintCanvases: () => void = () => {};
   const wantFrame = (): void => {
     if (frameTimer) return;
-    frameTimer = setTimer(runFrame, 16, [], false);
+    frameTimer = setTimer(runFrame, 16, [], false, false, null, 'frame');
     if (noting) call('frameAt', 'owed');
   };
   /**
@@ -9845,7 +9845,10 @@ export function installDom(
     ) {
       wantFrame();
     } else if (scrollLinked.size) {
-      frameTimer = setTimer(runFrame, quietFrames > 30 ? 100 : 16, [], false);
+      frameTimer =
+        quietFrames > 30
+          ? setTimer(runFrame, 100, [], false)
+          : setTimer(runFrame, 16, [], false, false, null, 'frame');
     } else if (videosWaiting.size) {
       // a frame as often as one may be presented, and seldom where
       // nothing plays: a paused video's callback waits for a play
@@ -47597,7 +47600,9 @@ export function installDom(
     repeat: boolean,
     page = false,
     owner: TimerOwner | null = null,
-    urgent: boolean | 'page' = false,
+    // `'frame'`: the next rendering opportunity, whose wait the host
+    // works out from the display's rate
+    urgent: boolean | 'page' | 'frame' = false,
   ): number => {
     const id = ++timerSeq;
     // HTML 8.6, the timer initialization steps: a timer set from a timer's
@@ -47623,7 +47628,10 @@ export function installDom(
       id,
       timeout,
       repeat,
-      (urgent === true ? 1 : 0) | (urgent === 'page' ? 4 : 0) | (page ? 2 : 0),
+      (urgent === true ? 1 : 0) |
+        (urgent === 'page' ? 4 : 0) |
+        (page ? 2 : 0) |
+        (urgent === 'frame' ? 8 : 0),
     );
     return id;
   };

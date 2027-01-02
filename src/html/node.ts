@@ -11283,6 +11283,21 @@ export class HtmlViewNode extends Node {
   }
 
   /**
+   * The frame period of the display this document's window is on, in ms: the
+   * window's own where it keeps one (X11, measured from the server), else
+   * the app's for that window (Cocoa, by the screen it is on). Null where
+   * neither says.
+   */
+  framePeriod(): number | null {
+    const window = (this.root as { window?: { frameInterval?: number } } | null)
+      ?.window;
+    if (!window) return null;
+    const app = this.app as
+      { frameIntervalFor?: (window: unknown) => number } | undefined;
+    return window.frameInterval ?? app?.frameIntervalFor?.(window) ?? null;
+  }
+
+  /**
    * What the document has painted as Paint Timing asks it
    * (`paint-timing.ts`): 0 nothing, 1 something paintable, 2 something
    * paintable that is contentful. Laid out first, since a page's frame asks
