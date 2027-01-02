@@ -66152,6 +66152,10 @@ export function installDom(
       away?: boolean;
       /** The link or the form that started it, where it is. */
       source: Any;
+      /** The entry a traversal goes to, which a push may clear meanwhile. */
+      target: SessionEntry | null;
+      /** What is left of its step, as it commits (`applyStep`). */
+      committing?: () => void;
     } | null;
     /** The `navigate` event of the navigation that last left the document,
      *  whose restore callbacks a document shown again runs. */
@@ -66549,6 +66553,13 @@ export function installDom(
     }
     if (!gone.length) return () => {};
     const tell = (): void => {
+      // a traversal to one of them that waits for its precommit handlers has
+      // nowhere to go, and is aborted before any of them is told: a
+      // navigation a `dispose` listener starts is none of it
+      for (const { s } of jointTree()) {
+        const target = s?.ongoing?.target;
+        if (target && gone.includes(target)) abortOngoing(s!);
+      }
       for (const e of gone) dispatch(e.api, asTrusted(new Event('dispose')));
     };
     if (!later) return tell;
@@ -67306,6 +67317,8 @@ export function installDom(
   /** HTML 7.2.6.10.5, "potentially reset the focus": after an intercepted
    *  navigation, focus the body (or an autofocus delegate) unless the page
    *  moved focus during it or asked for `manual`. */
+  /** The `navigate` events a user's activation started. */
+  const userNavigations = new WeakSet<object>();
   const potentiallyResetFocus = (s: Session, event: Any): void => {
     const changed = s.focusChanged;
     s.focusChanged = false;
@@ -67323,7 +67336,10 @@ export function installDom(
     // `change-focus-then-remove-during-intercept`
     if (!target || active === target) return;
     if (delegate) {
+      const granted = userNavigations.has(event);
+      if (granted) call('focusGrant', 'use');
       delegate.focus({ preventScroll: true });
+      if (granted) call('focusGrant', 'done');
       s.focusChanged = false;
       return;
     }
@@ -67542,7 +67558,14 @@ export function installDom(
       event,
       transition: null,
       source: params.sourceElement ?? null,
+      target: params.type === 'traverse' ? (params.target ?? null) : null,
     };
+    // whose focus reset is the user's too, however long the handlers take
+    // (`potentiallyResetFocus`)
+    if (params.userInitiated) {
+      userNavigations.add(event);
+      call('focusGrant', 'note');
+    }
     tellSource(s);
     s.focusChanged = false;
     noteBusy(s);
@@ -67588,6 +67611,9 @@ export function installDom(
       // what aborted it since — a new navigation, `window.stop()`, the
       // document gone — took it with it
       if (s.ongoing?.event !== event || !s.ctx.active()) return;
+      const step = ongoing.committing;
+      ongoing.committing = undefined;
+      step?.();
       // committed as the entry changes, before `currententrychange` is told
       // (HTML 7.2.6.10, "notify about the committed-to entry"), so that a
       // navigation a listener of it starts aborts what is left, the finish
@@ -69329,30 +69355,40 @@ export function installDom(
       }
       return false;
     }
-    jointStep = step;
-    // each navigable the step moves has its ongoing navigation aborted (HTML
-    // 7.4.6.1, "apply the history step": it is set to "traversal"), a
-    // document a frame's `location` sent it to that has not come yet among
-    // them
-    for (const [frame, doc] of frames) abortFrameNavigation(frame, doc);
-    for (const { s, to } of changing) stepNavigable(s, to, its(s));
-    for (const [frame, to] of apartSteps) {
-      // its realm goes there itself where the entry is of the document it
-      // shows, and its session is at the entry as its document comes where it
-      // is of another
-      const went = call('frameStep', frame._id, fromLast(frame, to));
-      if (went === 'same') continue;
-      nested.delete(frame);
-      apartTraversals.set(frame, to);
-      if (went !== 'other') {
-        call('frameNavigate', frame._id, to.url, '', 'traverse');
+    // what the step does once the page is there: one held by a precommit
+    // handler of the page's has gone nowhere yet, and the tree is where it
+    // was until that handler lets it (HTML 7.2.6.10), so a push meanwhile
+    // clears the entry it goes to
+    const taken = (): void => {
+      jointStep = step;
+      // each navigable the step moves has its ongoing navigation aborted (HTML
+      // 7.4.6.1, "apply the history step": it is set to "traversal"), a
+      // document a frame's `location` sent it to that has not come yet among
+      // them
+      for (const [frame, doc] of frames) abortFrameNavigation(frame, doc);
+      for (const { s, to } of changing) stepNavigable(s, to, its(s));
+      for (const [frame, to] of apartSteps) {
+        // its realm goes there itself where the entry is of the document it
+        // shows, and its session is at the entry as its document comes where it
+        // is of another
+        const went = call('frameStep', frame._id, fromLast(frame, to));
+        if (went === 'same') continue;
+        nested.delete(frame);
+        apartTraversals.set(frame, to);
+        if (went !== 'other') {
+          call('frameNavigate', frame._id, to.url, '', 'traverse');
+        }
       }
-    }
-    // what a frame's document holds goes there itself, where that document
-    // stays (`_takeNested`)
-    for (const steps of nested.values()) {
-      call('nestedSteps', steps.join(' '), back);
-    }
+      // what a frame's document holds goes there itself, where that document
+      // stays (`_takeNested`)
+      for (const steps of nested.values()) {
+        call('nestedSteps', steps.join(' '), back);
+      }
+    };
+    const held = page?.s.ongoing;
+    if (held && held.target === page!.to && currentOf(page!.s) !== page!.to) {
+      held.committing = taken;
+    } else taken();
     return true;
   };
   /** How far from the last an entry of a frame's kept apart is, of those its
@@ -85468,11 +85504,14 @@ export function installDom(
     // the navigation that took the document to another is left as it is,
     // never to settle, as `__unload` leaves it: shown again, the document
     // has no navigation under way, and a `pushState` then aborts nothing
-    // (WPT's `dangling-navigate-event-after-bfcache-restore`); anything
-    // else still under way is aborted
-    if (s.ongoing?.away) s.ongoing = null;
-    else abortOngoing(s);
-    s.transition = null;
+    // (WPT's `dangling-navigate-event-after-bfcache-restore`). One it took
+    // into its own hands goes on once it is shown, where what left the
+    // document told it nothing, as a frame of another origin does
+    // (`intercepted-navigation-after-bfcache-restore`)
+    if (s.ongoing?.away) {
+      s.ongoing = null;
+      s.transition = null;
+    }
     hideTree(
       document,
       windowTarget,

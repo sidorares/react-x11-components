@@ -58,6 +58,8 @@ interface Tab {
   mounted(): string[];
   /** Run a script in the document shown, as a task of its own. */
   run(code: string): void;
+  /** The host's own navigation, which no document asked for. */
+  load(url: string): void;
   runner(): ScriptRunner | null;
   /** The runner of the document mounted at an address, shown or kept. */
   runnerAt(url: string): ScriptRunner | null;
@@ -116,6 +118,9 @@ async function tab(
       }),
       scrollTo: () => {},
       navigate: (url, how) => {
+        // a fragment of the document itself is told once it has gone there
+        const now = session.current;
+        if (now?.url === url && now.document === doc.number) return;
         if (how !== 'tab') load(url);
       },
       reload: () => {
@@ -200,6 +205,7 @@ async function tab(
     );
   }
 
+  out.load = (url) => load(url);
   out.runner = () => runners.get(shownNow)?.() ?? null;
   out.runnerAt = (url) => {
     for (const get of runners.values()) {
@@ -1269,6 +1275,34 @@ test('the navigation that took a kept document away never settles, and a pushSta
     ['a navigateerror', 'a finished', 'a rejected'].includes(l),
   );
   assert.deepEqual(said, [], doc.logs.join('\n'));
+});
+
+test('a navigation a page took into its own hands goes on once the page is shown again, where its host took it away', async () => {
+  const doc = await tab(
+    {
+      'a.html': page(
+        'a',
+        'navigation.addEventListener("navigate", function (e) {' +
+          '  e.intercept({ handler: function () { return new Promise(function (go) { window.go = go; }); } });' +
+          '}, { once: true });' +
+          'navigation.onnavigateerror = function () { say("navigateerror"); };',
+      ),
+      'b.html': page('b'),
+    },
+    `${SITE}a.html`,
+    3,
+  );
+  await until(doc, 'a pageshow false 1');
+  doc.run(
+    'navigation.navigate("#here", { history: "replace" }).finished.then(function () { say("finished"); }, function (e) { say(e.name); });',
+  );
+  doc.load(`${SITE}b.html`);
+  await until(doc, 'b pageshow false 1');
+  doc.run('history.back();');
+  await until(doc, 'a pageshow true 1');
+  doc.run('window.go();');
+  await until(doc, 'a finished');
+  assert.ok(!doc.logs.includes('a navigateerror'), doc.logs.join('\n'));
 });
 
 test('a document shown again reads the session as it is now: its entries, how it was shown and from where, and its own entries that went are disposed after pageshow', async () => {

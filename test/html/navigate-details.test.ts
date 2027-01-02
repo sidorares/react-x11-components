@@ -122,3 +122,35 @@ test('a history holds fifty entries, and disposes of the oldest for the next', a
     [[0, 50], [1, 50, 50, 49], 0],
   );
 });
+
+test('a traversal held by its precommit handler is aborted as a frame pushes past where it goes, and a navigation a dispose listener starts is not', async () => {
+  assert.deepEqual(
+    await inPage(
+      `const out = [];
+      const frame = document.querySelector('iframe');
+      await navigation.navigate('#a').finished;
+      await navigation.navigate('#b').finished;
+      const b = navigation.currentEntry;
+      await navigation.back().finished;
+      let next;
+      b.ondispose = () => { out.push('disposed'); next = navigation.navigate('#c'); };
+      navigation.onnavigateerror = () => out.push('navigateerror');
+      const held = new Promise((done) => {
+        navigation.addEventListener('navigate', (e) => {
+          e.intercept({ precommitHandler: () => new Promise(() => {}) });
+          done();
+        }, { once: true });
+      });
+      const went = navigation.traverseTo(b.key);
+      const settled = Promise.all([went.committed, went.finished].map((p) =>
+        p.then(() => 'went', (e) => e.name)));
+      await held;
+      frame.contentWindow.history.pushState(null, '');
+      out.push(...await settled);
+      await next.finished;
+      return [...out, location.hash];`,
+      '<iframe srcdoc="<p>in"></iframe>',
+    ),
+    ['navigateerror', 'disposed', 'AbortError', 'AbortError', '#c'],
+  );
+});

@@ -92,6 +92,8 @@ async function tab(
     fetch?: ScriptsOptions['fetch'];
     /** The document that sent the window to each address. */
     sentBy?: Record<string, ScriptsOptions['sentBy']>;
+    /** The documents' responses' headers. */
+    headers?: ScriptsOptions['headers'];
   } = {},
 ): Promise<Tab> {
   const session =
@@ -139,6 +141,7 @@ async function tab(
     onTimeout: () => {},
     session: options.session === false ? null : session,
     visibility: options.visibility,
+    headers: options.headers,
     sentBy: options.sentBy?.[first],
   };
   function Page(props: { url: string; n: number }) {
@@ -854,6 +857,48 @@ test('an entry keeps the document that sent the window to it, for a step back to
   await doc.show(to!.url);
   await logged(doc, 'view ', 3);
   assert.equal(doc.session.current?.source?.origin, other);
+});
+
+test("the focus reset of a navigation a user started is the user's however long its handler takes, in a document that may not move the focus by itself", async (t) => {
+  const doc = await tab(
+    {
+      'a.html':
+        '<input id="first"><input id="auto" autofocus><a href="#user">go</a>' +
+        '<script>' +
+        'navigation.onnavigate = function (e) {' +
+        '  e.intercept({ handler: function () { return new Promise(function (go) { window.go = go; }); } });' +
+        '  console.log("held " + e.userInitiated);' +
+        '};' +
+        'navigation.onnavigatesuccess = function () { console.log("focus " + document.activeElement.id); };' +
+        '</script>',
+    },
+    `${SITE}a.html`,
+    { headers: [['permissions-policy', 'focus-without-user-activation=()']] },
+  );
+  await settle();
+  const { host } = doc.runner()!;
+  doc.run('navigation.navigate("#page")');
+  await logged(doc, 'held ', 1);
+  doc.run('document.activeElement.blur(); go()');
+  assert.deepEqual(await logged(doc, 'focus ', 1), ['']);
+  const link = ((): unknown => {
+    const all: { name?: string; children?: never[] }[] = [
+      host.document as never,
+    ];
+    for (const node of all) {
+      if (node.name === 'a') return node;
+      all.push(...(node.children ?? []));
+    }
+    return null;
+  })();
+  const now = Date.now();
+  host.dispatch({ type: 'mousedown', target: link } as never);
+  host.dispatch({ type: 'click', target: link } as never);
+  assert.equal((await logged(doc, 'held ', 2))[1], 'true');
+  // its activation is over by the time the handler is
+  t.mock.method(Date, 'now', () => now + 60_000);
+  doc.run('go()');
+  assert.equal((await logged(doc, 'focus ', 2))[1], 'auto');
 });
 
 test('a document shown in place of one of its origin that was used has its sticky activation, where nothing of another origin sent the window there or redirected it', async () => {

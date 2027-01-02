@@ -17444,6 +17444,21 @@ export class DomHost {
         return null;
       },
     ],
+    [
+      'focusGrant',
+      function (op, a, b, c, d) {
+        const was = this._focusGrant;
+        this._focusGrant =
+          a === 'note'
+            ? this._transientlyActive()
+              ? 'note'
+              : ''
+            : a === 'use' && was === 'note'
+              ? 'use'
+              : '';
+        return null;
+      },
+    ],
     // a document's autofocus delegate (HTML, "autofocus delegate"): the
     // first element in it with `autofocus` that is a focusable area, or 0
     [
@@ -34640,12 +34655,17 @@ export class DomHost {
    * `focus-without-user-activation` feature, or a user's activation, or the
    * focus already, in it or in a frame under it.
    */
+  /** Whether an activation the host saw started a navigation of the page's,
+   *  whose focus reset is the user's however long its handlers took (HTML
+   *  7.2.6.10.5), and whether that reset is under way. */
+  private _focusGrant: '' | 'note' | 'use' = '';
   private _mayFocus(): boolean {
     const by = runningHost() ?? this;
     return (
       by._disposed ||
       by._featureAllowed('focus-without-user-activation') ||
       by._transientlyActive() ||
+      by._focusGrant === 'use' ||
       by._holdsFocus(by.document)
     );
   }
