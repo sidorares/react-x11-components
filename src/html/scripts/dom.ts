@@ -50836,7 +50836,12 @@ export function installDom(
             // policy, as the `Request` it would be has them (Fetch 2.2.5)
             referrer: probe._referrer,
             referrerPolicy: probe._referrerPolicy,
-            destination: str(init[DESTINATION] ?? request?.destination ?? ''),
+            destination: str(init[DESTINATION] ?? ''),
+            // the request of a `fetch` event, passed on as it came
+            ...(request?._event &&
+              !REQUEST_MEMBERS.some((key) => init[key] !== undefined) && {
+                event: request._event,
+              }),
             // what outlives the document that made it (Fetch 2.2.5)
             ...(probe._keepalive ? { keepalive: true } : {}),
           }),
@@ -51074,6 +51079,8 @@ export function installDom(
     _integrity = '';
     _keepalive = false;
     _destination = '';
+    /** The number of the `fetch` event it is the request of, or 0. */
+    _event = 0;
     _priority = 'auto';
     _isReloadNavigation = false;
     _isHistoryNavigation = false;
@@ -51138,7 +51145,9 @@ export function installDom(
         this._referrerPolicy = from._referrerPolicy;
         this._integrity = from._integrity;
         this._keepalive = from._keepalive;
-        this._destination = from._destination;
+        // a request made of another is for nothing in particular, whatever
+        // that one was for (Fetch 5.4, the constructor's step 12)
+        if (init[REQUEST_CLONE]) this._destination = from._destination;
         this._priority = from._priority;
         this._isReloadNavigation = from._isReloadNavigation;
         this._isHistoryNavigation = from._isHistoryNavigation;
@@ -57744,6 +57753,7 @@ export function installDom(
     request._referrerPolicy = wire.referrerPolicy ?? '';
     request._integrity = wire.integrity ?? '';
     request._destination = wire.destination ?? '';
+    request._event = Number(wire.event) || 0;
     request._isReloadNavigation = !!wire.reload;
     request._isHistoryNavigation = !!wire.history;
     request._keepalive = !!wire.keepalive;

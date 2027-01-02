@@ -1211,6 +1211,61 @@ test("what a worker answers with is timed as its own, and an object's document g
   assert.equal(await page.text('out'), '3 3 [] network');
 });
 
+test('a navigation a worker passes on, or preloads, is asked for as whoever made it', async (t) => {
+  const pages: Record<string, Page> = {
+    '/register': REGISTER,
+    '/pass': `<!doctype html><script>parent.postMessage('', '*')</script>`,
+    '/pre': `<!doctype html><script>parent.postMessage('', '*')</script>`,
+    '/sw.js': `
+      self.onactivate = function (e) { e.waitUntil(registration.navigationPreload.enable()); };
+      self.onfetch = function (e) {
+        var path = new URL(e.request.url).pathname;
+        if (path === '/pass') e.respondWith(fetch(e.request));
+        if (path === '/pre') e.respondWith(e.preloadResponse);
+      };`,
+  };
+  const site = await serve(pages, t);
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  // the same server by another name, which is another site's, whose frames
+  // send themselves here
+  const other = site.url('/sends').replace('localhost', '127.0.0.1');
+  site.pages.set(
+    '/sends',
+    `<!doctype html><script>location.href = '${site.url('')}' + location.search.slice(1);</script>`,
+  );
+  site.pages.set(
+    '/outer',
+    `<!doctype html><p id="out"></p><script>
+      var came = 0;
+      onmessage = function () {
+        if (++came === 2) document.getElementById('out').textContent = 'both';
+      };
+      </script><iframe src="${other}?/pass"></iframe><iframe src="${other}?/pre"></iframe>`,
+  );
+  const page = await show(site.url('/outer'), network, keeper, {}, false);
+  await page.text('out');
+  for (const path of ['/pass', '/pre']) {
+    const sent = site.headers.get(path)!;
+    assert.deepEqual(
+      [
+        sent['sec-fetch-site'],
+        sent['sec-fetch-mode'],
+        sent['sec-fetch-dest'],
+        sent.referer,
+      ],
+      [
+        'cross-site',
+        'navigate',
+        path === '/pre' ? 'iframe' : 'empty',
+        new URL('/', other).href,
+      ],
+      path,
+    );
+  }
+});
+
 test("a module worker's script and what it imports are asked for with no cookies", async (t) => {
   const site = await serve(
     {

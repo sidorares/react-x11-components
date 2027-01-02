@@ -3204,7 +3204,18 @@ export class HtmlNetwork {
               mode: 'navigate',
               destination: 'document',
               credentials: 'include',
-              referrer: options.initiator ?? post?.from ?? '',
+              referrer:
+                options.referrer === undefined
+                  ? (options.initiator ?? post?.from ?? '')
+                  : (options.referrer ?? ''),
+              ...(options.referrerPolicy && {
+                referrerPolicy: options.referrerPolicy,
+              }),
+              // of whom it is, where a document sent the window there
+              ...((options.initiator ?? post?.from) && {
+                client: (options.initiator ?? post?.from)!,
+              }),
+              ...(options.user !== undefined && { user: options.user }),
               reload: !!options.reload,
               ...(options.prefetch && { prefetch: true }),
             },

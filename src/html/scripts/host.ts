@@ -1009,6 +1009,9 @@ export interface FetchRequest {
   /** What a worker's script was asked for as, in the page's words or in the
    *  import's. */
   written?: CspRequest['written'];
+  /** The `fetch` event whose own request a worker passes on, by its number
+   *  (`ServiceWorkerRegistry`). */
+  event?: number;
   /** A navigation that is a reload, and one that is a step through the
    *  history, which a worker's `fetch` event says. */
   reload?: boolean;
@@ -5748,7 +5751,11 @@ const FRAME_INBOUND_MS = 4000;
 /** Where a frame's navigation went that a service worker's scope holds,
  *  which stops the network's way to it (`_navigationFetch`). */
 class WorkerHop {
-  constructor(readonly url: string) {}
+  constructor(
+    readonly url: string,
+    /** The URLs the navigation went by before it. */
+    readonly through: string[],
+  ) {}
 }
 
 /** A navigation's referrer at the hop a redirect makes to `url`, worked out
@@ -35890,6 +35897,7 @@ export class DomHost {
         ? { referrerSource: raw.referrer }
         : {}),
       destination: raw.destination,
+      ...(typeof raw.event === 'number' && { event: raw.event }),
       ...(typeof raw.initiator === 'string'
         ? { initiator: raw.initiator }
         : {}),
@@ -36987,6 +36995,8 @@ export class DomHost {
         // what `Sec-Fetch-*` says, the site over every URL on its way
         mode: request.mode,
         ...(request.destination ? { destination: request.destination } : {}),
+        // no more a worker's passing on once it was sent elsewhere
+        ...(request.event && !urls.length ? { event: request.event } : {}),
         ...(urls.length ? { through: [...urls] } : {}),
         ...(opaqueOrigin && page !== 'null' ? { origin: page } : {}),
         ...(request.cache && request.cache !== 'default'
@@ -37165,6 +37175,9 @@ export class DomHost {
       const answered = await keeper.navigation(
         {
           ...data,
+          // whose it is, where it is this document's own
+          ...(data.client === undefined &&
+            !data.opaqueOrigin && { client: this.url }),
           mode: 'navigate',
           destination: request.destination ?? 'iframe',
           credentials: 'include',
@@ -37229,7 +37242,12 @@ export class DomHost {
           if (hash >= 0 && !next.url.includes('#')) {
             next.url += request.url.slice(hash);
           }
-          const sent = { ...under, ...next, ...rereferred(under, next.url) };
+          const sent = {
+            ...under,
+            ...next,
+            through: [...(request.through ?? []), request.url],
+            ...rereferred(under, next.url),
+          };
           const landed = await this._navigationFetch(
             sent,
             signal,
@@ -37265,6 +37283,8 @@ export class DomHost {
       : null;
     if (hop) clock!.hops.push(hop);
     const then = request.nextHop;
+    // where it has been, for what the rest of its way says of its site
+    const way = [...(request.through ?? []), request.url];
     // a redirect the network follows is a navigation request of its own
     // (HTML 7.4.5, its redirect mode manual), which the worker whose scope
     // holds where it goes hears before the network does: the network's way
@@ -37282,8 +37302,9 @@ export class DomHost {
             nextHop: (to: string, from?: RedirectHop) => {
               const go = then ? then(to, from) : to;
               if (go !== null && intercepts && keeper!.controls(go)) {
-                throw new WorkerHop(go);
+                throw new WorkerHop(go, way);
               }
+              if (go !== null) way.push(go);
               if (!clock || !hop) return go;
               const now = performance.now();
               hop.answered = now;
@@ -37321,6 +37342,7 @@ export class DomHost {
         {
           ...rest,
           url,
+          through: error.through,
           ...rereferred(request, url),
           ...(then ? { nextHop: then } : {}),
         },
