@@ -15422,18 +15422,22 @@ test('an animation that displays an element runs on it, and what runs out as the
 });
 
 test("a dialog's backdrop that fades as the dialog closes ends its transition with it, and is not cancelled", async () => {
+  // once, on CI, the page said nothing at all: it says where it had come to,
+  // and how each transition stood, before the test gives it up
   const doc = await hosted(
     '<style>dialog, dialog::backdrop { opacity: 0; transition: display 60ms allow-discrete, overlay 60ms allow-discrete, opacity 60ms } dialog[open], dialog[open]::backdrop { opacity: 1 }</style>' +
       '<dialog id="d">d</dialog><p id="out"></p><script>' +
-      'const heard = [], raf = () => new Promise((r) => requestAnimationFrame(r));' +
+      'let runs = [], step = "opened"; const heard = [], raf = () => new Promise((r) => requestAnimationFrame(r));' +
       'for (const t of ["end", "cancel"]) d.addEventListener("transition" + t, (e) => heard.push(e.pseudoElement + e.propertyName + ":" + t));' +
-      '(async () => { d.showModal(); await raf(); await raf(); d.close();' +
-      'const runs = d.getAnimations({ subtree: true });' +
-      'await Promise.all(runs.map((r) => r.finished)); await raf(); await raf(); await raf();' +
-      'out.textContent = heard.sort().join(" ") + " " + getComputedStyle(d).display })()</script>',
+      'const stuck = (why) => { out.textContent ||= ["stuck", step, why, ...runs.map((r) => [r.effect.pseudoElement, r.transitionProperty, r.playState, r.pending, r.currentTime].join()), ...heard].join(" ") };' +
+      'setTimeout(stuck, 8000, "");' +
+      '(async () => { d.showModal(); await raf(); await raf(); step = "shown"; d.close();' +
+      'runs = d.getAnimations({ subtree: true }); step = "closed";' +
+      'await Promise.all(runs.map((r) => r.finished)); step = "finished"; await raf(); await raf(); await raf();' +
+      'out.textContent = heard.sort().join(" ") + " " + getComputedStyle(d).display })().catch(stuck)</script>',
   );
   assert.equal(
-    await settled(doc, 'out', (t) => t !== ''),
+    await settled(doc, 'out', (t) => t !== '', 12_000),
     '::backdropopacity:end display:end opacity:end overlay:end none',
   );
 });
