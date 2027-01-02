@@ -6465,6 +6465,11 @@ registration, so a reload forgets them, and a click on one the window showed
 calls `focus` rather than waking its worker. A worker's notifications go through
 its page's seam.
 
+**`navigator.permissions.request()` asks for one, behind a press or a key**, and
+anywhere else answers where it stands; in a worker it never asks.
+`revoke()` gives one up where the host has `HtmlPermissions.revoke`, and changes
+nothing where it has not.
+
 **`navigator.permissions` answers what asking would come to**, in this order,
 which is `DomHost._permissionState`:
 

@@ -64075,50 +64075,81 @@ export function installDom(
       if (!makingPermissions) throw new TypeError('Illegal constructor');
     }
     query(descriptor: Any): Any {
+      return new Promise((resolve) =>
+        resolve(permissionFor('query', descriptor)),
+      );
+    }
+    /** Asks the user for what is still a question (Requesting Permissions,
+     *  3): behind a press or a key of theirs, as every question here is, and
+     *  else the status as it stands. */
+    request(descriptor: Any): Any {
       return new Promise((resolve) => {
-        if (typeof descriptor !== 'object' || descriptor === null) {
-          throw new TypeError(
-            "Failed to execute 'query' on 'Permissions': parameter 1 is not of type 'PermissionDescriptor'.",
-          );
+        const status = permissionFor('request', descriptor);
+        if (
+          workerGlobal ||
+          !hasTransientActivation() ||
+          status.state !== 'prompt'
+        ) {
+          return resolve(status);
         }
-        const named = descriptor.name;
-        if (named === undefined) {
-          throw new TypeError(
-            "Failed to execute 'query' on 'Permissions': Required member is undefined.",
-          );
-        }
-        const name = str(named);
-        if (!isPermissionName(name)) {
-          throw new TypeError(
-            `Failed to execute 'query' on 'Permissions': The provided value '${name}' is not a valid enum value of type PermissionName.`,
-          );
-        }
-        // a descriptor of `midi`'s is its own type, read over again
-        // (Permissions 7.1, Web MIDI 11)
-        if (name === 'midi') void descriptor.name;
-        const moves = name === 'camera' && !!descriptor.panTiltZoom;
-        if (call('fullyActive') === false) {
-          throw new DOMException(
-            'The document is not fully active.',
-            'InvalidStateError',
-          );
-        }
-        makingPermissions = true;
-        try {
-          const status = new PermissionStatus();
-          status._name = name;
-          status._asks = moves ? 'pan-tilt-zoom' : name;
-          resolve(status);
-        } finally {
-          makingPermissions = false;
-        }
+        NOTE.ask(status._asks, () => resolve(status));
+      });
+    }
+    /** Gives up what the user allowed (Relinquishing Permissions, 3), where
+     *  the host lets a page (`HtmlPermissions.revoke`). */
+    revoke(descriptor: Any): Any {
+      return new Promise((resolve) => {
+        const status = permissionFor('revoke', descriptor);
+        call('permissionRevoke', status._asks);
+        resolve(status);
       });
     }
   }
+  /** The status a descriptor names, for the operation it was handed to. */
+  const permissionFor = (what: string, descriptor: Any): Any => {
+    if (typeof descriptor !== 'object' || descriptor === null) {
+      throw new TypeError(
+        `Failed to execute '${what}' on 'Permissions': parameter 1 is not of type 'PermissionDescriptor'.`,
+      );
+    }
+    const named = descriptor.name;
+    if (named === undefined) {
+      throw new TypeError(
+        `Failed to execute '${what}' on 'Permissions': Required member is undefined.`,
+      );
+    }
+    const name = str(named);
+    if (!isPermissionName(name)) {
+      throw new TypeError(
+        `Failed to execute '${what}' on 'Permissions': The provided value '${name}' is not a valid enum value of type PermissionName.`,
+      );
+    }
+    // a descriptor of `midi`'s is its own type, read over again
+    // (Permissions 7.1, Web MIDI 11)
+    if (name === 'midi') void descriptor.name;
+    const moves = name === 'camera' && !!descriptor.panTiltZoom;
+    if (call('fullyActive') === false) {
+      throw new DOMException(
+        'The document is not fully active.',
+        'InvalidStateError',
+      );
+    }
+    makingPermissions = true;
+    try {
+      const status = new PermissionStatus();
+      status._name = name;
+      status._asks = moves ? 'pan-tilt-zoom' : name;
+      return status;
+    } finally {
+      makingPermissions = false;
+    }
+  };
   /** What a permission is for this document, as the host has it. */
   const permissionState = (name: string): string =>
     str(call('permission', name) ?? 'denied');
-  Object.defineProperty(Permissions.prototype, 'query', { enumerable: true });
+  for (const key of ['query', 'request', 'revoke']) {
+    Object.defineProperty(Permissions.prototype, key, { enumerable: true });
+  }
   const madePermissions = (): Any => {
     makingPermissions = true;
     try {
