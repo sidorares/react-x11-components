@@ -10019,6 +10019,17 @@ closes a way out a DOM binding opens by accident:
   are what it left. **Anything new that sets an attribute from a node goes
   through `_trustedAttrValue` first and sets with `attrChecked`**, or the
   default policy is handed the value twice.
+- **What a frame requires of its document is two things, kept alike** (its
+  `policy` and its `csp`; `startedRequired` and `startedCsp`, then
+  `requiredPolicies` and `requiredCsps` by the document).
+  `csp-subsumption.ts` compares policies as text, and its answers are WPT's
+  subsumption tables', so **a source CSP comes to take is read there as well as
+  in `csp.ts`**, or a frame is refused for a policy that is as strict.
+- **A URL hash is of the URL as written** (`CspRequest.written`), which only the
+  element says: **anything new that asks for a script hands over what its
+  attribute held**, or the hash is looked for of the address it came to.
+- **Whether a URL dangles is asked of it as written** (`danglingUrl`, in `dom.ts`
+  and again in the facade), since a parsed URL has lost its line breaks.
 - **A script's `[[ScriptText]]` is what the parser closed it with or a
   Trusted Types sink set** (`SCRIPT_TEXTS` in `dom.ts`, set by the parser's
   `onclosetag` and the `scriptText` op the script sinks call; a copy has

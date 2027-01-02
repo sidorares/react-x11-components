@@ -2,12 +2,18 @@
 // `src/html/csp-subsumption.ts`), and what a policy and a dangling attribute
 // hold back of a page's own windows and requests.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { afterEach, test as nodeTest } from 'node:test';
 import { act, cleanup, renderX11 } from 'react-x11/test';
 
 import { Html, preloadHtmlScripts } from '../../src/html/index.js';
 import type { FetchRequest } from '../../src/html/index.js';
-import { matchesSourceList, parsePolicyList } from '../../src/html/csp.js';
+import {
+  evalMatches,
+  matchesSourceList,
+  parsePolicyList,
+  requestMatches,
+} from '../../src/html/csp.js';
 import {
   allowsCspFrom,
   cspSubsumes,
@@ -133,6 +139,45 @@ nodeTest(
       matchesSourceList(list, 'https://b.example/only/', APP, true),
       false,
     );
+  },
+);
+
+nodeTest(
+  "a URL's hash is of the URL as the page wrote it, and leaves hosts no say",
+  () => {
+    const hash = (algorithm: 'sha256' | 'sha384' | 'sha512', text: string) =>
+      createHash(algorithm).update(text).digest('base64');
+    const asks = (
+      list: string[],
+      written: string | undefined,
+      more: { parserInserted?: boolean } = {},
+    ) =>
+      requestMatches(
+        list,
+        {
+          url: `${APP}/a.js`,
+          written,
+          destination: 'script',
+          parserInserted: true,
+          ...more,
+        },
+        `${APP}/a.js`,
+        APP,
+        hash,
+      );
+    const named = [`'url-sha256-${hash('sha256', 'a.js')}'`];
+    assert.equal(asks(named, 'a.js'), true);
+    assert.equal(asks(named, 'a.js#part'), true);
+    assert.equal(asks(named, './a.js'), false);
+    assert.equal(asks(named, undefined), false);
+    assert.equal(asks([...named, "'self'"], './a.js'), false);
+    const trusting = [...named, "'strict-dynamic-url'"];
+    assert.equal(asks(trusting, './a.js'), false);
+    assert.equal(asks(trusting, './a.js', { parserInserted: false }), true);
+    const evals = ["'unsafe-eval'", `'eval-sha256-${hash('sha256', '1')}'`];
+    assert.equal(evalMatches(evals, false, '1', hash), true);
+    assert.equal(evalMatches(evals, false, '2', hash), false);
+    assert.equal(evalMatches(["'unsafe-eval'"], false, '2', hash), true);
   },
 );
 
