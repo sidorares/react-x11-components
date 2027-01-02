@@ -6224,8 +6224,27 @@ function roomWithin(box: Box, to: Placing): boolean {
 function lanePlacing(to: Placing, lane: LanePlace): Placing {
   const base = to.base ?? to;
   const tops = base.tops.map((t, c) => lane.tops.get(c) ?? t);
+  // and what is positioned against a box in the lane goes by the lane's own
+  // columns down the strip, as `heldStrip` has a broken box's (WPT's
+  // css-break/flexbox/multi-line-column-flex-fragmentation-037: 60px over
+  // an item in the second line of a wrapped column)
+  const g = base.geometry;
+  let geometry = g;
+  if (!g.ends && tops.some((t, c) => Math.abs(t - topIn(g, c)) > EPS)) {
+    const own: ColumnGeometry = {
+      container: g.container,
+      base: g.base ?? g,
+      tops,
+      ends: tops.map((t) => t + g.height),
+      height: g.height,
+      dx: g.dx,
+      dy: (c) => g.dy(c) + topIn(g, c) - topIn(own, c),
+    };
+    geometry = own;
+  }
   return {
     ...base,
+    geometry,
     tops,
     dy: (c) => base.dy(c) + (base.tops[c] ?? 0) - (tops[c] ?? 0),
     room: (c) => base.room(c) - (base.tops[c] ?? 0) + (tops[c] ?? 0),
