@@ -6114,6 +6114,14 @@ something asks, and is `NotReadableError` where the file changed after it was
 made, and `NotFoundError` where it went. A handle crosses `postMessage` and
 IndexedDB as its kind and its path.
 
+**`FileSystemObserver` is Chrome's**, in a window and in a dedicated or a shared
+worker: `observe()` a file or a directory, with `recursive` for all that is under
+it, and the callback is told what appeared, disappeared, moved or was modified
+there, whichever window or worker of the process did it.
+Changes are gathered for some 20 ms and told together, in the order they were
+made, and a move into or out of what is observed is an appearance or a
+disappearance.
+
 **Locks are per file, by mode.** A writable is `siloed` by default, which any
 number share, or `exclusive`; a sync access handle is `readwrite` by default and
 alone, or `read-only` or `readwrite-unsafe`, which share with their own kind.

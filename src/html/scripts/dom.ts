@@ -77250,6 +77250,7 @@ export function installDom(
     WritableStreamDefaultWriter,
     idbUsage: () => idbUsage(),
     cacheUsage: () => CACHES.usage(),
+    report: (fn: Any, error: Any) => reportFor(fn, error),
     task: (fn: () => void) => {
       setTimer(fn, 0, [], false);
     },
@@ -83783,6 +83784,8 @@ export function installDom(
     // `persist()` is a window's (`[Exposed=Window]`), and the sync access
     // handle a dedicated worker's (`[Exposed=DedicatedWorker]`)
     STORAGE.worker();
+    // `[Exposed=(DedicatedWorker,SharedWorker,Window)]`
+    if (service) delete G.FileSystemObserver;
     if (!shared && !service && call('secureContext') === true) {
       for (const [n, value] of Object.entries(STORAGE.dedicatedWorker())) {
         define(n, value);
@@ -84171,6 +84174,10 @@ export function installDom(
     ) {
       channel._receive(str(message));
     }
+    return true;
+  });
+  entry('__fsChanged', () => {
+    STORAGE.changed(str(input()[0]));
     return true;
   });
   // what became of a lock

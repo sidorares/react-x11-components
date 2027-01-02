@@ -370,6 +370,8 @@ export type ToWorker =
   | { kind: 'suspended' }
   /** A lock the worker asked for is held, or was stolen from it. */
   | { kind: 'lock'; id: number; stolen?: true }
+  /** What the worker observes of its file system changed (`opfs.ts`). */
+  | { kind: 'fs'; changes: string }
   /** What a worker's own `Worker` said: a message, or an error, by the
    *  number the worker knows it by. */
   | {
@@ -1126,7 +1128,15 @@ export class PageWorkers implements PageWorkersLike {
       if ('opfs' in m) {
         const [origin, op, a, b, c] = m.opfs;
         try {
-          answer({ id: m.id, value: opfsOp(origin, owner, op, a, b, c) });
+          const tell = (changes: string) => {
+            if (this._running.get(id) !== running) return;
+            running.thread.postMessage({
+              kind: 'fs',
+              changes,
+            } satisfies ToWorker);
+          };
+          const value = opfsOp(origin, owner, op, a, b, c, tell);
+          answer({ id: m.id, value });
         } catch (error) {
           const e = error as Partial<FsError>;
           answer({
