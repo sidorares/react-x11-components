@@ -51,6 +51,8 @@ export interface ResourceClock {
   /** When a service worker that controls it was asked (Resource Timing 2,
    *  `workerStart`), whether or not it answered. */
   worker?: number;
+  /** The type of the response that worker answered with, where it did. */
+  answered?: string;
   /** Where it was answered from without a request: a cache's. */
   cache?: 'memory' | 'disk';
   /** Asked about and answered `304`, a cached body used again. */
@@ -432,16 +434,18 @@ export function resourceEntry(
   let allowed = !clock.failed;
   let tainted = false;
   let basic = origin !== 'null';
+  // what a worker answered with that is no other origin's
+  const own = clock.answered === 'default' || clock.answered === 'basic';
   for (const hop of hops) {
-    const own = originOf(hop.url) === origin && origin !== 'null';
-    if (!own) basic = false;
+    const home = originOf(hop.url) === origin && origin !== 'null';
+    if (!home) basic = false;
     if (allowed && hop.headers) {
       allowed = timingAllowed(hop, origin, tainted, basic, navigate);
     }
-    if (!own) tainted = true;
+    if (!home) tainted = true;
   }
   const finalUrl = last?.url ?? context.name;
-  const sameOrigin = basic && originOf(finalUrl) === origin;
+  const sameOrigin = own || (basic && originOf(finalUrl) === origin);
   // what the response says of itself: nothing where it is opaque, which
   // an element's request of another origin, and a frame's document of one,
   // is answered with
@@ -521,7 +525,8 @@ export function resourceEntry(
       : undefined;
   return {
     ...base,
-    nextHopProtocol: cached ? '' : 'http/1.1',
+    // no connection is a worker's answer's
+    nextHopProtocol: cached || clock.answered ? '' : 'http/1.1',
     workerStart,
     redirectStart: redirected ? clock.start : 0,
     redirectEnd: redirected

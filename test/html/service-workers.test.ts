@@ -1172,6 +1172,45 @@ test("a worker reads the credentials of a request's URL, caches by them, and fet
   assert.equal(await page.text('out'), 'made ["a:b@"], made ["a:b@",""]');
 });
 
+test("what a worker answers with is timed as its own, and an object's document goes past it", async (t) => {
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': `<!doctype html><p id="out"></p><script>
+          fetch('https://b.example/made', { mode: 'no-cors' }).then(function (r) {
+            return r.arrayBuffer();
+          }).then(function () {
+            return new Promise(function (loaded) {
+              if (document.readyState === 'complete') loaded();
+              else onload = loaded;
+            });
+          }).then(function () {
+            setTimeout(function () {
+              var e = performance.getEntriesByName('https://b.example/made')[0];
+              var held = document.querySelector('object').contentDocument;
+              document.getElementById('out').textContent =
+                [e.decodedBodySize, e.encodedBodySize, '[' + e.nextHopProtocol + ']', held.body.textContent].join(' ');
+            }, 0);
+          });
+        </script><object data="/held" type="text/html"></object>`,
+      '/held': '<!doctype html><body>network',
+      '/sw.js': `self.onfetch = function (e) {
+        if (/made$/.test(e.request.url)) {
+          e.respondWith(new Response('abc'));
+        } else if (/held$/.test(e.request.url)) {
+          e.respondWith(new Response('<!doctype html><body>worker', { headers: { 'content-type': 'text/html' } }));
+        }
+      };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper, {}, false);
+  assert.equal(await page.text('out'), '3 3 [] network');
+});
+
 test("a module worker's script and what it imports are asked for with no cookies", async (t) => {
   const site = await serve(
     {

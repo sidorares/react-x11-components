@@ -36753,6 +36753,12 @@ export class DomHost {
           ...request,
           url: went.request.url,
         });
+        // a response a worker made, or had of the page's own origin, is the
+        // page's to see whole, wherever it was asked for (Resource Timing 2,
+        // over the response and not its request)
+        if (clock)
+          clock.answered =
+            answer.type === 'opaque' ? 'opaque' : (response.type ?? 'default');
         const from = response.url || response.corp?.url;
         if (from && from !== went.request.url) this._allowed(request, [from]);
         return urls.length && answer.type?.startsWith('opaque') === false
@@ -37141,8 +37147,14 @@ export class DomHost {
     const storageKey = this.storageKeyOfFrame(request.url);
     // the worker of the last hop alone, of a way with several
     if (clock) delete clock.worker;
-    // no origin of its own to be a client of any scope in
-    if (!(sandbox & SB_ORIGIN) && keeper?.controls(request.url, storageKey)) {
+    // no origin of its own to be a client of any scope in, and what an
+    // `<object>` or an `<embed>` holds goes past every worker (HTML 4.8.6 and
+    // 4.8.7, whose requests' service-workers mode is "none")
+    if (
+      !(sandbox & SB_ORIGIN) &&
+      !/^(?:embed|object)$/.test(request.destination ?? '') &&
+      keeper?.controls(request.url, storageKey)
+    ) {
       // what crosses to the worker's thread is data: the hop a redirect
       // makes is asked of again as its answer comes back
       const { nextHop: _hop, ...data } = request;
