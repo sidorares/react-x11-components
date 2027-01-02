@@ -777,6 +777,12 @@ interface ResolvedModule {
   specifier: string;
 }
 
+/** A document's import map, and what its specifiers resolved to. */
+interface DocumentImportMap {
+  map: ImportMap | null;
+  resolved: ResolvedModule[];
+}
+
 /** Whether a key of a map changes what a specifier resolves to: the
  *  specifier itself, or a prefix of it ending in `/`. */
 const keyReaches = (key: string, specifier: string): boolean =>
@@ -1070,10 +1076,9 @@ export class ScriptEngine {
   private readonly _linked = new WeakMap<PageModule, Promise<void>>();
   /** The proxies on the global's chain as the facade left it. */
   private readonly _ownProxies = new WeakSet<object>();
-  /** The document's import map (`importMap`), where it has one. */
-  private _importMap: ImportMap | null = null;
-  /** What the page's modules resolved, each by its base (`_mergeImportMap`). */
-  private readonly _resolved: ResolvedModule[] = [];
+  /** The document's import map (`importMap`), where it has one, and what its
+   *  modules resolved, each by its base (`_mergeImportMap`). */
+  private readonly _map: DocumentImportMap = { map: null, resolved: [] };
   /** The link under way, which the next waits for (`_link`). */
   private _linking: Promise<void> = Promise.resolve();
   private readonly _evaluated = new WeakMap<PageModule, Promise<void>>();
@@ -1415,7 +1420,7 @@ export class ScriptEngine {
       [];
     for (const specifier of specifiers) {
       try {
-        resolveSpecifier(specifier, base, this._importMap, this._resolved);
+        resolveSpecifier(specifier, base, this._map.map, this._map.resolved);
       } catch {
         // its run reports it
       }
@@ -1621,8 +1626,8 @@ export class ScriptEngine {
       return resolveSpecifier(
         specifier,
         module.identifier,
-        this._importMap,
-        this._resolved,
+        this._map.map,
+        this._map.resolved,
       );
     } catch (error) {
       let made = this._unresolved.get(module);
@@ -1692,11 +1697,20 @@ export class ScriptEngine {
     return this._came(this._fetch(url, type, false, { url: '', options }));
   }
 
+  /** The import maps of frames' documents that run in this realm, each with
+   *  what its specifiers resolved to. */
+  private readonly _frameMaps = new WeakMap<object, DocumentImportMap>();
+
   /** The URL a specifier of the document's names, by its import map, or null
-   *  where it names none. */
-  resolveModule(specifier: string, base: string): string | null {
+   *  where it names none: a frame's document's by its own (`importMap`). */
+  resolveModule(
+    specifier: string,
+    base: string,
+    frame?: object,
+  ): string | null {
     try {
-      return resolveSpecifier(specifier, base, this._importMap, this._resolved);
+      const own = frame ? this._frameMaps.get(frame) : this._map;
+      return resolveSpecifier(specifier, base, own?.map ?? null, own?.resolved);
     } catch {
       return null;
     }
@@ -1730,8 +1744,8 @@ export class ScriptEngine {
         url = resolveSpecifier(
           specifier,
           base,
-          this._importMap,
-          this._resolved,
+          this._map.map,
+          this._map.resolved,
         );
       } catch {
         continue;
@@ -2052,8 +2066,8 @@ export class ScriptEngine {
       const url = resolveSpecifier(
         specifier,
         base,
-        this._importMap,
-        this._resolved,
+        this._map.map,
+        this._map.resolved,
       );
       module = await this._fetch(
         url,
@@ -2329,7 +2343,12 @@ export class ScriptEngine {
    *  the page's function throws in its own realm. */
   private _resolveForPage(specifier: string, base: string): string {
     try {
-      return resolveSpecifier(specifier, base, this._importMap, this._resolved);
+      return resolveSpecifier(
+        specifier,
+        base,
+        this._map.map,
+        this._map.resolved,
+      );
     } catch (error) {
       return `\u0002${messageOf(error as Error)}`;
     }
@@ -2341,7 +2360,7 @@ export class ScriptEngine {
    * second map's imports go under the first's, which keeps every key it
    * has, as HTML merges them; one that is not JSON is reported and left.
    */
-  importMap(json: string, base: string): void {
+  importMap(json: string, base: string, frame?: object): void {
     let raw: { imports?: unknown; scopes?: unknown };
     try {
       raw = JSON.parse(json) as typeof raw;
@@ -2380,10 +2399,18 @@ export class ScriptEngine {
         scopes.set(prefix, specifierMap(map, base));
       }
     }
-    this._mergeImportMap({
-      imports,
-      scopes: [...scopes].sort((a, b) => b[0].length - a[0].length),
-    });
+    let own = this._map;
+    if (frame) {
+      own = this._frameMaps.get(frame) ?? { map: null, resolved: [] };
+      this._frameMaps.set(frame, own);
+    }
+    this._mergeImportMap(
+      {
+        imports,
+        scopes: [...scopes].sort((a, b) => b[0].length - a[0].length),
+      },
+      own,
+    );
   }
 
   /**
@@ -2392,9 +2419,9 @@ export class ScriptEngine {
    * specifier already resolved to is dropped, and so is one for a key the
    * old map has, which keeps its own.
    */
-  private _mergeImportMap(next: ImportMap): void {
-    const resolved = this._resolved;
-    const was = (this._importMap ??= { imports: [], scopes: [] });
+  private _mergeImportMap(next: ImportMap, own: DocumentImportMap): void {
+    const resolved = own.resolved;
+    const was = (own.map ??= { imports: [], scopes: [] });
     for (const [prefix, imports] of next.scopes) {
       let kept = imports.filter(
         ([key]) =>

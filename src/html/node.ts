@@ -9136,13 +9136,16 @@ export class HtmlViewNode extends Node {
       imports: readonly ImportRead[][] | undefined,
     ) => {
       for (let i = 0; i < own.length; i += 1) {
-        const { element, href } = own[i];
+        const { element, href, constructed } = own[i];
+        // a `<link import>`'s is its module's, and none of an `href` the link
+        // goes on with once it is no module's
+        if (constructed) continue;
         inForce.set(element, { href, imports: imports?.[i] ?? [] });
       }
     };
     note(read, kept?.imports);
     for (const sheet of all) {
-      if (!inForce.has(sheet.element)) {
+      if (!sheet.constructed && !inForce.has(sheet.element)) {
         inForce.set(sheet.element, { href: sheet.href, imports: [] });
       }
     }

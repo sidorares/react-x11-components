@@ -2839,6 +2839,111 @@ test('a link’s CSS module in a frame is held to the frame’s own policy, and 
   ]);
 });
 
+test('a frame’s document with no realm of its own has an import map of its own, against its base as the map came', async () => {
+  const doc = await hosted(
+    '<!doctype html><html id="root"><head><script>' +
+      ROOT_NOTE +
+      '</script><script type="importmap">{"imports":{"outer":"./p.css"}}</script>' +
+      '</head><body><iframe id="f" srcdoc="<!doctype html><head><base href=\'/dir/\'></head><p>p</p>"></iframe><script type="module">' +
+      'const f = document.getElementById("f");' +
+      'if (f.contentDocument.URL !== "about:srcdoc") await new Promise((r) => (f.onload = r));' +
+      'const d = f.contentDocument, color = () => f.contentWindow.getComputedStyle(d.querySelector("p")).color.replace(/ /g, "");' +
+      'const map = (imports) => { const s = d.createElement("script"); s.type = "importmap"; s.textContent = JSON.stringify({ imports }); d.head.append(s); };' +
+      'const put = (spec) => new Promise((r) => { const l = d.createElement("link"); l.rel = "stylesheet"; l.setAttribute("import", spec);' +
+      ' l.onload = l.onerror = (e) => { note(spec + ":" + e.type + ":" + color()); l.remove(); r(); }; d.head.append(l); });' +
+      'await put("theme"); map({ theme: "./p.css" }); d.querySelector("base").href = "/elsewhere/";' +
+      'await put("theme"); await put("outer"); map({ theme: "./never.css" }); await put("theme"); note("end");' +
+      '</script></body></html>',
+    {
+      scripts: {
+        'https://example.test/dir/p.css': {
+          text: 'p { color: rgb(1, 2, 3) }',
+          headers: [['content-type', 'text/css']],
+        },
+      },
+    },
+  );
+  const log = await rootLog(doc, (t) => t.includes('end'));
+  assert.deepEqual(log.split(' '), [
+    'theme:error:rgb(0,0,0)',
+    'theme:load:rgb(1,2,3)',
+    'outer:error:rgb(0,0,0)',
+    'theme:load:rgb(1,2,3)',
+    'end',
+  ]);
+});
+
+test('a link that stops being a CSS module’s has no sheet until its href’s is in', async () => {
+  const doc = await hosted(
+    '<!doctype html><html id="root"><head><script>' +
+      ROOT_NOTE +
+      '</script></head><body><p id="p">p</p><script type="module">' +
+      'const p = document.getElementById("p"), color = () => getComputedStyle(p).color.replace(/ /g, "");' +
+      'const l = document.createElement("link"); l.rel = "stylesheet"; l.setAttribute("import", "./p.css"); l.href = "./h.css";' +
+      'const next = () => new Promise((r) => (l.onload = r));' +
+      'let heard = next(); document.head.append(l); await heard; const was = l.sheet; note("module:" + color());' +
+      'heard = next(); l.removeAttribute("import"); note("none:" + l.sheet + ":" + [...document.styleSheets].includes(was));' +
+      'await heard; note("own:" + (l.sheet.ownerNode === l) + ":" + color()); note("end");' +
+      '</script></body></html>',
+    {
+      scripts: {
+        'https://example.test/dir/p.css': {
+          text: 'p { color: rgb(1, 2, 3) }',
+          headers: [['content-type', 'text/css']],
+        },
+      },
+      sheets: { 'h.css': 'p { color: rgb(4, 5, 6) }' },
+    },
+  );
+  const log = await rootLog(doc, (t) => t.includes('end'));
+  assert.deepEqual(log.split(' '), [
+    'module:rgb(1,2,3)',
+    'none:null:false',
+    'own:true:rgb(4,5,6)',
+    'end',
+  ]);
+});
+
+test('a module link’s sheet in a frame is one of its window’s class, its media the frame’s, and a policy of scripts holds it before it styles', async () => {
+  const doc = await hosted(
+    '<!doctype html><html id="root"><head><script>' +
+      ROOT_NOTE +
+      '</script></head><body><iframe id="f" style="width:300px" srcdoc="<!doctype html><head></head><p>p</p>"></iframe><script type="module">' +
+      'const f = document.getElementById("f");' +
+      'if (f.contentDocument.URL !== "about:srcdoc") await new Promise((r) => (f.onload = r));' +
+      'const w = f.contentWindow, d = w.document, color = () => w.getComputedStyle(d.querySelector("p")).color.replace(/ /g, "");' +
+      'const q = w.matchMedia("(min-width: 200px)"); note("q:" + q.matches + ":" + w.innerWidth);' +
+      'const l = document.createElement("link"); l.rel = "stylesheet"; l.setAttribute("import", "./p.css"); l.media = "(width < 200px)";' +
+      'const on = new Promise((r) => (l.onload = l.onerror = r)); d.head.append(l); note("ev:" + (await on).type);' +
+      'note("cls:" + (l.sheet instanceof w.CSSStyleSheet) + ":" + (l.sheet instanceof CSSStyleSheet) + ":" + color());' +
+      'const ch = new Promise((r) => q.addEventListener("change", r, { once: true }));' +
+      'f.style.width = "100px"; note("narrow:" + color()); await ch; note("after:" + q.matches + ":" + color()); l.remove();' +
+      'const m = d.createElement("meta"); m.httpEquiv = "Content-Security-Policy"; m.content = "default-src \'none\'; style-src \'self\'"; d.head.append(m);' +
+      'const k = l.cloneNode(); const told = new Promise((r) => (k.onload = k.onerror = r)); d.head.append(k);' +
+      'note("held:" + k.sheet + ":" + color()); note((await told).type); note("end");' +
+      '</script></body></html>',
+    {
+      scripts: {
+        'https://example.test/dir/p.css': {
+          text: 'p { color: rgb(1, 2, 3) }',
+          headers: [['content-type', 'text/css']],
+        },
+      },
+    },
+  );
+  const log = await rootLog(doc, (t) => t.includes('end'));
+  assert.deepEqual(log.split(' '), [
+    'q:true:300',
+    'ev:load',
+    'cls:true:true:rgb(0,0,0)',
+    'narrow:rgb(1,2,3)',
+    'after:false:rgb(1,2,3)',
+    'held:null:rgb(0,0,0)',
+    'error',
+    'end',
+  ]);
+});
+
 test('a declarative shadow root adopts the CSS modules its template names, an empty sheet in the place of one on its way', async () => {
   let come = (_: string): void => {};
   const doc = await hosted(

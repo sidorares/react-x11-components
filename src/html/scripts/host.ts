@@ -5586,7 +5586,13 @@ export interface Entries {
     options?: ModuleOptions,
   ): Promise<boolean>;
   /** The URL a module specifier names (`ScriptEngine.resolveModule`). */
-  resolveModule?(specifier: string, base: string): string | null;
+  resolveModule?(
+    specifier: string,
+    base: string,
+    frame?: object,
+  ): string | null;
+  /** An import map of a frame's document (`ScriptEngine.importMap`). */
+  importMap?(json: string, base: string, frame?: object): void;
   /** A CSS module the markup declares (`ScriptEngine.declareCssModule`). */
   declareCssModule?(specifier: string, text: string, base: string): void;
   /** The CSS modules a declarative shadow root adopts (`ScriptEngine`). */
@@ -29151,6 +29157,17 @@ export class DomHost {
       return;
     }
     if (((this._s.sandboxes.get(root) ?? 0) & SB_SCRIPTS) !== 0) return;
+    // its import map is the document's own, its addresses against the base
+    // the document has as it goes in (HTML 8.1.5.5)
+    if (scriptTypeOf(el) === 'importmap') {
+      const code = childTextOf(el);
+      if (!code || scriptUrlOf(el) !== null) return;
+      this.inert.add(el);
+      if (!this._inlineAllowed(el, code, true)) return;
+      const base = this._resolve('', el, true) || this.documentBaseUrl();
+      this.entries?.importMap?.(code, base, root);
+      return;
+    }
     if (!isClassicScriptType(scriptTypeOf(el))) return;
     if (el.attribs.nomodule !== undefined) return;
     const raw = scriptUrlOf(el);
@@ -30444,11 +30461,13 @@ export class DomHost {
       }, 0);
     };
     const { entries } = this;
+    const doc = shadowIncludingRoot(el) as Document;
     const url =
       this._inShownDocument(el) && entries?.preloadModule
         ? (entries.resolveModule?.(
             el.attribs.import,
             this._resolve('', el, true) || this.documentBaseUrl(),
+            doc === this.document ? undefined : doc,
           ) ?? null)
         : null;
     if (!url) return done(null);
@@ -30462,16 +30481,15 @@ export class DomHost {
     };
     // held to the policies of the document it is in: a frame's has its own,
     // and the realm's own asks them as it fetches, but of one the map has
-    const doc = shadowIncludingRoot(el) as Document;
     const frames = doc === this.document ? null : this.frameStylePolicies(doc);
     const has = this._moduleSheets.has(url);
-    if (
-      frames?.policesFetch(el)
-        ? !frames.csp.request(request, el)
-        : has && !this.csp.request(request, el)
-    ) {
+    const own = frames?.policesFetch(el) ? frames.csp : null;
+    if (own ? !own.request(request, el) : has && !this.csp.request(request, el))
       return done(null);
-    }
+    // and to what they say of scripts, as Chrome holds a module of any type
+    // (WPT's module-stylesheet-cached-csp)
+    if (!(own ?? this.csp).request({ ...request, destination: 'script' }, el))
+      return done(null);
     if (has) return done(url);
     this._linkSheet(el, 0);
     const came = (ok: boolean): void => {

@@ -23349,9 +23349,11 @@ export function installDom(
     // a signal, a target and a node are nobody's own: what the realm's
     // `AbortController`, its parser and `createTextNode()` make is an
     // `AbortSignal`, a `Text` or a `Comment` of any of its windows, as an
-    // element is of their one `Element`
+    // element is of their one `Element`. Nor is a sheet, which an element of
+    // any of their documents may have
     OfWindow.prototype =
       name === 'AbortSignal' ||
+      name === 'CSSStyleSheet' ||
       name === 'EventTarget' ||
       Ctor.prototype instanceof Node
         ? Ctor.prototype
