@@ -1195,7 +1195,13 @@ function Tab(props: {
       syncNetwork: network.syncNetwork(),
       // two peers in one page, over werift
       webRTC: network.webRTC,
-      mediaDevices: page.media,
+      mediaDevices: Object.assign(page.media, {
+        photo: page.fake.photos.photo,
+        panTiltZoom: () =>
+          page.permissions['pan-tilt-zoom'] ??
+          page.permissions.camera ??
+          'prompt',
+      }),
       webnn,
       // a page's WebGL on this machine's GPU, as the example browser's; with
       // none, a context keeps its state and draws nothing
@@ -1911,6 +1917,10 @@ async function driver(
     if (!current) throw new Error('no document');
     return JSON.stringify({ id: await current.fake.nextMonitor() });
   }
+  if (what === 'photo') {
+    if (!current) throw new Error('no document');
+    return JSON.stringify(await current.fake.photos.nextAsk());
+  }
   if (what.startsWith('shapes-')) {
     if (!current) throw new Error('no document');
     return JSON.stringify(
@@ -2161,8 +2171,9 @@ async function driver(
     return '{}';
   }
   if (what === 'permission') {
-    const { name, state } = JSON.parse(body ?? '{}') as {
+    const { name, state, panTiltZoom } = JSON.parse(body ?? '{}') as {
       name?: string;
+      panTiltZoom?: boolean;
       state?: string;
     };
     const kind = MEDIA_PERMISSIONS[name ?? ''];
@@ -2178,6 +2189,11 @@ async function driver(
     }
     // a driver is across a socket, and a page's next microtask is before it
     await wait(0);
+    if (panTiltZoom) {
+      // a camera's movement is granted with the camera, and refused alone
+      current.permissions['pan-tilt-zoom'] = state;
+      if (state !== 'granted') return '{}';
+    }
     if (kind) current.media.setPermission(kind, state);
     current.permissions[name] = state;
     for (const listener of current.watchers) listener(name);

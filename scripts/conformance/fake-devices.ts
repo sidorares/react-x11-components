@@ -20,7 +20,16 @@ import type {
   HtmlUsbDevice,
   HtmlUsbDeviceDescriptor,
   HtmlUsbRequest,
+  MeteringMode,
+  PhotoControlCapabilities,
+  PhotoControls,
+  PhotoControlSettings,
+  PhotoPoint,
+  PhotoRange,
+  PhotoSettings,
+  PhotoState,
 } from '../../src/html/index.js';
+import { mediaError } from '../../src/html/media-devices.js';
 import { FakeUsb } from '../../test/fake-usb.js';
 
 /** What a line of a mock's starts with. */
@@ -28,7 +37,7 @@ export const FAKE = '\u0001FAKE';
 
 /** The tests whose mocks are here, by their directory. */
 const MOCKED =
-  /^\/(?:battery-status|idle-detection|contacts|managed|webusb|shape-detection)\//;
+  /^\/(?:battery-status|idle-detection|contacts|managed|webusb|shape-detection|mediacapture-image)\//;
 
 const SAY = `const say = (o) => console.log(${JSON.stringify(FAKE)} + JSON.stringify(o));`;
 
@@ -204,10 +213,53 @@ const MOCKS: Record<string, string> = {
     };`,
 };
 
+/**
+ * What Chromium's own `mock-imagecapture.js`, used as it is, imports and asks
+ * of Mojo: the enums by number, and a receiver whose mock is asked what the
+ * page's camera is asked (`FakePhotos`).
+ */
+const IMAGE_CAPTURE_MOJOM = `${SAY}
+  export const MeteringMode = { NONE: 0, MANUAL: 1, SINGLE_SHOT: 2, CONTINUOUS: 3 };
+  export const RedEyeReduction = { NEVER: 0, ALWAYS: 1, CONTROLLABLE: 2 };
+  export const FillLightMode = { OFF: 0, AUTO: 1, FLASH: 2 };
+  export const BackgroundBlurMode = { OFF: 0, BLUR: 1 };
+  export const ImageCapture = { $interfaceName: 'media.mojom.ImageCapture' };
+  let mock = null;
+  export class ImageCaptureReceiver {
+    constructor(of) {
+      this.$ = {
+        bindHandle() { mock = of; say({ photo: 'mocked' }); },
+        close() { mock = null; say({ photo: 'gone' }); },
+      };
+    }
+  }
+  self.MojoInterfaceInterceptor = class {
+    // asked for the interface later, once the mock has its receiver
+    start() { queueMicrotask(() => this.oninterfacerequest({})); }
+    stop() {}
+  };
+  (async () => {
+    for (;;) {
+      const r = await fetch('/__testdriver__/photo', { method: 'POST', body: '{}' });
+      const { id, ask, settings } = await r.json();
+      let answer = null;
+      if (mock && ask === 'state') answer = (await mock.getPhotoState('')).state;
+      if (mock && ask === 'set') answer = await mock.setPhotoOptions('', settings);
+      if (mock && ask === 'take') {
+        const { blob } = await mock.takePhoto('');
+        answer = { type: blob.mimeType, size: blob.data.length };
+      }
+      say({ photo: id, answer });
+    }
+  })().catch(() => {});`;
+
 /** What a script's address is answered with for a page at `page`, or null
  *  for what WPT's server answers. */
 export function mockAt(path: string, page: string): string | null {
   if (!MOCKED.test(new URL(page).pathname)) return null;
+  if (path === '/gen/media/capture/mojom/image_capture.mojom.m.js') {
+    return IMAGE_CAPTURE_MOJOM;
+  }
   const mock = /^\/resources\/chromium\/([\w-]+\.js)$/.exec(path)?.[1];
   return (mock && MOCKS[mock]) || null;
 }
@@ -500,10 +552,165 @@ class FakeShapes {
   };
 }
 
+const METERING: MeteringMode[] = [
+  'none',
+  'manual',
+  'single-shot',
+  'continuous',
+];
+const LIGHTS = ['off', 'auto', 'flash'] as const;
+const RED_EYE = ['never', 'always', 'controllable'] as const;
+const MODES = [
+  ['whiteBalanceMode', 'WhiteBalanceMode'],
+  ['exposureMode', 'ExposureMode'],
+  ['focusMode', 'FocusMode'],
+] as const;
+const RANGES = [
+  'exposureCompensation',
+  'exposureTime',
+  'colorTemperature',
+  'iso',
+  'brightness',
+  'contrast',
+  'saturation',
+  'sharpness',
+  'focusDistance',
+  'pan',
+  'tilt',
+  'zoom',
+] as const;
+
+/** The controls of every picture's source while a test's
+ *  `mock-imagecapture.js` stands for them, and none otherwise. */
+class FakePhotos {
+  private _mocked = false;
+  private _next = 1;
+  private readonly _asked = new Map<number, (answer: unknown) => void>();
+  private readonly _events: object[] = [];
+  private _waiting: ((event: object) => void) | null = null;
+
+  said(said: { photo: 'mocked' | 'gone' | number; answer?: unknown }): void {
+    if (typeof said.photo === 'number') {
+      this._asked.get(said.photo)?.(said.answer);
+      this._asked.delete(said.photo);
+    } else this._mocked = said.photo === 'mocked';
+  }
+
+  /** What the mock is asked next. */
+  nextAsk(): Promise<object> {
+    const event = this._events.shift();
+    if (event) return Promise.resolve(event);
+    return new Promise((resolve) => (this._waiting = resolve));
+  }
+
+  private async _ask(
+    ask: 'state' | 'set' | 'take',
+    settings?: object,
+  ): Promise<Record<string, unknown>> {
+    const event = { id: this._next++, ask, settings };
+    const answer = new Promise((go) => this._asked.set(event.id, go));
+    if (this._waiting) this._waiting(event);
+    else this._events.push(event);
+    this._waiting = null;
+    const said = (await answer) as Record<string, unknown> | null;
+    if (!said || said.success === false) {
+      throw mediaError('NotReadableError', 'The camera did not answer.');
+    }
+    return said;
+  }
+
+  /** Mojo's `PhotoSettings`: each member with a `has` of its own. */
+  private async _set(
+    settings: PhotoControlSettings & PhotoSettings,
+  ): Promise<void> {
+    const out: Record<string, unknown> = { pointsOfInterest: [] };
+    for (const [name, v] of Object.entries(settings)) {
+      if (name === 'pointsOfInterest') {
+        out[name] = v;
+        continue;
+      }
+      const as =
+        name === 'imageWidth'
+          ? 'width'
+          : name === 'imageHeight'
+            ? 'height'
+            : name;
+      out[`has${as[0].toUpperCase()}${as.slice(1)}`] = true;
+      out[as] = name.endsWith('Mode')
+        ? name === 'fillLightMode'
+          ? LIGHTS.indexOf(v as 'off')
+          : METERING.indexOf(v as MeteringMode)
+        : v;
+    }
+    await this._ask('set', out);
+  }
+
+  private async _state(): Promise<PhotoState> {
+    const s = (await this._ask('state')) as Record<
+      string,
+      PhotoRange & { current: number }
+    >;
+    const of = s as Record<string, unknown>;
+    const range = ({ min, max, step }: PhotoRange): PhotoRange => ({
+      min,
+      max,
+      step,
+    });
+    const capabilities: PhotoControlCapabilities = {};
+    const settings: PhotoControlSettings = {
+      pointsOfInterest: of.pointsOfInterest as PhotoPoint[],
+    };
+    for (const [name, key] of MODES) {
+      capabilities[name] = (of[`supported${key}s`] as number[]).map(
+        (i) => METERING[i],
+      );
+      settings[name] = METERING[of[`current${key}`] as number];
+    }
+    for (const name of RANGES) {
+      // empty where the mock's page may not have it
+      if (s[name]?.min === undefined) continue;
+      capabilities[name] = range(s[name]);
+      settings[name] = s[name].current;
+    }
+    if (of.supportsTorch) {
+      capabilities.torch = true;
+      settings.torch = !!of.torch;
+    }
+    return {
+      capabilities,
+      settings,
+      photo: {
+        redEyeReduction: RED_EYE[Number(of.redEyeReduction)],
+        imageHeight: range(s.height),
+        imageWidth: range(s.width),
+        fillLightMode: (of.fillLightMode as number[]).map((i) => LIGHTS[i]),
+      },
+      photoSettings: {
+        imageHeight: s.height.current,
+        imageWidth: s.width.current,
+      },
+    };
+  }
+
+  private readonly _controls: PhotoControls = {
+    state: () => this._state(),
+    set: (settings) => this._set(settings),
+    take: async (settings) => {
+      await this._set(settings);
+      const { type, size } = await this._ask('take');
+      return { type: String(type), bytes: new Uint8Array(Number(size)) };
+    },
+  };
+
+  readonly photo = (): PhotoControls | null =>
+    this._mocked ? this._controls : null;
+}
+
 /** The machine one test is shown on. */
 export class FakeDevices {
   readonly usb = new RunnerUsb();
   readonly shapes = new FakeShapes();
+  readonly photos = new FakePhotos();
 
   private _battery: HtmlBatteryStatus | null = null;
   private _idle: 'here' | 'mocked' = 'here';
@@ -540,8 +747,11 @@ export class FakeDevices {
           })[];
       managed?: Record<string, unknown> | null;
       shapes?: ShapeKind;
+      photo?: 'mocked' | 'gone' | number;
     };
-    if (said.shapes !== undefined) {
+    if (said.photo !== undefined) {
+      this.photos.said(said as Parameters<FakePhotos['said']>[0]);
+    } else if (said.shapes !== undefined) {
       this.shapes.said(said as Parameters<FakeShapes['said']>[0]);
     } else if (said.usb !== undefined) {
       void this.usb.said(said as Parameters<RunnerUsb['said']>[0]);

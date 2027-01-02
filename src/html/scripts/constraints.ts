@@ -27,6 +27,8 @@ import type {
   MediaMode,
   MediaRange,
   MediaSettings,
+  PhotoPoint,
+  PhotoState,
 } from '../media-devices.js';
 
 /** A page's constraint set: `MediaTrackConstraints`, as JSON. */
@@ -46,17 +48,44 @@ export interface Constrainable {
   /** Settings that cannot change: a source that is no device, whose one
    *  settings dictionary is what it runs at. */
   fixed?: MediaSettings;
+  /** A camera's controls as they are now (MediaStream Image Capture). */
+  photo?: PhotoState | null;
 }
 
 /** The settings a source's constraints came to. */
-export type SelectedSettings = MediaSettings & {
-  deviceId?: string;
-  groupId?: string;
-};
+export type SelectedSettings = MediaSettings &
+  PhotoState['settings'] & {
+    deviceId?: string;
+    groupId?: string;
+  };
 
 export type Selection =
   | { index: number; settings: SelectedSettings; distance: number }
   | { failed: string };
+
+/** A camera's controls that are numbers. */
+const PHOTO_NUMBERS = [
+  'exposureCompensation',
+  'exposureTime',
+  'colorTemperature',
+  'iso',
+  'brightness',
+  'contrast',
+  'saturation',
+  'sharpness',
+  'focusDistance',
+  'pan',
+  'tilt',
+  'zoom',
+] as const;
+const PHOTO_MODES = ['whiteBalanceMode', 'exposureMode', 'focusMode'] as const;
+/** What a track's constraints set of a camera's controls. */
+const PHOTO = [
+  ...PHOTO_MODES,
+  'pointsOfInterest',
+  ...PHOTO_NUMBERS,
+  'torch',
+] as const;
 
 /** The order a failed constraint is looked for in. */
 const ORDER = [
@@ -76,6 +105,7 @@ const ORDER = [
   'autoGainControl',
   'noiseSuppression',
   'voiceIsolation',
+  ...PHOTO,
 ] as const;
 
 /** The constrainable properties this user agent knows, which
@@ -89,6 +119,7 @@ const VIDEO = new Set<string>([
   'frameRate',
   'facingMode',
   'resizeMode',
+  ...PHOTO,
 ]);
 const AUDIO = new Set<string>([
   'sampleRate',
@@ -117,11 +148,13 @@ const NUMBER = new Set<string>([
   'sampleSize',
   'channelCount',
   'latency',
+  ...PHOTO_NUMBERS,
 ]);
 const BOOLEAN = new Set<string>([
   'autoGainControl',
   'noiseSuppression',
   'voiceIsolation',
+  'torch',
 ]);
 
 type Value = string | boolean;
@@ -139,6 +172,8 @@ interface Parsed {
   /** A bare boolean on a property that is not one: whether it is asked to
    *  exist (4.3.8's "constraintValue is a boolean"). */
   exists?: boolean;
+  /** The points of interest asked for. */
+  points?: PhotoPoint[];
 }
 
 /** A candidate: what a source can still be set to. */
@@ -147,6 +182,8 @@ interface Space {
   of: number;
   nums: Map<string, [number, number]>;
   strs: Map<string, Value[]>;
+  /** Its points of interest, where it has any to set. */
+  points?: PhotoPoint[];
   /** What a setting is where nothing asks otherwise. */
   prefer: Record<string, number | Value | undefined>;
   /** Width, height and their ratio are one choice. */
@@ -186,6 +223,25 @@ function values(name: string, v: unknown): Value[] | undefined {
   return list.length ? list : undefined;
 }
 
+/** A `ConstrainPoint2D`: points, or an object's `exact` or `ideal` ones,
+ *  each side held to the picture. */
+function pointsAsked(value: unknown, bare: 'ideal' | 'exact'): Parsed | null {
+  if (typeof value === 'boolean') {
+    return { required: bare === 'exact', exists: value };
+  }
+  const o = value as { exact?: unknown; ideal?: unknown };
+  const list = Array.isArray(value) ? value : (o.exact ?? o.ideal);
+  if (!Array.isArray(list)) return null;
+  const side = (v: unknown) => Math.min(1, Math.max(0, Number(v) || 0));
+  return {
+    required: Array.isArray(value) ? bare === 'exact' : Array.isArray(o.exact),
+    points: list.map((p: { x?: unknown; y?: unknown } | null) => ({
+      x: side(p?.x),
+      y: side(p?.y),
+    })),
+  };
+}
+
 /** A constraint as Web IDL has it, bare values `bare`. */
 function parse(
   name: string,
@@ -193,6 +249,7 @@ function parse(
   bare: 'ideal' | 'exact',
 ): Parsed | null {
   if (value === undefined || value === null) return null;
+  if (name === 'pointsOfInterest') return pointsAsked(value, bare);
   const object =
     typeof value === 'object' && !Array.isArray(value)
       ? (value as Record<string, unknown>)
@@ -257,8 +314,27 @@ const range = (r: MediaRange | undefined, fallback?: number) =>
       ? ([fallback, fallback] as [number, number])
       : undefined;
 
-/** The candidates of one source. */
+/** The candidates of one source, its camera's controls in each. */
 function spacesOf(c: Constrainable, of: number): Space[] {
+  const spaces = sourceSpaces(c, of);
+  if (!c.photo) return spaces;
+  const { capabilities: caps, settings: now } = c.photo;
+  for (const space of spaces) {
+    for (const name of PHOTO_NUMBERS) {
+      const r = range(caps[name]);
+      if (r) space.nums.set(name, r);
+    }
+    for (const name of PHOTO_MODES) {
+      if (caps[name]?.length) space.strs.set(name, caps[name]);
+    }
+    if (caps.torch) space.strs.set('torch', [false, true]);
+    space.points = now.pointsOfInterest;
+    Object.assign(space.prefer, now);
+  }
+  return spaces;
+}
+
+function sourceSpaces(c: Constrainable, of: number): Space[] {
   const ids = (strs: Map<string, Value[]>) => {
     if (c.deviceId !== undefined) strs.set('deviceId', [c.deviceId]);
     if (c.groupId !== undefined) strs.set('groupId', [c.groupId]);
@@ -363,7 +439,11 @@ function spacesOf(c: Constrainable, of: number): Space[] {
  *  it satisfies the constraint. */
 function narrow(space: Space, name: string, c: Parsed): Space | null {
   if (!c.required) return space;
-  const has = space.nums.has(name) || space.strs.has(name);
+  if (c.points) return space.points ? { ...space, points: c.points } : null;
+  const has =
+    space.nums.has(name) ||
+    space.strs.has(name) ||
+    (name === 'pointsOfInterest' && !!space.points);
   if (c.exists !== undefined) return c.exists === has ? space : null;
   if (!has) return null;
   if (c.oneOf) {
@@ -411,7 +491,8 @@ function settle(
   space: Space,
   ideals: Map<string, number | Value[]>,
 ): SelectedSettings {
-  const out: Record<string, number | Value> = {};
+  const out: Record<string, number | Value | PhotoPoint[]> = {};
+  if (space.points) out.pointsOfInterest = space.points;
   for (const [name, r] of space.nums) {
     if (space.framed && (name === 'width' || name === 'height')) continue;
     if (space.framed && name === 'aspectRatio') continue;
@@ -484,14 +565,14 @@ function distance(
   set: Map<string, Parsed>,
 ): number {
   let sum = 0;
-  const s = settings as Record<string, number | Value | undefined>;
+  const s = settings as unknown as Record<string, number | Value | undefined>;
   for (const [name, c] of set) {
     const actual = s[name];
     if (c.exists !== undefined) {
       sum += c.exists === (actual !== undefined) ? 0 : 1;
       continue;
     }
-    if (c.ideal === undefined) continue;
+    if (c.points || c.ideal === undefined) continue;
     if (actual === undefined) {
       sum += 1;
       continue;
@@ -541,7 +622,11 @@ export function selectSettings(
   const basic = read(constraints, kind, 'ideal');
   let spaces = sources.flatMap((c, i) => spacesOf(c, i));
   for (const [name, c] of basic) {
-    if (!c.required) continue;
+    if (!c.required) {
+      // points are met wherever there are any to set
+      if (c.points) for (const s of spaces) if (s.points) s.points = c.points;
+      continue;
+    }
     spaces = spaces.flatMap((s) => narrow(s, name, c) ?? []);
     if (!spaces.length) return { failed: name };
   }
@@ -570,4 +655,66 @@ export function selectSettings(
     }
   }
   return best;
+}
+
+/** A page's constraint sets: its basic one, then its advanced ones. */
+export const constraintSets = (c: ConstraintSet): ConstraintSet[] => [
+  c,
+  ...(Array.isArray(c.advanced) ? (c.advanced as ConstraintSet[]) : []).filter(
+    (set) => !!set && typeof set === 'object',
+  ),
+];
+
+/** The settings of a camera's controls that constraints name, of those they
+ *  came to: a control no constraint names is left as it is. */
+export function photoAsked(
+  settings: SelectedSettings,
+  constraints: ConstraintSet,
+): PhotoState['settings'] | null {
+  const sets = constraintSets(constraints);
+  const s = settings as Record<string, unknown>;
+  const named = PHOTO.filter(
+    (name) => s[name] !== undefined && sets.some((c) => c[name] !== undefined),
+  );
+  return named.length
+    ? Object.fromEntries(named.map((name) => [name, s[name]]))
+    : null;
+}
+
+/** Settings, or a constraint set, less those of a camera's controls, which
+ *  no source is chosen, opened or set by. */
+function less<T extends object>(of: T, ...names: string[]): T {
+  const out = { ...of } as Record<string, unknown>;
+  for (const name of [...PHOTO, ...names]) delete out[name];
+  return out as T;
+}
+export const sourceSettings = (settings: SelectedSettings): MediaSettings =>
+  less(settings, 'deviceId', 'groupId');
+export function sourceConstraints(constraints: ConstraintSet): ConstraintSet {
+  const [basic, ...advanced] = constraintSets(constraints);
+  return { ...less(basic), advanced: advanced.map((set) => less(set)) };
+}
+
+/** The settings a `getUserMedia`'s constraints ask of the controls of the
+ *  camera it chose: one the camera has not got, or cannot be set to, is left
+ *  out. */
+export function photoOpened(
+  photo: PhotoState,
+  constraints: ConstraintSet,
+): PhotoState['settings'] | null {
+  const camera: Constrainable[] = [
+    { kind: 'video', capabilities: {}, defaults: {}, fixed: {}, photo },
+  ];
+  const [basic, ...advanced] = constraintSets(constraints).map((set) =>
+    Object.fromEntries(
+      PHOTO.filter(
+        (name) =>
+          set[name] !== undefined &&
+          'settings' in selectSettings(camera, { [name]: set[name] }),
+      ).map((name) => [name, set[name]]),
+    ),
+  );
+  const wanted = { ...basic, advanced };
+  const fitted = selectSettings(camera, wanted);
+  return 'settings' in fitted ? photoAsked(fitted.settings, wanted) : null;
 }
