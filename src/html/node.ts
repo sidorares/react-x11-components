@@ -42093,6 +42093,7 @@ const FACE_FIELDS = [
   // which of a family's faces sets the text (`axes.ts`)
   'slant',
   'synthesizesBold',
+  'emoji',
   // the colours its glyphs are painted in, which a repaint alone would show
   // and no run is inked again for (`reinked`)
   'palette',

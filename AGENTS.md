@@ -16149,6 +16149,16 @@ a template's content). **Anything new that
 writes a node as HTML for a page goes through `serializeHtml`** with the
 writer `_htmlWriter` makes of the node, never through `DomUtils`' HTML.
 
+**An id that names an element is not yet what it refers to**
+(`referenceTargetOf` in `dom.ts`): a host's shadow root may hand the
+reference on to an element inside it (`referenceTarget`). So **anything new
+that looks an IDREF up asks `referenceTargetOf` on the host, or `referred` in
+the facade, for what it acts on, and hands a page the element the id named**.
+Until a root in the process has one, both are one test of a flag. And a form's
+controls and a control's labels may then be in other trees, which
+`everyElement` walks: a control's form is `ownerRead`'s inside the facade,
+since its `form` answers the host.
+
 **A shadow tree is built where a browser's parser builds it, and drawn
 through the flat tree.** The handler attaches a declarative shadow root as
 the parser meets its template (`Handler._shadowRoot` in `dom.ts`), so the

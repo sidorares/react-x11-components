@@ -26,6 +26,7 @@ import {
   isElement,
   isModal,
   isPopoverOpen,
+  referenceTargetOf,
   setModal,
   setPopoverOpen,
   ShadowRoot,
@@ -99,7 +100,9 @@ function byIdInTree(from: Element, id: string): Element | null {
   const stack: AnyNode[] = [top];
   while (stack.length) {
     const node = stack.pop()!;
-    if (isElement(node) && node !== top && attr(node, 'id') === id) return node;
+    if (isElement(node) && node !== top && attr(node, 'id') === id) {
+      return referenceTargetOf(node);
+    }
     const kids = (node as { children?: AnyNode[] }).children;
     if (kids) for (let i = kids.length - 1; i >= 0; i -= 1) stack.push(kids[i]);
   }

@@ -2255,6 +2255,11 @@ function elementOf(head: string): string {
   return head !== trimmed || /[>+~]$/.test(trimmed) ? `${trimmed} *` : trimmed;
 }
 
+/** A pseudo-element, and `:not()` of an `:is()` that holds nothing after
+ *  it, which the parser lets follow one (`NOT_NOTHING`). */
+const AFTER_ANY =
+  /(::[\w-]+(?:\([^()]*\))?|:(?:before|after|first-line|first-letter))(?::not\(\s*:(?:is|where|matches)\(\s*\)\s*\))+$/i;
+
 function splitPseudoElement(rule: StyleRule): {
   which: PseudoElement | 'highlight' | 'scroll-button';
   rule: StyleRule;
@@ -2266,6 +2271,12 @@ function splitPseudoElement(rule: StyleRule): {
   /** And the states after it, as written (`partStates`). */
   states?: string;
 } | null {
+  // what is true of any pseudo-element is no part of which it is
+  const all = AFTER_ANY.exec(rule.selector);
+  if (all) {
+    const selector = rule.selector.slice(0, all.index + all[1].length);
+    return splitPseudoElement({ ...rule, selector });
+  }
   // `::cue(selector)` (WebVTT 8.2.1): its argument is what a cue's node
   // objects are matched against, whatever element it is of
   const cue = /::cue\(\s*([^]*?)\s*\)$/i.exec(rule.selector);

@@ -5,8 +5,9 @@
 // that have the alternates; here the faces have none, so what is checked
 // is which characters are asked for them.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { afterEach, test } from 'node:test';
-import { cleanup } from 'react-x11/test';
+import { cleanup, waitFor } from 'react-x11/test';
 
 import {
   drawnText,
@@ -238,3 +239,44 @@ metric(
     assert.deepEqual(at(3.4, 'p'), whole);
   },
 );
+
+metric(
+  'a Chinese quotation mark opens a line by itself, trimmed where the start of one is',
+  async () => {
+    const quoted = (lang: string, trim: string) =>
+      marked(
+        `${PAGE}<p id="p" lang="${lang}" style="width:1px;text-spacing-trim:${trim}">国“</p>`,
+      );
+    assert.deepEqual(await quoted('zh-hans', 'normal'), ['国', '“']);
+    assert.deepEqual(await quoted('zh-hans', 'trim-start'), ['国', '“[“]']);
+    // it is glued to the ideograph anywhere else (UAX #14, LB19a)
+    assert.deepEqual(await quoted('ja', 'trim-start'), ['国“']);
+  },
+);
+
+metric('a hyphen the font does not have is its hyphen-minus', async () => {
+  // a face known to have no U+2010: a machine's sans-serif may have one
+  const bytes = new Uint8Array(
+    readFileSync('node_modules/katex/dist/fonts/KaTeX_Main-Regular.ttf'),
+  );
+  const { node } = await render(
+    '<style>@font-face{font-family:F;src:url(f.ttf)}' +
+      'body{margin:0} p{font:20px/1 F,sans-serif;margin:0}</style>' +
+      '<p id="p">co\u2010op 1\u20102</p><p id="q">co-op</p>',
+    400,
+    {
+      onResource: ({ kind }: { kind: string }) =>
+        kind === 'font' ? { kind: 'font', bytes } : null,
+    },
+  );
+  const el = view(node);
+  const text = (id: string) => linesOf(el, id)[0].texts[0];
+  await waitFor(() => {
+    const runs = (
+      text('p').layout.lines[0] as unknown as { runs: { span: Run }[] }
+    ).runs;
+    assert.match(runs[0].span.text, /^co-op 1\u20102/, 'drawn as its own');
+  });
+  // and the document's text keeps it
+  assert.match(drawnText(el), /co\u2010op/);
+});

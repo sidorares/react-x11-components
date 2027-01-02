@@ -200,3 +200,18 @@ test('a highlight follows a custom property its rule reads', async () => {
   assert.equal(now[0], now[1]);
   assert.notEqual(now[0], was[0]);
 });
+
+test('a :not() of an :is() that holds nothing may follow a pseudo-element, and no other :not() may', async () => {
+  // css-pseudo/marker-not-matched-by-other-pseudo-selectors
+  const { node } = await render(
+    '<style>p{color:rgb(0,0,1)}p::before{content:"x"}' +
+      '#a::before:not(:is()){color:rgb(1,2,3)}' +
+      '#b::before:not(.x){color:rgb(1,2,3)}</style>' +
+      '<p id="a">a</p><p id="b">b</p>',
+  );
+  const el = view(node);
+  const read = (id: string) =>
+    el.computedStyle(findById(el.document, id)!, 'before')!['color'];
+  assert.equal(read('a'), 'rgb(1, 2, 3)');
+  assert.equal(read('b'), 'rgb(0, 0, 1)');
+});

@@ -12069,6 +12069,7 @@ export function intrinsicWidth(
   let right = 0;
   /** In a multicol container, the widest box that spans its columns. */
   const spanning = isMulticol(box);
+  const legend = spanning ? renderedLegend(box) : null;
   let spanned = 0;
   for (const child of spanning ? withSpanners(box) : box.children) {
     if (child.kind === 'text' || child.kind === 'break') continue;
@@ -12185,8 +12186,9 @@ export function intrinsicWidth(
       seen.cut = true;
     }
     reached?.set(child, contribution);
-    if (spanning && spansColumns(child)) {
-      // across the columns, and no part of what a column is as wide as
+    if (spanning && (child === legend || spansColumns(child))) {
+      // across the columns, and no part of what a column is as wide as: a
+      // fieldset's legend too, which is in its border (`placeLegend`)
       spanned = Math.max(spanned, contribution);
       continue;
     }

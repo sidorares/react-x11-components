@@ -233,3 +233,73 @@ function storeDelta(
   }
   return sum;
 }
+
+/**
+ * Whether a face has a glyph for a character followed by a variation
+ * selector: whether its `cmap` lists the sequence (format 14), as the
+ * character's own glyph or as another. False where it carries no file.
+ */
+export function hasSequence(
+  face: unknown,
+  point: number,
+  selector: number,
+): boolean {
+  if (!face || typeof face !== 'object') return false;
+  let known = SEQUENCES.get(face);
+  if (known === undefined) {
+    known = sequencesOf(face);
+    SEQUENCES.set(face, known);
+  }
+  const { view, selectors } = known;
+  const at = selectors.get(selector);
+  if (!view || !at) return false;
+  const u24 = (o: number): number =>
+    (view.getUint8(o) << 16) | view.getUint16(o + 1);
+  const [own, other] = at;
+  if (own) {
+    const count = view.getUint32(own);
+    for (let i = 0, o = own + 4; i < count; i += 1, o += 4) {
+      const start = u24(o);
+      if (point >= start && point <= start + view.getUint8(o + 3)) return true;
+    }
+  }
+  if (other) {
+    const count = view.getUint32(other);
+    for (let i = 0, o = other + 4; i < count; i += 1, o += 5) {
+      if (u24(o) === point) return true;
+    }
+  }
+  return false;
+}
+
+interface Sequences {
+  view: DataView | null;
+  /** By variation selector, where its two lists are, 0 for none. */
+  selectors: Map<number, [number, number]>;
+}
+const SEQUENCES = new WeakMap<object, Sequences>();
+
+function sequencesOf(face: object): Sequences {
+  const selectors = new Map<number, [number, number]>();
+  try {
+    const cmap = tableBytesOf(face, 'cmap');
+    if (!cmap) return { view: null, selectors };
+    const view = new DataView(cmap.buffer, cmap.byteOffset, cmap.byteLength);
+    for (let i = 0, n = view.getUint16(2); i < n; i += 1) {
+      const table = view.getUint32(4 + 8 * i + 4);
+      if (view.getUint16(table) !== 14) continue;
+      for (let k = 0, m = view.getUint32(table + 6); k < m; k += 1) {
+        const o = table + 10 + 11 * k;
+        const own = view.getUint32(o + 3);
+        const other = view.getUint32(o + 7);
+        selectors.set((view.getUint8(o) << 16) | view.getUint16(o + 1), [
+          own && table + own,
+          other && table + other,
+        ]);
+      }
+    }
+    return { view, selectors };
+  } catch {
+    return { view: null, selectors: new Map() };
+  }
+}

@@ -4722,6 +4722,8 @@ A press on an element with nothing in it, shown by its padding alone, puts the c
 Space on an editable button or summary that has the focus presses it, and is a letter of its label where the focus is in a host around it.
 On a Mac, Option with Backspace or Delete takes a word, as Option with an arrow moves by one.
 
+**A paste puts nothing in** where one of its listeners put something else on the clipboard, as in Chromium.
+
 **`execCommand` is the W3C editing specification's**
 ([execCommand](https://w3c.github.io/editing/docs/execCommand/)): every
 command it defines, `bold` to `insertHTML`, links, lists, `formatBlock`,
@@ -9546,6 +9548,8 @@ A line `manual` breaks at a soft hyphen ends in a hyphen it has room for: the
 engine's pick where nothing names one, U+2010 where the font has it, and the
 string `hyphenate-character` names where a sheet does, an empty one showing
 nothing.
+Where no font of the list has U+2010, that hyphen is a hyphen-minus, as in Firefox.
+In Chinese a curly quotation mark is a bracket: a line may break before one that opens and after one that closes, whatever is on its other side.
 That needs ntk 8.30.0's engine; the native engines draw none yet.
 `hyphens: auto` hyphenates a word where its language's patterns say, for an
 element with a `lang`, or one its document says it is in, where the optional
@@ -12430,6 +12434,11 @@ has its header row at the left with the rows under it.
   The room is on neither line where one breaks there, and parts no ligature
   and no accent from its letter; in a justified block, and under
   `break-spaces`, it stays on the line it ends
+- a variation selector (a base and U+FE0E or U+FE0F, or one of the ideographic
+  ones, are set in a face of the list whose `cmap` has the sequence, and in the
+  base's own where none has), and `font-variant-emoji` (`text` and `emoji`
+  choose between the faces as U+FE0E and U+FE0F do; a platform's own emoji
+  font is not looked for)
 - `text-spacing-trim` (fullwidth punctuation beside another set at half its
   width with the face's `halt`, or `vhal` down a vertical line, as Chrome sets
   it: a closing one before a closing or a middle one, an opening one after an
@@ -15257,6 +15266,18 @@ An application builds a shadow root itself with
 `refresh()`, or `refresh([{ type: 'shadowRoot', target: host }])`, which
 styles and builds the host and all it holds and leaves the rest of the
 document as it is.
+
+**A shadow root's `referenceTarget` is what an id that names its host refers
+to** (WICG's reference target proposal, which experimental Chrome has).
+It is the id of an element in the tree, set by `attachShadow`'s init, by
+`shadowrootreferencetarget` on a declarative root or by a script, and that
+element may be a host that hands the reference on in turn.
+It holds for a label's `for` and what a label holds, a control's `form`,
+`popovertarget`, `commandfor`, `interestfor` and the ARIA references.
+One that names nothing makes the reference none; null, the default, is the
+host itself.
+A page is never handed the element inside: `form`, `control`,
+`popoverTargetElement` and their kin answer the host.
 
 **What is drawn is the flat tree** (CSS Scoping 1, 2.2): a host's shadow
 tree in place of its children, and in each `<slot>` the light children

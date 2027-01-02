@@ -39,6 +39,7 @@ import type {
   Slant,
   TextPiece,
 } from '../fonts.js';
+import { hasSequence, hasTable } from '../font-tables.js';
 import { OPTIONAL_LIGATURES } from './inline.js';
 import type { DocumentRun, FaceMetrics, FontsLike } from './inline.js';
 import { withLayout } from './shaping.js';
@@ -229,6 +230,50 @@ function isFollower(point: number): boolean {
   );
 }
 
+/** A text with a variation selector in it. */
+const SELECTOR = /[\ufe00-\ufe0f]|\udb40[\udd00-\uddef]/;
+const TEXT_STYLE = 0xfe0e;
+const EMOJI_STYLE = 0xfe0f;
+
+/** The variation selector a character is followed by, or stands for under
+ *  `font-variant-emoji` (CSS Fonts 4, 6.11); 0 for none. */
+function selectorAt(
+  text: string,
+  after: number,
+  point: number,
+  emoji: DocumentRun['emoji'],
+): number {
+  const next = text.codePointAt(after) ?? 0;
+  if (
+    (next >= 0xfe00 && next <= 0xfe0f) ||
+    (next >= 0xe0100 && next <= 0xe01ef)
+  ) {
+    return next;
+  }
+  if (!emoji) return 0;
+  // a digit is an emoji only in its keycap
+  if (point < 0x80 && next !== 0x20e3) return 0;
+  const ch = String.fromCodePoint(point);
+  if (!/\p{Emoji}/u.test(ch)) return 0;
+  const shown =
+    emoji === 'unicode'
+      ? /\p{Emoji_Presentation}/u.test(ch)
+      : emoji === 'emoji';
+  return shown ? EMOJI_STYLE : TEXT_STYLE;
+}
+
+/** Whether a face's glyphs are in colours of their own, or null where it
+ *  carries no file to say. */
+function isColoured(face: unknown): boolean | null {
+  if (!hasTable(face, 'cmap')) return null;
+  return ['COLR', 'CBDT', 'sbix', 'SVG '].some((tag) => hasTable(face, tag));
+}
+
+/** What a face says of its characters, where its engine can. */
+interface Glyphs {
+  hasGlyph?(point: number): boolean;
+}
+
 /** Whether a face has a character, kept by the face: every character of a
  *  text in a list with a scaled face is asked for. */
 const HAS_GLYPH = new WeakMap<object, Map<number, boolean>>();
@@ -263,6 +308,11 @@ function hasCharacter(
  * its own rule: a run was scaled whole by its first face's, the characters
  * of the faces after it and of the engine's fallback with it (WPT's
  * size-adjust-unicode-range-system-fallback).
+ *
+ * And a character with a variation selector, or an emoji `font-variant-emoji`
+ * shows one way, is in the first face of the list that has the two together,
+ * whichever has the character alone first (CSS Fonts 4, 5.3, "cluster
+ * matching"); an emoji in none goes to the first that shows it that way.
  */
 function adjustedByFace(
   engine: FontsLike,
@@ -279,10 +329,13 @@ function adjustedByFace(
     const asked = run.family ?? style.family;
     const size = run.size ?? style.size;
     const text = run.text;
+    // cut by face whatever its characters, or only at its sequences
+    const byFace =
+      metric !== undefined ||
+      !!run.palette?.faces ||
+      (typeof asked === 'string' && !!faces.unscaled?.(asked));
     if (
-      (metric === undefined &&
-        !run.palette?.faces &&
-        !(typeof asked === 'string' && faces.unscaled?.(asked))) ||
+      (!byFace && !run.emoji && !SELECTOR.test(text)) ||
       typeof asked !== 'string' ||
       typeof size !== 'number' ||
       !(size > 0) ||
@@ -341,13 +394,25 @@ function adjustedByFace(
       // it, -1 for none, and the first where the engine cannot say
       const which = (point: number): number => {
         for (let k = 0; k < lists.length; k += 1) {
-          const found = face(lists[k]) as {
-            hasGlyph?(point: number): boolean;
-          } | null;
+          const found = face(lists[k]) as Glyphs | null;
           if (typeof found?.hasGlyph !== 'function') return k;
           if (hasCharacter(found as Required<typeof found>, point)) return k;
         }
         return -1;
+      };
+      // the face of a character with a variation selector, or null where
+      // none of the list's has the two
+      const together = (point: number, selector: number): number | null => {
+        const found = lists.map(face);
+        const k = found.findIndex((f) => hasSequence(f, point, selector));
+        if (k >= 0) return k;
+        if (selector !== TEXT_STYLE && selector !== EMOJI_STYLE) return null;
+        const so = found.findIndex(
+          (f) =>
+            isColoured(f) === (selector === EMOJI_STYLE) &&
+            hasCharacter(f as unknown as Required<Glyphs>, point),
+        );
+        return so >= 0 ? so : null;
       };
       let start = from;
       let current: number | null = null;
@@ -355,7 +420,11 @@ function adjustedByFace(
         if (end <= start) return;
         const k = current ?? 0;
         const family =
-          k >= 0 ? lists[k] : (faces.unscaled?.(piece.family) ?? piece.family);
+          !byFace && k === 0
+            ? piece.family
+            : k >= 0
+              ? lists[k]
+              : (faces.unscaled?.(piece.family) ?? piece.family);
         const set =
           metric === undefined || k < 0 || family === primary
             ? size
@@ -382,7 +451,10 @@ function adjustedByFace(
         const width = point > 0xffff ? 2 : 1;
         // a line feed or a tab is in no face, and is drawn in none
         if (point >= 0x20 && !isFollower(point)) {
-          const k = which(point);
+          const selector = selectorAt(text, i + width, point, run.emoji);
+          const k =
+            (selector ? together(point, selector) : null) ??
+            (byFace ? which(point) : 0);
           if (current !== null && k !== current) close(i);
           current = k;
         }
@@ -431,6 +503,8 @@ export function fontAxes(engine: FontsLike, faces: FaceSettings): FontsLike {
       if (
         run.adjustBy !== undefined ||
         run.palette?.faces ||
+        run.emoji ||
+        SELECTOR.test(run.text) ||
         (typeof list === 'string' && faces.unscaled?.(list))
       ) {
         content = adjustedByFace(engine, faces, given, style);

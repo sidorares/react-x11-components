@@ -2322,7 +2322,9 @@ function slantAxes(
   const range = obliqueRange(face.rule.written?.style);
   const held = range ? Math.max(range[0], Math.min(asked, range[1])) : asked;
   const [least, most] = face.slnt;
-  return { slnt: Math.max(least, Math.min(-held, most)) };
+  // an oblique is no italic, whatever the file is by default
+  const ital = oblique && face.ital ? { ital: 0 } : null;
+  return { slnt: Math.max(least, Math.min(-held, most)), ...ital };
 }
 
 /** The angles a `@font-face`'s `font-style` declares an oblique face for,

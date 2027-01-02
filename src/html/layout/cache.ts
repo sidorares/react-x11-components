@@ -319,6 +319,7 @@ export const RUN_FIELDS = [
   'variations',
   'language',
   'adjustBy',
+  'emoji',
   'asWritten',
 ] as const satisfies readonly (keyof DocumentRun)[];
 
@@ -375,6 +376,7 @@ function sameRun(a: DocumentRun, b: DocumentRun): boolean {
     a.variations === b.variations &&
     a.language === b.language &&
     a.adjustBy === b.adjustBy &&
+    a.emoji === b.emoji &&
     a.asWritten === b.asWritten
   );
 }
@@ -422,6 +424,7 @@ function sameStyle(
     a.variations === b.variations &&
     a.language === b.language &&
     a.adjustBy === b.adjustBy &&
+    a.emoji === b.emoji &&
     a.asWritten === b.asWritten
   );
 }
