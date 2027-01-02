@@ -7180,32 +7180,37 @@ class DocumentParser extends Parser {
       this.oncdata(start + CDATA_OPEN.length, endIndex, 0);
       return;
     }
-    if (offset === 0 && this._markerAt(start, endIndex)) return;
+    if (offset === 0 && this._instructionAt(start, endIndex)) return;
     this._comment(() => super.oncomment(start, endIndex, offset));
   }
 
-  /** A bogus comment `<?` opened that is a declarative partial update's
-   *  marker, made the processing instruction it is (WICG's declarative
-   *  partial updates: `<?start name>`, `<?end>`, `<?marker name>`, their
-   *  targets in this case alone). Any other stays a comment, as HTML has
-   *  it. */
-  private _markerAt(start: number, endIndex: number): boolean {
+  /** What `<?` opened, made the processing instruction it is where a target
+   *  follows (HTML 13.2.5, the "processing instruction open" state): a
+   *  letter or `_`, then those, digits and `-`, up to white space, a `?` or
+   *  the end, and no `xml` or `xml-stylesheet`. Any other is a bogus
+   *  comment. */
+  private _instructionAt(start: number, endIndex: number): boolean {
     const self = this as unknown as ParserInternals & {
       getSlice(start: number, end: number): string;
     };
     let value: string;
+    let ended: boolean;
     try {
       if (self.getSlice(start - 1, start + 1) !== '<?') return false;
       value = self.getSlice(start + 1, endIndex);
+      ended = self.getSlice(endIndex, endIndex + 1) !== '>';
     } catch {
       return false;
     }
-    const target = MARKER_PI.exec(value)?.[1];
+    const target = HTML_PI.exec(value)?.[1];
+    // one the input ends in is nothing at all
+    if (ended && (target || !value)) return true;
     if (!target) return false;
     const data = value
       .slice(target.length)
       .replace(/\?$/, '')
-      .replace(/^[\t\n\f\r ]+/, '');
+      .replace(/^[\t\n\f\r ]+/, '')
+      .replace(/\0/g, '\uFFFD');
     this._comment(() => {
       const cbs = self.cbs as unknown as {
         onprocessinginstruction(name: string, data: string): void;
@@ -9470,9 +9475,9 @@ function decodeEntities(value: string): string | null {
   return bad ? null : text;
 }
 
-/** The target of a processing instruction a declarative partial update
- *  is marked with, at the start of its value. */
-const MARKER_PI = /^(start|end|marker)(?=[\t\n\f\r ?]|$)/;
+/** A processing instruction's target in HTML, at the start of its value. */
+const HTML_PI =
+  /^(?!xml(?:-stylesheet)?(?![\w-]))([a-z_][\w-]*)(?=[\t\n\f\r ?]|$)/i;
 
 /** A processing instruction's target, or '' for any other node. */
 function piTarget(node: AnyNode): string {

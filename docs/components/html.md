@@ -4067,9 +4067,11 @@ has moved, and `streamHTML` empties its node as it is called.
 
 **A `<template for>` patches the markers it names** (WICG's declarative
 partial updates, out-of-order streaming).
-`<?start name="x">`, `<?end>` and `<?marker name="x">` are processing
-instructions in HTML, their targets and attributes case-sensitive; any other
-`<?…>` is still a bogus comment, as HTML's parser has it (`_markerAt`).
+`<?start name="x">`, `<?end>` and `<?marker name="x">` are its markers,
+processing instructions whose targets and attributes are case-sensitive.
+Every `<?` with a target is one in HTML (`_instructionAt`): only one with none,
+or named `xml` or `xml-stylesheet`, is a bogus comment, and one the input ends
+in is nothing.
 As the parser opens a `<template for="x">`, the first marker named `x` in what
 holds it is found, in the document too where that is the body, and past no
 template's contents (`Handler.openPatch`).
@@ -4085,8 +4087,16 @@ defined customized built-in.
 An insertion method patches what it parses and nothing already in the document.
 A streaming method patches what it streams into as well, each template as it
 closes, and a sanitizer has its say before any patch.
-`MutationObserver`'s `activeTemplateAttributeFilter` and the `<template for
-src>` fetch are not here.
+A `<template for src>` patches with what it fetches, as it comes
+(`_patchFrom`): a CORS request by its `crossorigin`, `integrity`,
+`referrerpolicy` and `nonce`, held to the document's script policies, whose
+response is `text/fragment`.
+It is sanitized of what is unsafe unless its `sanitize` is `unsafe`, and its
+scripts run where the parse it came in runs them.
+Any other response, a target of SVG's or MathML's, or a template taken out
+first leaves the markers and what they hold.
+Only the document's parser and a streaming method fetch for one.
+`MutationObserver`'s `activeTemplateAttributeFilter` is not here.
 
 **The page's selection is the reader's** (Selection API 2). What the
 reader selects in the document — a press and a drag, a double click, Ctrl+A
