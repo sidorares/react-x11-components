@@ -4722,6 +4722,15 @@ A press on an element with nothing in it, shown by its padding alone, puts the c
 Space on an editable button or summary that has the focus presses it, and is a letter of its label where the focus is in a host around it.
 On a Mac, Option with Backspace or Delete takes a word, as Option with an arrow moves by one.
 
+**An element with an `EditContext` is typed in, and its DOM is left alone**
+([EditContext](https://w3c.github.io/edit-context/), which Chromium alone has).
+`el.editContext = new EditContext()` makes an element that can host a shadow root, or a `<canvas>`, an editing host whose text is the context's: a key or a paste is a `beforeinput` at the element, then a `textupdate` at the context, and the page draws it.
+A composition is told at the context too, with a `characterboundsupdate`.
+Undo and redo are told and are the page's to do, `execCommand` edits nothing there, and `invalidate()` has the context told `contextrequest` before the next edit.
+The bounds a page gives a context are kept and read back: no input method's window is placed by them yet, and no `textformatupdate` is told.
+
+**A paste goes where the focus is once its listeners have run.**
+
 **`execCommand` is the W3C editing specification's**
 ([execCommand](https://w3c.github.io/editing/docs/execCommand/)): every
 command it defines, `bold` to `insertHTML`, links, lists, `formatBlock`,

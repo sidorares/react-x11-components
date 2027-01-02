@@ -165,6 +165,8 @@ import {
   classOf,
   drawableCanvasOf,
   madeByParser,
+  canHaveEditContext,
+  setEditContext,
 } from '../dom.js';
 import { DRAWN_ELEMENT, TAINTED_CANVAS } from '../canvas-content.js';
 import type { CanvasPicture } from '../canvas-content.js';
@@ -17086,6 +17088,22 @@ export class DomHost {
     ],
     // a document's design mode, which `:read-write` reads of everything in
     // it (HTML 6.8.2): told as its root's `contenteditable`
+    [
+      // an element given an `EditContext`, or its taken away: false where it
+      // can have none
+      'editContext',
+      function (op, a, b, c, d) {
+        const el = this._node(a) as Element;
+        if (b === true && !canHaveEditContext(el)) return false;
+        setEditContext(el, b === true);
+        this._tell(el, {
+          type: 'attributes',
+          target: el,
+          attributeName: 'contenteditable',
+        });
+        return true;
+      },
+    ],
     [
       'designMode',
       function (op, a, b, c, d) {

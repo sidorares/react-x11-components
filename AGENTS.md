@@ -6582,6 +6582,16 @@ A text field's keys are its own, a `contenteditable` on it or around it
 whatever (`editForKey`): taken for an editing host's, they were put in the
 field as children, where every engine's widget edits its value.
 
+**An editing host with an `EditContext` has its edits made elsewhere**
+(`contextOf`, `edit-context.ts`, source text made as a page first touches the
+API). The element is a host as `contenteditable` makes one, to the facade
+(`editingHostOf`) and to the view (`hasEditContext`, in `isEditable` and
+`isEditingHost`), and `edit` hands what its `beforeinput` let be to the
+context, whoever's the host is by then. So **anything new that changes a
+host's DOM, or asks a command of it, asks `contextOf` or `activeContext`
+first**, and nothing of it reads `contenteditable` off the element, or a page
+that draws its own text has the user's letters put under it.
+
 **An edit is of a document, which the realm that makes it need not be of**
 (`editDocument`, `editSelection`, `editingOf`, `editingAt`). A frame's
 document with no realm of its own is this realm's to edit, which is how TinyMCE
