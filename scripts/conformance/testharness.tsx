@@ -1246,6 +1246,7 @@ function Tab(props: {
         deviceMemory: () => 8,
         ...page.fake.devices,
         usb: page.fake.usb,
+        bluetooth: page.fake.bluetooth,
         watch: (listener) => {
           page.deviceWatchers.add(listener);
           return () => page.deviceWatchers.delete(listener);
@@ -1917,6 +1918,19 @@ async function driver(
   if (what === 'usb-event') {
     if (!current) throw new Error('no document');
     return JSON.stringify(await current.fake.usb.nextEvent());
+  }
+  if (what === 'bluetooth-event') {
+    if (!current) throw new Error('no document');
+    return JSON.stringify(await current.fake.bluetooth.nextEvent());
+  }
+  if (what === 'bluetooth') {
+    if (!current) throw new Error('no document');
+    const { command, params } = JSON.parse(body ?? '{}') as {
+      command: string;
+      params?: Record<string, unknown>;
+    };
+    current.fake.bluetooth.command(command, params ?? {});
+    return '{}';
   }
   if (what === 'idle-monitor') {
     if (!current) throw new Error('no document');

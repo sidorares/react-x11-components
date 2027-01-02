@@ -389,6 +389,17 @@ when:
     A page that observes none has none of its boxes looked at, so `buffered`
     answers what came since a page first observed them, where a browser has
     them from the page's start.
+  - **A `Profiler`** (JS Self-Profiling) samples the page's own JavaScript, where
+    its response says `Document-Policy: js-profiling`, or `js-profiling-mode=eager`
+    or `lazy`.
+    Any other page is refused with a `NotAllowedError`, and a worker goes by its
+    own script's response.
+    A trace names only the page's own functions: nothing of the application's, of
+    another document's, or of another origin's script that came with no CORS.
+    The least interval is 10 ms, and a trace holds 60,000 samples at most.
+    It costs some 10 to 30 ms to start and 20 to stop, and nothing to a page that
+    makes none.
+    On Bun, whose inspector does not say whose a function is, it is always refused.
   - **Long animation frames** (`long-animation-frame`) are told of from the first
     observer on too: a rendering update and the tasks before it that took 50 ms
     or more, with each script of 5 ms or more, what called it, and the style and
@@ -6862,6 +6873,35 @@ The `usb` package is a native addon with prebuilt binaries for Linux, macOS and 
 The permissions policy feature is `usb`, and a `Permissions-Policy: usb=()` turns the API off.
 A sandboxed frame without `allow-same-origin` that is given `usb` by its `allow` is still refused.
 `npm run examples:html-webusb` is a page that asks for a device and reads it, with a chooser.
+
+### Web Bluetooth
+
+```jsx
+const bluetooth = {
+  available: async () => true,
+  // look for devices, show those `matches` is true of, answer the user's pick
+  choose: ({ origin, matches, signal }) => pickDevice(origin, matches, signal),
+};
+
+<Html source={source} scripts={{ devices: { bluetooth } }} />;
+```
+
+`navigator.bluetooth` (Web Bluetooth), in a window of a secure context, over `scripts.devices.bluetooth` (`HtmlBluetooth`).
+No Bluetooth library is behind it, and none is bundled: an adapter for one is the application's.
+Without one, `getAvailability()` is false and `requestDevice()` finds no adapter (`NotFoundError`).
+
+What a page has so far is choosing a device, the devices it was given before, and connecting to one.
+Services, characteristics and descriptors are not here yet.
+
+- **A page is given the device the user picks.** `requestDevice()` needs a user gesture, and `choose()` is handed a `matches(device)` that knows the page's filters, for a chooser to show devices by as it finds them. A device the filters leave out is never the page's, whatever the chooser answers.
+- **The choice is kept** for the origin of the top-level page, with the services the page named, for as long as the process runs. The page knows the device by an id of its origin's own, never the host's. `forget()` takes it back.
+- **What no page asks for**: the services on [Web Bluetooth's blocklist](https://github.com/WebBluetoothCG/registries/blob/master/gatt_blocklist.txt), security keys and firmware updates among them, and the data iBeacons send (`SecurityError`). One in `optionalServices` is left out.
+- **A connection** is a document's own: it ends as the page lets go of it, as the device goes (`gattserverdisconnected`, which bubbles to `navigator.bluetooth`) and as the document goes. A document with one open is not kept in the back-forward cache.
+- `gatt.maxWriteWithoutResponseSize` follows the size the two ends settled on, as the host tells it.
+- A filter's `serviceData` is not read, `watchAdvertisements()` is `NotSupportedError`, and there is no `requestLEScan()`.
+
+The permissions policy feature is `bluetooth`. `BluetoothUUID` is in any window.
+`test/fake-bluetooth.ts` is an adapter with nothing behind it, for a test.
 
 ### Hardware there is none of
 

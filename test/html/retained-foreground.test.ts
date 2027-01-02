@@ -135,3 +135,61 @@ test('what is over a canvas that changes at every frame is kept, and made again 
   await frame([0, 0, 255]);
   await check('#0000ff', 'and a frame after');
 });
+
+test('a canvas with nothing over it keeps a blank surface, which is never drawn, until something comes over it', async () => {
+  let image = picture([0, 0, 255]);
+  const result = await renderX11(
+    h(
+      'box',
+      { style: { width: 320, height: 320 } },
+      h(Html, {
+        source:
+          '<style>body{margin:0;background:#ffffff}' +
+          'canvas{display:block;width:300px;height:300px}</style>' +
+          '<canvas id="c" width="2" height="1"></canvas>' +
+          '<div id="over"></div>',
+        partial: false,
+        'data-testname': 'doc',
+        canvasImage: () => image,
+      }),
+    ),
+    { width: 340, height: 340, ...(FONTS && { fonts: FONTS }) },
+  );
+  await act();
+  const node = (
+    screen.getByTestName('doc') as unknown as { children: HtmlViewNode[] }
+  ).children[0];
+  const canvas = byId(node.document as unknown as Element, 'c');
+  const kept = () =>
+    (node as unknown as { _retained: { kept: { blank: boolean } | null } })
+      ._retained.kept;
+  const frame = async (rgb: number[]) => {
+    image = picture(rgb);
+    await act(async () => node.canvasChanged(canvas));
+  };
+  for (const rgb of [
+    [255, 255, 0],
+    [0, 255, 255],
+    [255, 0, 255],
+    [0, 0, 255],
+  ]) {
+    await frame(rgb);
+  }
+  await expectPixel(result.ctx, 50, 150, '#0000ff');
+  if (!kept()?.blank) throw new Error('nothing over it, and not blank');
+  const over = byId(node.document as unknown as Element, 'over');
+  over.attribs.style =
+    'position:absolute;left:150px;top:0;width:150px;height:300px;background:#ff0000';
+  await act(async () => node.touchDocument());
+  for (const rgb of [
+    [255, 255, 0],
+    [0, 255, 255],
+    [0, 0, 255],
+  ]) {
+    await frame(rgb);
+  }
+  await expectPixel(result.ctx, 270, 150, '#ff0000', {
+    message: 'what came over it is drawn',
+  });
+  if (kept()?.blank !== false) throw new Error('and the surface is not blank');
+});
