@@ -20,6 +20,10 @@ export interface TrustedTypesDeps {
   host(op: string, a?: unknown, b?: unknown, c?: unknown): unknown;
   /** Whether an attribute's name is one of an event handler's. */
   eventHandler(name: string): boolean;
+  /** A `Sanitizer` of its own for one an insertion's options name, by a
+   *  configuration, a preset or another: what a policy is handed, whose
+   *  changes to it are its answer's and not the page's. */
+  sanitizer(named: unknown): unknown;
 }
 
 export function installTrustedTypes(deps: TrustedTypesDeps) {
@@ -495,12 +499,25 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
     const p = own ? POLICIES.get(own) : null;
     const fn = p?.createParserOptions;
     if (fn) {
+      const given: Any = {};
+      if (options !== undefined && options !== null) {
+        const { sanitizer } = options;
+        if (runs) given.runScripts = !!options.runScripts;
+        if (sanitizer !== undefined)
+          given.sanitizer = deps.sanitizer(sanitizer);
+      }
       const answer = fn.call(
         undefined,
-        options === undefined || options === null ? {} : options,
+        given,
         'TrustedHTMLParserOptions',
         sink,
       );
+      if (
+        (answer === null || answer === undefined) &&
+        deps.host('csp', 'ttSink', sink, '') === true
+      ) {
+        return { options, vetted: true };
+      }
       return { options: parserOptionsFrom(answer, p.name), vetted: true };
     }
     const asksToSanitize = (sanitizer: Any): boolean => {

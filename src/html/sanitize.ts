@@ -177,6 +177,11 @@ export interface SanitizeSeams {
   contentsOf?(el: Element): ParentNode | null;
   /** An element's shadow root, where it has one. */
   shadowRootOf?(el: Element): ParentNode | null;
+  /** The `<template>` that declared it, where one did, and what puts what
+   *  it held back in the caller's hands. */
+  declared?(
+    el: Element,
+  ): { attribs: Record<string, string>; take(): ChildNode[] } | null;
 }
 
 /**
@@ -228,6 +233,7 @@ export function sanitizeNodes(
     const ns = namespaceOf(node) || '';
     const action = actionFor(config, local, ns);
     if (action === 'remove') continue;
+    declareAgain(node, config, seams, action === 'replace');
     sanitizeInside(node, config, seams);
     if (action === 'replace') {
       const kids = node.children.slice();
@@ -270,6 +276,35 @@ function sanitizeInside(
   const shadow = seams.shadowRootOf?.(el);
   if (shadow) sanitizeChildrenOf(shadow, config, seams);
   sanitizeChildrenOf(el, config, seams);
+}
+
+/**
+ * A shadow root a `<template>` declared is the host's only where the
+ * configuration keeps the template, its `shadowrootmode` and the host: HTML
+ * sanitizes as it parses, and the parser makes a shadow root of a template
+ * that is still one (13.2.6.4.4). Any other goes back into the host as the
+ * template it was written as, ahead of what came after it, to be judged as
+ * any is.
+ */
+function declareAgain(
+  host: Element,
+  config: SanitizerConfigData,
+  seams: SanitizeSeams,
+  replaced: boolean,
+): void {
+  const by = seams.declared?.(host);
+  if (!by) return;
+  const mode = by.attribs.shadowrootmode;
+  if (
+    !replaced &&
+    actionFor(config, 'template', HTML_NS) === 'keep' &&
+    allowsAttribute(config, 'shadowrootmode', null, mode, 'template', HTML_NS)
+  ) {
+    return;
+  }
+  const template = new Element('template', { ...by.attribs }, []);
+  setChildren(template, by.take());
+  setChildren(host, [template, ...host.children]);
 }
 
 /** Sanitizes a parent's children in place. */

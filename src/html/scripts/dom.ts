@@ -326,6 +326,21 @@ export function installDom(
   function trustedString(v: Any, type: string, sink: string): string {
     return ttOf?.required ? ttOf.comply(v, type, sink) : str(v);
   }
+  /** `innerHTML`, which has no options to parse with: where Trusted Types
+   *  are required, what the default policy makes of none is what it takes,
+   *  a sanitizer among them. */
+  const setInner = (self: Any, v: Any, sink: string): void => {
+    const html = v === null ? '' : v;
+    if (!ttOf?.required) {
+      call('setHtml', self._id, str(html));
+      return;
+    }
+    const [text, options] = vettedHtml(html, undefined, sink, false);
+    const json = sanitizerJson(options, false, 'innerHTML');
+    if (typeof json === 'string') {
+      call('setHtml', self._id, text, false, json);
+    } else call('setHtml', self._id, text);
+  };
   /** What the policies said of each element's `on…` attributes, by its
    *  name and text: asked once, as the handler is compiled once. */
   const cspHeld = new WeakMap<object, Map<string, boolean>>();
@@ -14294,15 +14309,7 @@ export function installDom(
       return String(call('html', this._id, false));
     }
     set innerHTML(v: Any) {
-      call(
-        'setHtml',
-        this._id,
-        trustedString(
-          v === null ? '' : v,
-          'TrustedHTML',
-          'ShadowRoot innerHTML',
-        ),
-      );
+      setInner(this, v, 'ShadowRoot innerHTML');
       upgradeParsed(this);
     }
     getHTML(options?: Any): string {
@@ -16106,11 +16113,7 @@ export function installDom(
       return String(call('html', this._id, false));
     }
     set innerHTML(v: Any) {
-      call(
-        'setHtml',
-        this._id,
-        trustedString(v === null ? '' : v, 'TrustedHTML', 'Element innerHTML'),
-      );
+      setInner(this, v, 'Element innerHTML');
       upgradeParsed(this);
     }
     getHTML(options?: Any): string {
@@ -81223,6 +81226,7 @@ export function installDom(
         name === 'onbegin' ||
         name === 'onend' ||
         name === 'onrepeat',
+      sanitizer: (named) => sanitizerOf.copyOf(named),
     });
     for (const name of Object.getOwnPropertyNames(tt.interfaces)) {
       define(name, (tt.interfaces as Any)[name]);

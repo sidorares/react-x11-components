@@ -5203,6 +5203,7 @@ class Handler extends TreeHandler {
     if (adopts !== undefined) declareAdopts(root, adopts);
     root.declarative = true;
     SHADOW_ROOTS.set(host, root);
+    DECLARED_BY.set(root, attribs);
     treesChanged();
     stack.push(root);
     this.lastNode = null;
@@ -6837,6 +6838,10 @@ class DocumentParser extends Parser {
   private _head: Element | null = null;
   private _body: Element | null = null;
   private _quirks = false;
+  /** A fragment's mode, its context's document's. */
+  set quirks(quirks: boolean) {
+    this._quirks = quirks;
+  }
   /** Whether the source is a fragment, which no `<html>` holds. */
   private _fragment = true;
   /** Whether the fragment is read as an element's content (`readIn`), which
@@ -9421,8 +9426,12 @@ export function parseFragment(
   context: Element | null = null,
   scripting = false,
   patching: boolean | ((is: string) => boolean) = true,
+  /** Whether its context's document is in quirks mode, which it is read in
+   *  (HTML 13.4, step 2). */
+  quirks = false,
 ): ChildNode[] {
   const { parser, handler } = createParser(declarative);
+  parser.quirks = quirks;
   handler.patching = patching !== false;
   if (typeof patching === 'function') handler.isDefined = patching;
   // where the context's document runs scripts, a `<noscript>` holds its
@@ -9646,6 +9655,29 @@ export function applyPatchesIn(
   for (const template of templates) {
     if (template.parent) applyPatch(template, scope, ops);
   }
+}
+
+/** The attributes of the `<template>` that declared each shadow root. */
+const DECLARED_BY = new WeakMap<ShadowRoot, Record<string, string>>();
+
+/** The template a shadow root of an element's was declared by, for a
+ *  sanitizer to judge as the element it was written as: its attributes, and
+ *  what takes the shadow root back and answers what it held. Null where no
+ *  parser declared it one. */
+export function declaredShadow(
+  host: Element,
+): { attribs: Record<string, string>; take(): ChildNode[] } | null {
+  const root = shadowRootOf(host);
+  const attribs = root && DECLARED_BY.get(root);
+  if (!attribs) return null;
+  return {
+    attribs,
+    take() {
+      SHADOW_ROOTS.delete(host);
+      treesChanged();
+      return root.children.splice(0);
+    },
+  };
 }
 
 /** What a stream's parser made of a piece of its markup. */

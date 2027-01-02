@@ -137,3 +137,40 @@ test('where Trusted Types are required, an Unsafe stream takes only options a po
     '',
   ]);
 });
+
+test('a default policy vets innerHTML’s options too, handed copies of what an insertion names, and a fragment is read in its document’s mode', async () => {
+  const out = await run(
+    '<div id="box"></div>',
+    `const meta = document.createElement('meta');
+     meta.httpEquiv = 'Content-Security-Policy';
+     meta.content = "require-trusted-types-for 'script'";
+     document.head.append(meta);
+     await new Promise((go) => setTimeout(go, 0));
+     trustedTypes.createPolicy('default', {
+       createParserOptions: (options) => {
+         options.changed = true;
+         (options.sanitizer ??= new Sanitizer({})).removeElement('span');
+         return options;
+       },
+     });
+     const out = [];
+     box.innerHTML = '<b>x</b><span>y</span>';
+     out.push(box.innerHTML);
+     const options = { sanitizer: new Sanitizer({ elements: ['span', 'b'] }) };
+     box.setHTMLUnsafe('<b>x</b><span>y</span>', options);
+     out.push(box.innerHTML, 'changed' in options, options.sanitizer.get().elements.length);
+     return out;`,
+  );
+  assert.deepEqual(out, ['<b>x</b>', '<b>x</b>', false, 2]);
+  const quirky = await run(
+    '<iframe id="box"></iframe>',
+    `const div = box.contentDocument.createElement('div');
+     const own = document.createElement('div');
+     for (const at of [div, own]) at.innerHTML = '<p><table></table>';
+     return [div.innerHTML, own.innerHTML];`,
+  );
+  assert.deepEqual(quirky, [
+    '<p><table></table></p>',
+    '<p></p><table></table>',
+  ]);
+});

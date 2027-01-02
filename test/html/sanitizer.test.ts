@@ -283,3 +283,32 @@ scripted(
     page.unmount();
   },
 );
+
+scripted(
+  'a sanitizer judges the template a shadow root was declared by, and a policy is handed a copy of it',
+  async () => {
+    const page = await policed(
+      '',
+      `<div id="d"></div><script>
+      var out = [], d = document.getElementById('d');
+      var html = '<p><template shadowrootmode="open"><b>s</b></template>l</p>';
+      var show = function () {
+        var p = d.firstElementChild;
+        out.push((p && p.shadowRoot ? p.shadowRoot.innerHTML : '-') + ' ' + d.innerHTML);
+      };
+      d.setHTMLUnsafe(html, { sanitizer: {} }); show();
+      d.setHTMLUnsafe(html, { sanitizer: { removeElements: ['template'] } }); show();
+      d.setHTMLUnsafe(html, { sanitizer: { replaceWithChildrenElements: ['template'] } }); show();
+      d.setHTMLUnsafe(html, { sanitizer: { removeAttributes: ['shadowrootmode'] } }); show();
+      console.log('out ' + out.join('|'));
+    </script>`,
+    );
+    assert.deepEqual((await page.until('out')).split('|'), [
+      '<b>s</b> <p>l</p>',
+      '- <p>l</p>',
+      '- <p><b>s</b>l</p>',
+      '- <p><template><b>s</b></template>l</p>',
+    ]);
+    page.unmount();
+  },
+);

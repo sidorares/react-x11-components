@@ -156,6 +156,7 @@ import {
   declareAdopts,
   setAdoptedBy,
   streamingFragment,
+  declaredShadow,
   type StreamedPiece,
   noteDefaultStyle,
   notePreferredSet,
@@ -14810,6 +14811,7 @@ export class DomHost {
             place.context,
             false,
             sanitizer === null && this._patchDefined,
+            isQuirksDocument(this._ownerOf(place.parent)),
           ),
           sanitizer,
           flags[1] === '1',
@@ -31116,6 +31118,7 @@ export class DomHost {
       !context ||
         (this._ownerOf(context) === this.document && !inTemplate(context)),
       patching,
+      !!context && isQuirksDocument(this._ownerOf(context)),
     );
   }
 
@@ -31383,6 +31386,7 @@ export class DomHost {
     // a template's contents are its children here, which the walk takes
     return sanitizeNodes(nodes, config, {
       shadowRootOf: (el) => shadowRootOf(el),
+      declared: (el) => declaredShadow(el),
     });
   }
 
@@ -31443,6 +31447,7 @@ export class DomHost {
     context: Element | null = null,
     scripting = false,
     patching = true,
+    quirks = false,
   ): ChildNode[] {
     const kids = parseFragment(
       html,
@@ -31450,6 +31455,7 @@ export class DomHost {
       context,
       scripting,
       patching && this._patchDefined,
+      quirks,
     );
     for (const el of DomUtils.findAll((e) => e.name === 'script', kids)) {
       this.inert.add(el);
