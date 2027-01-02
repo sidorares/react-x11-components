@@ -378,6 +378,7 @@ export function installDom(
         op === 'streamHtml' ||
         op === 'streamHtmlWrite' ||
         op === 'streamHtmlClose' ||
+        op === 'patchChunk' ||
         op === 'replaceChildren')
     ) {
       // a media element given children is one whose tracks are kept
@@ -836,6 +837,7 @@ export function installDom(
     'streamHtml',
     'streamHtmlWrite',
     'streamHtmlClose',
+    'patchChunk',
     'setTitle',
     'write',
     'assignSlot',
@@ -33624,7 +33626,8 @@ export function installDom(
       op === 'insertHtml' ||
       op === 'streamHtml' ||
       op === 'streamHtmlWrite' ||
-      op === 'streamHtmlClose';
+      op === 'streamHtmlClose' ||
+      op === 'patchChunk';
     const removals = mediaRemovals();
     if (
       !setSize.call(selectingMedia) &&
@@ -43014,6 +43017,11 @@ export function installDom(
     [
       HTMLTemplateElement,
       {
+        src: ADDRESS,
+        crossOrigin: CORS,
+        integrity: TEXT,
+        referrerPolicy: REFERRER,
+        sanitize: keyword(['', 'unsafe']),
         htmlFor: named('for', TEXT),
         shadowRootMode: keyword(['open', 'closed']),
         shadowRootDelegatesFocus: FLAG,
@@ -86394,6 +86402,18 @@ export function installDom(
     );
     return true;
   });
+
+  // what a `<template for src>`'s fetch has brought so far goes in, and what
+  // sanitizes one that is not `unsafe`, by what sanitized the template
+  entry('__patched', () => {
+    const [n, last] = input();
+    call('patchChunk', n, last);
+    upgradeParsed(document);
+    return true;
+  });
+  entry('__safeSanitizer', () =>
+    sanitizerOf ? sanitizerOf.withoutUnsafe(input()[0]) : null,
+  );
 
   // a plain event at an element: a script's `load` or `error`; and at a
   // frame's document its `scrollend`, which bubbles to its window

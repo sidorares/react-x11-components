@@ -5055,6 +5055,8 @@ class Handler extends TreeHandler {
     context: number,
   ): number | null {
     const name = attribs.for;
+    // one with a `src` is patched by what its fetch brings (`patchTarget`)
+    if (attribs.src !== undefined) return null;
     if (!name || !this.patching || this.tagStack.length > MAX_DEPTH) {
       return null;
     }
@@ -9510,6 +9512,7 @@ function isPatchTemplate(node: AnyNode | undefined | null): boolean {
     node instanceof Element &&
     node.name === 'template' &&
     !!node.attribs.for &&
+    !('src' in node.attribs) &&
     !('is' in node.attribs) &&
     (node.namespace === undefined || node.namespace === HTML_NAMESPACE)
   );
@@ -9550,6 +9553,26 @@ function findPatchMarkers(
     }
   }
   return null;
+}
+
+/** What a `<template for src>` patches with what it fetches: its markers and
+ *  the element they are in, which is HTML's, or null for none. Straight in
+ *  the body it patches the head too, as one the parser patches with does. */
+export function patchTarget(
+  template: Element,
+): { parent: Element; start: ChildNode; end: ChildNode | null } | null {
+  const name = template.attribs.for;
+  if (!name || 'is' in template.attribs || !template.parent) return null;
+  const at = template.parent;
+  const scope =
+    at instanceof Element && at.name === 'body' && at.parent ? at.parent : at;
+  const markers = findPatchMarkers(scope, name);
+  const parent = markers?.start.parent;
+  return markers &&
+    parent instanceof Element &&
+    namespaceOf(parent) === HTML_NAMESPACE
+    ? { parent, ...markers }
+    : null;
 }
 
 /** A script copied a node, which may hold a marker where there are any. */

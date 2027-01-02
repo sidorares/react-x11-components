@@ -146,6 +146,7 @@ import {
   markerCopied,
   markerTouched,
   patchFragment,
+  patchTarget,
   shadowRootOf,
   adoptedBy,
   isModuleLink,
@@ -3222,6 +3223,13 @@ interface FrameRest {
   decoder: InstanceType<typeof TextDecoder>;
   chunks: AsyncIterator<Uint8Array>;
   bytes: number;
+}
+
+/** How what a `<template for src>` brings is parsed: by what sanitizer, as
+ *  JSON or null for none, and whether its scripts run. */
+interface PatchParse {
+  sanitizer: string | null;
+  runScripts: boolean;
 }
 
 function release(response: FetchResponse): void {
@@ -8845,7 +8853,11 @@ export class DomHost {
   private _parsedLinks(nodes: readonly AnyNode[]): void {
     for (const node of nodes) {
       if (this._disposed) return;
-      if (!(node instanceof Element) || tagOf(node) === 'template') continue;
+      if (!(node instanceof Element)) continue;
+      if (tagOf(node) === 'template') {
+        this._patchFrom(node, { sanitizer: null, runScripts: true });
+        continue;
+      }
       if (node.name === 'link') {
         if (this._linksAsked.has(node)) continue;
         this._linksAsked.add(node);
@@ -14881,6 +14893,13 @@ export class DomHost {
         } finally {
           this._htmlStreams.delete(Number(a));
         }
+        return null;
+      },
+    ],
+    [
+      'patchChunk',
+      function (op, a, b) {
+        this._patchChunks.get(Number(a))?.(b === true);
         return null;
       },
     ],
@@ -28163,6 +28182,14 @@ export class DomHost {
           this._secureContext() &&
           !(sandbox & SB_ORIGIN) &&
           this._sameOrigin(address)) ||
+        // one whose isolation policy is not this realm's shares no cluster
+        // with it, nor do its frames (Document Isolation Policy)
+        (!(sandbox & SB_ORIGIN) &&
+          !/^(about:(blank|srcdoc)\b|blob:|data:)/i.test(address) &&
+          isolationPolicyOf(
+            this.responseHeadersOf(doc),
+            trustworthy(address),
+          ) !== this.isolationPolicy) ||
         (!(sandbox & SB_ORIGIN) &&
           address !== 'about:srcdoc' &&
           !this._sameOrigin(address) &&
@@ -31258,7 +31285,145 @@ export class DomHost {
     const made = this._insertable(kids, stream.sanitizer, stream.runScripts);
     this._put(stream.parent, made, stream.before);
     this._patchWith(made, stream.parent);
+    this._patchesFrom(made, stream);
     if (!this._inDocument(stream.parent)) this._imagesMade(made);
+  }
+
+  /** The `<template for src>`s asked for, and the chunks of each that have
+   *  come, which the page's realm takes in a task of its own. */
+  private readonly _patchesAsked = new WeakSet<Element>();
+  private readonly _patchChunks = new Map<number, (last: boolean) => void>();
+
+  private _patchesFrom(nodes: readonly ChildNode[], within: PatchParse): void {
+    for (const node of nodes) {
+      if (!(node instanceof Element)) continue;
+      if (tagOf(node) === 'template') this._patchFrom(node, within);
+      else this._patchesFrom(node.children, within);
+    }
+  }
+
+  /**
+   * A `<template for src>` the parser or a stream put in (WICG's declarative
+   * partial updates): what its `src` brings goes between the markers it
+   * names, as it comes, and the template goes. Its request is in CORS, by
+   * its `crossorigin`, `integrity`, `referrerpolicy` and `nonce`, held to
+   * the document's script policies, and its response `text/fragment`, or the
+   * template stays and what its markers hold with it. One taken out before
+   * then patches nothing. It is sanitized of what is unsafe unless its
+   * `sanitize` is `unsafe`, and by what sanitized the template whatever it
+   * says; its scripts run where the parse it came in runs them.
+   */
+  private _patchFrom(el: Element, within: PatchParse): void {
+    const { src, sanitize, crossorigin, integrity, referrerpolicy } =
+      el.attribs;
+    if (src === undefined || this._patchesAsked.has(el) || isForeign(el)) {
+      return;
+    }
+    this._patchesAsked.add(el);
+    const url = patchTarget(el) && this._resolve(src, el, true);
+    if (!url) return;
+    const sanitizer =
+      sanitize !== undefined && sanitize.toLowerCase() === 'unsafe'
+        ? within.sanitizer
+        : ((this.entries?.call('__safeSanitizer', [
+            within.sanitizer,
+          ]) as string) ?? '{}');
+    const { runScripts } = within;
+    void this._timedFetch({
+      url,
+      method: 'GET',
+      headers: [],
+      body: null,
+      mode: 'cors',
+      credentials:
+        crossorigin?.toLowerCase() === 'use-credentials'
+          ? 'include'
+          : 'same-origin',
+      destination: 'script',
+      initiator: 'template',
+      element: el,
+      stream: true,
+      ...(integrity !== undefined && { integrity }),
+      ...(referrerpolicy !== undefined && { referrerPolicy: referrerpolicy }),
+    }).then(
+      (response) => this._patchRead(el, response, { sanitizer, runScripts }),
+      () => undefined,
+    );
+  }
+
+  private async _patchRead(
+    el: Element,
+    response: FetchResponse,
+    within: PatchParse,
+  ): Promise<void> {
+    const type = response.headers.find(
+      ([name]) => name.toLowerCase() === 'content-type',
+    )?.[1];
+    const at =
+      response.status >= 200 &&
+      response.status < 300 &&
+      type?.split(';')[0].trim().toLowerCase() === 'text/fragment' &&
+      !this._disposed
+        ? patchTarget(el)
+        : null;
+    if (!at) return release(response);
+    const { parent, start, end } = at;
+    const between: ChildNode[] = [el];
+    if (start !== end) {
+      for (let k = start.next; k && k !== end; k = k.next) between.push(k);
+    }
+    const parser = streamingFragment(
+      parent,
+      true,
+      within.sanitizer === null && this._patchDefined,
+    );
+    const decoder = new TextDecoder();
+    const n = this._htmlStreamNext++;
+    let markup = '';
+    let begun = false;
+    this._patchChunks.set(n, (last) => {
+      if (!begun) for (const node of between) if (node.parent) this._take(node);
+      begun = true;
+      const kids = [
+        ...(markup ? parser.write(markup) : []),
+        ...(last ? parser.end() : []),
+      ];
+      markup = '';
+      if (kids.length) {
+        const made = this._insertable(
+          kids,
+          within.sanitizer,
+          within.runScripts,
+        );
+        this._put(parent, made, end?.parent === parent ? end : null);
+        this._patchWith(made, parent);
+        this._patchesFrom(made, within);
+        if (!this._inDocument(parent)) this._imagesMade(made);
+      }
+      if (!last) return;
+      for (const marker of [start, end]) {
+        if (marker?.parent) this._take(marker);
+      }
+    });
+    const tell = (last: boolean): void => {
+      if (!this._disposed) this.entries?.call('__patched', [n, last]);
+    };
+    try {
+      for await (const chunk of response.chunks ?? []) {
+        markup += decoder.decode(chunk, { stream: true });
+        if (this._disposed) return;
+        if (markup) tell(false);
+      }
+      markup += response.chunks
+        ? decoder.decode()
+        : response.bytes
+          ? decoder.decode(response.bytes)
+          : response.body;
+    } catch {
+      // what came before its body broke off stays
+    }
+    tell(true);
+    this._patchChunks.delete(n);
   }
 
   /** Whether a template's `is` names a customized built-in, which patches
@@ -36476,7 +36641,11 @@ export class DomHost {
     // it was first asked for (CSP 3, 4.1.2; Fetch 4.4, step 15)
     if (
       !this.csp.request(
-        { url: request.url, destination: request.destination ?? '' },
+        {
+          url: request.url,
+          destination: request.destination ?? '',
+          ...(request.element && { nonce: this.nonceOf(request.element) }),
+        },
         request.element ?? null,
         url === request.url ? [] : [url],
       )

@@ -858,7 +858,9 @@ export class ScriptRunner {
             : !ABOUT_BLANK.test(url) &&
               (originOf(url) === 'null' ||
                 originOf(url) !== _link.parent.host.origin)) ||
-          this.host.domain !== _link.parent.host.domain);
+          this.host.domain !== _link.parent.host.domain ||
+          // or is under another isolation policy, in a cluster of its own
+          this.host.isolationPolicy !== _link.parent.host.isolationPolicy);
     this.host.foreignParent = foreign;
     this.engine = new ScriptEngine(this.host.bridge, {
       timeout: _options.timeout ?? SCRIPT_TIMEOUT_MS,
