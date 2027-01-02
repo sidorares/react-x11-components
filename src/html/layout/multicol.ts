@@ -7973,12 +7973,12 @@ function cutFloat(float: Box, to: Placing): void {
     at = 0;
   }
   // — and where the flow came to no more columns, as far down the ones after
-  // as the strip goes on
+  // as the strip goes on. One above its column's top stays above it, as an
+  // `initial-letter` may stand
   while (height >= 1 && at >= height - EPS && c < MOST_COLUMNS) {
     c += 1;
-    at -= height;
+    at = Math.max(0, at - height);
   }
-  at = Math.max(0, at);
   const was = {
     x: float.x,
     y: float.y,

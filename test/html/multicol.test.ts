@@ -8884,3 +8884,15 @@ test('a fieldset that is the columns has its legend over them, so a break before
   const el = view(node);
   assert.deepStrictEqual([boxOf(el, 'a').x, boxOf(el, 'b').x], [0, 200]);
 });
+
+test('a float drawn up over its column stays as far over it', async () => {
+  // as WPT's css-inline/initial-letter/Initial-letter-breaking-vlr has one
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;column-fill:auto;height:100px;width:200px;gap:0;margin-top:20px">' +
+      '<div id="f" style="float:left;width:10px;height:30px;margin-top:-5px"></div>' +
+      '<div style="height:150px"></div></div>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'f').y, 15);
+});
