@@ -31226,7 +31226,7 @@ export class DomHost {
    * which this realm has no way to give them, so it holds none, as before.
    */
   private _holdsFrames(doc: Document): boolean {
-    if (this._s.realms.has(doc) || this._xml.has(doc)) return false;
+    if (this._s.realms.has(doc)) return false;
     const holder = this._frameOf.get(doc);
     if (!holder) return false;
     return (

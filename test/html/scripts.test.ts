@@ -41468,3 +41468,31 @@ test('a submit event is composed and keeps its submitter, a cell of a ruled tabl
   await settle();
   assert.equal(doc.text('out'), 'true true rgb(0, 0, 255)  ');
 });
+
+test('a frame in an SVG or an XHTML frame loads with the document it is in, whose load waits for it', async () => {
+  const inner =
+    '<iframe xmlns="http://www.w3.org/1999/xhtml" id="inner" src="t.html"></iframe>';
+  const { logs } = await hostedFrames(
+    '<!doctype html><body><iframe id="a" src="a.svg"></iframe><iframe id="b" src="b.xhtml"></iframe><script>' +
+      'for (const f of [a, b]) f.onload = () => { const i = f.contentDocument.getElementById("inner");' +
+      'console.log(f.id, i.contentDocument.URL, !!i.contentDocument.getElementById("t")); };</script>',
+    {
+      'a.svg': `<svg xmlns="http://www.w3.org/2000/svg"><foreignObject width="40" height="30">${inner}</foreignObject></svg>`,
+      'b.xhtml': `<html xmlns="http://www.w3.org/1999/xhtml"><body>${inner}</body></html>`,
+      't.html': '<!doctype html><p id="t">t</p>',
+    },
+    true,
+    {},
+    {
+      'a.svg': [['content-type', 'image/svg+xml']],
+      'b.xhtml': [['content-type', 'application/xhtml+xml']],
+    },
+  );
+  await waitFor(() =>
+    assert.deepEqual(
+      logs.toSorted(),
+      ['a', 'b'].map((id) => `log: ${id} https://example.test/dir/t.html true`),
+      'each frame’s load after its own frame’s',
+    ),
+  );
+});
