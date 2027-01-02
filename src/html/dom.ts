@@ -1785,6 +1785,10 @@ export class ShadowRoot extends DomDocument {
    *  it. A declarative root is clonable where its template said so. */
   clonable = false;
   serializable = false;
+  /** `referenceTarget` (the reference target proposal, WICG/webcomponents):
+   *  the id in this tree of what an id that names the host refers to, or
+   *  null for the host itself (`referenceTargetOf`). */
+  referenceTarget: string | null = null;
   /** Made by the parser and not yet taken by a script's `attachShadow()`,
    *  which hands such a root back emptied rather than refusing the host
    *  (DOM 4.9, "attach a shadow root", step 4). */
@@ -2737,6 +2741,45 @@ export function setCustomStates(
   return true;
 }
 
+/** Whether any shadow root in the process has had a `referenceTarget`: what
+ *  asks where an id leads is one test of this until one has. */
+export const referenceTargets = { any: false };
+
+/** Set a shadow root's `referenceTarget`. */
+export function setReferenceTarget(root: ShadowRoot, id: string | null): void {
+  if (id !== null) referenceTargets.any = true;
+  if (root.referenceTarget === id) return;
+  root.referenceTarget = id;
+  treesChanged();
+}
+
+/** What a reference to an element refers to: the element, or where its shadow
+ *  root has a `referenceTarget` the one in that tree with the id, which may
+ *  hand it on in turn. Null where one names nothing. */
+export function referenceTargetOf(el: Element | null): Element | null {
+  if (!referenceTargets.any) return el;
+  for (let at = el; at;) {
+    const root: ShadowRoot | null = shadowRootOf(at);
+    if (!root || root.referenceTarget === null) return at;
+    at = root.referenceTarget ? firstWithId(root, root.referenceTarget) : null;
+  }
+  return null;
+}
+
+function firstWithId(root: AnyNode, id: string): Element | null {
+  const stack: AnyNode[] = [root];
+  while (stack.length) {
+    const node = stack.pop()!;
+    if (node instanceof Element) {
+      if (node.attribs.id === id) return node;
+      if (tagOf(node) === 'template') continue;
+    }
+    const kids = (node as { children?: AnyNode[] }).children;
+    if (kids) for (let i = kids.length - 1; i >= 0; i -= 1) stack.push(kids[i]);
+  }
+  return null;
+}
+
 /** Whether `:state(name)` matches an element. */
 export function hasCustomState(el: Element, name: string): boolean {
   return CUSTOM_STATES.get(el)?.has(name) ?? false;
@@ -2759,6 +2802,7 @@ function copyShadows(node: AnyNode, copy: AnyNode, deep: boolean): void {
         : null;
     if (root && made) {
       made.registryNull = root.registryNull;
+      made.referenceTarget = root.referenceTarget;
       for (const kid of root.children) {
         const inner = kid.cloneNode(true) as ChildNode;
         copyShadows(kid, inner, true);
@@ -5201,6 +5245,7 @@ class Handler extends TreeHandler {
     }
     const adopts = attribs.shadowrootadoptedstylesheets;
     if (adopts !== undefined) declareAdopts(root, adopts);
+    setReferenceTarget(root, attribs.shadowrootreferencetarget ?? null);
     root.declarative = true;
     SHADOW_ROOTS.set(host, root);
     treesChanged();

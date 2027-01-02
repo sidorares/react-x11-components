@@ -37,6 +37,10 @@ import {
   isStyleOrScript,
   namespaceOf,
   parsedForm,
+  referenceTargetOf,
+  referenceTargets,
+  ShadowRoot,
+  shadowRootOf,
   tagOf,
   treeGeneration,
 } from './dom.js';
@@ -258,7 +262,9 @@ function ownerOf(
   // which counts only while the control is connected
   if (id !== undefined && root.type === 'root') {
     if (!id) return null;
-    const named = byId ? (byId.get(id) ?? null) : elementById(root, id);
+    const named = referenceTargetOf(
+      byId ? (byId.get(id) ?? null) : elementById(root, id),
+    );
     return named && tagOf(named) === 'form' ? named : null;
   }
   // the parser's form pointer associates no form-associated custom element
@@ -286,7 +292,7 @@ export function customFormOwner(
   const id = attr(el, 'form');
   if (id !== undefined && connected) {
     if (!id) return null;
-    const named = elementById(rootOf(el), id);
+    const named = referenceTargetOf(elementById(rootOf(el), id));
     return named &&
       tagOf(named) === 'form' &&
       namespaceOf(named) === HTML_NAMESPACE
@@ -318,6 +324,11 @@ function elementById(root: AnyNode, id: string): Element | null {
  */
 export function controlsOf(form: Element): Element[] {
   const root = rootOf(form);
+  if (referenceTargets.any) {
+    return everyElement(root).filter(
+      (el) => isSubmittable(el) && formOwner(el) === form && !inert(el),
+    );
+  }
   let byId: Map<string, Element> | null = null;
   const out: Element[] = [];
   for (const el of elementsIn(root, NON_RENDERED)) {
@@ -334,6 +345,57 @@ export function controlsOf(form: Element): Element[] {
     out.push(el);
   }
   return out;
+}
+
+/** Every element of the trees a tree is in and those in them, in
+ *  shadow-including tree order: where a shadow root has a `referenceTarget`,
+ *  what names a form or a control may be in any of them. */
+function everyElement(of: AnyNode): Element[] {
+  let top = rootOf(of);
+  while (top instanceof ShadowRoot) top = rootOf(top.host);
+  const out: Element[] = [];
+  const stack: AnyNode[] = [top];
+  while (stack.length) {
+    const node = stack.pop()!;
+    if (isElement(node)) {
+      if (NON_RENDERED.has(tagOf(node))) continue;
+      out.push(node);
+    }
+    const kids = (node as { children?: AnyNode[] }).children ?? [];
+    for (let i = kids.length - 1; i >= 0; i -= 1) stack.push(kids[i]);
+    const shadow = isElement(node) ? shadowRootOf(node) : null;
+    if (shadow) stack.push(shadow);
+  }
+  return out;
+}
+
+/** What a form's `elements` lists, and its image buttons, where a control
+ *  may name it from another tree. */
+export function formElements(form: Element): Element[] {
+  return everyElement(form).filter(
+    (el) =>
+      (LISTED.has(tagOf(el)) || FORM_ASSOCIATED.has(el)) &&
+      (FORM_ASSOCIATED.has(el) ? customFormOwner(el, true) : formOwner(el)) ===
+        form,
+  );
+}
+
+/** HTML's listed elements (4.10.2). */
+const LISTED = new Set([
+  'button',
+  'fieldset',
+  'input',
+  'object',
+  'output',
+  'select',
+  'textarea',
+]);
+
+/** A control's labels, where one may name it from another tree. */
+export function labelsFor(control: Element): Element[] {
+  return everyElement(control).filter(
+    (el) => tagOf(el) === 'label' && labeledControl(el) === control,
+  );
 }
 
 function inert(el: Element): boolean {
@@ -1757,11 +1819,12 @@ function labelable(el: Element): boolean {
 export function labeledControl(label: Element): Element | null {
   const id = attr(label, 'for');
   if (id !== undefined) {
-    const named = elementById(rootOf(label), id);
+    const named = referenceTargetOf(elementById(rootOf(label), id));
     return named && labelable(named) ? named : null;
   }
-  for (const el of elementsIn(label, NON_RENDERED)) {
-    if (labelable(el)) return el;
+  for (const at of elementsIn(label, NON_RENDERED)) {
+    const el = referenceTargetOf(at);
+    if (el && labelable(el)) return el;
   }
   return null;
 }
@@ -2551,7 +2614,23 @@ function controlIndex(root: AnyNode): ControlIndex {
   const forms: Element[] = [];
   const index = { generation, told: controlsTold, owned, forms };
   let byId: Map<string, Element> | null = null;
-  for (const el of elementsIn(root, NON_RENDERED)) {
+  // a control in another tree may be owned by a form in this one
+  const across = referenceTargets.any;
+  for (const el of across
+    ? everyElement(root)
+    : elementsIn(root, NON_RENDERED)) {
+    if (across) {
+      if (tagOf(el) === 'form' && rootOf(el) === root) forms.push(el);
+      if ((!isSubmittable(el) && !FORM_ASSOCIATED.has(el)) || inert(el)) {
+        continue;
+      }
+      const owner = formOwner(el);
+      if (rootOf(owner ?? el) !== root) continue;
+      const list = owned.get(owner);
+      if (list) list.push(el);
+      else owned.set(owner, [el]);
+      continue;
+    }
     if (tagOf(el) === 'form') forms.push(el);
     if (!isSubmittable(el) && !FORM_ASSOCIATED.has(el)) continue;
     if (inert(el)) continue;

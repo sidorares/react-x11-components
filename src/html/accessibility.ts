@@ -31,6 +31,8 @@ import {
   namespaceOf,
   tagOf,
   treeGeneration,
+  referenceTargetOf,
+  referenceTargets,
 } from './dom.js';
 import { focusableElement } from './focus.js';
 import {
@@ -42,6 +44,7 @@ import {
 import {
   inputType,
   isIndeterminate,
+  labelsFor,
   optionLabel,
   selectedOptions,
 } from './form.js';
@@ -1083,7 +1086,12 @@ interface Step {
 
 /** An element by id in the tree `from` is in. */
 function byId(from: Element, id: string): Element | null {
-  return indexOf(from).ids.get(id) ?? null;
+  return referenceTargetOf(indexOf(from).ids.get(id) ?? null);
+}
+
+/** What references to elements refer to (`referenceTargetOf`). */
+function referred(targets: readonly Element[]): Element[] {
+  return targets.flatMap((target) => referenceTargetOf(target) ?? []);
 }
 
 /** The elements `aria-labelledby` names that there are. */
@@ -1107,14 +1115,14 @@ function labelledBy(el: Element): Element[] {
       const host = shadowHostOf(top);
       top = host ? rootOf(host) : null;
     }
-    return set.filter((target) => trees.has(rootOf(target)));
+    return referred(set.filter((target) => trees.has(rootOf(target))));
   }
   // what a custom element's internals were given, where the element says
   // nothing of its own (HTML 4.13.7.6): its attribute goes over it, even
   // one that names no element
   const defaults = ARIA_DEFAULT_ELEMENTS.get(el)?.get('aria-labelledby');
   if (defaults && attr(el, 'aria-labelledby') === undefined) {
-    return defaults.filter((target) => target.parent !== null);
+    return referred(defaults.filter((target) => target.parent !== null));
   }
   const value = aria(el, 'aria-labelledby');
   if (value === undefined) return [];
@@ -1454,7 +1462,9 @@ function firstHeading(walk: Walk, el: Element): string {
 /** What an element's labels come to, each read as content and joined by
  *  spaces, or null where it has none that says anything. */
 function labelsText(walk: Walk, el: Element, step: Step): string | null {
-  const labels = indexOf(el).labels.get(el);
+  const labels = referenceTargets.any
+    ? labelsFor(el)
+    : indexOf(el).labels.get(el);
   if (!labels?.length) return null;
   const parts: string[] = [];
   for (const label of labels) {

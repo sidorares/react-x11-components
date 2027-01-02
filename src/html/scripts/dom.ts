@@ -658,6 +658,11 @@ export function installDom(
     'assignedNodes',
     'shadowMode',
     'shadowDelegates',
+    'referenceTargets',
+    'referred',
+    'formElements',
+    'labelsFor',
+    'shadowReference',
     'html',
     'getHTML',
     'content',
@@ -14252,6 +14257,17 @@ export function installDom(
     get delegatesFocus(): boolean {
       return call('shadowDelegates', this._id) === true;
     }
+    get referenceTarget(): string | null {
+      const id = call('shadowReference', this._id);
+      return id === null || id === undefined ? null : str(id);
+    }
+    set referenceTarget(v: Any) {
+      call(
+        'setShadowReference',
+        this._id,
+        v === null || v === undefined ? null : str(v),
+      );
+    }
     /** DocumentOrShadowRoot's: the sheets of the tree's `<style>` and
      *  `<link>` elements, as a document's are. */
     get styleSheets(): Any {
@@ -17048,6 +17064,10 @@ export function installDom(
         ),
       );
       if (!had) setShadowRegistry(root, given === undefined ? own : given);
+      const refers = init?.referenceTarget;
+      if (refers !== undefined && refers !== null) {
+        root.referenceTarget = refers;
+      }
       // a root is the internals' only where its host was custom, or being
       // made so, as it was attached (DOM 4.9, "attach a shadow root": its
       // available to element internals), and a closed one attached before
@@ -17445,7 +17465,7 @@ export function installDom(
     get autocapitalize(): string {
       let hint = ownAutocapitalize(this);
       if (hint === '' && INHERITS_HINTS.has(this.localName)) {
-        const form = (this as Any).form;
+        const form = formOf(this);
         if (form) hint = ownAutocapitalize(form);
       }
       return hint;
@@ -17459,7 +17479,7 @@ export function installDom(
     get autocorrect(): boolean {
       let on = ownAutocorrect(this);
       if (on === null && INHERITS_HINTS.has(this.localName)) {
-        const form = (this as Any).form;
+        const form = formOf(this);
         if (form) on = ownAutocorrect(form);
       }
       if (on === false) return false;
@@ -18465,6 +18485,18 @@ export function installDom(
   type Reflection = (attr: string, property?: string) => PropertyDescriptor;
   /** A `DOMString`, as it is written; a `USVString`, its lone surrogates
    *  replaced; and one `[LegacyNullToEmptyString]`, where null is "". */
+  /** A nullable string, null while the attribute is not there, and null
+   *  taking it away. */
+  const NULLABLE: Reflection = (attr) =>
+    accessor(
+      function () {
+        return attrValue(this, attr) ?? null;
+      },
+      function (v) {
+        if (v === null || v === undefined) this.removeAttribute(attr);
+        else this._setAttr(attr, str(v));
+      },
+    );
   const TEXT: Reflection = (attr) =>
     accessor(
       function () {
@@ -18815,7 +18847,7 @@ export function installDom(
         ? imageFormOf(el)
         : customOf.get(el)?.def?.formAssociated
           ? formOf(el)
-          : el.form;
+          : ownerRead(el);
     const going = (): Any[] =>
       wrapAll(
         call('query', scope._id, `[id="${escaped}"],[name="${escaped}"]`, true),
@@ -18846,6 +18878,24 @@ export function installDom(
       ? parsed
       : el.closest('form');
   };
+  /** Whether any shadow root has had a `referenceTarget`, and for good:
+   *  until one has, an id refers to the element it names. */
+  let refers = false;
+  const referencesHandedOn = (): boolean =>
+    refers || (refers = call('referenceTargets') === true);
+  /** The form that owns a control, past what its `form` retargets to. */
+  const ownerRead = (el: Any): Any =>
+    referencesHandedOn() ? formOf(el) : el.form;
+  /** What a reference to an element refers to (`referenceTargetOf`). */
+  const referred = (el: Any): Any =>
+    el && referencesHandedOn() ? wrap(Number(call('referred', el._id))) : el;
+  /** A control's form as a page reads it: the one that owns it, retargeted
+   *  against the control where that is in a shadow tree the control is not
+   *  in. */
+  const formRead = (el: Any): Any => {
+    const form = formOf(el);
+    return form && referencesHandedOn() ? retargetTo(form, el) : form;
+  };
   const formOf = (el: Any): Any => {
     // HTML 4.10.17.3: the attribute counts only while the control is
     // connected, names a form or nothing, and is looked up in the
@@ -18854,7 +18904,9 @@ export function installDom(
     if (named !== null && el.isConnected) {
       const root = el.getRootNode();
       const found =
-        named && root.getElementById ? root.getElementById(named) : null;
+        named && root.getElementById
+          ? referred(root.getElementById(named))
+          : null;
       return found?.localName === 'form' &&
         found.namespaceURI === 'http://www.w3.org/1999/xhtml'
         ? found
@@ -19753,6 +19805,7 @@ export function installDom(
       oldState: from,
       newState: to,
       source,
+      composed: !!source,
     });
     ev.isTrusted = true;
     return dispatch(el, ev);
@@ -19776,6 +19829,7 @@ export function installDom(
           oldState: old,
           newState: now,
           source: by,
+          composed: !!by,
         });
         ev.isTrusted = true;
         dispatch(el, ev);
@@ -20091,17 +20145,17 @@ export function installDom(
           : root.id === id
             ? root
             : root.querySelector(`[id="${cssEscape(id)}"]`);
-        return isLabelable(named) ? named : null;
+        return isLabelable(referred(named)) ? named : null;
       }
       for (const el of Array.from(this.querySelectorAll('*') as Any[])) {
-        if (isLabelable(el)) return el;
+        if (isLabelable(referred(el))) return el;
       }
       return null;
     }
     get form(): Any {
       // its control's form owner, a form-associated custom element's too
       // (HTML 4.10.4)
-      const control = this.control;
+      const control = referred(this.control);
       if (!control) return null;
       return customOf.get(control)?.def?.formAssociated
         ? formOf(control)
@@ -20113,6 +20167,7 @@ export function installDom(
   const labelsOf = (el: Any): Any =>
     heldList(el, 'labels', () =>
       liveList(() => {
+        if (referencesHandedOn()) return wrapAll(call('labelsFor', el._id));
         const root = el.getRootNode();
         const labels: Any[] = root.querySelectorAll
           ? Array.from(root.querySelectorAll('label'))
@@ -20130,7 +20185,7 @@ export function installDom(
     declare disabled: boolean;
     declare required: boolean;
     get form(): Any {
-      return formOf(this);
+      return formRead(this);
     }
     get willValidate(): boolean {
       return call('willValidate', this._id) === true;
@@ -21748,7 +21803,7 @@ export function installDom(
   const targetPopoverOf = (node: Any): Any => {
     if (!(node instanceof HTMLButtonElement)) return popoverTargetOf(node);
     if (isDisabled(node)) return null;
-    const target = commandForAttribute(node);
+    const target = referred(commandForAttribute(node));
     if (!target) return popoverTargetOf(node);
     // a form's buttons, and one in the Auto state in a form, are the form's
     if (
@@ -21861,6 +21916,7 @@ export function installDom(
           oldState: task.from,
           newState: task.to,
           source: task.source,
+          composed: !!task.source,
         });
         ev.isTrusted = true;
         dispatch(el, ev);
@@ -22127,7 +22183,7 @@ export function installDom(
         ? el.type === 'submit'
         : el.type === 'submit' || el.type === 'image';
     if ((submits || el.type === 'reset') && el.form) return null;
-    const target = popoverTargetAttribute(el);
+    const target = referred(popoverTargetAttribute(el));
     return popoverType(target) === null ? null : target;
   };
   /** HTML's "popover target attribute activation behavior". */
@@ -22218,7 +22274,7 @@ export function installDom(
           : (el instanceof HTMLAnchorElement ||
               el instanceof HTMLAreaElement) &&
             attrValue(el, 'href') !== null;
-    return invokes ? interestForAttribute(el) : null;
+    return invokes ? referred(interestForAttribute(el)) : null;
   };
   const interestTimer = (timers: Map<Any, number>, el: Any): void => {
     const id = timers.get(el);
@@ -22469,7 +22525,7 @@ export function installDom(
     if (!(button instanceof HTMLButtonElement) || isDisabled(button)) {
       return false;
     }
-    const target = commandForAttribute(button);
+    const target = referred(commandForAttribute(button));
     if (!target) return false;
     // a form's submit and reset buttons are the form's, and one in the
     // Auto state with a form does nothing (step 3)
@@ -22847,6 +22903,11 @@ export function installDom(
       return heldList(this, 'elements', () =>
         liveCollection(
           () => {
+            if (this.isConnected && referencesHandedOn()) {
+              return wrapAll(call('formElements', this._id)).filter(
+                (el) => !(el.localName === 'input' && el.type === 'image'),
+              );
+            }
             const root = this.getRootNode();
             const scope = root.querySelectorAll ? root : this;
             const controls = wrapAll(call('query', scope._id, CONTROLS, true));
@@ -22854,7 +22915,7 @@ export function installDom(
               (el) =>
                 (customOf.get(el)?.def?.formAssociated
                   ? formOf(el)
-                  : el.form) === this &&
+                  : ownerRead(el)) === this &&
                 !(el.localName === 'input' && el.type === 'image'),
             );
           },
@@ -22889,7 +22950,7 @@ export function installDom(
             "Failed to execute 'requestSubmit' on 'HTMLFormElement': The specified element is not a submit button.",
           );
         }
-        if ((submitter as Any).form !== this) {
+        if (ownerRead(submitter) !== this) {
           throw new DOMException(
             "Failed to execute 'requestSubmit' on 'HTMLFormElement': The specified element is not owned by this form element.",
             'NotFoundError',
@@ -40016,7 +40077,7 @@ export function installDom(
     );
     const held = holdSubmissions(
       owner instanceof HTMLInputElement || owner instanceof HTMLButtonElement
-        ? owner.form
+        ? ownerRead(owner)
         : null,
     );
     try {
@@ -40036,7 +40097,9 @@ export function installDom(
               document.querySelectorAll(
                 `input[type=radio][name="${cssEscape(input.name)}"]`,
               ),
-            ).filter((r: Any) => r.checked && r.form === input.form) as Any[])
+            ).filter(
+              (r: Any) => r.checked && ownerRead(r) === ownerRead(input),
+            ) as Any[])
           : [];
       if (checkable) {
         if (input.type === 'checkbox') {
@@ -40107,7 +40170,7 @@ export function installDom(
       // controls-inside-link-activation.tentative), decided as the
       // listeners have run
       if (role && !isDisabled(owner) && owner.form && role !== 'button') {
-        const form = owner.form;
+        const form = ownerRead(owner);
         if (role === 'reset') form._resetForm();
         else {
           if (form.noValidate || owner.hasAttribute('formnovalidate')) {
@@ -43021,6 +43084,7 @@ export function installDom(
         shadowRootSlotAssignment: keyword(['named', 'manual'], 'named'),
         shadowRootCustomElementRegistry: TEXT,
         shadowRootAdoptedStyleSheets: TEXT,
+        shadowRootReferenceTarget: NULLABLE,
       },
     ],
     [HTMLSlotElement, { name: TEXT }],
@@ -58190,7 +58254,7 @@ export function installDom(
             "Failed to construct 'FormData': The specified element is not a submit button.",
           );
         }
-        if (submitter.form !== form) {
+        if (ownerRead(submitter) !== form) {
           throw new DOMException(
             "Failed to construct 'FormData': The specified element is not owned by this form element.",
             'NotFoundError',
@@ -68453,7 +68517,9 @@ export function installDom(
       )
         ? submittedEntries(
             form,
-            submitter && isSubmitButton(submitter) && submitter.form === form
+            submitter &&
+              isSubmitButton(submitter) &&
+              ownerRead(submitter) === form
               ? submitter
               : null,
           )
@@ -68478,7 +68544,7 @@ export function installDom(
       submitter &&
         !image &&
         isSubmitButton(submitter) &&
-        submitter.form === form
+        ownerRead(submitter) === form
         ? submitter
         : null,
     );
@@ -71859,7 +71925,7 @@ export function installDom(
     }
     get form(): Any {
       this._associated("read the 'form' property from");
-      return formOf(this._el);
+      return formRead(this._el);
     }
     get labels(): Any {
       this._associated("read the 'labels' property from");

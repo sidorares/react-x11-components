@@ -147,6 +147,9 @@ import {
   markerTouched,
   patchFragment,
   shadowRootOf,
+  referenceTargetOf,
+  referenceTargets,
+  setReferenceTarget,
   adoptedBy,
   isModuleLink,
   moduleSheetOf,
@@ -525,6 +528,8 @@ import {
   markFormAssociated,
   isFormAssociated,
   customFormOwner,
+  formElements,
+  labelsFor,
   setCustomFormValue,
   setCheckedDefault,
   setCustomError,
@@ -5166,6 +5171,9 @@ function withShadowTemplates(
       attribs.shadowrootslotassignment = 'manual';
     }
     if (root.clonable) attribs.shadowrootclonable = '';
+    if (root.referenceTarget !== null) {
+      attribs.shadowrootreferencetarget = root.referenceTarget;
+    }
     if (root.adopts !== null) {
       attribs.shadowrootadoptedstylesheets = root.adopts;
     }
@@ -11664,6 +11672,7 @@ export class DomHost {
         });
         if (made) {
           made.registryNull = root.registryNull;
+          made.referenceTarget = root.referenceTarget;
           if (root.adopts !== null) declareAdopts(made, root.adopts);
           for (const child of root.children) {
             DomUtils.appendChild(made, this._clone(child, true));
@@ -14079,6 +14088,53 @@ export class DomHost {
       'shadowMode',
       function (op, a, b, c, d) {
         return (this._node(a) as ShadowRoot).mode;
+      },
+    ],
+    // the reference target of an element an id names, or its own id where
+    // it hands it on to none; and, of a form or a control, what names it
+    [
+      'referenceTargets',
+      function (op, a, b, c, d) {
+        return referenceTargets.any;
+      },
+    ],
+    [
+      'referred',
+      function (op, a, b, c, d) {
+        const el = referenceTargetOf(this._node(a) as Element);
+        return el ? this.idOf(el) : 0;
+      },
+    ],
+    [
+      'formElements',
+      function (op, a, b, c, d) {
+        return this._handOut(formElements(this._node(a) as Element));
+      },
+    ],
+    [
+      'labelsFor',
+      function (op, a, b, c, d) {
+        return this._handOut(labelsFor(this._node(a) as Element));
+      },
+    ],
+    [
+      'shadowReference',
+      function (op, a, b, c, d) {
+        return (this._node(a) as ShadowRoot).referenceTarget;
+      },
+    ],
+    [
+      'setShadowReference',
+      function (op, a, b, c, d) {
+        const root = this._node(a) as ShadowRoot;
+        setReferenceTarget(root, b === null ? null : text(b));
+        // what names the host is drawn and styled by what it refers to
+        controlsMoved();
+        this._tell(root.host, {
+          type: 'attributes',
+          target: root.host,
+          attributeName: '-rx-reference-target',
+        });
       },
     ],
     [
