@@ -310,8 +310,11 @@ test('an error the page had before its storage is still the page’s', () => {
 
 test('storage of a format this side does not clear is none', () => {
   const { run, calls } = context();
-  assert.equal(run(...texture(T2D), ['texStorage2D', T2D, 1, 0x83f1, 4, 4]), INVALID_ENUM); // prettier-ignore
+  assert.equal(run(...texture(T2D), ['texStorage2D', T2D, 1, 0x8e8c, 4, 4]), INVALID_ENUM); // prettier-ignore
   assert.ok(!calls.includes('texStorage2D'));
+  // S3TC's is its blocks, given zeros
+  assert.equal(run(...texture(T2D), ['texStorage2D', T2D, 1, 0x83f1, 4, 4]), 0); // prettier-ignore
+  assert.ok(calls.includes('compressedTexSubImage2D'));
 });
 
 const context2 = (await gpuWebGL())?.open({ ...OPTIONS }) as unknown as {

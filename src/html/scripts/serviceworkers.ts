@@ -583,7 +583,10 @@ export function installServiceWorkers(
     try {
       made = D.deserializeWith(m.text, across);
     } catch {
-      const ev = new MessageEvent('messageerror', { source });
+      const ev = new MessageEvent('messageerror', {
+        origin: D.origin(),
+        source,
+      });
       ev.isTrusted = true;
       dispatch(container, ev);
       return;
@@ -1971,16 +1974,16 @@ export function installServiceWorkers(
         done(true);
         return;
       }
+      const origin = new D.URL(m.from.url ?? m.from.u).origin;
       let made: Any;
       try {
         made = D.deserializeWith(m.text, across);
       } catch {
         void lifetime(
-          new ExtendableMessageEvent('messageerror', { source }),
+          new ExtendableMessageEvent('messageerror', { origin, source }),
         ).then(done);
         return;
       }
-      const origin = new D.URL(m.from.url ?? m.from.u).origin;
       const ev = new ExtendableMessageEvent('message', {
         data: made.data,
         origin,
