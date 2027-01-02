@@ -148,16 +148,25 @@ export function readRegistered(text: unknown): [string, WorkletParam[]][] {
   });
 }
 
+/** A module that imports another: its URL, which the import's request is
+ *  referred by, and the policy its response set for what it imports. */
+export interface WorkletImporter {
+  referrer: string;
+  policy: string;
+}
+
 /** What the host hands the worklets. */
 export interface WorkletSeams {
   /** A module's source as the document fetches it for a worklet, with the
    *  worklet's destination and its credentials mode, held to the document's
-   *  policies; null where it was refused or failed. */
+   *  policies, and where its response landed; null where it was refused or
+   *  failed. `from` is the module that imports it. */
   fetch(
     url: string,
     destination: string,
     credentials: string,
-  ): Promise<string | null>;
+    from?: WorkletImporter,
+  ): Promise<{ text: string; url: string; policy: string } | null>;
   /** Whether the document's policies let a string be compiled, and
    *  WebAssembly. */
   compiles(): { strings: boolean; wasm: boolean };
@@ -166,10 +175,11 @@ export interface WorkletSeams {
 }
 
 /** How `addModule` came out: `ok` and the names now registered, `abort`
- *  where a module of its graph did not come (an `AbortError`), or the
+ *  where a module of its graph did not come (an `AbortError`), `type` where
+ *  one imports what names no module (a `TypeError`), or the
  *  name of the error a module of it could not be compiled with. */
 export interface WorkletAdded {
-  status: 'ok' | 'abort' | 'syntax';
+  status: 'ok' | 'abort' | 'syntax' | 'type';
   /** Each name its scope has registered, with a processor's parameters. */
   names: [string, WorkletParam[]][];
 }
@@ -245,23 +255,35 @@ export class PageWorklets {
     return scope;
   }
 
+  /** What each module's response set its own imports' referrer policy to. */
+  private readonly _policies = new WeakMap<WorkletModule, string>();
+
   /** A module of a scope's graph, fetched and compiled once a URL. */
   private _module(
     scope: Scope,
     url: string,
     destination: string,
     credentials: string,
+    from?: WorkletModule,
   ): Promise<WorkletModule> {
     let module = scope.modules.get(url);
     if (!module) {
-      module = this._seams.fetch(url, destination, credentials).then((code) => {
-        if (code === null) throw new WorkletFetchError(url);
-        return new SourceTextModule!(code, {
-          context: scope.context,
-          identifier: url,
-          importModuleDynamically: scope.refuse,
+      const importer = from && {
+        referrer: from.identifier,
+        policy: this._policies.get(from) ?? '',
+      };
+      module = this._seams
+        .fetch(url, destination, credentials, importer)
+        .then((came) => {
+          if (!came) throw new WorkletFetchError(url);
+          const made = new SourceTextModule!(came.text, {
+            context: scope.context,
+            identifier: came.url,
+            importModuleDynamically: scope.refuse,
+          });
+          this._policies.set(made, came.policy);
+          return made;
         });
-      });
       // a module that did not come is asked for again by the next
       // `addModule`, as HTML's module map keeps none for it
       module.catch(() => {
@@ -308,16 +330,25 @@ export class PageWorklets {
         await root.link((specifier, referencing) => {
           let to: string;
           try {
-            to = new URL(specifier, referencing.identifier).href;
+            // a URL, or one relative to its importer, which says so: a
+            // worklet has no import map for a bare name to be in
+            to = /^\.{0,2}\//.test(specifier)
+              ? new URL(specifier, referencing.identifier).href
+              : new URL(specifier).href;
           } catch {
-            return Promise.reject(new WorkletFetchError(specifier));
+            return Promise.reject(new WorkletSpecifierError(specifier));
           }
-          return this._module(scope, to, destination, credentials);
+          return this._module(scope, to, destination, credentials, referencing);
         });
       }
     } catch (error) {
       return {
-        status: error instanceof WorkletFetchError ? 'abort' : 'syntax',
+        status:
+          error instanceof WorkletFetchError
+            ? 'abort'
+            : error instanceof WorkletSpecifierError
+              ? 'type'
+              : 'syntax',
         names: names(),
       };
     }
@@ -476,6 +507,14 @@ export class PageWorklets {
   /** The worklets are let go with their document. */
   dispose(): void {
     this._scopes.clear();
+  }
+}
+
+/** An import of what names no module (HTML 8.1.5.5, "resolve a module
+ *  specifier"). */
+class WorkletSpecifierError extends Error {
+  constructor(specifier: string) {
+    super(`A worklet's module imports no URL: ${specifier}`);
   }
 }
 

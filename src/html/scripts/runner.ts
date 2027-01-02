@@ -1066,20 +1066,25 @@ export class ScriptRunner {
     // and one of a blob URL this realm made read from the realm as it is
     // asked for, since no network has the URL, and only where the blob's
     // type is a script's, as a module's response has to be
-    this.host.workletFetch = (url, destination, credentials) => {
+    this.host.workletFetch = (url, destination, credentials, from) => {
       if (url.startsWith('blob:')) {
         const text = this._blobSource(url);
         const type = this.engine.call('__blobType', [url]);
         return Promise.resolve(
           text !== null && blobModuleAllowed(String(type ?? ''), 'javascript')
-            ? text
+            ? { text, url, policy: '' }
             : null,
         );
       }
-      return this._scriptFrom(url, null, true, 'javascript', null, {
-        destination,
-        credentials,
-      }).then((script) => script?.text ?? null);
+      return this._scriptFrom(
+        url,
+        null,
+        true,
+        'javascript',
+        null,
+        { destination, credentials },
+        from ?? null,
+      );
     };
     slot?.adopt(this);
     // a window goes by the name it was opened under, and a frame's by its
@@ -3351,6 +3356,7 @@ export class ScriptRunner {
       ...(this.host.sandbox & SB_ORIGIN && { opaqueOrigin: true }),
       // a worklet's module is no `script` to the server (`Sec-Fetch-Dest`)
       ...(worklet && { destination: worklet.destination }),
+      ...(worklet?.credentials === 'omit' && { omitCredentials: true }),
       // under what its importer's response said, its element's referrer
       // policy, or its document's
       referrerPolicy:

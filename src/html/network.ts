@@ -2487,7 +2487,9 @@ export class HtmlNetwork {
     }
     // nor is a sandbox's the site's: what it was answered with, cookies and
     // all, is kept apart, and what the site's own pages were is none of it
-    const key = this._keyOf(url, page, cors, opaque, !!asker.credentialless);
+    const key =
+      this._keyOf(url, page, cors, opaque, !!asker.credentialless) +
+      (asker.omitCredentials ? ' omit' : '');
     // only what goes to a server is sent with header fields, and a
     // `data:` URL of megabytes is not parsed again to make them
     // under the policy its element or its document says (Referrer Policy)
@@ -2563,6 +2565,7 @@ export class HtmlNetwork {
                 ...(asker.credentialless && !cors
                   ? { credentialless: true }
                   : null),
+                ...(asker.omitCredentials && { omitCredentials: true }),
                 ...(asker.clientHints && { hints: asker.clientHints }),
               },
               asker.nextHop,
@@ -4258,9 +4261,10 @@ export class HtmlNetwork {
       const { cors } = options;
       // and under a `credentialless` embedder policy a `no-cors` one only
       // while it has not left the page's origin, as `same-origin` has it
-      const credentials =
-        cors?.mode === 'anonymous' ||
-        (!cors && options.metadata?.credentialless)
+      const credentials = options.metadata?.omitCredentials
+        ? 'omit'
+        : cors?.mode === 'anonymous' ||
+            (!cors && options.metadata?.credentialless)
           ? 'same-origin'
           : 'include';
       const hops: HtmlDocumentHop[] = [];

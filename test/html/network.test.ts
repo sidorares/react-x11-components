@@ -640,6 +640,19 @@ test('with a jar, a login’s cookies are kept from its redirect and sent on eve
     'GET /a.png session=alice; theme=dark',
     'GET /api session=alice; theme=dark',
   ]);
+  // and a worklet's module asked for with `omit` none, though its own
+  // document's server answers it
+  seen.length = 0;
+  await network.load(
+    `${origin}/w.js`,
+    'script',
+    `${origin}/home`,
+    undefined,
+    { origin, mode: 'anonymous' },
+    undefined,
+    { omitCredentials: true },
+  );
+  assert.deepEqual(seen, ['GET /w.js -']);
   assert.equal(network.cookies, jar);
 });
 

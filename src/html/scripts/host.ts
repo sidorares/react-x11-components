@@ -695,6 +695,7 @@ import {
 import type { CspPolicy, CspRequest } from '../csp.js';
 import type { PaintAnswer, PaintAsk } from '../painted.js';
 import { PageWorklets } from './worklet-host.js';
+import type { WorkletImporter, WorkletSeams } from './worklet-host.js';
 import type { CookieListItem, HtmlDocumentCookies } from '../cookies.js';
 import { publicSuffixList, publicSuffixNow } from '../cookies.js';
 import { MemoryStorageArea, defaultStorage } from '../storage.js';
@@ -7301,7 +7302,8 @@ export class DomHost {
         url: string,
         destination: string,
         credentials: string,
-      ) => Promise<string | null>)
+        from?: WorkletImporter,
+      ) => ReturnType<WorkletSeams['fetch']>)
     | null = null;
   /** The page's worklets, made as it first adds a module to one. */
   private _workletsMade: PageWorklets | null = null;
@@ -7311,8 +7313,8 @@ export class DomHost {
     return (this._workletsMade ??= new PageWorklets({
       // the document's clock, which starts at its own time origin
       now: () => performance.now() - this.clockFrom,
-      fetch: (url, destination, credentials) =>
-        this.workletFetch?.(url, destination, credentials) ??
+      fetch: (url, destination, credentials, from) =>
+        this.workletFetch?.(url, destination, credentials, from) ??
         Promise.resolve(null),
       // what the document's enforced policies let be compiled, which a
       // worklet's global is held to natively (CSP 3, 4.4)

@@ -141,6 +141,9 @@ export interface ResourceRequest {
    *  credentialless`, from its response: a host sends a `no-cors` request
    *  of another origin with no cookies (HTML 7.1.4). */
   credentialless?: boolean;
+  /** Sent with no credentials wherever it goes, its document's own server
+   *  too: a worklet's module asked for with `credentials: 'omit'`. */
+  omitCredentials?: boolean;
   /** The document that asked is under `Cross-Origin-Embedder-Policy:
    *  require-corp`: a `no-cors` response of another origin that names no
    *  `Cross-Origin-Resource-Policy` is `same-origin`'s, and refused
@@ -215,6 +218,7 @@ export type ResourceAsker = Pick<
   | 'referrer'
   | 'opaqueOrigin'
   | 'credentialless'
+  | 'omitCredentials'
   | 'requireCorp'
   | 'referrerPolicy'
   | 'nextHop'
