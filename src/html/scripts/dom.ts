@@ -214,6 +214,10 @@ export function installDom(
   /** The realm's own `Set`, which a clone of a page's set is made as, and
    *  which a page's sets are told apart by. */
   const NativeSet: SetConstructor = G.Set;
+  /** `Array.from({ length })`, taken before page code runs: an array whose
+   *  slots are its own, so that filling one reaches no setter of a page's. */
+  const NativeFrom = Array.from;
+  const arrayOfLength = (length: number): Any[] => NativeFrom({ length });
   /** This facade's own sets, as `Map` above is its own maps: a page that
    *  breaks `Set.prototype` breaks none of them — the event timings, the
    *  held timelines, a signal's dependents (WPT's
@@ -242,6 +246,7 @@ export function installDom(
    *  holds it hands the page the holder, and `fn.call` and a spread are
    *  the page's to replace. */
   const reflectApply: Any = Reflect.apply;
+  const fromCharCode: Any = String.fromCharCode;
   /** The runtime's `Object.setPrototypeOf`, which the facade moves the
    *  global's prototypes with once a page's refuses to (the guards at the
    *  end of the install). */
@@ -26868,23 +26873,48 @@ export function installDom(
       const w = Math.max(0, x1 - x0);
       const h = Math.max(0, y1 - y0);
       const drawn = state.base ?? state.data;
-      const rows: Bits =
-        drawn instanceof Float32Array
-          ? new Float32Array(w * h * 4)
-          : new Uint8ClampedArray(w * h * 4);
       // the canvas's own size, which an open layer's room is round
       const room = state.base ? (state.room ?? 0) : 0;
       const stride = state.width - 2 * room;
-      for (let y = 0; y < h; y += 1) {
-        const from = ((y0 + y) * stride + x0) * 4;
-        rows.set(drawn.subarray(from, from + w * 4), y * w * 4);
-      }
       // the host shows sRGB, which a canvas of another space is drawn as
       const space = state.context?._settings?.colorSpace ?? 'srgb';
-      convertPixels(rows, space, 'srgb');
-      const size = [stride, state.height - 2 * room, x0, y0, w, h].join(',');
-      const pixels = base64OfBytes(rawBytes(rows));
+      // rows the whole width of an sRGB bitmap of bytes are one run of it,
+      // sent as they lie: a copy of a full canvas is milliseconds a frame
+      let rows: Bits;
+      if (
+        x0 === 0 &&
+        w === stride &&
+        space === 'srgb' &&
+        drawn instanceof Uint8ClampedArray
+      ) {
+        rows = drawn.subarray(y0 * stride * 4, (y0 + h) * stride * 4);
+      } else {
+        rows =
+          drawn instanceof Float32Array
+            ? new Float32Array(w * h * 4)
+            : new Uint8ClampedArray(w * h * 4);
+        for (let y = 0; y < h; y += 1) {
+          const from = ((y0 + y) * stride + x0) * 4;
+          rows.set(drawn.subarray(from, from + w * 4), y * w * 4);
+        }
+        convertPixels(rows, space, 'srgb');
+      }
       const route = canvas instanceof OffscreenCanvas ? canvas._route : null;
+      // a route's frame is JSON, which takes base64; the host's own op takes
+      // the bytes two a code unit, a third of the time to make where the
+      // runtime has no `toBase64` of its own
+      const wide = !route && !nativeToBase64;
+      const size = [
+        stride,
+        state.height - 2 * room,
+        x0,
+        y0,
+        w,
+        h,
+        wide ? 1 : 0,
+      ].join(',');
+      const bytes = rawBytes(rows);
+      const pixels = wide ? unitsOfBytes(bytes) : base64OfBytes(bytes);
       if (route) {
         route.across.send(
           JSON.stringify({ k: route.token, s: size, d: pixels }),
@@ -26897,6 +26927,27 @@ export function installDom(
     }
     dirtyCanvases.clear();
   };
+  /** Bytes as a string of UTF-16 code units, two to a unit: as the host's
+   *  `Buffer.from(text, 'utf16le')` reads them back, on the little-endian
+   *  machines every runtime here is. Their length is even, as a canvas's
+   *  pixels are. Not V8's `--js-base-64`: Node 24's `toBase64` encodes a
+   *  view from its buffer's start, whatever its offset. */
+  function unitsOfBytes(bytes: Uint8Array): string {
+    const units = new Uint16Array(
+      bytes.buffer,
+      bytes.byteOffset,
+      bytes.byteLength >>> 1,
+    );
+    let text = '';
+    for (let at = 0; at < units.length; at += 0x8000) {
+      text += reflectApply(
+        fromCharCode,
+        null,
+        units.subarray(at, at + 0x8000) as unknown as number[],
+      ) as string;
+    }
+    return text;
+  }
   /** Bytes as base64, a table and a chunk at a time. */
   function base64OfBytes(bytes: Uint8Array): string {
     // the runtime's own where it has one (Node 26, Bun): native, and a
@@ -55460,6 +55511,11 @@ export function installDom(
     /** The token each canvas the value holds crossed with. */
     const tokens = new Map<Any, string>();
     const bytesOf = (b: Uint8Array): string => base64OfBytes(b);
+    /** A value JSON keeps as it is. */
+    const isPlainValue = (x: Any): boolean =>
+      typeof x === 'number'
+        ? Number.isFinite(x) && !(x === 0 && 1 / x < 0)
+        : typeof x === 'string' || typeof x === 'boolean' || x === null;
     const walk = (v: Any): Any => {
       if (v === undefined) return { u: 1 };
       if (v === null || typeof v === 'boolean' || typeof v === 'string') {
@@ -55778,8 +55834,35 @@ export function installDom(
       // `'10'`, as WPT's bindings-inject-keys-bypass puts one, in every
       // message a worker's harness posted
       if (Array.isArray(v)) {
-        const e = Object.keys(v).map((key) => [key, walk(v[key as Any])]);
-        return { i: index, t: 'A', l: v.length, e };
+        const keys = Object.keys(v);
+        // a dense array of plain values, which most of a large message is,
+        // goes as it is: `JSON.parse` makes it again, with no walk at either
+        // end and a fifth of the bytes
+        const length = v.length;
+        // slots made first, so that filling one reaches no setter of a
+        // page's, and what was read is here for the slow way below
+        let read: Any[] = [];
+        let count = 0;
+        if (
+          keys.length === length &&
+          (length === 0 || keys[length - 1] === String(length - 1))
+        ) {
+          read = arrayOfLength(length);
+          for (; count < length; count++) {
+            const x = (v as Any)[count];
+            read[count] = x;
+            if (!isPlainValue(x)) break;
+          }
+          if (count === length) return { i: index, t: 'AP', v: read };
+          // and the one that was not plain was read as well
+          count++;
+        }
+        // nothing read above is read again, for an element's getter
+        const e = keys.map((key, at) => [
+          key,
+          walk(at < count ? read[at] : v[key as Any]),
+        ]);
+        return { i: index, t: 'A', l: length, e };
       }
       if (tag !== 'Object') {
         // another realm's own platform object, as the state a page gives its
@@ -56223,6 +56306,10 @@ export function installDom(
           break;
         case 'P':
           out = Object(make(v.v));
+          break;
+        case 'AP':
+          // parsed in this realm, its elements its own
+          out = v.v;
           break;
         case 'A':
           out = new Array(v.l);
@@ -61622,6 +61709,7 @@ export function installDom(
             domain,
             path,
             sameSite,
+            ...(init.partitioned && { partitioned: true }),
           }),
         );
         // a deletion is done whether or not there was a cookie to delete
@@ -61656,7 +61744,9 @@ export function installDom(
         expires: 0,
         domain: init.domain ?? null,
         path: init.path ?? '/',
-        sameSite: 'strict',
+        // which another site's frame may set, as the one it goes for was
+        sameSite: init.partitioned ? 'none' : 'strict',
+        partitioned: !!init.partitioned,
         // a cookie of no name is one to delete as any is
         [DELETING]: true,
       });
