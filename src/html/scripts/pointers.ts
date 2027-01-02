@@ -330,7 +330,8 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     isPrimary: true,
     width: (state.touch && state.contact?.width) || 1,
     height: (state.touch && state.contact?.height) || 1,
-    persistentDeviceId: 1,
+    // the mouse's is 1, and no backend says which device a finger's is of
+    persistentDeviceId: state.touch ? 0 : 1,
     // a mouse's is half with a button held and none without (4.1.3), and a
     // finger's what the backend says of it while it is down
     pressure: buttons

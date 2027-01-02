@@ -354,7 +354,9 @@ test('a finger’s touchstart and touchmove are cancelable only where a listener
 test('a finger that has hardly moved is told as a pointer’s move and no touchmove, and its tap’s mousemove counts no click', async () => {
   // WPT's touch-events/touchmove-within-slop and mouseevents-after-touchend
   const p = await page(
-    `<div id="t" style="width:200px;height:150px"></div><script>for (const n of ['pointermove', 'touchmove', 'mousemove', 'mousedown', 'click']) t.addEventListener(n, (e) => console.log(n + ' ' + e.detail));</script>`,
+    `<div id="t" style="width:200px;height:150px"></div><script>for (const n of ['pointermove', 'touchmove', 'mousemove', 'mousedown', 'click']) t.addEventListener(n, (e) => console.log(n + ' ' + e.detail));
+      t.addEventListener('pointerdown', (e) => { t.device = e.persistentDeviceId; });
+      t.addEventListener('click', () => console.log('device ' + t.device));</script>`,
   );
   await p.swipe([
     [20, 20],
@@ -366,6 +368,7 @@ test('a finger that has hardly moved is told as a pointer’s move and no touchm
     'mousemove 0',
     'mousedown 1',
     'click 1',
+    'device 0',
   ]);
   // and once it has gone further, every move is told, a small one as well
   p.log.length = 0;

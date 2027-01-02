@@ -74888,10 +74888,16 @@ export function installDom(
       if (!unit) return [];
       // the break that only holds its line's end is no character of its own:
       // forward from it is the next block
+      const onLine = (br: EditUnit): boolean => {
+        const [n, o] = pointBy(br, false);
+        const before = unitBeside(host, keeps, n, o, true, true);
+        return !!before && !breaksLine(before, keeps);
+      };
       const held =
-        !back && breaksLine(unit, keeps) && endsBlock(host, keeps, unit)
-          ? unitBeside(host, keeps, sc, so, true, true)
-          : null;
+        !back &&
+        breaksLine(unit, keeps) &&
+        onLine(unit) &&
+        endsBlock(host, keeps, unit);
       const past = held
         ? unitBeside(host, keeps, ...pointBy(unit, true), false, false)
         : null;
@@ -74900,7 +74906,8 @@ export function installDom(
       // other (Input Events 2, 4.1.3)
       const joined = past ?? unit;
       if (
-        ('text' in joined || breaksLine(joined, keeps)) &&
+        // the break of a line with nothing else on it is what goes
+        (breaksLine(joined, keeps) ? onLine(joined) : 'text' in joined) &&
         (past || !unitBeside(host, keeps, sc, so, back, true))
       ) {
         unit = joined;
@@ -75262,7 +75269,15 @@ export function installDom(
     ) {
       const letter = key.toLowerCase();
       if (letter === 'a') {
-        editSelection.selectAllChildren(host);
+        // from its first text to its last, where it starts and ends in one,
+        // as a browser sets a selection
+        let first = host.firstChild;
+        while (first?.firstChild) first = first.firstChild;
+        let last = host.lastChild;
+        while (last?.lastChild) last = last.lastChild;
+        if (first?.nodeType === 3 && last?.nodeType === 3) {
+          editSelection.setBaseAndExtent(first, 0, last, last.data.length);
+        } else editSelection.selectAllChildren(host);
         return true;
       }
       // and the chords every browser styles a rich host's text by

@@ -143,8 +143,10 @@ export const DRIVER = `(function () {
       el.focus();
       if (fresh && el.hasAttribute('contenteditable')) {
         var sel = doc.getSelection();
-        sel.selectAllChildren(el);
-        if (sel.rangeCount) sel.collapseToEnd();
+        var last = el;
+        while (last.lastChild) last = last.lastChild;
+        if (last.nodeType === 3) sel.collapse(last, last.data.length);
+        else { sel.selectAllChildren(el); if (sel.rangeCount) sel.collapseToEnd(); }
       }
     }
     // a modifier in the keys is held for the rest of them, as WebDriver's
