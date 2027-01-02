@@ -8959,7 +8959,9 @@ export class DomHost {
       }
     },
     scriptMade: (el) => this._forceAsync.has(el),
-    connected: (el) => documentHolding(el) === this.document,
+    // in a shadow tree of it as well
+    connected: (el) =>
+      this._inDocument(el) && this._ownerOf(el) === this.document,
     // a frame's document has its parse kept by it, and a page's its view
     open: (el) =>
       parseOf(this.document)?.isOpen(el) ??
