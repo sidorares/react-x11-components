@@ -44,6 +44,11 @@ import type {
 } from '../index.js';
 import { LongFrames, type LongFrame } from './long-frames.js';
 import { parseIntegrityPolicy } from './integrity-policy.js';
+import {
+  acceptSignature,
+  integrityKeys,
+  signedKeys,
+} from '../sri-signatures.js';
 import { makeHtmlHandle } from '../index.js';
 import {
   blocksParser,
@@ -1005,7 +1010,8 @@ export class ScriptRunner {
             canvasText: () => _options.handle.canvasText?.() ?? null,
             // a blob URL this document made, which its workers read as their
             // own (`blobAt`); asked for their own origin alone
-            blob: (_id, url) => this._blobOf(url),
+            blob: (id, url) =>
+              this.host.blobHeldFrom(url, id) ? null : this._blobOf(url),
             // and one a worker made or revoked, which is this document's
             // storage key's (File API 8.3)
             blobMade: (id, url, type, base64) => {
@@ -3349,13 +3355,18 @@ export class ScriptRunner {
             : null;
         }
       : undefined;
+    const accepts = acceptSignature(metadata);
     const loaded = await this._options
       .load(
         sent,
         element,
         cors,
         type === 'javascript' ? undefined : type,
-        nextHop ? { ...asker, nextHop } : asker,
+        {
+          ...asker,
+          ...(nextHop && { nextHop }),
+          ...(accepts && { acceptSignature: accepts }),
+        },
         // named as it is prepared (HTML 4.12.1.1, step 21): a `charset` set
         // after that is no part of its fetch
         element
@@ -3384,6 +3395,20 @@ export class ScriptRunner {
     // asks (CSP 3, "potentially report hash")
     if (metadata && !integrityMatches(metadata, judged.text, !judged.muted)) {
       return null;
+    }
+    // or that no key its `integrity` names signed
+    const keys = integrityKeys(metadata);
+    if (keys.length) {
+      const signed =
+        judged.muted || !loaded || typeof loaded === 'string'
+          ? null
+          : await signedKeys({
+              headers: loaded.headers ?? [],
+              status: 200,
+              method: 'GET',
+              url: loaded.url ?? sent,
+            });
+      if (!keys.some((key) => signed?.includes(key))) return null;
     }
     // nor is one that is not what its own response says it is
     // (`Unencoded-Digest`), where the page may know what it holds

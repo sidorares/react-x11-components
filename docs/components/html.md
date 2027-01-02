@@ -3122,8 +3122,11 @@ route of it. A hard reload asks past the worker (`network.document`'s
 `serviceWorkers: 'bypass'`), and what it brings is uncontrolled.
 A secure response of the page's own site that says `Clear-Site-Data:
 "storage"`, or `"*"`, unregisters its origin's workers at once, those that
-control a page among them, and empties the `caches` kept with them. The
-pages' own `localStorage` and IndexedDB stay.
+control a page among them, and empties the `caches` kept with them.
+What the origin's pages keep, `localStorage`, `sessionStorage`, IndexedDB and
+`caches`, goes as well where the network is handed the storage
+(`HtmlNetwork({ storage })`), and stays where it is not. A response another
+site's page asked for clears only what the origin keeps under that page.
 A worker's
 requests go to the network the host gave it and no worker hears them.
 
@@ -5385,6 +5388,13 @@ no response of its own, `about:blank` or a `srcdoc` in a frame, has the
 policies of the one it is in, and a worker whose script is a blob's or a `data:` URL's those of the
 document that started it; another worker has its own script's response's.
 
+**An `integrity` may name a key, `ed25519-<key>`** (Signature-based SRI): a
+`fetch()`'s or a script's answer then has to be signed with one it names, as HTTP
+Message Signatures have it, over its `Unencoded-Digest`.
+The request asks for it with `Accept-Signature`, with no CORS preflight.
+A response whose signature does not verify is a network error for anyone that
+asks for it through `HtmlNetwork`, and `script-src` may name a key too.
+
 What a policy holds, and where it is asked:
 
 | directive                              | holds                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -5693,6 +5703,16 @@ synchronous `XMLHttpRequest`.
 A document whose policy has no `unload` is told `pagehide` and no `unload` as it
 goes.
 
+**A frame of another site asks for its first-party storage with
+`document.requestStorageAccess({ localStorage: true, … })`** (Extending the
+Storage Access API to Non-Cookie Storage), behind the same `storage-access`
+permission.
+It is answered a handle with the stores it named and no others, `all` of them
+where it says so, each its origin's own where the frame's are its partition's:
+the two storage areas, IndexedDB, locks, caches, the file system, `estimate()`,
+blob URLs, `BroadcastChannel` and `SharedWorker`.
+Its cookies come with it only where it asked for `cookies`.
+
 A page reads its policy in `document.permissionsPolicy`, and what an `<iframe>`'s
 attributes would make of its document's in `iframe.permissionsPolicy`.
 `features()` leaves out the features nothing here uses, such as
@@ -5888,7 +5908,8 @@ in every context, the `__Secure-`, `__Host-`, `__Http-` and `__Host-Http-`
 prefixes — a `__Host-` cookie says `Path=/` itself, and an `__Http-` one is
 `HttpOnly` and `Secure`, so HTTP's alone — and Chrome's caps.
 A cookie that names no `SameSite` is `None`'s, as Firefox and Safari have
-it; `thirdParty: false` sends none on another site's request. The Public
+it, or `Lax` with `laxByDefault: true`, as Chrome has it.
+`thirdParty: false` sends none on another site's request. The Public
 Suffix List comes from the optional peer `tldts` through
 `publicSuffixList()`; without it only a top-level domain is a suffix. Its
 cookies live in an `HtmlCookieStore` — memory by default — which the jar
@@ -6475,6 +6496,11 @@ service worker that showed its own. They last as long as the document's
 registration, so a reload forgets them, and a click on one the window showed
 calls `focus` rather than waking its worker. A worker's notifications go through
 its page's seam.
+
+**`navigator.permissions.request()` asks for one, behind a press or a key**, and
+anywhere else answers where it stands; in a worker it never asks.
+`revoke()` gives one up where the host has `HtmlPermissions.revoke`, and changes
+nothing where it has not.
 
 **`navigator.permissions` answers what asking would come to**, in this order,
 which is `DomHost._permissionState`:

@@ -561,6 +561,57 @@ test('a small response is kept though its page reads none of its body, and a req
   assert.equal(await read(first), '/sized.css v1', 'and the first is whole');
 });
 
+test('a response that does not say how long it is is kept unread too, as far ahead as a small one, and a longer one comes whole as it is read', async (t) => {
+  // WPT's network-error-logging/no-report-on-unexpired-cached-response: a
+  // file served with no Content-Length, asked for twice and never read
+  const part = Buffer.alloc(64 * 1024, 7);
+  const asked: string[] = [];
+  let sent = 0;
+  const server = createServer(async (request, response) => {
+    asked.push(request.url!);
+    response.writeHead(200, { 'cache-control': 'max-age=60' });
+    for (let i = request.url === '/long' ? 512 : 1; i; i--) {
+      if (response.destroyed) break;
+      if (request.url === '/long') sent += part.length;
+      if (!response.write(part)) {
+        await new Promise<void>((go) => {
+          response.once('drain', () => go());
+          response.once('close', () => go());
+        });
+      }
+    }
+    response.end();
+  });
+  await new Promise<void>((go) => server.listen(0, '127.0.0.1', go));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork({ httpCache: new MemoryStore() });
+  const get = (path: string) =>
+    network.request(
+      {
+        url: origin + path,
+        method: 'GET',
+        headers: [],
+        body: null,
+        stream: true,
+      },
+      `${origin}/`,
+      new AbortController().signal,
+    );
+  await get('/unsized');
+  await get('/unsized');
+  assert.deepEqual(asked, ['/unsized'], 'the second is the cache’s');
+  const long = await get('/long');
+  await new Promise((go) => setTimeout(go, 300));
+  assert.ok(sent < 512 * part.length, `held back, at ${sent}`);
+  let size = 0;
+  for await (const chunk of long.chunks!) size += chunk.length;
+  assert.equal(size, 512 * part.length);
+});
+
 test('a hard reload goes past every cache, and keeps what comes back', async (t) => {
   const site = await cacheSite(t);
   const store = new MemoryStore();

@@ -4018,6 +4018,13 @@ is already there**, never one that fetches, navigates or writes outside the
 document. `onScript` still runs nothing, for an application with an engine
 of its own.
 
+**A key an `integrity` names is checked where the answer is used, as well as in
+the network** (`sri-signatures.ts`, `signedKeys`). `HtmlNetwork` refuses a
+response whose signature is not its own, whoever asked, but a host may answer
+through a seam of its own, which verified nothing. So **anything new that holds
+a body to `integrity` asks `signedKeys` itself**, and never reads the keys off
+the headers.
+
 **A document's integrity policies are asked before a script or a sheet is
 asked for** (`integrity-policy.ts`, `DomHost.integrityBlocked`; SRI 2):
 `Integrity-Policy` and `Integrity-Policy-Report-Only`, read once a document
@@ -11729,6 +11736,8 @@ connection meets that first.
   Storage Access API 3.2): `hasStorageAccess()` and `requestStorageAccess()`
   ask it, and the realm only settles their promises. A top-level or
   same-site document has access; another site's frame has it by the
+  jar's leave, where it holds no other site's cookies back
+  (`CookieJar.allowsThirdParty`), and by the
   `storage-access` permission, asked of a host's seam only behind a press or
   a key the host saw (`_transientlyActive`), never on the realm's say. A
   sandbox without `allow-storage-access-by-user-activation` asks for
@@ -11756,6 +11765,16 @@ connection meets that first.
   site's document sends on keeps none. The flag is read as it is first asked (`_hasStorageAccess`),
   since the host of the next document is made after the navigation that
   brought it.
+- **A `StorageAccessHandle`'s stores are the page's own, asked under another
+  key** (`requestStorageAccess(types)`, `StorageAccessHandle` in `dom.ts`,
+  `DomHost._keyFor`). There is no second copy of a store: each object a handle
+  hands out says so in what it asks the host — an area's kind ends in `!`, a
+  database's name and a file's path start with a mark (`FIRST_DB`, `["/"`), a
+  cache's ask has `first`, a lock's flags `f` — and the host answers from the
+  origin's first-party key. So **a new op of a store takes its key from
+  `_keyFor`**, which refuses one with no grant behind it, and never from
+  `_origin()`; and a blob URL a handle made is of that key, not of the
+  document's (`_firstBlobs`).
 - **IndexedDB's API is the realm's, and its records are the host's**
   (`idb-engine.ts`, over `HtmlIndexedDB`: memory for the document, or the
   profile's `indexeddb.sqlite`). The realm keeps the schema, the

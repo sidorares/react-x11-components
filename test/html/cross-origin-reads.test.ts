@@ -1066,6 +1066,31 @@ test('what says it is no script is none, and a module has to say it is one', () 
   assert.equal(as(type('application/json'), 'json')?.muted, false);
 });
 
+test('the first client hints ask no preflight, each where its value is what a hint says', async () => {
+  const { logs, asked } = await scene(
+    `
+    const get = (headers) => fetch('${OTHER}r', { headers }).then(() => 'let in', () => 'refused');
+    (async () => {
+      console.log('plain', await get({ 'save-data': 'on', 'device-memory': '2.0', dpr: '3', width: '1200',
+        'viewport-width': '1300', rtt: '1', downlink: '1.5', ect: '2g' }));
+      console.log('other', await get({ dpr: 'big' }), await get({ ect: '9g' }), await get({ 'save-data': 'off' }));
+    })();
+    `,
+    {
+      pages: {
+        [`${OTHER}r`]: { headers: ANY },
+        [`OPTIONS ${OTHER}r`]: { status: 403 },
+      },
+    },
+  );
+  assert.equal(await seen(logs, 'plain'), 'let in');
+  assert.equal(await seen(logs, 'other'), 'refused refused refused');
+  assert.deepEqual(
+    asked.map((r) => r.method),
+    ['GET', 'OPTIONS', 'OPTIONS', 'OPTIONS'],
+  );
+});
+
 test('a request a preflight let through asks wherever a redirect sends it, and goes no further', async () => {
   const allow: [string, string][] = [
     ['access-control-allow-origin', 'https://app.test'],
