@@ -280,9 +280,14 @@ export class RealmProfiler {
     }
     // the runtime's clock starts elsewhere, and at one rate with the host's
     let elapsed = 0;
-    for (const [i, id] of (profile.samples ?? []).entries()) {
-      if (trace.samples.length >= this._most) break;
+    const taken = (profile.samples ?? []).map((id, i) => {
       elapsed += (profile.timeDeltas?.[i] ?? 0) / 1000;
+      return { id, elapsed };
+    });
+    // and its samples come from two queues, so one may be listed after a
+    // later one, by a delta of less than nothing
+    taken.sort((a, b) => a.elapsed - b.elapsed);
+    for (const { id, elapsed } of taken.slice(0, this._most)) {
       const stackId = stackOf.get(id);
       const marker = collecting.has(id)
         ? 'gc'
