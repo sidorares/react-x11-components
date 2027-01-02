@@ -23600,6 +23600,8 @@ export function installDom(
   /** Whether code starts with a `"use strict"` of its own, which a `with`
    *  around it would be an error to. */
   const STRICT_CODE = /^(?:\s|\/\/[^\n]*\n|\/\*[^]*?\*\/)*(["'])use strict\1/;
+  /** Each frame window's own timers, by its proxy. */
+  const FRAME_TIMERS = new WeakMap<object, Any>();
   /**
    * Code run at the top of a frame's window this realm makes, as a script or
    * an indirect `eval` of a realm of its own would be: its names are the
@@ -23989,6 +23991,7 @@ export function installDom(
         ? 0
         : setTimer(handler, timeoutOf(ms), args, repeat, true, owner);
     };
+    FRAME_TIMERS.set(proxy, frameTimer);
     // its named properties are its document's, as the realm's own window's
     // are the page's: a frame's document with no script runs in no realm
     // of its own, and this is the only window it has
@@ -24060,6 +24063,15 @@ export function installDom(
       value: {
         eval(code: Any): Any {
           if (typeof code !== 'string') return code;
+          // held to its document's policies, as its timers' strings are
+          if (
+            cspOf &&
+            call('csp', 'frameEval', code, current._id, true) !== true
+          ) {
+            throw new EvalError(
+              "Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed source of script.",
+            );
+          }
           if (!STRICT_CODE.test(code)) return runAtWindow(proxy, code);
           // the window's own `eval` under `with` would be this one again:
           // the realm's is bound inside it, which keeps the call direct
@@ -33384,7 +33396,9 @@ export function installDom(
           mediaFailed(el, load);
           return;
         }
-        const url = String(call('resolve', raw, 0, true));
+        const url = danglingUrl(raw)
+          ? ''
+          : String(call('resolve', raw, 0, true));
         // a URL that does not parse is a failure, as an empty one is
         if (!url) {
           mediaFailed(el, load);
@@ -33458,7 +33472,7 @@ export function installDom(
       mediaCandidateFailed(el, sel, load);
       return;
     }
-    const url = String(call('resolve', raw, 0, true));
+    const url = danglingUrl(raw) ? '' : String(call('resolve', raw, 0, true));
     if (!url) {
       mediaCandidateFailed(el, sel, load);
       return;
@@ -33497,6 +33511,11 @@ export function installDom(
         ask.startAt = seconds;
       }
     }
+  };
+  /** As the host's `danglingUrl` says of an element's. */
+  const danglingUrl = (written: string): boolean => {
+    const url = written.trim();
+    return /[\t\n\r]/.test(url) && url.includes('<') && !/^data:/i.test(url);
   };
   /** "Failed with elements": `error` at the candidate, where it is still
    *  the element's — one a page took out, or moved, is let go without one
@@ -50482,6 +50501,10 @@ export function installDom(
         reject(e);
         return;
       }
+      if (probe._danglingUrl) {
+        reject(new TypeError('Failed to fetch'));
+        return;
+      }
       if (probe._token) {
         const refused = TOKENS.refusal(probe._token);
         if (refused) {
@@ -50933,6 +50956,9 @@ export function installDom(
     _priority = 'auto';
     _isReloadNavigation = false;
     _isHistoryNavigation = false;
+    /** Its URL was a dangling attribute's as written, which is a network
+     *  error. */
+    _danglingUrl = false;
     /** Its private token operation, or '' where it has none. */
     _token = '';
     /** The body's source and its stream (the Body mixin, above). */
@@ -50968,11 +50994,12 @@ export function installDom(
           );
         }
       }
+      const asWritten = from ? '' : str(input);
       const parsed = (() => {
         try {
-          return new URL(from ? from.url : str(input), base);
+          return new URL(from ? from.url : asWritten, base);
         } catch {
-          throw new TypeError(`${on}: Failed to parse URL from ${str(input)}`);
+          throw new TypeError(`${on}: Failed to parse URL from ${asWritten}`);
         }
       })();
       if (/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*@/i.test(parsed.href)) {
@@ -50981,7 +51008,9 @@ export function installDom(
         );
       }
       this._url = parsed.href;
+      if (!from) this._danglingUrl = danglingUrl(asWritten);
       if (from) {
+        this._danglingUrl = from._danglingUrl;
         this._method = from._method;
         this._mode = from._mode;
         this._credentials = from._credentials;
@@ -68465,6 +68494,12 @@ export function installDom(
     const sandboxed = (): boolean =>
       call('formsSandboxed', form.ownerDocument._id) === true;
     if (sandboxed()) return;
+    // nor one a document ended in the middle of, as Chrome has it, which
+    // tells the form
+    if (call('formDangling', form._id) === true) {
+      dispatch(form, trusted(new Event('error')));
+      return;
+    }
     // with the entry list the page made, where it made one, which its
     // `formdata` listeners may have added to (HTML 4.10.21.4)
     const submit = (made?: Any) =>
@@ -78724,18 +78759,26 @@ export function installDom(
   // what the facade arms for itself, a Web Audio event 1e300s off, is not
   // one (`_armClock`)
   const timeoutOf = (ms: Any): number => Number(ms) | 0;
-  define('setTimeout', (fn: Any, ms?: Any, ...args: Any[]) => {
+  define('setTimeout', function (this: Any, fn: Any, ms?: Any, ...args: Any[]) {
+    // called on a frame's window, it is that window's timer
+    const of = Object(this) === this ? FRAME_TIMERS.get(this) : undefined;
+    if (of) return of(fn, ms, args, false, 'setTimeout', false);
     const handler = timerHandler(fn, 'setTimeout');
     return stringRefused(handler)
       ? 0
       : setTimer(handler, timeoutOf(ms), args, false, true);
   });
-  define('setInterval', (fn: Any, ms?: Any, ...args: Any[]) => {
-    const handler = timerHandler(fn, 'setInterval');
-    return stringRefused(handler)
-      ? 0
-      : setTimer(handler, timeoutOf(ms), args, true, true);
-  });
+  define(
+    'setInterval',
+    function (this: Any, fn: Any, ms?: Any, ...args: Any[]) {
+      const of = Object(this) === this ? FRAME_TIMERS.get(this) : undefined;
+      if (of) return of(fn, ms, args, true, 'setInterval', false);
+      const handler = timerHandler(fn, 'setInterval');
+      return stringRefused(handler)
+        ? 0
+        : setTimer(handler, timeoutOf(ms), args, true, true);
+    },
+  );
   define('clearTimeout', clearTimer);
   define('clearInterval', clearTimer);
   define('requestAnimationFrame', requestFrame);
@@ -81121,7 +81164,7 @@ export function installDom(
       host: call,
       fire: (target: Any, event: Any) => {
         event.isTrusted = true;
-        dispatch(target, event);
+        dispatchTask(target, event);
       },
       global: G,
       nativeEval: NativeEval,

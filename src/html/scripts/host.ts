@@ -270,6 +270,7 @@ import {
   markXmlDocument,
   parserError,
   tagOf,
+  UNENDED,
   typeNameOf,
   enableLink,
   setEditedImport,
@@ -546,6 +547,7 @@ import {
   settleTyped,
   textareaDefault,
   typedText,
+  controlsOf,
   selectNone,
   selectOf,
   selectedDefault,
@@ -20058,6 +20060,17 @@ export class DomHost {
         const node = this._node(a);
         if (!(node instanceof Element)) return false;
         return this._handle.activate(node) || this._followUndrawn(node);
+      },
+    ],
+    [
+      'formDangling',
+      function (op, a) {
+        return controlsOf(this._node(a) as Element).some(
+          (el) =>
+            UNENDED.has(el) ||
+            (tagOf(el) === 'select' &&
+              DomUtils.findAll((o) => UNENDED.has(o), el.children).length > 0),
+        );
       },
     ],
     [

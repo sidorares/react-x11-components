@@ -1959,9 +1959,12 @@ export function installServiceWorkers(
         // a default prevented is a network error (Service Workers 1, "Handle
         // Fetch"), and anything else goes on to the network
         send({ op: ev.defaultPrevented ? 'refused' : 'fallback', f: m.f });
-        ev._handledFailed(
-          new DOMException('The event was not responded to.', 'NetworkError'),
-        );
+        if (!ev.defaultPrevented) ev._handledDone(undefined);
+        else {
+          ev._handledFailed(
+            new DOMException('The event was not responded to.', 'NetworkError'),
+          );
+        }
       }).then(() => fetchEvents.delete(m.f));
       return;
     }
