@@ -121,7 +121,6 @@ const SELF: ReadonlySet<string> = new Set([
 const UNUSED: ReadonlySet<string> = new Set([
   'all-screens-capture',
   'attribution-reporting',
-  'bluetooth',
   'browsing-topics',
   'captured-surface-control',
   'identity-credentials-get',

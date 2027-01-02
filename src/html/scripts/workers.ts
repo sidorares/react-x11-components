@@ -23,6 +23,7 @@ import {
 import type { ReferrerPolicy } from '../referrer.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import { trustworthy } from '../fetch-metadata.js';
+import { documentPolicyProfiles } from '../document-policy.js';
 import { originOf } from './fetch-hops.js';
 import {
   embedderPolicyOf,
@@ -1535,6 +1536,8 @@ export class PageWorkers implements PageWorkersLike {
         csp?: [string, string][];
         /** Its embedder policy, its response's (HTML 7.1.4). */
         embedder?: EmbedderPolicy;
+        /** Whether its Document Policy lets it make a `Profiler`. */
+        profiles?: boolean;
         /** What that and its report-only kin report to, and the groups its
          *  response names. */
         reporting?: EmbedderReporting;
@@ -1639,6 +1642,7 @@ export class PageWorkers implements PageWorkersLike {
               response.headers,
               trustworthy(response.url || url),
             ),
+            profiles: documentPolicyProfiles(response.headers),
             // with what it reports, to its own observers and to the groups
             // its response names
             reporting: embedderReportingOf(

@@ -186,6 +186,9 @@ export interface ResourceRequest {
    *  be told. Present only where the host hands client hints in
    *  (`HtmlScripts.clientHints`). `HtmlNetwork` sends them. */
   clientHints?: (url: string) => Record<string, string>;
+  /** What its `integrity` asks the server to sign its answer with, which a
+   *  host sends as `Accept-Signature` (`sri-signatures.ts`). */
+  acceptSignature?: string;
   /**
    * Where a host that times its fetches says how this one went, on the
    * clock a page reads (`performance.now()`): when each request on its
@@ -230,6 +233,7 @@ export type ResourceAsker = Pick<
   | 'referrerPolicy'
   | 'nextHop'
   | 'clientHints'
+  | 'acceptSignature'
   | 'timing'
   | 'destination'
 > &

@@ -277,6 +277,19 @@ export interface HtmlStorage {
   caches?: HtmlCacheStore;
 }
 
+/** What a storage keeps by a key let go of, all of it, as a server asks of
+ *  its origin's (Clear Site Data 4.2.3). */
+export function clearStorage(storage: HtmlStorage, key: string): void {
+  storage.local(key).clear();
+  storage.session(key).clear();
+  for (const { name } of storage.indexedDB?.list(key) ?? []) {
+    storage.indexedDB!.delete(key, name);
+  }
+  for (const name of storage.caches?.names(key) ?? []) {
+    storage.caches!.remove(key, name);
+  }
+}
+
 /** How much an origin may keep in `localStorage` or `sessionStorage`, in
  *  UTF-16 code units of its keys and values: 5 MiB, as Firefox and Safari
  *  allow. */

@@ -55,6 +55,7 @@ export interface SyncJob {
   /** The page's cookies now, where it has a jar. */
   cookies: HtmlCookie[] | null;
   publicSuffix: boolean;
+  jar?: HtmlSyncNetwork['jar'];
 }
 
 /** What came of a job. */
@@ -131,6 +132,7 @@ export function fetchSync(
     options: network.options,
     cookies: jar ? jar.all() : null,
     publicSuffix: network.publicSuffix,
+    jar: network.jar,
   };
   line.port.postMessage(job);
   const end = performance.now() + timeout;

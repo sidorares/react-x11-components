@@ -21,6 +21,8 @@ import {
 } from '../../src/html/network.js';
 import { Element } from 'domhandler';
 import { CookieJar } from '../../src/html/cookies.js';
+import { memoryStorage } from '../../src/html/storage.js';
+import { MemoryIndexedDB } from '../../src/html/scripts/idb-memory.js';
 import { dispositionOf } from '../../src/html/download.js';
 import type { HtmlNetworkActivity } from '../../src/html/network.js';
 import { FRAME_MS, holdClock } from '../held-clock.js';
@@ -1239,6 +1241,66 @@ test('a response\'s Clear-Site-Data "cache" has what its origin kept before it a
     '127.0.0.1/r',
     '127.0.0.1/clear',
   ]);
+});
+
+test('a response\'s Clear-Site-Data "storage" empties what its origin keeps, in the partition it was asked for in', async (t) => {
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'clear-site-data': '"storage"' });
+    res.end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const port = (server.address() as AddressInfo).port;
+  const here = `http://127.0.0.1:${port}`;
+  const there = `http://localhost:${port}`;
+  const indexedDB = new MemoryIndexedDB();
+  const storage = { ...memoryStorage(), indexedDB };
+  const keys = [here, there, `${there}^http://127.0.0.1^x`];
+  for (const key of keys) {
+    storage.local(key).set('a', '1');
+    storage.session(key).set('a', '1');
+    storage.caches!.create(key, 'c');
+    indexedDB.commit(key, 'd', {
+      version: 1,
+      stores: [],
+      next: 1,
+      dropStores: [],
+      dropIndexes: [],
+      clear: [],
+      delete: [],
+      put: [],
+      entries: [],
+    });
+  }
+  const held = () =>
+    keys.map((key) =>
+      [
+        storage.local(key).keys().length,
+        storage.session(key).keys().length,
+        storage.caches!.names(key).length,
+        indexedDB.list(key).length,
+      ].join(''),
+    );
+  assert.deepEqual(held(), ['1111', '1111', '1111']);
+  const network = new HtmlNetwork({
+    connectTimeout: null,
+    cookies: new CookieJar(),
+    storage,
+  });
+  const fetch = network.fetcher(`${here}/page`);
+  const ask = (url: string) =>
+    fetch(
+      { url, method: 'GET', headers: [], body: null, mode: 'no-cors' },
+      new AbortController().signal,
+    );
+  // another site's, asked for by this page: what it keeps under this page
+  await ask(`${there}/clear`);
+  assert.deepEqual(held(), ['1111', '1111', '0000']);
+  await ask(`${here}/clear`);
+  assert.deepEqual(held(), ['0000', '1111', '0000']);
 });
 
 test('a header value is read with no space or tab after it, as HTTP parses a field, which the runtime keeps', async (t) => {
