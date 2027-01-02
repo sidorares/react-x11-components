@@ -30,7 +30,12 @@
 // is a tab in the example browser.
 
 import { pixelReach } from './gl-bounds.js';
-import { ZeroedStorage, storesFormat } from './gl-zeros.js';
+import {
+  ZeroedStorage,
+  compressedSize,
+  isCompressed,
+  storesFormat,
+} from './gl-zeros.js';
 import type { PixelLayout } from './gl-bounds.js';
 import { DrawBounds } from './gl-draws.js';
 import { boundShader } from './glsl-bounds.js';
@@ -120,6 +125,8 @@ interface DriGL extends Record<string, unknown> {
  *  WebGL's, which are ES's. */
 const GL = {
   WAIT_FAILED: 0x911d,
+  INVALID_VALUE: 0x501,
+  TEXTURE_CUBE_MAP: 0x8513,
   PACK_ROW_LENGTH: 0xd02,
   PACK_SKIP_ROWS: 0xd03,
   PACK_SKIP_PIXELS: 0xd04,
@@ -317,8 +324,15 @@ export class GpuContext implements HtmlGLContext {
     this._width = Math.max(1, _options.width);
     this._height = Math.max(1, _options.height);
     this._read = new Uint8Array(this._width * this._height * 4);
-    this.extensions = _options.version === 2 ? EXTENSIONS_2 : EXTENSIONS_1;
     this._current();
+    const driver = this._call('getSupportedExtensions');
+    this.extensions = [
+      ...(_options.version === 2 ? EXTENSIONS_2 : EXTENSIONS_1),
+      ...(Array.isArray(driver) &&
+      driver.includes('GL_EXT_texture_compression_s3tc')
+        ? [S3TC]
+        : []),
+    ];
     this._framebuffers();
     // WebGL starts at the size of its drawing buffer, where a context with
     // no window starts at nothing, and a page that never says draws nothing
@@ -652,6 +666,9 @@ export class GpuContext implements HtmlGLContext {
       case 'texStorage2D':
       case 'texStorage3D': {
         const [target, levels, internal, width, height, depth] = a as number[];
+        if (isCompressed(internal)) {
+          return this._storedBlocks(name === 'texStorage3D', a as number[]);
+        }
         if (!storesFormat(internal)) {
           this._error ||= GL.INVALID_ENUM;
           return undefined;
@@ -666,6 +683,11 @@ export class GpuContext implements HtmlGLContext {
           ),
         );
       }
+      case 'compressedTexImage2D':
+      case 'compressedTexSubImage2D':
+      case 'compressedTexImage3D':
+      case 'compressedTexSubImage3D':
+        return this._blocksHeld(name, a) ? this._call(name, ...a) : undefined;
       case 'renderbufferStorage':
       case 'renderbufferStorageMultisample':
         return this._stored(null, name, a, () =>
@@ -897,6 +919,68 @@ export class GpuContext implements HtmlGLContext {
       }
     }
     this._error ||= this._zeros.made(() => this._call(name, ...a), clear);
+  }
+
+  /** Whether a compressed upload's array is the blocks its size says, no more
+   *  and no fewer, where WebGL takes such a size (S3TC's extension, 1.1). */
+  private _blocksHeld(name: string, a: unknown[]): boolean {
+    const sub = name.includes('Sub');
+    const flat = name.endsWith('2D');
+    const at = sub ? (flat ? 4 : 5) : 3;
+    const [w, h, d] = a.slice(at, at + 3) as number[];
+    const depth = flat ? 1 : d;
+    const format = Number(sub ? a[a.length - 2] : a[2]);
+    const data = a[a.length - 1];
+    const whole = (n: number) => n % 4 === 0 || (Number(a[1]) > 0 && n < 4);
+    const offsets = sub ? (a.slice(2, 4) as number[]) : [];
+    const error = !isCompressed(format)
+      ? GL.INVALID_ENUM
+      : Math.min(w, h, depth) < 0 ||
+          !ArrayBuffer.isView(data) ||
+          data.byteLength !== compressedSize(format, w, h, depth)
+        ? GL.INVALID_VALUE
+        : (!sub && !(whole(w) && whole(h))) || offsets.some((n) => n % 4)
+          ? GL.INVALID_OPERATION
+          : 0;
+    this._error ||= error;
+    return !error;
+  }
+
+  /** Storage of a compressed format, its blocks zeros: black. */
+  private _storedBlocks(deep: boolean, a: number[]): undefined {
+    const [target, levels, internal, width, height] = a;
+    const depth = deep ? a[5] : 1;
+    if (width % 4 || height % 4) {
+      this._error ||= GL.INVALID_OPERATION;
+      return;
+    }
+    const faces =
+      target === GL.TEXTURE_CUBE_MAP
+        ? Array.from({ length: 6 }, (_, i) => 0x8515 + i)
+        : [target];
+    this._error ||= this._zeros.made(
+      () => this._call(deep ? 'texStorage3D' : 'texStorage2D', ...a),
+      () => {
+        for (let level = 0; level < levels; level += 1) {
+          const w = Math.max(1, width >> level);
+          const h = Math.max(1, height >> level);
+          const zeros = new Uint8Array(compressedSize(internal, w, h));
+          for (const face of faces) {
+            for (let z = 0; z < depth; z += 1) {
+              const size = deep ? [0, 0, z, w, h, 1] : [0, 0, w, h];
+              this._call(
+                deep ? 'compressedTexSubImage3D' : 'compressedTexSubImage2D',
+                face,
+                level,
+                ...size,
+                internal,
+                zeros,
+              );
+            }
+          }
+        }
+      },
+    );
   }
 
   private _int(name: number): number {
@@ -1204,6 +1288,7 @@ const BOOLEAN_STATUS = new Set([
 
 /** What `getExtension` finds, which is what asks nothing of a page's calls
  *  that the GL behind them does not do anyway. */
+const S3TC = 'WEBGL_compressed_texture_s3tc';
 const EXTENSIONS_2 = [
   'EXT_color_buffer_float',
   'EXT_color_buffer_half_float',

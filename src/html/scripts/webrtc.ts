@@ -639,6 +639,7 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
    *  asks for them, as Chrome does: `rtc-codecs.ts`'s `stoppedByDefault`. */
   const STOPPED_BY_DEFAULT = [
     'http://www.webrtc.org/experiments/rtp-hdrext/abs-capture-time',
+    'http://www.webrtc.org/experiments/rtp-hdrext/corruption-detection',
   ];
   /** What a transceiver negotiates both ways whatever a page says. */
   const MANDATORY_EXTENSIONS = ['urn:ietf:params:rtp-hdrext:sdes:mid'];

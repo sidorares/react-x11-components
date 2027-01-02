@@ -78,9 +78,29 @@ const UNPACK: [number, number][] = [
 /** How much is uploaded at once. */
 const PIECE = 1 << 20;
 
+const S3TC = new Map([
+  [0x83f0, 8],
+  [0x83f1, 8],
+  [0x83f2, 16],
+  [0x83f3, 16],
+]);
+
+/** The bytes an image of an S3TC format is, in blocks of 4 by 4, or 0 for a
+ *  format that is none. */
+export const compressedSize = (
+  internal: number,
+  width: number,
+  height: number,
+  depth = 1,
+): number =>
+  Math.ceil(width / 4) *
+  Math.ceil(height / 4) *
+  depth *
+  (S3TC.get(internal) ?? 0);
+export const isCompressed = (internal: number): boolean => S3TC.has(internal);
+
 /** Whether `texStorage2D` and `texStorage3D` make a format this side clears:
- *  a compressed one is no format of a page's, whose extensions it is not
- *  offered. */
+ *  a compressed one is `compressedSize`'s. */
 export const storesFormat = (internal: number): boolean =>
   UPLOADED.has(internal) || DRAWN.has(internal);
 

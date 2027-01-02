@@ -2078,6 +2078,80 @@ test('abs-capture-time an app adds to its offer is answered and sent, and a rece
   }
 });
 
+test('a page that asks for corruption-detection is told what its receiver measured, and an audio frame’s capture time and level are what its sender’s streams wrote', async () => {
+  const logs = await run(`
+    ${CALL}
+    var canvas = document.createElement('canvas');
+    canvas.width = 160; canvas.height = 120;
+    var g = canvas.getContext('2d');
+    var n = 0;
+    var timer = setInterval(function () { g.fillStyle = n++ % 2 ? '#fff' : '#eee'; g.fillRect(0, 0, 160, 120); }, 50);
+    var ctx = new AudioContext();
+    var osc = ctx.createOscillator();
+    var dst = ctx.createMediaStreamDestination();
+    osc.connect(dst); osc.start();
+    var pc1 = new RTCPeerConnection(), pc2 = new RTCPeerConnection();
+    pc1.addTrack(canvas.captureStream().getVideoTracks()[0]);
+    var sender = pc1.addTrack(dst.stream.getAudioTracks()[0]);
+    var listed = [];
+    pc1.getTransceivers().forEach(function (t) {
+      var list = t.getHeaderExtensionsToNegotiate();
+      list.forEach(function (e) {
+        if (!/corruption-detection|abs-capture-time/.test(e.uri)) return;
+        listed.push(e.uri.split('/').pop() + ':' + e.direction);
+        e.direction = 'sendrecv';
+      });
+      t.setHeaderExtensionsToNegotiate(list);
+    });
+    log('listed', listed.join(' '));
+    var out = sender.createEncodedStreams();
+    out.readable.pipeThrough(new TransformStream({
+      transform: function (frame, to) {
+        var metadata = frame.getMetadata();
+        metadata.audioLevel = 0.5;
+        metadata.captureTime = 12345;
+        to.enqueue(new RTCEncodedAudioFrame(frame, { metadata: metadata }));
+      },
+    })).pipeTo(out.writable);
+    var got = null;
+    pc2.ontrack = function (e) {
+      if (e.track.kind !== 'audio') return;
+      var heard = e.receiver.createEncodedStreams();
+      heard.readable.getReader().read().then(function (x) { got = x.value; });
+    };
+    await call(pc1, pc2);
+    await wait('a frame', function () { return got; });
+    var m = got.getMetadata();
+    log('frame', Math.abs(m.audioLevel - 0.5) < 0.1, Math.abs(m.captureTime - 12345) < 1);
+    m.synchronizationSource++;
+    try { new RTCEncodedAudioFrame(got, { metadata: m }); log('another stream'); }
+    catch (x) { log('another stream', x.name); }
+    var video, audio;
+    for (var end = Date.now() + 15000; !(video && video.corruptionMeasurements) && Date.now() < end; ) {
+      (await pc2.getStats()).forEach(function (x) {
+        if (x.type !== 'inbound-rtp') return;
+        if (x.kind === 'video') video = x; else audio = x;
+      });
+      await new Promise(function (r) { setTimeout(r, 50); });
+    }
+    log('measured', video.corruptionMeasurements > 0,
+      video.totalCorruptionProbability / video.corruptionMeasurements < 0.2,
+      'totalSquaredCorruptionProbability' in video, 'corruptionMeasurements' in audio);
+    clearInterval(timer);
+    pc1.close(); pc2.close(); ctx.close();
+    log('done');
+  `);
+  for (const line of [
+    'listed|abs-capture-time:stopped corruption-detection:stopped abs-capture-time:stopped',
+    'frame|true|true',
+    'another stream|InvalidModificationError',
+    'measured|true|true|true|false',
+    'done',
+  ]) {
+    assert.ok(logs.includes(line), `missing ${line}:\n${logs.join('\n')}`);
+  }
+});
+
 test('a stopped transceiver keeps its RTP streams’ stats until the description that stops it, a connection has no transport stats before a description, and audio plays out on one media-playout', async () => {
   const logs = await run(`
     ${CALL}

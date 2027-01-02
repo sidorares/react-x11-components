@@ -1493,6 +1493,14 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
   ]);
   /** A context's own answers, which change nothing a driver holds. */
   const KEPT = /^(?:get|is[A-Z])/;
+  /** Where a call has booleans: a page hands 1 for one, which a driver's
+   *  binding reads as false. */
+  const BOOLEANS: Record<string, number[]> = {
+    colorMask: [0, 1, 2, 3],
+    depthMask: [0],
+    sampleCoverage: [1],
+    vertexAttribPointer: [3],
+  };
 
   let objects = 0;
   /** The contexts with something to send at the end of this task. */
@@ -1855,11 +1863,22 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
       case 'getSupportedExtensions':
         return [...s.extensions];
       case 'getExtension': {
-        const wanted = `${args[0]}`;
+        // a name is matched in any case (WebGL 1, 5.14.14)
+        const asked = `${args[0]}`.toLowerCase();
+        const wanted = s.extensions.find(
+          (name: string) => name.toLowerCase() === asked,
+        );
         s.found ??= {};
-        if (!s.extensions.includes(wanted)) return null;
-        return (s.found[wanted] ??= {});
+        if (!wanted) return null;
+        return (s.found[wanted] ??= { ...EXTENSION_VALUES[wanted] });
       }
+      case 'getParameter':
+        if (Number(args[0]) === K.COMPRESSED_TEXTURE_FORMATS) {
+          return new Uint32Array(
+            [...ANY_COMPRESSED].filter((format) => compressedTaken(s, format)),
+          );
+        }
+        break;
       case 'bufferData':
         args = args.slice(0, 3);
         break;
@@ -1974,6 +1993,17 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
   // and clears, and goes no further: not to the context's state, nor to a
   // driver, which checks by desktop GL's rules and not WebGL's. With no GPU
   // there is no other error to tell; with one, the driver's comes after.
+
+  /** What an extension's object holds: its constants. */
+  const EXTENSION_VALUES: Record<string, Record<string, number>> = {
+    WEBGL_compressed_texture_s3tc: {
+      COMPRESSED_RGB_S3TC_DXT1_EXT: 0x83f0,
+      COMPRESSED_RGBA_S3TC_DXT1_EXT: 0x83f1,
+      COMPRESSED_RGBA_S3TC_DXT3_EXT: 0x83f2,
+      COMPRESSED_RGBA_S3TC_DXT5_EXT: 0x83f3,
+    },
+    OES_texture_half_float: { HALF_FLOAT_OES: 0x8d61 },
+  };
 
   /** The compressed formats each extension brings, which a texture takes
    *  only once the extension is enabled (WebGL 1, 5.14.8). */
@@ -2566,6 +2596,10 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
               `Failed to execute '${name}' on '${s.two ? 'WebGL2RenderingContext' : 'WebGLRenderingContext'}': Overload resolution failed.`,
             );
           }
+          const booleans = name.startsWith('uniformMatrix')
+            ? [1]
+            : BOOLEANS[name];
+          if (booleans) for (const i of booleans) args[i] = !!args[i];
           if (!s.lost) {
             if (s.xr && name === 'checkFramebufferStatus') {
               const at =

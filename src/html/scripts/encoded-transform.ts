@@ -239,6 +239,21 @@ export function installEncodedTransform(
           `Failed to construct '${name}': metadata is not an object.`,
         );
       }
+      // Chrome's older API keeps an audio frame's copy to its own stream,
+      // where the specification lets one name another
+      const ssrc = given.synchronizationSource;
+      if (
+        kind === 'audio' &&
+        s.owner?.legacy &&
+        ssrc !== undefined &&
+        metadata.synchronizationSource !== undefined &&
+        Number(ssrc) !== metadata.synchronizationSource
+      ) {
+        throw new DOMException(
+          `Failed to construct '${name}': Bad synchronizationSource.`,
+          'InvalidModificationError',
+        );
+      }
       for (const key of Object.keys(given)) {
         if (FIELDS[kind].includes(key) && given[key] !== undefined) {
           metadata[key] = copyValue(given[key]);
@@ -502,6 +517,8 @@ export function installEncodedTransform(
       s.n,
       'write',
       JSON.stringify({
+        // what its times are told from, as `__rtcTf`'s are
+        t: D.now(),
         k: f.kind,
         y: f.type,
         d: D.base64OfBytes(bytes),
@@ -535,6 +552,8 @@ export function installEncodedTransform(
       s.n,
       'write',
       JSON.stringify({
+        // what its times are told from, as `__rtcTf`'s are
+        t: D.now(),
         k: f.kind,
         y: f.type,
         d: D.base64OfBytes(bytes),
@@ -723,6 +742,7 @@ export function installEncodedTransform(
     // on its side from now on, as the host is told in the same op
     s.attached = true;
     s.side = side;
+    s.legacy = true;
     s.kind = kind;
     transformers.set(n, s);
     return { n, streams: { readable: s.readable, writable: s.writable } };

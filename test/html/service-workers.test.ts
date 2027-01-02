@@ -637,6 +637,31 @@ test('an undefined posted either way between a page and its worker is undefined 
   );
 });
 
+test('a service worker told of a message it cannot read hears whose it was', async (t) => {
+  // a module is its agent cluster's, which no service worker is in
+  const site = await serve(
+    {
+      '/page': `<!doctype html><p id="out"></p><script>
+        navigator.serviceWorker.onmessage = function (e) {
+          document.getElementById('out').textContent = e.data;
+        };
+        navigator.serviceWorker.register('/sw.js').then(function (reg) {
+          reg.installing.postMessage(
+            new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])));
+        });
+        </script>`,
+      '/sw.js': `self.onmessageerror = function (e) {
+        e.source.postMessage([e.data, e.origin === self.origin, e.ports.length].join());
+      };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(await page.text('out'), ',true,0', page.logs.join('\n'));
+});
+
 test("a page hears its service worker's messages from after its DOMContentLoaded, or in tasks after it asks for them", async (t) => {
   // WPT's postmessage-to-client-message-queue: a message that came while the
   // parse waited at a script was heard before the window's DOMContentLoaded

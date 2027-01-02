@@ -109,6 +109,10 @@ const REPAIRED_RID = 'urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id';
  *  `captureTimestamp` and `senderCaptureTimeOffset` are read from. */
 const ABS_CAPTURE_TIME =
   'http://www.webrtc.org/experiments/rtp-hdrext/abs-capture-time';
+/** Samples of a frame as it was encoded, for a receiver to compare
+ *  (`corruption-detection.ts`). */
+const CORRUPTION_DETECTION =
+  'http://www.webrtc.org/experiments/rtp-hdrext/corruption-detection';
 const VIDEO_ORIENTATION = 'urn:3gpp:video-orientation';
 
 /** The header extensions of each kind, at Chrome's ids. */
@@ -128,6 +132,7 @@ export const OFFERED_EXTENSIONS: Record<'audio' | 'video', OfferedExtension[]> =
       { uri: RID, id: 10 },
       { uri: REPAIRED_RID, id: 11 },
       { uri: ABS_CAPTURE_TIME, id: 6, stoppedByDefault: true },
+      { uri: CORRUPTION_DETECTION, id: 7, stoppedByDefault: true },
       { uri: VIDEO_ORIENTATION, id: 13 },
     ],
   };

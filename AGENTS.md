@@ -9168,7 +9168,12 @@ closes a way out a DOM binding opens by accident:
   (`gl-zeros.ts`), on the GPU where a framebuffer draws to its format and by an
   upload where none does. So **anything new that makes storage goes through
   `_stored`**, and a format `texStorage` is to make is in `gl-zeros.ts`'s
-  tables, or it is refused. **And no index in a shader reaches outside what it
+  tables, or it is refused. A compressed format is its blocks
+  (`compressedSize`): **anything new that uploads one goes through
+  `_blocksHeld`**, which holds the page's bytes to the size it states, since a
+  driver is handed an address and no length. **And what a page hands where GL
+  has a boolean is made one in the facade** (`BOOLEANS`): the driver's binding
+  reads a `1` as false. **And no index in a shader reaches outside what it
   indexes** (`glsl-bounds.ts`): the host reads a page's GLSL before a driver
   does, and one that is not known to be in range goes through a function that
   puts it there, read once however it is written. A shader with none is handed
@@ -11150,7 +11155,11 @@ connection meets that first.
   serializer calls the payload's `copy`, and a `Uint8Array` threw and
   dropped every packet carrying it. And **a time crossing to a worker goes
   as an age** (`FrameWire.t`): a worker's thread has a clock origin of its
-  own, which no origin both sides read converts into the page's.
+  own, which no origin both sides read converts into the page's. What a realm
+  writes back says its own time the same way, and `frameOfWire` converts it.
+  Corruption detection (`corruption-detection.ts`) is read of every frame in
+  the order they come (`_samplesOf`), dropped ones too, since a message may say
+  only the low bits of where its sender is in the sequence.
 - **A track's frames reach a page, and a page's frames a track, by a source's
   number** (`track-streams.ts` in the page, `track-frames.ts` on the host,
   `mdRead`, `mdPush` and `mdWrite`): a generator's track is over a host source

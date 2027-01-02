@@ -359,3 +359,64 @@ test('a uniform reads back as it was set, and an image takes only its own format
   );
   assert.equal(await p.until('said'), '[[1,2],[3,4],1,0,0,1282]');
 });
+
+test('numbers stand for booleans, and an S3TC image is its blocks', async () => {
+  const p = await glPage(
+    `<canvas id="c" width="4" height="4"></canvas><script>
+      const gl = document.getElementById('c').getContext('webgl2');
+      const read = (x) => {
+        const px = new Uint8Array(4);
+        gl.readPixels(x, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        return [...px];
+      };
+      gl.colorMask(1, 0, 1, 1);
+      gl.clearColor(1, 1, 1, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      const out = [read(0)];
+      gl.colorMask(1, 1, 1, 1);
+      const before = gl.getParameter(gl.COMPRESSED_TEXTURE_FORMATS).length;
+      const ext = gl.getExtension('webgl_compressed_texture_s3tc');
+      if (ext) {
+        const format = ext.COMPRESSED_RGB_S3TC_DXT1_EXT;
+        out.push(before, gl.getParameter(gl.COMPRESSED_TEXTURE_FORMATS).length);
+        const program = gl.createProgram();
+        for (const [type, source] of [
+          [gl.VERTEX_SHADER, '#version 300 es\\nvoid main() { gl_Position = vec4(gl_VertexID == 1 ? 3 : -1, gl_VertexID == 2 ? 3 : -1, 0, 1); }'],
+          [gl.FRAGMENT_SHADER, '#version 300 es\\nprecision highp float; uniform sampler2D t; out vec4 o; void main() { o = texelFetch(t, ivec2(0), 0); }'],
+        ]) {
+          const shader = gl.createShader(type);
+          gl.shaderSource(shader, source); gl.compileShader(shader); gl.attachShader(program, shader);
+        }
+        gl.linkProgram(program); gl.useProgram(program);
+        gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        // both of a block's colours green, in 5-6-5
+        const green = new Uint8Array([0xe0, 7, 0xe0, 7, 0, 0, 0, 0]);
+        gl.compressedTexImage2D(gl.TEXTURE_2D, 0, format, 4, 4, 0, green);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        out.push(read(0), gl.getError());
+        gl.compressedTexImage2D(gl.TEXTURE_2D, 0, format, 8, 8, 0, green);
+        out.push(gl.getError());
+        gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texStorage2D(gl.TEXTURE_2D, 1, format, 4, 4);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        out.push(read(0), gl.getError());
+      }
+      console.log('said ' + JSON.stringify(out));
+    </script>`,
+  );
+  const out = JSON.parse(await p.until('said')) as unknown[];
+  assert.deepEqual(out[0], [255, 0, 255, 255]);
+  // a driver with no S3TC has no such extension
+  if (out.length === 1) return;
+  assert.deepEqual(out.slice(1), [
+    0,
+    4,
+    [0, 255, 0, 255],
+    0,
+    0x501,
+    [0, 0, 0, 255],
+    0,
+  ]);
+});
