@@ -3118,7 +3118,11 @@ to the network; `navigationPreload`, `clients.get`, `matchAll`, `claim`,
 `controllerchange` and `ready` go by the scope that holds the document. A
 document answered by a worker is at the address that was asked for, whatever
 URL its response came from, which is how an application's shell answers every
-route of it. A hard reload asks past the worker (`network.document`'s
+route of it.
+What an `<object>` or an `<embed>` holds is asked for past every worker.
+A navigation a worker passes on with `fetch(event.request)`, or has preloaded,
+goes to the network as whoever started it, its site and its referrer.
+A hard reload asks past the worker (`network.document`'s
 `serviceWorkers: 'bypass'`), and what it brings is uncontrolled.
 A secure response of the page's own site that says `Clear-Site-Data:
 "storage"`, or `"*"`, unregisters its origin's workers at once, those that
@@ -3299,6 +3303,10 @@ handler's promise before this one is left (WICG, tentative in WPT).
 What the handler gives its controller's `addRestoreCallback()` runs where the
 navigation is aborted, or as the document is shown again from the back-forward
 cache.
+The event's `sourceElement` is the link or the form as the document sees it: a
+shadow tree's host for one inside it, and the `<use>` for a link it copies.
+A window's history holds fifty entries, and the oldest goes, with its
+`dispose`, to make room for the next.
 
 A `precommitHandler` given to `intercept()` runs before the navigation
 commits, handed a `NavigationPrecommitController`: `redirect()` sends a
@@ -5440,6 +5448,10 @@ Any other is an error page, the embedder's own origin's as much as another's.
 A document with no response, an `about:`, a `blob:` or a `data:` one, takes the
 policy, and what a document was required to have its frames are required to have
 as well.
+
+**A frame's document with no script is held to its own policies as well**, in
+what it asks for and in its styles: those its response brought, its `<meta>`s,
+and those it inherited, told at it where they refuse.
 
 **A dangling attribute fetches nothing.**
 A URL with both a line break or a tab and a `<` in it as it was written is what

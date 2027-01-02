@@ -1417,6 +1417,8 @@ A `<link rel=compression-dictionary>` is a request of the document's like
 any (`_preloadLink`, in CORS, told by its `load` or `error`): what it
 brought is a dictionary only where the network keeps it as one, so nothing
 in the realm says what a dictionary is.
+It is asked for once the document has loaded (`afterLoad`), since it helps a
+later response and none of this document's.
 
 `src/html/network-error-logging.ts` is Network Error Logging, which
 `HtmlNetwork` makes only where a host turns it on: a report tells an address a
@@ -4008,6 +4010,11 @@ them. **Anything new that sends a page's request with credentials of a URL
 hands them on as `userinfo`**, and a service worker reads them in its
 request's URL (`_forWorker`), which `_pageRequest` takes apart again as the
 worker fetches it.
+**A request made on a navigation's behalf says whose the navigation is**
+(`navigating` in `sw-registry.ts`): its mode, its client, the way it came and
+its referrer, for a `navigationPreload` and for a worker's `fetch(e.request)`,
+which names its event (`FetchRequest.event`), or a page another site sent here
+is the worker's own to the server.
 
 `scripts` is the one switch that executes anything, and it keeps the same
 rule: it is off unless an application turns it on, and what a page loads
@@ -12105,7 +12112,7 @@ not before. Three things are load-bearing:
   CSSOM reads. The host's policies are its own document's alone, so a
   `<meta>` a page wrote into a frame's `about:blank` held back none of its
   styles. **Anything new that works out a style for such a document asks
-  `frameStylePolicies`**, and a page the host shows in a frame itself (a
+  `frameStylePolicies`**, as what it asks for does (`throughWorker`'s `own`), and a page the host shows in a frame itself (a
   refused one's) is in `_ownPages`, which no page's policies reach.
   Its script is held by them too: a `javascript:` URL sent there and a string
   a page hands its window's timers ask the page's policies first and then its
