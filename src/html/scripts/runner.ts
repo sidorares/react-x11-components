@@ -1001,7 +1001,8 @@ export class ScriptRunner {
             canvasText: () => _options.handle.canvasText?.() ?? null,
             // a blob URL this document made, which its workers read as their
             // own (`blobAt`); asked for their own origin alone
-            blob: (_id, url) => this._blobOf(url),
+            blob: (id, url) =>
+              this.host.blobHeldFrom(url, id) ? null : this._blobOf(url),
             // and one a worker made or revoked, which is this document's
             // storage key's (File API 8.3)
             blobMade: (id, url, type, base64) => {
