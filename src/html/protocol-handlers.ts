@@ -15,9 +15,8 @@ export interface HtmlProtocolHandler {
  * is told of a registration, and keeps the answer.
  */
 export interface HtmlProtocolHandlers {
-  /** A page asks to handle a scheme, under a title of its own, which says
-   *  nothing of who it is: `origin` does. */
-  register(handler: HtmlProtocolHandler & { title: string }): void;
+  /** A page asks to handle a scheme. */
+  register(handler: HtmlProtocolHandler): void;
   /** A page takes its handler back. */
   unregister?(handler: HtmlProtocolHandler): void;
   /** The handler the user chose for a scheme, as its `url`, or null. */

@@ -21346,7 +21346,7 @@ export class DomHost {
         }
         const handlers = this._seams.protocolHandlers;
         const handler = { scheme, url, origin };
-        if (typeof c === 'string') handlers?.register({ ...handler, title: c });
+        if (c === true) handlers?.register(handler);
         else handlers?.unregister?.(handler);
         return null;
       },
