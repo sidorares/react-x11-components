@@ -73467,7 +73467,6 @@ export function installDom(
       if (!dispatch(host, before)) return;
       if (!held && !textInput(host, inputType, data)) return;
     }
-    if (pasteOutdated(inputType)) return;
     // whose the edit is, a listener may have changed
     const context = contextOf(editingHostOf(host));
     if (context) {
@@ -73615,7 +73614,6 @@ export function installDom(
     ) {
       return;
     }
-    if (pasteOutdated(inputType)) return;
     let from = field.selectionStart;
     let to = field.selectionEnd;
     if (from === to) {
@@ -73724,15 +73722,6 @@ export function installDom(
       ? active
       : null;
   };
-  /** The elements markup's text has lines of its own for. */
-  const TEXT_BLOCKS = new Set(
-    (
-      'address article aside blockquote center dd details dialog dir div dl ' +
-      'dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header ' +
-      'hgroup hr li main menu nav ol p pre search section summary table ' +
-      'tbody td tfoot th thead tr ul'
-    ).split(' '),
-  );
   const FIELD_COMMANDS: Record<string, (field: Any, value: string) => void> = {
     delete: (field) => editField(field, 'deleteContentBackward', null, false),
     forwarddelete: (field) =>
@@ -73742,31 +73731,11 @@ export function installDom(
     insertparagraph: (field) =>
       editField(field, 'insertParagraph', '\n', false),
     inserttext: (field, value) => editField(field, 'insertText', value, false),
-    // the markup's text, as Chromium inserts it in a field: its blocks and
-    // its `<br>`s on lines of their own, and nothing it does not show
+    // the markup's text, as Chromium inserts it in a field
     inserthtml: (field, value) => {
       const holder = editDocument.createElement('template');
       holder.innerHTML = value;
-      let text = '';
-      let broken = false;
-      const walk = (node: Any): void => {
-        for (const at of node.childNodes) {
-          if (at.nodeType === 3) {
-            if (at.data && broken && text) text += '\n';
-            if (at.data) broken = false;
-            text += at.data;
-          } else if (at.nodeType === 1) {
-            if (at.style?.display === 'none') continue;
-            if (at.localName === 'br') text += '\n';
-            const block = TEXT_BLOCKS.has(at.localName);
-            if (block) broken = true;
-            walk(at);
-            if (block) broken = true;
-          }
-        }
-      };
-      walk(holder.content);
-      editField(field, 'insertText', text, false);
+      editField(field, 'insertText', holder.content.textContent, false);
     },
     selectall: (field) => field.select(),
     undo: (field) => undoField(field, 'undo'),
@@ -73820,8 +73789,7 @@ export function installDom(
    *  selection is in holds, as Chromium has it, where the editing
    *  specification would select the body. */
   const selectAllCommand = (): void => {
-    // or the one that has the focus, where nothing is selected
-    const node = editSelection.anchorNode ?? focusedIn(editDocument);
+    const node = editSelection.anchorNode;
     const host = node ? editingHostOf(node) : null;
     editSelection.selectAllChildren(
       host ??
@@ -74718,15 +74686,6 @@ export function installDom(
     return !!html;
   };
 
-  /** How many times a page has put something on the clipboard, and how many
-   *  it had as the paste under way was offered what was there: what a
-   *  listener of that paste puts there is not what the user pasted, and nor
-   *  any more is what it replaced, so nothing is (Chromium's). */
-  let clipboardWrites = 0;
-  let pastingSince = 0;
-  const pasteOutdated = (inputType: string): boolean =>
-    inputType === 'insertFromPaste' && pastingSince !== clipboardWrites;
-
   /** A paste no listener cancelled: into the field that has the focus, or
    *  at the selection of the host it is in, as the markup on the clipboard
    *  where there is some and the host is a rich one (5.3.1). */
@@ -74761,10 +74720,7 @@ export function installDom(
     }
     const host = editingHostOf(at);
     if (host) {
-      let rich = html && !plainHost() ? pastedHtml(html) : '';
-      // words with no element about them go into the text they are put in,
-      // as what is typed does, and part it from nothing
-      if (text && !/[\n\r]/.test(text) && !rich.includes('<')) rich = '';
+      const rich = html && !plainHost() ? pastedHtml(html) : '';
       if (!text && !rich) return;
       edit(host, inputType, null, {
         text,
@@ -74815,7 +74771,6 @@ export function installDom(
       entries,
     );
     const focused = focusedIn(editDocument);
-    if (type === 'paste') pastingSince = clipboardWrites;
     const go = dispatch(
       at,
       trusted(
@@ -74838,7 +74793,6 @@ export function installDom(
     if (!go) {
       const written = storeWire(data);
       if (written.length) CLIP.write(written);
-      clipboardWrites += 1;
       return false;
     }
     const editable = !!editableField(at) || !!editingHostOf(at);

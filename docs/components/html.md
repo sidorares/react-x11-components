@@ -4715,8 +4715,6 @@ A composition is told at the context too, with a `characterboundsupdate`.
 Undo and redo are told and are the page's to do, `execCommand` edits nothing there, and `invalidate()` has the context told `contextrequest` before the next edit.
 The bounds a page gives a context are kept and read back: no input method's window is placed by them yet, and no `textformatupdate` is told.
 
-**A paste goes where the focus is once its listeners have run**, and nothing is pasted where one of them put something else on the clipboard, as in Chromium.
-
 **`execCommand` is the W3C editing specification's**
 ([execCommand](https://w3c.github.io/editing/docs/execCommand/)): every
 command it defines, `bold` to `insertHTML`, links, lists, `formatBlock`,
