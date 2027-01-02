@@ -1577,8 +1577,8 @@ function useChrome(fullscreen: boolean) {
 /** How long the chrome stays after the pointer leaves it in full screen. */
 const CHROME_LINGER_MS = 400;
 
-/** The title bar the window asks for, where the tab strip is in it (macOS).
- *  The window buttons are centred in it, and the labels of the tabs are 3px
+/** The title bar the window asks for, where the tab strip is in it: macOS,
+ *  and Wayland where the frame is the app's own. The window buttons are centred in it, and the labels of the tabs are 3px
  *  below the middle of their 40px strip, which hangs 6px from the top. */
 const TITLE_BAR = 46;
 
@@ -2189,6 +2189,11 @@ export function Browser({
     },
   ];
 
+  // in the window only where no menu bar outside it takes it: above the
+  // strip, or under the toolbar where the strip is the title bar, which a
+  // menu bar would take the top of from the tabs and the window buttons
+  const menuBar = <MenuBar menus={menus} />;
+
   return (
     <window
       ref={windowRef}
@@ -2218,8 +2223,7 @@ export function Browser({
           onMouseEnter={chrome.enter}
           onMouseLeave={chrome.leave}
         >
-          {/* in the window only where no menu bar outside it takes it */}
-          <MenuBar menus={menus} />
+          {titleBar.overlay ? null : menuBar}
           <Tabs
             value={active.id}
             onValueChange={(e) => dispatch({ type: 'select', id: e.value })}
@@ -2279,6 +2283,7 @@ export function Browser({
                 />
               </TabsContent>
             ))}
+            {titleBar.overlay ? menuBar : null}
           </Tabs>
         </box>
         {asked ? (
