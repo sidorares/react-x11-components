@@ -5607,8 +5607,12 @@ A pattern is the runtime's `URLPattern`: where there is none (Node before
 23.8), one that is a plain origin still holds, and any other lets nothing
 through.
 Where the host's own network follows a top-level navigation's redirects, they
-are not held to it, and an `<iframe>`'s `connectionallowlist` attribute is not
-read.
+are not held to it.
+An `<iframe>`'s `connectionallowlist` is the most its document may connect to.
+It goes with the frame's request as `Sec-Required-Connection-Allowlist`, and the
+response is shown only where its own list lets through no more, or where its
+`Allow-Connection-Allowlist-From` names the document around it, which then holds
+it to the frame's.
 
 ### Sandboxes and framing
 
