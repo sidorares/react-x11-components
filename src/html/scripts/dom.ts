@@ -23619,8 +23619,17 @@ export function installDom(
    * window. Hands back its completion value. Strict code takes no `with`,
    * and is run by its callers as it was.
    */
+  const DECLARED = /(?:^|[;{}\s])(?:function\s*\*?|var)\s*([\w$]+)/g;
   const runAtWindow = (win: Any, code: string): Any => {
     const before = new Set(Object.getOwnPropertyNames(G));
+    // what the code declares by a name the page has as well: the page's is
+    // put back once the window has its own
+    const shared = new Map<string, Any>();
+    for (const [, name] of code.matchAll(DECLARED)) {
+      if (!before.has(name) || name in win) continue;
+      const own = Object.getOwnPropertyDescriptor(G, name)!;
+      if (own.writable) shared.set(name, own.value);
+    }
     const held = '\u0275window';
     const outer = Object.getOwnPropertyDescriptor(G, held);
     Object.defineProperty(G, held, {
@@ -23634,6 +23643,11 @@ export function installDom(
     } finally {
       if (outer) Object.defineProperty(G, held, outer);
       else delete G[held];
+      for (const [name, value] of shared) {
+        if (G[name] === value) continue;
+        win[name] = G[name];
+        G[name] = value;
+      }
       for (const name of Object.getOwnPropertyNames(G)) {
         if (before.has(name) || name === held) continue;
         const { value } = Object.getOwnPropertyDescriptor(G, name)!;
@@ -42817,6 +42831,8 @@ export function installDom(
         // a credentialless iframe (HTML's anonymous iframes), whose document
         // loads under any embedder policy (`_embedderRefuses`)
         credentialless: FLAG,
+        // what its document may connect to at most (`requiredAllowlist`)
+        connectionAllowlist: TEXT,
         // what its document is required to have (Document Policy)
         policy: TEXT,
         width: TEXT,

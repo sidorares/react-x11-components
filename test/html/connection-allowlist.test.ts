@@ -215,6 +215,106 @@ test('what is refused, or would be, is reported to the group and to the page', a
   assert.equal(sent[0].url, `${APP}report`);
 });
 
+test("an iframe's `connectionallowlist` is asked of its document, which is shown where it has no wider one or lets itself be held to it", async () => {
+  const required: [string, string | undefined][] = [];
+  const answer = async (request: FetchRequest): Promise<FetchResponse> => {
+    const { searchParams } = new URL(request.url);
+    required.push([
+      request.url.split('?')[0],
+      request.headers.find(
+        ([name]) => name === 'Sec-Required-Connection-Allowlist',
+      )?.[1],
+    ]);
+    return {
+      url: request.url,
+      status: 200,
+      statusText: '',
+      redirected: false,
+      headers: [
+        ['content-type', 'text/html'],
+        ...[...searchParams].map(([k, v]): [string, string] => [k, v]),
+      ],
+      body: '<p>shown',
+    };
+  };
+  const { logs, asked } = await page(
+    [],
+    `const shown = async (list, headers, name = '/f') => {
+      const frame = document.createElement('iframe');
+      frame.connectionAllowlist = list;
+      frame.src = name + '?' + new URLSearchParams(headers);
+      const loaded = new Promise((r) => (frame.onload = r));
+      document.body.append(frame);
+      await loaded;
+      try { return !!frame.contentWindow.document.querySelector('p'); } catch (e) { return e.name; }
+    };
+    const own = '(response-origin)';
+    console.log(await shown(own, {}),
+      await shown(own, { 'Connection-Allowlist': own }),
+      await shown(own, { 'Connection-Allowlist': '(response-origin "${OTHER}")' }),
+      await shown(own, { 'Connection-Allowlist': '(response-origin);webrtc=allow' }),
+      await shown(own, { 'Allow-Connection-Allowlist-From': 'https://no.test' }),
+      await shown(own, { 'Allow-Connection-Allowlist-From': location.origin }),
+      await shown('("x")\\nX: y', {}, '/broken'));
+    await shown(own, { 'Allow-Connection-Allowlist-From': '*' });
+    const held = frames[frames.length - 1].document;
+    held.body.innerHTML = '<link rel=prefetch href="${OTHER}q"><link rel=prefetch href="/own">';`,
+    { fetch: answer },
+  );
+  assert.equal(
+    logs.find((line) => !line.startsWith('Refused')),
+    'SecurityError true SecurityError SecurityError SecurityError true true',
+  );
+  assert.deepEqual(asked, []);
+  const sent = new Map(required);
+  assert.equal(sent.get(`${APP}f`), '(response-origin)');
+  assert.equal(sent.get(`${APP}broken`), undefined);
+  // and what let itself be held to the list connects nowhere else
+  assert.equal(sent.has(`${APP}own`), true);
+  assert.equal(sent.has(`${OTHER}q`), false);
+});
+
+test('a prefetch is held to the list at a redirect, told of by the URL first asked for', async () => {
+  const hops: (string | null)[] = [];
+  const { sent } = await page(
+    [
+      ['Connection-Allowlist', '(response-origin);report-to=main'],
+      ['Reporting-Endpoints', 'main="/reports"'],
+    ],
+    `document.head.insertAdjacentHTML('beforeend', '<script type=speculationrules>{"prefetch":[{"urls":["/next"]}]}</scr' + 'ipt>');
+    const rules = document.createElement('script');
+    rules.type = 'speculationrules';
+    rules.textContent = '{"prefetch":[{"urls":["/next"]}]}';
+    document.head.append(rules);
+    await new Promise((r) => setTimeout(r, 60));`,
+    {
+      prefetch: (request) => {
+        hops.push(request.url, request.nextHop!(`${APP}there`));
+        return 1;
+      },
+    },
+  );
+  assert.deepEqual(hops, [`${APP}next`, null]);
+  const bodies = sent.map((r) => JSON.parse(String(r.body))[0].body);
+  assert.deepEqual(
+    bodies.map((b) => b.connection),
+    [`${APP}next`],
+  );
+});
+
+test("a function a frame of this realm declares is its window's, and the page keeps its own of that name", async () => {
+  const { logs } = await page(
+    [],
+    `window.eval('function named() { return "page"; } var kept = 1;');
+    const frame = document.body.appendChild(document.createElement('iframe'));
+    const script = frame.contentDocument.createElement('script');
+    script.textContent = 'function named() { return "frame"; } var kept = 2; kept += 1;';
+    frame.contentDocument.head.append(script);
+    console.log(named(), frame.contentWindow.named(), kept, frame.contentWindow.kept);`,
+  );
+  assert.equal(logs[0], 'page frame 1 3');
+});
+
 test("a service worker's script outside the list is a fetch that failed", async () => {
   const { logs, asked } = await page(
     [['Connection-Allowlist', '()']],
