@@ -281,11 +281,13 @@ export function shownBoxes(
 }
 
 /** Whether a box holds nothing and paints nothing: nobody sees it move. Just
- *  the simplest case, as Chromium has it. */
+ *  the simplest case, as Chromium has it, and no box whose content is only
+ *  skipped (`content-visibility`). */
 function drawsNothing(box: Box): boolean {
   const s = box.style;
   return (
     box.replaced === 'none' &&
+    s.contentVisibility === 'visible' &&
     !box.children.length &&
     !box.lines?.length &&
     !box.marker &&

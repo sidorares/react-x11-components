@@ -164,3 +164,25 @@ test('a shift is judged at the scroll there is now, by what of a box shows, and 
   );
   assert.ok(!/\bb \d/.test(six), six);
 });
+
+test('a box whose content comes as it is scrolled to has moved from where it stood empty', async () => {
+  const page = await scriptedPage(
+    `<style>.auto { content-visibility: auto; contain-intrinsic-size: 1px; width: 100px }
+      .auto div { width: 100px; height: 100px; background: blue }</style>
+    <script>
+      var frames = function (n) { return new Promise(function (r) { var f = function () { if (--n <= 0) r(); else requestAnimationFrame(f); }; requestAnimationFrame(f); }); };
+      new PerformanceObserver(function (l) { console.log('shift ' + l.getEntries().length); }).observe({ type: 'layout-shift', buffered: true });
+(async function () { await frames(2); scrollTo(0, 100100); await frames(2); target.style.top = '100100px'; await frames(4); console.log('end'); })();
+    </script>
+    <div class="auto"><div></div></div>
+    <div id="target" class="auto" style="position:relative;top:100000px"><div></div></div>`,
+    5000,
+    {},
+    1,
+    '<!doctype html>',
+    {},
+    {},
+    true,
+  );
+  assert.equal(await page.until('shift '), '1');
+});
