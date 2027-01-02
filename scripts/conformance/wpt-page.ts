@@ -242,6 +242,9 @@ export const DRIVER = `(function () {
   internal.set_storage_access = function (origin, embedding, blocked) {
     return post('storage-access', { origin: origin, embedding: embedding, blocked: blocked }).then(function () {});
   };
+  internal.set_virtual_wallet_behavior = function (action, protocol, response) {
+    return post('wallet', { action: action, protocol: protocol, response: response }).then(function () {});
+  };
   internal.run_bounce_tracking_mitigations = function () {
     // in a task of its own: a test asks until there is one, and answered in
     // microtasks alone it leaves no timer a turn, the harness's timeout among them

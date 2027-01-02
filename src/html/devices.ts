@@ -113,6 +113,16 @@ export interface HtmlDevices {
    *  `navigator.credentials.create()` or `get()` waits for one until its
    *  timeout and fails with `NotAllowedError`. */
   authenticators?(): readonly VirtualAuthenticator[];
+  /** The user's digital wallet (Digital Credentials): what a page's request
+   *  for a document of the user's, a driving licence say, or its offer of
+   *  one, is shown in, for the user to agree to. One request is under way at
+   *  a time, in a page and its frames. Absent, a request waits until its page
+   *  gives it up. */
+  wallet?: HtmlWallet;
+  /** The one-time code of a message that came for an origin (WebOTP), or null
+   *  where the user would not have it handed over. `signal` aborts where the
+   *  page gave it up. Absent, none ever comes, and a request waits. */
+  oneTimeCode?(origin: string, signal: HtmlAbortSignal): Promise<string | null>;
   /** Who confirms a payment with the user, and who is told of the payment
    *  apps a method names (`payments.ts`). Absent, a page's `PaymentRequest`
    *  supports no method. Nothing here charges anyone. */
@@ -138,6 +148,26 @@ export function roundedMemory(gib: number | undefined): number | null {
   const below = 2 ** Math.floor(Math.log2(gib));
   const nearest = gib - below < below * 2 - gib ? below : below * 2;
   return Math.min(8, Math.max(0.25, nearest));
+}
+
+/** What a page asks of a wallet, by any of the protocols it names. */
+export interface HtmlWalletRequest {
+  /** Whether the page asks for a credential or offers the wallet one. */
+  kind: 'get' | 'create';
+  requests: readonly { protocol: string; data: unknown }[];
+  /** The origin of the document that asks, and of the page it is in. */
+  origin: string;
+  topOrigin: string;
+}
+
+export interface HtmlWallet {
+  /** Show a request: what the wallet answers, in the protocol it answered
+   *  by, or null where the user declined. `signal` aborts where the page gave
+   *  it up. */
+  request(
+    asked: HtmlWalletRequest,
+    signal: HtmlAbortSignal,
+  ): Promise<{ protocol: string; data: unknown } | null>;
 }
 
 /** What a host is handed to hear that a page gave up. */

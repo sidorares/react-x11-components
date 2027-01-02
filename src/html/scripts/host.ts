@@ -5772,6 +5772,9 @@ export class DomShared {
    *  (`Sec-Required-Document-Policy`), as its navigation began, and as the
    *  document it brought was loaded under, which the frames in that document
    *  are held to as well. Nothing is here of a frame with no such policy. */
+  /** The digital credential request under way in this tree, in whichever of
+   *  its realms, and how to end it. */
+  walletAsked: { active(): boolean; stop(): void } | null = null;
   readonly startedRequired = new WeakMap<Element, DocumentPolicy>();
   readonly requiredPolicies = new WeakMap<Document, DocumentPolicy>();
   /** The `fetchLater()` requests not yet sent, by number, whichever realm of
@@ -10198,8 +10201,26 @@ export class DomHost {
     }
     const handle = this._s.drawn.get(doc);
     const viewport = this._s.drawnViewports.get(doc);
-    if (!handle || !viewport) return null;
-    return { handle, v: viewport() };
+    const v = viewport?.();
+    if (handle && v && v.width && v.height) return { handle, v };
+    // one whose view is a render away is read in the view its rects are, and
+    // one whose pane has no size yet at the size of its frame
+    const view = handle ?? this._viewless(doc);
+    return (
+      view && {
+        handle: view,
+        v: {
+          scrollX: 0,
+          scrollY: 0,
+          dpr: this._dprOf(doc),
+          zoom: 1,
+          left: 0,
+          top: 0,
+          ...v,
+          ...this._frameSize(doc),
+        },
+      }
+    );
   }
 
   /** Whether a media query holds for a frame's document that runs in this
@@ -10800,6 +10821,17 @@ export class DomHost {
     // and its headset
     this._wakeLetGo();
     this._xr.letGo();
+    // and what it asked of its user, which it hears as it is shown again
+    for (const [id, stop] of [...this._asked]) {
+      stop();
+      this.entries?.call('__webauthn', [
+        id,
+        JSON.stringify({
+          error: 'AbortError',
+          message: 'The document went into the back-forward cache.',
+        }),
+      ]);
+    }
   }
 
   /** Whether the document has a WebSocket or a peer connection open
@@ -32599,6 +32631,7 @@ export class DomHost {
     }
     if (what === 'cancel') {
       this._ceremonies.delete(Number(a));
+      this._asked.get(Number(a))?.();
       return null;
     }
     if (what === 'signal') {
@@ -32625,6 +32658,10 @@ export class DomHost {
       }
       return null;
     }
+    if (what === 'digital' || what === 'otp') {
+      this._askUser(what, Number(a), JSON.parse(text(b)));
+      return null;
+    }
     if (what !== 'create' && what !== 'get') return null;
     const id = Number(a);
     this._ceremonies.add(id);
@@ -32646,6 +32683,88 @@ export class DomHost {
         }),
     );
     return null;
+  }
+  /** What is asked of the user's wallet or messages, by the realm's number,
+   *  and how to give it up. */
+  private readonly _asked = new Map<number, () => void>();
+  /**
+   * A digital credential request, or one for a one-time code, put to the
+   * host's seam and its answer told through `__webauthn`. With no seam it
+   * waits, and its page's signal or its document's end is what ends it.
+   */
+  private _askUser(
+    what: 'digital' | 'otp',
+    id: number,
+    r: {
+      doc: number;
+      create?: boolean;
+      requests?: { protocol: string; data: unknown }[];
+    },
+  ): void {
+    const node = this._nodes.get(r.doc);
+    const doc = node instanceof Document ? node : this.document;
+    const tell = (said: object): void => {
+      if (this._disposed || !this._asked.delete(id)) return;
+      if (this._s.walletAsked === mine) this._s.walletAsked = null;
+      this.entries?.call('__webauthn', [id, JSON.stringify(said)]);
+    };
+    const refused = (error: string, message: string): void =>
+      tell({ error, message });
+    const stop = new AbortController();
+    const mine = {
+      active: () => !this._disposed && this._fullyActive(doc),
+      stop: () => {
+        this._asked.delete(id);
+        if (this._s.walletAsked === mine) this._s.walletAsked = null;
+        stop.abort();
+      },
+    };
+    this._asked.set(id, mine.stop);
+    if (what === 'digital') {
+      // one at a time (Digital Credentials, "prepare credential requests"),
+      // but for one whose document has gone, which is given up
+      const other = this._s.walletAsked;
+      if (other?.active()) {
+        setTimeout(() => {
+          refused(
+            'NotAllowedError',
+            'Another digital credential request is under way.',
+          );
+        }, 0);
+        return;
+      }
+      other?.stop();
+      this._s.walletAsked = mine;
+    }
+    const devices = this._seams.devices;
+    const origin = this._originOfDocument(doc);
+    const answer: Promise<object | null> | undefined =
+      what === 'digital'
+        ? devices?.wallet?.request(
+            {
+              kind: r.create ? 'create' : 'get',
+              requests: r.requests ?? [],
+              origin,
+              topOrigin: originOf(this.top),
+            },
+            stop.signal,
+          )
+        : devices
+            ?.oneTimeCode?.(origin, stop.signal)
+            .then((code) => (code === null ? null : { code }));
+    answer?.then(
+      (result) => {
+        if (result) tell({ result });
+        else if (what === 'otp') {
+          refused('AbortError', 'The request for a code was cancelled.');
+        } else refused('NotAllowedError', 'The user declined the request.');
+      },
+      (error: unknown) =>
+        refused(
+          'NotAllowedError',
+          error instanceof Error ? error.message : String(error),
+        ),
+    );
   }
   /** What the page asks of the machine and its user (`machine-apis.ts`). */
   private readonly _machine = new PageMachine({
@@ -34439,8 +34558,11 @@ export class DomHost {
   /** Whether the document is still where a user can see it: not one whose
    *  frame has gone, or a frame that one is in, or that a frame it is in
    *  shows no more (HTML 7.3.3, "fully active"). */
-  private _fullyActive(): boolean {
-    let frame = this._frameOf.get(this.document);
+  private _fullyActive(doc: Document = this.document): boolean {
+    let frame = this._frameOf.get(doc);
+    if (doc !== this.document && frame && this._frames.get(frame) !== doc) {
+      return false;
+    }
     for (let steps = 0; frame && steps < 64; steps += 1) {
       const root = shadowIncludingRoot(frame);
       if (!(root instanceof Document)) return false;

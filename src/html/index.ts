@@ -306,6 +306,8 @@ export type {
   HtmlAbortSignal,
   HtmlIdle,
   HtmlIdleState,
+  HtmlWallet,
+  HtmlWalletRequest,
   HtmlLocalFont,
   HtmlContacts,
   HtmlContact,

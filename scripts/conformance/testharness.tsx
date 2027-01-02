@@ -1915,6 +1915,10 @@ async function driver(
     current?.cookies.clear();
     return '{}';
   }
+  if (what === 'wallet') {
+    if (current) current.fake.walletDoes = JSON.parse(body ?? '{}');
+    return '{}';
+  }
   if (what === 'bounce-tracking') {
     return JSON.stringify(current?.bounces.run(true) ?? []);
   }
