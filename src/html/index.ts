@@ -326,6 +326,14 @@ export type {
   HtmlScreen,
 } from './devices.js';
 export type {
+  HtmlBluetooth,
+  HtmlBluetoothAdvertisement,
+  HtmlBluetoothConnection,
+  HtmlBluetoothConnectionEvents,
+  HtmlBluetoothDevice,
+  HtmlBluetoothRequest,
+} from './bluetooth.js';
+export type {
   HtmlUsb,
   HtmlUsbAlternate,
   HtmlUsbConfiguration,
