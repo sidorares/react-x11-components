@@ -31,6 +31,7 @@ import type {
 } from '../../src/html/index.js';
 import { mediaError } from '../../src/html/media-devices.js';
 import { FakeUsb } from '../../test/fake-usb.js';
+import { RunnerBluetooth } from './fake-bluetooth.js';
 
 /** What a line of a mock's starts with. */
 export const FAKE = '\u0001FAKE';
@@ -732,6 +733,7 @@ export class FakeDevices {
     (state: HtmlIdleState) => void
   >();
   private _nextMonitor = 1;
+  readonly bluetooth = new RunnerBluetooth();
   /** Monitors a mock has yet to be told of, and the mock waiting for one. */
   private readonly _added: number[] = [];
   private _waiting: ((id: number) => void) | null = null;

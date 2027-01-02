@@ -13,6 +13,7 @@
 // answer off the port (`receiveMessageOnPort`). The thread blocks; the page
 // does not.
 import { isClassicScriptType } from '../dom.js';
+import { facadeCache } from './engine.js';
 import type { ValueModule } from './script-origin.js';
 import { readDataUrl } from '../network.js';
 import {
@@ -23,6 +24,7 @@ import {
 import type { ReferrerPolicy } from '../referrer.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import { trustworthy } from '../fetch-metadata.js';
+import { documentPolicyProfiles } from '../document-policy.js';
 import { originOf } from './fetch-hops.js';
 import {
   embedderPolicyOf,
@@ -207,6 +209,9 @@ export interface PageWorkersSeams {
 /** What the thread is started with. */
 export interface WorkerThreadData {
   init: WorkerInit;
+  /** The facade's code cache, so a worker's realm is not compiled from its
+   *  source again (`engine.ts`, `installFacade`). */
+  facade: Uint8Array | null;
   userAgent: string;
   language: string;
   globalPrivacyControl?: boolean;
@@ -942,6 +947,7 @@ export class PageWorkers implements PageWorkersLike {
         : (this._seams.databases?.() ?? null);
     const data: WorkerThreadData = {
       init,
+      facade: facadeCache(),
       userAgent: this._seams.userAgent,
       language: this._seams.language,
       globalPrivacyControl: this._seams.globalPrivacyControl === true,
@@ -1535,6 +1541,8 @@ export class PageWorkers implements PageWorkersLike {
         csp?: [string, string][];
         /** Its embedder policy, its response's (HTML 7.1.4). */
         embedder?: EmbedderPolicy;
+        /** Whether its Document Policy lets it make a `Profiler`. */
+        profiles?: boolean;
         /** What that and its report-only kin report to, and the groups its
          *  response names. */
         reporting?: EmbedderReporting;
@@ -1639,6 +1647,7 @@ export class PageWorkers implements PageWorkersLike {
               response.headers,
               trustworthy(response.url || url),
             ),
+            profiles: documentPolicyProfiles(response.headers),
             // with what it reports, to its own observers and to the groups
             // its response names
             reporting: embedderReportingOf(

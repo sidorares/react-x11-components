@@ -90,6 +90,8 @@ import { installNavigatorApis } from './navigator-apis.js';
 import { installMachineApis } from './machine-apis.js';
 import { installShapedText } from './shaped-text.js';
 import { installPeripheralApis } from './peripheral-apis.js';
+import { installBluetoothApis } from './bluetooth-apis.js';
+import { installDeviceIdl } from './device-idl.js';
 import { installUsbApis } from './usb-apis.js';
 import { installSensors } from './sensors.js';
 import { installPressure } from './pressure.js';
@@ -98,6 +100,7 @@ import { installPayment } from './payment.js';
 import { installPrivateTokens } from './private-tokens.js';
 import { installSpeech } from './speech.js';
 import { installWebNN } from './webnn.js';
+import { RealmProfiler } from './profiler.js';
 import { webnnOperations } from './webnn-ops.js';
 import { installMediaRecorder } from './mediarecorder.js';
 import { installCsp } from './csp-page.js';
@@ -568,7 +571,9 @@ const INSTALL = `(function () {
   const peripheralApis = (${installPeripheralApis.toString()});
   const machineApis = (${installMachineApis.toString()});
   const shapedText = (${installShapedText.toString()});
+  const deviceIdl = (${installDeviceIdl.toString()});
   const usbApis = (${installUsbApis.toString()});
+  const bluetoothApis = (${installBluetoothApis.toString()});
   const sensors = (${installSensors.toString()});
   const pressure = (${installPressure.toString()});
   const mediaRecorder = (${installMediaRecorder.toString()});
@@ -587,8 +592,42 @@ const INSTALL = `(function () {
   delete globalThis.__bridge;
   delete globalThis.__named;
   delete globalThis.__worker;
-  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, trackStreams, textTracks, csp, smil, storageManager, pathData, worklets, paintImages, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, navigatorApis, peripheralApis, machineApis, shapedText, usbApis, sensors, pressure, mediaRecorder, credentials, payment, speech, background, privateTokens, observable, boxQuads, webnn, webnnOps, named, worker, stackNatives);
+  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, trackStreams, textTracks, csp, smil, storageManager, pathData, worklets, paintImages, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, navigatorApis, peripheralApis, machineApis, shapedText, deviceIdl, usbApis, bluetoothApis, sensors, pressure, mediaRecorder, credentials, payment, speech, background, privateTokens, observable, boxQuads, webnn, webnnOps, named, worker, stackNatives);
 })()`;
+
+/** V8's code cache of `INSTALL`, once a realm has been made in this thread
+ *  or one was handed to it. */
+let installCache: Uint8Array | null = null;
+
+/** The cache, for a thread that makes realms of its own: a worker's. */
+export function facadeCache(): Uint8Array | null {
+  return installCache;
+}
+
+export function useFacadeCache(cache: Uint8Array | null | undefined): void {
+  installCache ??= cache ?? null;
+}
+
+/**
+ * Compile `INSTALL` into `context` and run it. A script cannot be shared
+ * between contexts, since its `import()` callback is one engine's, and
+ * `keepCompiledApart` has turned off the cache V8 keeps by a source's text,
+ * so every realm parsed and compiled the whole facade again: 150 ms of the
+ * 300 a worker took to start. V8's code cache carries that work from one
+ * realm to the next, of the thread or another.
+ */
+function installFacade(context: object, importer: unknown): void {
+  const script = new vm.Script(INSTALL, {
+    filename: FACADE,
+    ...(installCache && { cachedData: installCache }),
+    importModuleDynamically: importer as never,
+  });
+  script.runInContext(context);
+  // made after it ran, so the functions the install compiled are in it
+  if (!installCache || script.cachedDataRejected) {
+    installCache = script.createCachedData?.() ?? null;
+  }
+}
 
 /**
  * A promise the context's own queue settles, awaited by entering the
@@ -1142,7 +1181,7 @@ export class ScriptEngine {
       this._options.worker === true;
     // under a name of its own, which the page's stacks leave out
     // (`lockStacks`)
-    run(INSTALL, FACADE);
+    installFacade(this._context, this._importer);
     this._promises = run('Promise.prototype') as object;
     this._global = run('globalThis') as object;
     for (
@@ -2471,7 +2510,7 @@ export class ScriptEngine {
     if (compiled) {
       const mark = this._enter();
       const entered = began ? taskClock.now() : 0;
-      if (muted) this._ranMuted = true;
+      if (muted) this._noteMuted(url);
       if (muted) quiet(true);
       const outer = this.scriptUrl;
       this.scriptUrl = String(url);
@@ -2560,6 +2599,7 @@ export class ScriptEngine {
     }
     const initiating = this._initiating;
     if (initiator) this._initiating = initiator;
+    if (muted) this._noteMuted(url);
     if (muted) quiet(true);
     try {
       compiled.runInContext(this._context, UNDECORATED);
@@ -3342,6 +3382,32 @@ export class ScriptEngine {
     return this._ranMuted;
   }
   private _ranMuted = false;
+  /** The names such scripts were compiled under (`RealmProfiler`). */
+  private readonly _mutedScripts = new Set<string>();
+  private _noteMuted(url: string): void {
+    this._ranMuted = true;
+    this._mutedScripts.add(String(url).replace(/\s/g, '%20'));
+  }
+
+  /** A sampler of the realm's own functions, which a page's `Profiler` is;
+   *  null where there can be none. */
+  profiler(
+    interval: number,
+    most: number,
+    full: () => void,
+  ): RealmProfiler | null {
+    return RealmProfiler.start(
+      {
+        mark: (filename) =>
+          new vm.Script('(() => {})', { filename }).runInContext(this._context),
+        muted: (name) => this._mutedScripts.has(name),
+        ranMuted: () => this._ranMuted,
+      },
+      interval,
+      most,
+      full,
+    );
+  }
 
   /** Whether any of the first `upTo` rejections waits to be told. */
   rejectionsOwed(upTo: number): boolean {
