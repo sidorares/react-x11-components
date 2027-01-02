@@ -970,7 +970,31 @@ function gather(
   // where that starts and the first unit of each
   const drawnUp: [number, number, number][] = [];
   // a fieldset's rendered legend, which is in its border (`placeLegend`)
-  const legend = legendsPlaced.any ? LEGEND_PLACE.get(box)?.legend : undefined;
+  const placed = legendsPlaced.any ? LEGEND_PLACE.get(box) : undefined;
+  const legend = placed?.legend;
+  if (placed && !placed.flipped) {
+    const rest = children.some((c) => c !== legend && (flows(c) || c.isFloat));
+    // no break falls in the border, nor in the legend: both go whole, ahead
+    // of what the fieldset holds (WPT's css-break/fieldset-003, -004, -006)
+    const unit: Unit = {
+      top: box.y,
+      // — and with nothing else in it, the rest of the fieldset goes with it
+      bottom:
+        !rest && !constrained(box)
+          ? box.y + box.height
+          : box.y + Math.max(box.borderTop, placed.room),
+      block: null,
+      sliced: false,
+      size: 0,
+      end: 0,
+      group: NO_GROUP,
+    };
+    into.units.push(clipped(made(unit), clip, stay));
+    into.boxes.set(placed.legend, unit);
+    reach([unit, unit]);
+    // its padding is what it holds goes on with past a break after the legend
+    if (rest && box.padTop > EPS) space(under - box.padTop, under, null, into);
+  }
   for (const child of emptyGrid
     ? children.slice().sort((a, b) => a.y - b.y)
     : children) {
@@ -7601,6 +7625,18 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       const goesOn = c < last && to.tops[c + 1] < end - EPS;
       let until =
         c === last ? end : toRowEnd || goesOn ? foot : Math.min(end, foot);
+      // — but one whose end edges alone go on, which no break falls in, ends
+      // where what it holds does (WPT's css-break/fieldset-003)
+      if (
+        goesOn &&
+        !toRowEnd &&
+        until === foot &&
+        box.style.boxDecorationBreak !== 'clone' &&
+        Math.abs(to.tops[c + 1] - (end - box.borderBottom - box.padBottom)) <
+          EPS
+      ) {
+        until = Math.min(until, Math.max(from, to.tops[c + 1]));
+      }
       // a box whose last child's bottom margin a break falls in ends at the
       // column's foot, the rest of the margin truncated (`MARGIN_TAILS`)
       const tail = MARGIN_TAILS.get(box);

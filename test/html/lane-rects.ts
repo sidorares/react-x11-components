@@ -842,4 +842,74 @@ export const LANE_RECTS: Record<string, [string, string][]> = {
       '0,0,110,37 120,0,110,37 240,0,110,37 | 0,0,50,37 120,0,50,18 | 60,0,50,37 180,0,50,18 | 120,18,50,18 240,0,50,37 | 180,18,50,18 300,0,50,37',
     ],
   ],
+  legends: [
+    [
+      '<div style="columns:4;column-gap:10px;column-fill:auto;width:430px;height:100px"><fieldset class=t style="margin:0;padding:0px;min-width:0;border:0px solid;height:130px;"><legend class=t style="padding:0;width:40px;height:10px;"></legend><div class=t style="height:30px"></div><div class=t style="height:30px"></div><div class=t style="height:30px"></div></fieldset></div>',
+      '0,0,100,100 110,0,100,30 | 0,0,40,10 | 0,10,100,30 | 0,40,100,30 | 0,70,100,30',
+    ],
+    [
+      '<div style="columns:4;column-gap:10px;column-fill:auto;width:430px;height:100px"><fieldset class=t style="margin:0;padding:5px;min-width:0;border:10px solid;"><legend class=t style="padding:0;width:40px;height:10px;"></legend></fieldset></div>',
+      '0,0,100,30 | 15,0,40,10',
+    ],
+    [
+      '<div style="columns:4;column-gap:10px;column-fill:auto;width:430px;height:100px"><fieldset class=t style="margin:0;padding:0px;min-width:0;border:30px solid;"><legend class=t style="padding:0;width:40px;height:10px;"></legend><div class=t style="height:150px"></div></fieldset></div>',
+      '0,0,100,100 110,0,100,80 220,0,100,30 | 30,10,40,10 | 30,30,40,70 140,0,40,80',
+    ],
+    [
+      '<div style="columns:4;column-gap:10px;column-fill:auto;width:430px;height:100px"><fieldset class=t style="margin:0;padding:0px;min-width:0;border:0px solid;display:grid;"><legend class=t style="padding:0;width:40px;height:50px;"></legend><div class=t style="height:30px"></div><div class=t style="height:30px"></div><div class=t style="height:30px"></div></fieldset></div>',
+      '0,0,100,100 110,0,100,40 | 0,0,40,50 | 0,50,100,30 | 0,80,100,20 110,0,100,10 | 110,10,100,30',
+    ],
+    [
+      '<div style="columns:4;column-gap:10px;column-fill:auto;width:430px;height:100px"><fieldset class=t style="margin:0;padding:0px;min-width:0;border:30px solid;"><legend class=t style="padding:0;width:40px;height:50px;"></legend></fieldset></div>',
+      '0,0,100,80 | 30,0,40,50',
+    ],
+    [
+      '<div style="columns:4;column-gap:10px;column-fill:auto;width:430px;height:100px"><fieldset class=t style="margin:0;padding:5px;min-width:0;border:10px solid;height:130px;"><legend class=t style="padding:0;width:40px;height:120px;"></legend><div class=t style="height:30px"></div><div class=t style="height:30px"></div><div class=t style="height:30px"></div></fieldset></div>',
+      '0,0,100,120 110,0,100,40 | 15,0,40,120 | 125,5,70,30 | 125,35,70,30 | 125,65,70,30',
+    ],
+    [
+      '<div style="columns:4;column-gap:10px;column-fill:auto;width:430px;height:100px"><div class=t style="height:40px"></div><fieldset class=t style="margin:0;padding:5px;min-width:0;border:10px solid;"><legend class=t style="padding:0;width:40px;height:10px;"></legend></fieldset></div>',
+      '0,0,100,40 | 0,40,100,30 | 15,40,40,10',
+    ],
+    [
+      '<div style="columns:4;column-gap:10px;column-fill:auto;width:430px;height:100px"><div class=t style="height:40px"></div><fieldset class=t style="margin:0;padding:0px;min-width:0;border:30px solid;"><legend class=t style="padding:0;width:40px;height:10px;"></legend><div class=t style="height:150px"></div></fieldset></div>',
+      '0,0,100,40 | 0,40,100,60 110,0,100,100 220,0,100,50 | 30,50,40,10 | 30,70,40,30 140,0,40,100 250,0,40,20',
+    ],
+    [
+      '<div style="columns:4;column-gap:10px;column-fill:auto;width:430px;height:100px"><div class=t style="height:40px"></div><fieldset class=t style="margin:0;padding:0px;min-width:0;border:30px solid;"><legend class=t style="padding:0;width:40px;height:50px;"></legend></fieldset></div>',
+      '0,0,100,40 | 110,0,100,80 | 140,0,40,50',
+    ],
+    [
+      '<div style="columns:4;column-gap:10px;column-fill:auto;width:430px;height:100px"><div class=t style="height:80px"></div><fieldset class=t style="margin:0;padding:0px;min-width:0;border:0px solid;height:130px;"><legend class=t style="padding:0;width:40px;height:10px;"></legend><div class=t style="height:30px"></div><div class=t style="height:30px"></div><div class=t style="height:30px"></div></fieldset></div>',
+      '0,0,100,80 | 0,80,100,20 110,0,100,100 220,0,100,10 | 0,80,40,10 | 0,90,100,10 110,0,100,20 | 110,20,100,30 | 110,50,100,30',
+    ],
+    [
+      '<div style="columns:4;column-gap:10px;column-fill:auto;width:430px;height:100px"><div class=t style="height:80px"></div><fieldset class=t style="margin:0;padding:5px;min-width:0;border:10px solid;"><legend class=t style="padding:0;width:40px;height:10px;"></legend></fieldset></div>',
+      '0,0,100,80 | 110,0,100,30 | 125,0,40,10',
+    ],
+    [
+      '<div style="columns:4;column-gap:10px;column-fill:auto;width:430px;height:100px"><div class=t style="height:80px"></div><fieldset class=t style="margin:0;padding:0px;min-width:0;border:30px solid;"><legend class=t style="padding:0;width:40px;height:10px;"></legend><div class=t style="height:150px"></div></fieldset></div>',
+      '0,0,100,80 | 110,0,100,100 220,0,100,80 330,0,100,30 | 140,10,40,10 | 140,30,40,70 250,0,40,80',
+    ],
+    [
+      '<div style="columns:4;column-gap:10px;column-fill:auto;width:430px;height:100px"><div class=t style="height:80px"></div><fieldset class=t style="margin:0;padding:0px;min-width:0;border:0px solid;display:grid;"><legend class=t style="padding:0;width:40px;height:50px;"></legend><div class=t style="height:30px"></div><div class=t style="height:30px"></div><div class=t style="height:30px"></div></fieldset></div>',
+      '0,0,100,80 | 110,0,100,100 220,0,100,40 | 110,0,40,50 | 110,50,100,30 | 110,80,100,20 220,0,100,10 | 220,10,100,30',
+    ],
+    [
+      '<div style="columns:4;column-gap:10px;column-fill:auto;width:430px;height:100px"><div class=t style="height:80px"></div><fieldset class=t style="margin:0;padding:0px;min-width:0;border:30px solid;"><legend class=t style="padding:0;width:40px;height:50px;"></legend></fieldset></div>',
+      '0,0,100,80 | 110,0,100,80 | 140,0,40,50',
+    ],
+    [
+      '<div style="columns:4;column-gap:10px;column-fill:auto;width:430px;height:100px"><div class=t style="height:80px"></div><fieldset class=t style="margin:0;padding:5px;min-width:0;border:10px solid;height:130px;"><legend class=t style="padding:0;width:40px;height:120px;"></legend><div class=t style="height:30px"></div><div class=t style="height:30px"></div><div class=t style="height:30px"></div></fieldset></div>',
+      '0,0,100,80 | 110,0,100,120 220,0,100,40 | 125,0,40,120 | 235,5,70,30 | 235,35,70,30 | 235,65,70,30',
+    ],
+    [
+      '<div style="columns:4;column-gap:10px;column-fill:auto;width:430px;height:40px"><div class=t style="width:60px;height:10px;border:60px solid"></div></div>',
+      '0,0,180,60 110,0,180,10 220,0,180,60',
+    ],
+    [
+      '<div style="columns:4;column-gap:10px;column-fill:auto;width:430px;height:40px"><div class=t style="width:60px;height:10px;border:60px solid;border-top:0"><div class=t style="height:4px"></div></div></div>',
+      '0,0,180,10 110,0,180,60 | 60,0,60,4',
+    ],
+  ],
 };
