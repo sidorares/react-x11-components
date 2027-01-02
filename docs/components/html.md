@@ -6655,6 +6655,11 @@ Nothing is made up, and what tells a page of the machine or its user is asked fo
   A `Blob`, an SVG `<image>` and a `VideoFrame` are refused, as in Chrome, another origin's picture is a `SecurityError`, and one of no size has nothing in it.
   A worker's ask its page's host.
 - **Contact Picker API**: `navigator.contacts` is there only with `devices.contacts`, as no desktop's browser has one. `select()` is the top-level document's, after a press, and a page is told only the properties it asked for.
+- **File System Access**: `showOpenFilePicker()`, `showSaveFilePicker()` and `showDirectoryPicker()` are there only with `devices.filePickers`, and open nothing without a press of the user's, nor in a frame of another origin than its page's.
+  A page reaches what `show()` answered and what is in it, by name, and is told no path: an entry is its last name, and what the host throws is told without its words.
+  A change waits for `mayWrite()` to say true, once for each entry picked, and what a page writes replaces the file as its stream closes.
+  `<Html>` opens no dialog and reads no disk of its own, so a host's `get()` has to answer null for a link that leads out of a directory.
+  A handle cannot be cloned, so one is not kept in IndexedDB nor sent to a worker yet, and `move()` and a handle's own `remove()` are `NotSupportedError`.
 - **Managed Configuration**: `navigator.managed.getManagedConfiguration()` answers `devices.managed(keys, origin)`, and `NotAllowedError` where nothing manages the origin.
 - **Badging API**: `navigator.setAppBadge()` and `clearAppBadge()`, in a window and any worker, tell `devices.badge` a count, `'flag'` or null, with the origin. They resolve whether or not anything shows one, and a frame of another origin than its page's is refused.
 - **Window Management**: `getScreenDetails()`, behind `window-management`, answers `devices.screens()`, or the one screen the page's `screen` measures. `screen.isExtended` says whether there are more than one without a permission. `requestFullscreen({ screen })` stays on the screen the window is on.

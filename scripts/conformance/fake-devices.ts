@@ -815,6 +815,7 @@ export class FakeDevices {
     | 'fonts'
     | 'eyeDropper'
     | 'contacts'
+    | 'filePickers'
     | 'managed'
     | 'wallet'
     | 'oneTimeCode'
@@ -862,6 +863,10 @@ export class FakeDevices {
       ),
     // a user who has yet to pick anything
     eyeDropper: () => new Promise(() => {}),
+    filePickers: {
+      show: () => new Promise(() => {}),
+      mayWrite: async () => false,
+    },
     contacts: {
       properties: () => ['address', 'email', 'icon', 'name', 'tel'],
       select: async () => {
