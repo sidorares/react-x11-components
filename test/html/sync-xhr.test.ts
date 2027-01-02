@@ -305,6 +305,21 @@ test('cookies go with it, follow its redirects and are the jar’s when it retur
   );
 });
 
+test('a jar that blocks another site’s cookies blocks them in a synchronous request too', async (t) => {
+  const here = await server(t);
+  const there = (await server(t)).replace('127.0.0.1', 'localhost');
+  const jar = new CookieJar({ thirdParty: false });
+  jar.store(`${there}/`, ['sid=abc; Path=/'], { http: true, sameSite: true });
+  const network = new HtmlNetwork({ cookies: jar });
+  const p = await page(
+    LOG +
+      `var x = new XMLHttpRequest(); x.open("GET", "${there}/who", false);` +
+      'x.withCredentials = true; x.send(); log("sent", JSON.parse(x.responseText).cookie || "none");',
+    { url: `${here}/page.html`, network },
+  );
+  assert.equal(await p.until('sent|'), 'none');
+});
+
 test('the network’s own headers go with it, and a body as a page wrote it', async (t) => {
   const url = await server(t);
   const network = new HtmlNetwork({ userAgent: 'TestAgent/1' });

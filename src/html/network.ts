@@ -58,7 +58,7 @@ import {
   sniffDocumentEncoding,
   sniffXmlEncoding,
 } from './encoding.js';
-import type { CookieJar } from './cookies.js';
+import type { CookieJar, CookieJarOptions } from './cookies.js';
 import type { HtmlClientHints, HtmlClientHintValues } from './client-hints.js';
 import { NetworkErrorLog } from './network-error-logging.js';
 import type { NetworkOutcome } from './network-error-logging.js';
@@ -439,6 +439,8 @@ export interface HtmlSyncNetwork {
   cookies: CookieJar | null;
   /** Whether the jar has the Public Suffix List. */
   publicSuffix: boolean;
+  /** What else the jar there is made with (`CookieJar.policy`). */
+  jar?: Partial<CookieJarOptions>;
   /** A module to import on that thread first. */
   setup?: string;
 }
@@ -1381,6 +1383,7 @@ export class HtmlNetwork {
       },
       cookies: this._cookies,
       publicSuffix: this._cookies?.hasPublicSuffix ?? false,
+      ...(this._cookies && { jar: this._cookies.policy }),
       ...(this._threadSetup && { setup: this._threadSetup }),
     };
   }

@@ -23,7 +23,8 @@ declare const URL: UrlClass;
 
 /** How a cookie is held back from another site's requests (6265bis
  *  5.6.7). `default` is a cookie that named none, which this jar treats
- *  as `none`, as Firefox and Safari do (no "Lax by default"). */
+ *  as `none`, as Firefox and Safari do, or as `lax` where it is told to
+ *  (`CookieJarOptions.laxByDefault`), as Chrome does. */
 export type CookieSameSite = 'strict' | 'lax' | 'none' | 'default';
 
 /** A cookie as a jar keeps it (6265bis 5.7). */
@@ -177,6 +178,11 @@ export interface CookieJarOptions {
    *  another site's image, a frame, a `fetch` — sends and sets cookies. As
    *  6265bis has it, and Chrome by default: true. */
   thirdParty?: boolean;
+  /** Whether a cookie that names no `SameSite` is `Lax` (6265bis 5.6.7.1),
+   *  as Chrome has it, and so neither sent nor set on another site's request
+   *  but a navigation. Chrome's two minutes in which a new one goes with a
+   *  cross-site POST are not kept. Default false, as Firefox and Safari. */
+  laxByDefault?: boolean;
   /** The clock. Default `Date.now`. */
   now?: () => number;
 }
@@ -475,6 +481,7 @@ export class CookieJar implements HtmlDocumentCookies {
   /** Whether another site's request sends and sets cookies, by default
    *  and by the rules `setThirdParty` made, the last that matches first. */
   private _thirdParty: boolean;
+  private readonly _laxByDefault: boolean;
   private _thirdPartyRules: {
     origin: string;
     embedding: string;
@@ -500,12 +507,25 @@ export class CookieJar implements HtmlDocumentCookies {
     this._store = options.store ?? new MemoryCookies();
     this._publicSuffix = options.publicSuffix ?? lastLabel;
     this._thirdParty = options.thirdParty ?? true;
+    this._laxByDefault = options.laxByDefault ?? false;
     this._now = options.now ?? (() => Date.now());
   }
 
   /** Hand the jar the Public Suffix List once it is loaded. */
   set publicSuffix(list: PublicSuffix) {
     this._publicSuffix = list;
+  }
+
+  /** What a copy of it on another thread is made with, besides the list. */
+  get policy(): { thirdParty: boolean; laxByDefault: boolean } {
+    return { thirdParty: this._thirdParty, laxByDefault: this._laxByDefault };
+  }
+
+  /** How a cookie is held to other sites' requests: what it says, or what
+   *  one that says nothing is. */
+  private _enforced(cookie: HtmlCookie): 'strict' | 'lax' | 'none' {
+    if (cookie.sameSite !== 'default') return cookie.sameSite;
+    return this._laxByDefault ? 'lax' : 'none';
   }
 
   /** Whether it was handed anything but the default: what a copy of it on
@@ -849,11 +869,9 @@ export class CookieJar implements HtmlDocumentCookies {
       return null;
     }
     // a cookie held back from other sites is not set by one, but by a
-    // top-level navigation (a `default` one is `none`'s here)
-    const restricted =
-      cookie.sameSite === 'strict' || cookie.sameSite === 'lax';
+    // top-level navigation
     if (
-      restricted &&
+      this._enforced(cookie) !== 'none' &&
       !context.sameSite &&
       (!context.http || !context.topLevel)
     ) {
@@ -982,9 +1000,10 @@ export class CookieJar implements HtmlDocumentCookies {
     if (c.secure && !target.secure) return false;
     if (c.httpOnly && !context.http) return false;
     if (!context.sameSite) {
-      if (c.sameSite === 'strict') return false;
+      const held = this._enforced(c);
+      if (held === 'strict') return false;
       if (
-        c.sameSite === 'lax' &&
+        held === 'lax' &&
         !(context.http && context.topLevel && SAFE_METHODS.has(method))
       ) {
         return false;

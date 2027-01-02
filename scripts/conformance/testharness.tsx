@@ -2694,7 +2694,8 @@ async function render(
   lastWorkers?.dispose();
   const serviceWorkers = new HtmlServiceWorkers();
   lastWorkers = serviceWorkers;
-  const cookies = new CookieJar();
+  // a cookie that names no `SameSite` is Lax, as WPT's cookies/samesite has it
+  const cookies = new CookieJar({ laxByDefault: true });
   const storage = testStorage();
   const network = new HtmlNetwork({
     connectTimeout: 2500,
@@ -2946,7 +2947,8 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
   lastWorkers?.dispose();
   const serviceWorkers = new HtmlServiceWorkers();
   lastWorkers = serviceWorkers;
-  const cookies = new CookieJar();
+  // a cookie that names no `SameSite` is Lax, as WPT's cookies/samesite has it
+  const cookies = new CookieJar({ laxByDefault: true });
   const storage = testStorage();
   const network = new HtmlNetwork({
     connectTimeout: 2500,
