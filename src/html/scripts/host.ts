@@ -6363,7 +6363,7 @@ export class DomHost {
   private _keptFocus: Element | null = null;
   /** The document in the back-forward cache let go of, with the page it is
    *  in (`ScriptRunner._letGo`): what it holds another asked about. */
-  letGo: (() => void) | null = null;
+  letGo: ((reason?: string) => void) | null = null;
   /** Where a script with a source, or a module, that a page's script put
    *  in is handed as it goes in (`ScriptRunner.add`), so the scripts that
    *  run in order run in the order they went in (`_prepareScript`). */
@@ -21965,7 +21965,7 @@ export class DomHost {
           id: Number(a),
           tell: this._channelTold,
           frozen: () => !!this.entries?.frozen,
-          evict: () => this.letGo?.(),
+          evict: () => this.letGo?.('broadcastchannel-message'),
         };
         this._channels.set(Number(a), { key, end });
         // a worker's channels are its page process's (`HostSeams.broadcast`),

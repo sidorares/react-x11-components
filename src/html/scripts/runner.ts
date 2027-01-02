@@ -904,7 +904,7 @@ export class ScriptRunner {
     this.host.entries = this.engine;
     this.host.watchFrames = () => this.noteFrames(true);
     registerEntries(this.engine, this.host, incumbentEngine);
-    this.host.letGo = () => this._letGo();
+    this.host.letGo = (reason) => this._letGo(reason);
     // a kept document's timers wait what they had left once it is shown
     this.engine.onThaw = () => this.host.resumeTimers();
     this.host.scriptConnected = (request) => this.add(request);
@@ -2986,8 +2986,17 @@ export class ScriptRunner {
     if (masked || (!reasons.length && !children.some(said))) {
       reasons.push('masked');
     }
-    return { url: top.url, src: null, id: null, name: null, reasons, children };
+    return (this._notRestoredSaid = {
+      url: top.url,
+      src: null,
+      id: null,
+      name: null,
+      reasons,
+      children,
+    });
   }
+  /** What the session was last told of why, which it keeps. */
+  private _notRestoredSaid: NotRestored | null = null;
 
   /** Whether this document or a frame's in a realm of its own has a
    *  WebSocket open. */
@@ -3054,8 +3063,10 @@ export class ScriptRunner {
   /** Something a frozen document cannot go on with came to it: it goes, as
    *  one the cache drops, with the page it is in, which a frame's document
    *  is kept as a part of. It is told nothing (`dispose`). */
-  private _letGo(): void {
+  private _letGo(reason?: string): void {
     const top = this.topmost;
+    // what its entry says once it is loaded again, if that has a name
+    if (reason && top._notRestoredSaid) top._notRestoredSaid.reasons = [reason];
     queueMicrotask(() => top.dispose());
   }
 
