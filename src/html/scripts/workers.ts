@@ -229,6 +229,8 @@ export interface WorkerThreadData {
   deviceMemory: number | null;
   /** Whether the page can tell whether its user is there. */
   tellsIdle: boolean;
+  /** The detectors its page's host has (`HtmlShapes`). */
+  shapes: string[];
   /** Whether the page has a GPU, which the thread may open one of its own
    *  on (`gpuWebGL`): its contexts then draw here, where the page's thread
    *  is not held up by a glass panel's frames. */
@@ -273,6 +275,13 @@ export type FromWorker =
   | { kind: 'pressure'; id: number; stop: true }
   /** A worker's idle detector, and one that stopped. */
   | { kind: 'idle'; id: number; threshold: number | null }
+  | {
+      kind: 'shapes';
+      id: number;
+      of: 'faces' | 'barcodes' | 'text';
+      ask: 'detect' | 'formats' | 'ready';
+      given: unknown[];
+    }
   | { kind: 'badge'; badge: number | 'flag' | null }
   /** A blob URL the worker made, with what it names, or revoked. */
   | { kind: 'blob'; url: string; type?: string; base64?: string }
@@ -343,6 +352,7 @@ export type ToWorker =
   | { kind: 'pressure'; id: number; state: string; time: number }
   /** Whether the user is there, for one of its idle detectors. */
   | { kind: 'idle'; id: number; state: HtmlIdleState }
+  | { kind: 'shapes'; id: number; found?: unknown; failed?: string }
   /** What a codec of the platform's came to (`CodecRelay`). */
   | { kind: 'codec'; id: number; said: string; what: unknown }
   /** What another channel of the worker's channel's posted. */
@@ -944,6 +954,7 @@ export class PageWorkers implements PageWorkersLike {
       notifies: !!this._seams.notifications,
       deviceMemory: this._seams.deviceMemory ?? null,
       tellsIdle: !!this._seams.devices?.idle,
+      shapes: Object.keys(this._seams.devices?.shapes ?? {}),
       gpu: !!this._seams.webgl,
       webnn: mlInit(this._seams.webnn),
       gpuLock: gpuLockBuffer(),
@@ -2021,6 +2032,30 @@ export class PageWorkers implements PageWorkersLike {
           } satisfies ToWorker);
         });
         if (stop) running.idle.set(m.id, stop);
+        return;
+      }
+      case 'shapes': {
+        const on = this._seams.devices?.shapes?.[m.of] as
+          | Record<
+              string,
+              ((...given: unknown[]) => Promise<unknown>) | undefined
+            >
+          | undefined;
+        const answer = (said: { found?: unknown; failed?: string }) => {
+          if (this._running.get(id) !== running) return;
+          running.thread.postMessage({
+            kind: 'shapes',
+            id: m.id,
+            ...said,
+          } satisfies ToWorker);
+        };
+        // a detector with no `ready` is
+        Promise.resolve()
+          .then(() => (on?.[m.ask] ? on[m.ask]!.call(on, ...m.given) : !!on))
+          .then(
+            (found) => answer({ found }),
+            (error) => answer({ failed: String(error) }),
+          );
         return;
       }
       case 'badge':

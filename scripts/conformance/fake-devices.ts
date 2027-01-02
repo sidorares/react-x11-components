@@ -15,6 +15,8 @@ import type {
   HtmlDevices,
   HtmlIdleState,
   HtmlLocalFont,
+  HtmlShapeImage,
+  HtmlShapes,
   HtmlUsbDevice,
   HtmlUsbDeviceDescriptor,
   HtmlUsbRequest,
@@ -25,7 +27,8 @@ import { FakeUsb } from '../../test/fake-usb.js';
 export const FAKE = '\u0001FAKE';
 
 /** The tests whose mocks are here, by their directory. */
-const MOCKED = /^\/(?:battery-status|idle-detection|contacts|managed|webusb)\//;
+const MOCKED =
+  /^\/(?:battery-status|idle-detection|contacts|managed|webusb|shape-detection)\//;
 
 const SAY = `const say = (o) => console.log(${JSON.stringify(FAKE)} + JSON.stringify(o));`;
 
@@ -76,6 +79,56 @@ const MOCKS: Record<string, string> = {
         }))).then((contacts) => say({ contacts }));
       }
     };`,
+  // each detector's mock, whose answers are the ones Chromium's have: what the
+  // page's detector was handed is told to the page as its mock waits for it
+  ...Object.fromEntries(
+    (
+      [
+        ['mock-facedetection.js', 'faces', 'FaceDetection', 'Provider'],
+        [
+          'mock-barcodedetection.js',
+          'barcodes',
+          'BarcodeDetection',
+          'Provider',
+        ],
+        ['mock-textdetection.js', 'text', 'TextDetection', ''],
+      ] as const
+    ).map(([file, kind, name, suffix]) => [
+      file,
+      `${SAY}
+    self.${name}Test = (() => {
+      let mock = null;
+      class Mock {
+        ask = null;
+        getFrameData() { return this.ask.pixels; }
+        getMaxDetectedFaces() { return this.ask.options.maxDetectedFaces; }
+        getFastMode() { return this.ask.options.fastMode; }
+        getFormats() { return this.ask.options.formats; }
+        setIsReady(ready) { say({ shapes: '${kind}', ready }); }
+        simulateNoImplementation() { say({ shapes: '${kind}', none: true }); }
+      }
+      (async () => {
+        for (;;) {
+          const r = await fetch('/__testdriver__/shapes-${kind}', { method: 'POST', body: '{}' });
+          const ask = await r.json();
+          const bytes = Uint8Array.from(atob(ask.data), (c) => c.charCodeAt(0));
+          ask.pixels = new Uint32Array(bytes.buffer);
+          if (mock) mock.ask = ask;
+          say({ shapes: '${kind}', answered: ask.id });
+        }
+      })().catch(() => {});
+      return class {
+        async initialize() { mock = new Mock(); say({ shapes: '${kind}', mocked: true }); }
+        async reset() {
+          mock = null;
+          say({ shapes: '${kind}', mocked: false });
+          await new Promise((go) => setTimeout(go, 0));
+        }
+        Mock${name}${suffix}() { return mock; }
+      };
+    })();`,
+    ]),
+  ),
   // WebUSB's test API (https://wicg.github.io/webusb/test/), whose devices
   // are the runner's: a chooser and a closed connection are told to the page
   // as it asks for the next
@@ -305,9 +358,152 @@ class RunnerUsb extends FakeUsb {
   }
 }
 
+type ShapeKind = 'faces' | 'barcodes' | 'text';
+
+const box = (at: number, size: number) => ({
+  boundingBox: { x: at, y: at, width: size, height: size },
+});
+const textAt = (rawValue: string, at: number, size: number) => ({
+  rawValue,
+  ...box(at, size),
+  cornerPoints: [
+    { x: at, y: at },
+    { x: at + size, y: at },
+    { x: at + size, y: at + size },
+    { x: at, y: at + size },
+  ],
+});
+const at = (...xy: [number, number][]) => xy.map(([x, y]) => ({ x, y }));
+
+/** What Chromium's mocks find in any picture. */
+const FOUND = {
+  faces: [
+    {
+      ...box(1, 100),
+      landmarks: [
+        { type: 'eye', locations: at([4, 5]) },
+        {
+          type: 'eye',
+          locations: at(
+            [4, 5],
+            [5, 4],
+            [6, 3],
+            [7, 4],
+            [8, 5],
+            [7, 6],
+            [6, 7],
+            [5, 6],
+          ),
+        },
+      ],
+    },
+    {
+      ...box(2, 200),
+      landmarks: [
+        { type: 'nose', locations: at([100, 50]) },
+        {
+          type: 'nose',
+          locations: at(
+            [80, 50],
+            [70, 60],
+            [60, 70],
+            [70, 60],
+            [80, 70],
+            [90, 80],
+            [100, 70],
+            [90, 60],
+            [80, 50],
+          ),
+        },
+      ],
+    },
+    { ...box(3, 300), landmarks: [] },
+  ],
+  barcodes: [
+    { ...textAt('cats', 1, 100), format: 'qr_code' },
+    { ...textAt('dogs', 2, 50), format: 'code_128' },
+  ],
+  text: [textAt('cats', 1, 100), textAt('dogs', 2, 50)],
+};
+
+/** The detectors of a test: nothing found, but where its mock is on. */
+class FakeShapes {
+  private readonly _mocked = new Set<ShapeKind>();
+  private _none = false;
+  private _ready = true;
+  private _next = 1;
+  private readonly _asked = new Map<number, () => void>();
+  private readonly _events = new Map<ShapeKind, object[]>();
+  private readonly _waiting = new Map<ShapeKind, (event: object) => void>();
+
+  said(said: {
+    shapes: ShapeKind;
+    mocked?: boolean;
+    none?: boolean;
+    ready?: boolean;
+    answered?: number;
+  }): void {
+    if (said.answered !== undefined) this._asked.get(said.answered)?.();
+    if (said.none) this._none = true;
+    if (said.ready !== undefined) this._ready = said.ready;
+    if (said.mocked === undefined) return;
+    this._none = false;
+    this._ready = true;
+    if (said.mocked) this._mocked.add(said.shapes);
+    else this._mocked.delete(said.shapes);
+  }
+
+  /** The next picture a detector is handed, for its mock. */
+  nextAsk(kind: ShapeKind): Promise<object> {
+    const event = this._events.get(kind)?.shift();
+    if (event) return Promise.resolve(event);
+    return new Promise((resolve) => this._waiting.set(kind, resolve));
+  }
+
+  private async _detect<K extends ShapeKind>(
+    kind: K,
+    image: HtmlShapeImage,
+    options?: unknown,
+  ): Promise<never> {
+    if (!this._mocked.has(kind)) return [] as never;
+    const id = this._next++;
+    const event = {
+      id,
+      options,
+      data: Buffer.from(image.data).toString('base64'),
+    };
+    const waiting = this._waiting.get(kind);
+    if (waiting) {
+      this._waiting.delete(kind);
+      waiting(event);
+    } else {
+      this._events.set(kind, [...(this._events.get(kind) ?? []), event]);
+    }
+    await new Promise<void>((go) => this._asked.set(id, go));
+    this._asked.delete(id);
+    return FOUND[kind] as never;
+  }
+
+  readonly shapes: HtmlShapes = {
+    faces: {
+      detect: (image, options) => this._detect('faces', image, options),
+    },
+    barcodes: {
+      formats: async () =>
+        this._none ? [] : ['aztec', 'data_matrix', 'qr_code'],
+      detect: (image, options) => this._detect('barcodes', image, options),
+    },
+    text: {
+      ready: async () => this._ready,
+      detect: (image) => this._detect('text', image),
+    },
+  };
+}
+
 /** The machine one test is shown on. */
 export class FakeDevices {
   readonly usb = new RunnerUsb();
+  readonly shapes = new FakeShapes();
 
   private _battery: HtmlBatteryStatus | null = null;
   private _idle: 'here' | 'mocked' = 'here';
@@ -343,8 +539,11 @@ export class FakeDevices {
             icon?: { type: string; b: string }[];
           })[];
       managed?: Record<string, unknown> | null;
+      shapes?: ShapeKind;
     };
-    if (said.usb !== undefined) {
+    if (said.shapes !== undefined) {
+      this.shapes.said(said as Parameters<FakeShapes['said']>[0]);
+    } else if (said.usb !== undefined) {
       void this.usb.said(said as Parameters<RunnerUsb['said']>[0]);
     } else if (said.battery !== undefined) {
       this._battery = said.battery;
@@ -379,8 +578,15 @@ export class FakeDevices {
 
   readonly devices: Pick<
     HtmlDevices,
-    'battery' | 'idle' | 'fonts' | 'eyeDropper' | 'contacts' | 'managed'
+    | 'battery'
+    | 'idle'
+    | 'fonts'
+    | 'eyeDropper'
+    | 'contacts'
+    | 'managed'
+    | 'shapes'
   > = {
+    shapes: this.shapes.shapes,
     battery: () => this._battery,
     // the user who runs a test is there, but where one makes up another
     idle: {

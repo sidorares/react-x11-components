@@ -20180,6 +20180,11 @@ export class DomHost {
       function (op, a, b, c, d) {
         const el = this._node(a) as Element;
         if (b === 'clean') return this._imageClean(el);
+        // an image that is in, and of no size
+        if (b === 'empty') {
+          const state = this._imageDrawn(el)?.imageState?.(el);
+          return !!state?.available && !(state.width && state.height);
+        }
         // what "update the image data" selects now, as its microtask runs
         if (b === 'selected') {
           return this._imageDrawn(el)?.imageSelected?.(el) ?? '';
@@ -32695,6 +32700,7 @@ export class DomHost {
       (!this.originless && this._origin() === originOf(this.top)),
     origin: () => this._origin(),
     base64: base64Of,
+    bytes: bytesOf,
     tell: (message) => {
       if (!this._disposed) this.entries?.call('__machine', message);
     },

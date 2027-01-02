@@ -437,3 +437,66 @@ test('an interface is made as it is first read, and is a property from then on',
   assert.equal(await shown.until('same'), 'true true true true');
   assert.equal(await shown.until('frame'), 'true false true true');
 });
+
+test('a page’s detectors are there only where the host has one, and are handed a picture’s pixels', async () => {
+  const asked: unknown[] = [];
+  const shown = await page(
+    `(async () => {
+    log('there', typeof FaceDetector, typeof BarcodeDetector, typeof TextDetector);
+    log('formats', await BarcodeDetector.getSupportedFormats());
+    var canvas = document.createElement('canvas');
+    canvas.width = 2; canvas.height = 1;
+    var x = canvas.getContext('2d');
+    x.fillStyle = '#00ff00'; x.fillRect(0, 0, 2, 1);
+    var found = await new BarcodeDetector({ formats: ['qr_code'] }).detect(canvas);
+    log('found', found.length, found[0].rawValue, found[0].format, found[0].cornerPoints.length,
+      found[0].boundingBox instanceof DOMRectReadOnly, found[0].boundingBox.right);
+    canvas.width = 0;
+    log('no size', (await new BarcodeDetector().detect(canvas)).length);
+    function threw(f) { try { f(); return 'none'; } catch (e) { return e.name; } }
+    log('threw', threw(function () { new BarcodeDetector({ formats: [] }); }),
+      threw(function () { new BarcodeDetector({ formats: ['unknown'] }); }),
+      await TextDetector.create().catch(function (e) { return e.name; }),
+      await new TextDetector().detect({}).catch(function (e) { return e.name; }),
+      await new TextDetector().detect(new Blob(['x'])).catch(function (e) { return e.name; }),
+      'value' in Object.getOwnPropertyDescriptor(window, 'TextDetector'));
+    })();
+    `,
+    {
+      devices: {
+        shapes: {
+          barcodes: {
+            formats: async () => ['qr_code', 'unknown', 'of_ours'],
+            detect: async (image, options) => {
+              asked.push([image.width, image.height, [...image.data], options]);
+              return [
+                {
+                  rawValue: 'hello',
+                  format: 'qr_code',
+                  boundingBox: { x: 1, y: 2, width: 3, height: 4 },
+                  cornerPoints: [{ x: 1, y: 2 }],
+                },
+              ];
+            },
+          },
+          text: { ready: async () => false, detect: async () => [] },
+        },
+      },
+    },
+  );
+  for (const [name, said] of [
+    ['there', 'undefined function function'],
+    ['formats', 'qr_code'],
+    ['found', '1 hello qr_code 1 true 4'],
+    ['no size', '0'],
+    [
+      'threw',
+      'TypeError TypeError NotSupportedError TypeError NotSupportedError true',
+    ],
+  ]) {
+    assert.equal(await shown.until(name), said);
+  }
+  assert.deepEqual(asked, [
+    [2, 1, [0, 255, 0, 255, 0, 255, 0, 255], { formats: ['qr_code'] }],
+  ]);
+});
