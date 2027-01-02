@@ -1485,6 +1485,7 @@ type PseudoElement =
   | 'scrollbar'
   | 'slider-thumb'
   | 'slider-track'
+  | 'spin-button'
   | 'file-selector-button'
   | 'backdrop'
   | 'cue'
@@ -1537,7 +1538,11 @@ const NESTED_PSEUDOS: ReadonlySet<string> = new Set<NestedPseudo>([
 /** The pseudo-elements a widget is told of, and not a box of the document's
  *  (`Cascade.partStyle`). */
 export type WidgetPart =
-  'placeholder' | 'slider-thumb' | 'slider-track' | 'file-selector-button';
+  | 'placeholder'
+  | 'slider-thumb'
+  | 'slider-track'
+  | 'spin-button'
+  | 'file-selector-button';
 
 /** A widget's part's style (`Cascade._widgetPart`), and what it was worked
  *  out from. */
@@ -1565,7 +1570,7 @@ function highlightTarget(name: string): PseudoTarget {
  *  `::-webkit-slider-runnable-track` are a range's, which only Chrome's and
  *  Safari's names reach, and every page that draws one writes. */
 const PSEUDO_ELEMENT =
-  /::?(before|after|first-letter|first-line)$|::(marker|selection|placeholder|file-selector-button|backdrop|cue|details-content|checkmark|picker-icon|picker\(\s*select\s*\)|column|target-text|spelling-error|grammar-error|-webkit-input-placeholder|-webkit-file-upload-button|-webkit-scrollbar|-webkit-slider-thumb|-webkit-slider-runnable-track)$|::highlight\(\s*((?:\\[0-9a-fA-F]{1,6}[ \t\n\r\f]?|\\[^\n\r\f]|[^\s()\\])+)\s*\)$|::scroll-button\(\s*([a-zA-Z*-]+)\s*\)((?::(?:enabled|disabled|focus-visible|focus|hover|active)|:(?:is|where|not)\(\s*:(?:enabled|disabled|focus-visible|focus|hover|active)\s*\))*)$|::scroll-marker((?::(?:target-(?:current|before|after)|focus-visible|focus-within|focus|hover|active)|:(?:is|where|not)\(\s*:(?:target-(?:current|before|after)|focus-visible|focus-within|focus|hover|active)\s*\))*)$|::scroll-marker-group((?::(?:focus-within|hover|active)|:(?:is|where|not)\(\s*:(?:focus-within|hover|active)\s*\))*)$/i;
+  /::?(before|after|first-letter|first-line)$|::(marker|selection|placeholder|file-selector-button|backdrop|cue|details-content|checkmark|picker-icon|picker\(\s*select\s*\)|column|target-text|spelling-error|grammar-error|-webkit-input-placeholder|-webkit-file-upload-button|-webkit-scrollbar|-webkit-slider-thumb|-webkit-slider-runnable-track|-webkit-inner-spin-button)$|::highlight\(\s*((?:\\[0-9a-fA-F]{1,6}[ \t\n\r\f]?|\\[^\n\r\f]|[^\s()\\])+)\s*\)$|::scroll-button\(\s*([a-zA-Z*-]+)\s*\)((?::(?:enabled|disabled|focus-visible|focus|hover|active)|:(?:is|where|not)\(\s*:(?:enabled|disabled|focus-visible|focus|hover|active)\s*\))*)$|::scroll-marker((?::(?:target-(?:current|before|after)|focus-visible|focus-within|focus|hover|active)|:(?:is|where|not)\(\s*:(?:target-(?:current|before|after)|focus-visible|focus-within|focus|hover|active)\s*\))*)$|::scroll-marker-group((?::(?:focus-within|hover|active)|:(?:is|where|not)\(\s*:(?:focus-within|hover|active)\s*\))*)$/i;
 
 /**
  * The rules a `::scroll-button()` rule is filed as, by direction: its rule
@@ -1675,6 +1680,7 @@ const VENDOR_PSEUDO_ELEMENTS: Readonly<Record<string, PseudoElement>> = {
   '-webkit-scrollbar': 'scrollbar',
   '-webkit-slider-thumb': 'slider-thumb',
   '-webkit-slider-runnable-track': 'slider-track',
+  '-webkit-inner-spin-button': 'spin-button',
 };
 
 /**
@@ -6692,6 +6698,7 @@ export class Cascade {
     scrollbar: new RuleIndex(true),
     'slider-thumb': new RuleIndex(true),
     'slider-track': new RuleIndex(true),
+    'spin-button': new RuleIndex(true),
     'file-selector-button': new RuleIndex(true),
     backdrop: new RuleIndex(true),
     cue: new RuleIndex(true),
@@ -13426,7 +13433,8 @@ export class Cascade {
 
   /**
    * A range's `::-webkit-slider-thumb` or `::-webkit-slider-runnable-track`
-   * style, or a file input's `::file-selector-button`, as `placeholderStyle`
+   * style, a number field's `::-webkit-inner-spin-button`, or a file input's
+   * `::file-selector-button`, as `placeholderStyle`
    * is a field's hint's, or null where no rule reaches it. Its parent here
    * is the control, where Blink has the track and a box between them:
    * neither takes anything a page sets on them that the range would not
@@ -13526,6 +13534,7 @@ export class Cascade {
     placeholder: new WeakMap<Element, KeptPart>(),
     'slider-thumb': new WeakMap<Element, KeptPart>(),
     'slider-track': new WeakMap<Element, KeptPart>(),
+    'spin-button': new WeakMap<Element, KeptPart>(),
     'file-selector-button': new WeakMap<Element, KeptPart>(),
   };
 

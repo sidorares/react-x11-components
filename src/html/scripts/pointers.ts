@@ -199,6 +199,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     /** Whether the finger's move now under way was told as a `touchmove`
      *  already (`touchMoved`). */
     touchMoveTold: boolean;
+    slopFrom: [number, number] | null;
     /** Where the move a drag set out with was told (`dragStarts`). */
     moveTold: [number, number] | null;
     /** The element the mouse is locked to (Pointer Lock 2), or null. */
@@ -224,6 +225,8 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     touchTarget: null,
     tapCancelled: false,
     touchMoveTold: false,
+    // where a finger was pressed, until it has gone past the touch slop
+    slopFrom: null,
     moveTold: null,
     lock: null,
     lastAt: null,
@@ -327,7 +330,8 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     isPrimary: true,
     width: (state.touch && state.contact?.width) || 1,
     height: (state.touch && state.contact?.height) || 1,
-    persistentDeviceId: 1,
+    // the mouse's is 1, and no backend says which device a finger's is of
+    persistentDeviceId: state.touch ? 0 : 1,
     // a mouse's is half with a button held and none without (4.1.3), and a
     // finger's what the backend says of it while it is down
     pressure: buttons
@@ -713,6 +717,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
       const go = tell(to, atPointer('pointerdown', at, undefined));
       state.quiet = !go;
       state.touchTarget = to;
+      state.slopFrom = [at.init.clientX, at.init.clientY];
       const touchGo = touchEvent('touchstart', at, true);
       if (!touchGo) state.quiet = state.tapCancelled = true;
       lightDismiss('pointerdown', to, at.init.clientX, at.init.clientY);
@@ -751,7 +756,10 @@ export function installPointers(deps: PointerDeps): PointerInternals {
       return go;
     }
     setOver(MOUSE, target, at);
-    dispatch(target, atMouse(MouseEvent, 'mousemove', at, { button: 0 }));
+    dispatch(
+      target,
+      atMouse(MouseEvent, 'mousemove', at, { button: 0, detail: 0 }),
+    );
     const pressAt = pointAt(
       { ...e, type: 'mousedown', buttons: 1 },
       mods,
@@ -885,6 +893,16 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     event._samples = samplesOf(e, at, event, 'pointermove', by);
     const go = dispatch(hit, event);
     if (touch) {
+      // a finger that has hardly moved, a tenth of an inch, may be a tap yet,
+      // so its `touchmove` is kept back, and never its `pointermove`; past
+      // it, every move is told. Less than what it takes to pan, since a page
+      // may keep the finger by the move that would
+      const from = state.slopFrom;
+      if (from) {
+        const { clientX, clientY } = at.init;
+        if (Math.hypot(clientX - from[0], clientY - from[1]) < 9.6) return go;
+        state.slopFrom = null;
+      }
       const told = state.touchMoveTold;
       state.touchMoveTold = false;
       return (told || touchEvent('touchmove', at, true)) && go;
@@ -953,6 +971,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
       inDocumentOf(target);
       const at = pointAt({ ...(e as Any), button: 0 }, mods);
       state.touchMoveTold = true;
+      state.slopFrom = null;
       return touchEvent('touchmove', at, true);
     },
     tapKept: () => {

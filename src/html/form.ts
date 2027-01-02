@@ -1151,6 +1151,42 @@ function attributeNumber(
   return text === undefined ? null : fieldNumber(type, text.trim());
 }
 
+/**
+ * What a number field holds a step up or down from here (HTML 4.10.5.4's
+ * `stepUp()`), or null where there is none: to the next value its step
+ * allows, from its `min` or its `value` attribute, and no further than its
+ * limits.
+ */
+export function steppedNumber(el: Element, up: boolean): string | null {
+  const written = attr(el, 'step')?.trim();
+  const asked = written && FLOAT.test(written) ? Number(written) : 0;
+  const step = asked > 0 ? asked : 1;
+  const min = attributeNumber(el, 'min', 'number');
+  const max = attributeNumber(el, 'max', 'number');
+  const base = min ?? attributeNumber(el, 'value', 'number') ?? 0;
+  const now = fieldNumber('number', controlValue(el, typedText)) ?? 0;
+  const places = (n: number): number => {
+    const [mantissa, exponent] = String(n).split('e');
+    return Math.max(
+      0,
+      (mantissa.split('.')[1]?.length ?? 0) - Number(exponent ?? 0),
+    );
+  };
+  const digits = Math.min(20, Math.max(places(step), places(base)));
+  const at = (now - base) / step;
+  const whole = Math.round(at);
+  const on = Math.abs(at - whole) < 1e-9;
+  const to = on ? whole + (up ? 1 : -1) : up ? Math.ceil(at) : Math.floor(at);
+  let next = Number((base + to * step).toFixed(digits));
+  if (min !== null && next < min) next = min;
+  if (max !== null && next > max) {
+    next = Number(
+      (base + Math.floor((max - base) / step + 1e-9) * step).toFixed(digits),
+    );
+  }
+  return (up ? next > now : next < now) ? String(next) : null;
+}
+
 /** What an `<input type=range>` runs over (HTML 4.10.5.1.13). */
 export interface RangeLine {
   min: number;

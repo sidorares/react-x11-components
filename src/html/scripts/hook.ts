@@ -174,6 +174,7 @@ export interface ScriptProps {
   mediaEvent?: MediaEventHandler;
   /** A press in a media element's bar: true where the engine does it. */
   mediaControl?: (element: Element, action: MediaAction) => boolean;
+  stepField?: (element: Element, up: boolean) => boolean;
   /** `<Html>`'s `canvasImage`: what a page's script drew on a canvas. */
   canvasImage?: (element: Element) => unknown | null;
   /** `<Html>`'s `paint()` images (`DomHost.paintImage`). */
@@ -981,6 +982,11 @@ export function useScripts(
       runner.current?.mediaControl(element, action) ?? false,
     [],
   );
+  const stepField = useCallback(
+    (element: Element, up: boolean) =>
+      runner.current?.stepField(element, up) ?? false,
+    [],
+  );
   const getRunner = useCallback(() => runner.current, []);
 
   // the engine, fetched the first time scripts are on; what the document
@@ -1097,6 +1103,7 @@ export function useScripts(
     headerLink,
     mediaEvent,
     mediaControl,
+    stepField,
     canvasContent: latest.current.htmlInCanvas === true,
     canvasImage,
     paintImage,

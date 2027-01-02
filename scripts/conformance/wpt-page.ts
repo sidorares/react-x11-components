@@ -136,7 +136,19 @@ export const DRIVER = `(function () {
     if (doc && el === doc.documentElement) {
       var active = doc.activeElement;
       if (active && active !== doc.body && active.blur) active.blur();
-    } else if (el && el.focus) el.focus();
+    } else if (el && el.focus) {
+      // and an editing host that did not have the focus takes its caret after
+      // what it holds ("set the text insertion caret")
+      var fresh = el.isContentEditable && el.getRootNode().activeElement !== el;
+      el.focus();
+      if (fresh && el.hasAttribute('contenteditable')) {
+        var sel = doc.getSelection();
+        var last = el;
+        while (last.lastChild) last = last.lastChild;
+        if (last.nodeType === 3) sel.collapse(last, last.data.length);
+        else { sel.selectAllChildren(el); if (sel.rangeCount) sel.collapseToEnd(); }
+      }
+    }
     // a modifier in the keys is held for the rest of them, as WebDriver's
     // Element Send Keys has it
     var seq = [], held = [];
