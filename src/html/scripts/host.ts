@@ -10822,15 +10822,9 @@ export class DomHost {
     this._wakeLetGo();
     this._xr.letGo();
     // and what it asked of its user, which it hears as it is shown again
-    for (const [id, stop] of [...this._asked]) {
-      stop();
-      this.entries?.call('__webauthn', [
-        id,
-        JSON.stringify({
-          error: 'AbortError',
-          message: 'The document went into the back-forward cache.',
-        }),
-      ]);
+    for (const [id, asked] of [...this._asked]) {
+      asked.stop();
+      this._askAborted(id, 'The document went into the back-forward cache.');
     }
   }
 
@@ -27864,6 +27858,7 @@ export class DomHost {
    *  documents unload, at the end of the task that took them out. */
   private _framesLeft(): void {
     this._framesGone = false;
+    if (this._asked.size) this._askedGone();
     for (const frame of [...this._framesShown]) {
       if (!this._loadsFrame(frame))
         this._unloadFrameDocument(frame, { gone: true });
@@ -32631,7 +32626,7 @@ export class DomHost {
     }
     if (what === 'cancel') {
       this._ceremonies.delete(Number(a));
-      this._asked.get(Number(a))?.();
+      this._asked.get(Number(a))?.stop();
       return null;
     }
     if (what === 'signal') {
@@ -32686,7 +32681,24 @@ export class DomHost {
   }
   /** What is asked of the user's wallet or messages, by the realm's number,
    *  and how to give it up. */
-  private readonly _asked = new Map<number, () => void>();
+  private readonly _asked = new Map<
+    number,
+    { active(): boolean; stop(): void }
+  >();
+  /** What a document that has gone asked is given up, and its page told. */
+  private _askedGone(): void {
+    for (const [id, asked] of [...this._asked]) {
+      if (this._disposed || asked.active()) continue;
+      asked.stop();
+      this._askAborted(id, 'The document is gone.');
+    }
+  }
+  private _askAborted(id: number, message: string): void {
+    this.entries?.call('__webauthn', [
+      id,
+      JSON.stringify({ error: 'AbortError', message }),
+    ]);
+  }
   /**
    * A digital credential request, or one for a one-time code, put to the
    * host's seam and its answer told through `__webauthn`. With no seam it
@@ -32719,7 +32731,7 @@ export class DomHost {
         stop.abort();
       },
     };
-    this._asked.set(id, mine.stop);
+    this._asked.set(id, mine);
     if (what === 'digital') {
       // one at a time (Digital Credentials, "prepare credential requests"),
       // but for one whose document has gone, which is given up
@@ -34294,6 +34306,8 @@ export class DomHost {
     const required = this._s.startedRequired.get(frame);
     this._s.startedRequired.delete(frame);
     if (required) this._s.requiredPolicies.set(doc, required);
+    // and what the one before it asked of its user is over
+    if (this._asked.size) setTimeout(() => this._askedGone(), 0);
     const policies = this._startedPolicies.get(frame);
     this._startedPolicies.delete(frame);
     if (policies) this._s.policyContainers.set(doc, policies);

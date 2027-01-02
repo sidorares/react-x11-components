@@ -1385,8 +1385,8 @@ function Tab(props: {
         }
         if (page.headsets.heard(text)) return;
         if (page !== current) return;
-        // a worker's line says which worker it is of first
-        const said = text.startsWith('[worker ')
+        // a worker's line says which worker it is of first, and a frame's
+        const said = /^\[(?:worker|frame) /.test(text)
           ? text.slice(text.indexOf('] ') + 2)
           : text;
         if (said.startsWith(FAKE)) {
