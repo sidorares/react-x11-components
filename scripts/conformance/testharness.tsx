@@ -1250,6 +1250,7 @@ function Tab(props: {
         deviceMemory: () => 8,
         ...page.fake.devices,
         usb: page.fake.usb,
+        bluetooth: page.fake.bluetooth,
         watch: (listener) => {
           page.deviceWatchers.add(listener);
           return () => page.deviceWatchers.delete(listener);
@@ -1929,6 +1930,19 @@ async function driver(
     if (!current) throw new Error('no document');
     return JSON.stringify(await current.fake.usb.nextEvent());
   }
+  if (what === 'bluetooth-event') {
+    if (!current) throw new Error('no document');
+    return JSON.stringify(await current.fake.bluetooth.nextEvent());
+  }
+  if (what === 'bluetooth') {
+    if (!current) throw new Error('no document');
+    const { command, params } = JSON.parse(body ?? '{}') as {
+      command: string;
+      params?: Record<string, unknown>;
+    };
+    current.fake.bluetooth.command(command, params ?? {});
+    return '{}';
+  }
   if (what === 'idle-monitor') {
     if (!current) throw new Error('no document');
     return JSON.stringify({ id: await current.fake.nextMonitor() });
@@ -2303,8 +2317,8 @@ const DRIVER_SAME_SITE = {
   strict: 'Strict',
   lax: 'Lax',
   none: 'None',
-  // what WebDriver says of a cookie that names no policy
-  default: 'None',
+  // one that names no policy is held to `Lax`, and ChromeDriver says so
+  default: 'Lax',
 } as const;
 
 /**
@@ -2705,10 +2719,13 @@ async function render(
   lastWorkers?.dispose();
   const serviceWorkers = new HtmlServiceWorkers();
   lastWorkers = serviceWorkers;
-  const cookies = new CookieJar();
+  // a cookie that names no `SameSite` is Lax, as WPT's cookies/samesite has it
+  const cookies = new CookieJar({ laxByDefault: true });
+  const storage = testStorage();
   const network = new HtmlNetwork({
     connectTimeout: 2500,
     serviceWorkers,
+    storage,
     cookies,
     threadSetup: THREAD_SETUP,
     userAgent: USER_AGENT,
@@ -2733,7 +2750,7 @@ async function render(
     shownWatchers: new Set(),
     notifications: memoryNotifications(),
     clipboard: memoryClipboard(),
-    storage: testStorage(),
+    storage,
     posture: null,
     deviceWatchers: new Set(),
     features: [],
@@ -2955,10 +2972,13 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
   lastWorkers?.dispose();
   const serviceWorkers = new HtmlServiceWorkers();
   lastWorkers = serviceWorkers;
-  const cookies = new CookieJar();
+  // a cookie that names no `SameSite` is Lax, as WPT's cookies/samesite has it
+  const cookies = new CookieJar({ laxByDefault: true });
+  const storage = testStorage();
   const network = new HtmlNetwork({
     connectTimeout: 2500,
     serviceWorkers,
+    storage,
     cookies,
     threadSetup: THREAD_SETUP,
     userAgent: USER_AGENT,
@@ -2984,7 +3004,7 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
     shownWatchers: new Set(),
     notifications: memoryNotifications(),
     clipboard: memoryClipboard(),
-    storage: testStorage(),
+    storage,
     posture: null,
     deviceWatchers: new Set(),
     features: [],
