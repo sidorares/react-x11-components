@@ -374,7 +374,8 @@ when:
     that holds one, make no entry.
 - **Long tasks, element timing and layout shifts**: a `PerformanceObserver`
   hears `longtask`, a task of 50 ms or more of the page's documents, each told
-  by whose it was to it (`self`, `same-origin-descendant`), `element`, the first
+  by whose it was to it (`self`, `same-origin-descendant`) and, where the
+  document the frame is in is of its origin, by the frame's element; `element`, the first
   time an element with an `elementtiming` attribute shows its image or its text,
   and `layout-shift`, how much of the viewport moved from one paint to the next.
   - **Container timing** (`container`): how much of an element with a
@@ -2447,6 +2448,7 @@ them, and to another peer the host can reach.
   the kinds of its live tracks.
   They carry no frames and no samples: what the element plays is the
   platform's player's, which hands the page none.
+  The track of another origin's video is `muted`, as in Chrome.
 - **`ImageCapture` grabs a video track's frame** (MediaStream Image Capture,
   in `src/html/scripts/dom.ts`), a secure context's.
   `grabFrame()` waits for the next frame the track's source hands out, as a
@@ -3695,6 +3697,8 @@ worker's, which its server or its peer would see held.
 A WebSocket of its own is asked about once its `pagehide` is told, so a page
 that closes its sockets there is kept, and hears their `close` once it is
 shown again.
+A document hears `freeze` last of all as it goes into the cache, and `resume`
+first as it is shown again (Page Lifecycle); its `wasDiscarded` is false.
 One that leaves a socket open goes instead, the socket closed with 1001: it
 has heard `pagehide` with `persisted` true and hears no `unload`, as HTML
 has it.
@@ -6719,6 +6723,7 @@ Nothing is made up, and what tells a page of the machine or its user is asked fo
 - **Managed Configuration**: `navigator.managed.getManagedConfiguration()` answers `devices.managed(keys, origin)`, and `NotAllowedError` where nothing manages the origin.
 - **Badging API**: `navigator.setAppBadge()` and `clearAppBadge()`, in a window and any worker, tell `devices.badge` a count, `'flag'` or null, with the origin. They resolve whether or not anything shows one, and a frame of another origin than its page's is refused.
 - **Window Management**: `getScreenDetails()`, behind `window-management`, answers `devices.screens()`, or the one screen the page's `screen` measures. `screen.isExtended` says whether there are more than one without a permission. `requestFullscreen({ screen })` stays on the screen the window is on.
+- **Additional Windowing Controls**: `maximize()`, `minimize()`, `restore()` and `setResizable()` are there and reject with `InvalidStateError`, as in a Chrome tab: they are an installed app's window's.
 - **Input Device Capabilities**: an event of the user's says what made it in `sourceCapabilities`, so a page tells a mouse's event a tap made by its `firesTouchEvents`. A focus event says null.
 - **WebOTP**: `credentials.get({ otp })` resolves with an `OTPCredential` of the code `devices.oneTimeCode(origin, signal)` answers, and rejects with `AbortError` where it answers null.
   With no such seam it waits until its signal aborts it, since no message reaches a page here.
@@ -8185,9 +8190,10 @@ and no name is still an image.
 Not yet: the document itself is one node of core's tree, and of what is in
 it only the mounted focus stops and the widgets are nodes, so an assistive
 technology walking the tree finds the links and controls on screen and not
-the headings around them; `content: … / "alt"`, CSS's alternative text, is
-parsed, draws nothing and reads back after the content, as in Chrome, and is
-in no name yet, nor a `::marker`'s; and `text-transform: full-size-kana` is in the
+the headings around them; `content: … / "alt"`, CSS's alternative text, draws nothing, reads back
+after the content, as in Chrome, and stands in a name for what its `::before`
+or `::after` draws, its counters as they are there, where a `::marker`'s is
+in no name yet; and `text-transform: full-size-kana` is in the
 name as drawn, where browsers leave it out.
 
 ## Events before their defaults
@@ -8407,10 +8413,12 @@ in the order Chromium has it, which is what WPT holds a browser to:
   its `touchend`, this ends it with the `touchcancel`.
   `Touch`, `TouchList` and `TouchEvent` are there, and `ontouchstart` is not,
   as on Chrome on a desktop with no touch screen.
-- No pointer lock is to be had: core has nothing that confines or hides a
-  pointer. `requestPointerLock()` is told as a failure, with a
-  `pointerlockerror` and a rejected promise, and `exitPointerLock()` does
-  nothing.
+- A pointer lock is the page's alone, since core has nothing that confines or
+  hides a pointer: behind a user's gesture every mouse's event goes to the
+  element that has it, with only `movementX` and `movementY` moving.
+  It is let go of as its element leaves the document.
+  `pointerlockchange` and `pointerlockerror` are told at the document and do
+  not bubble.
 
 An event's `target` and `relatedTarget` are retargeted across shadow trees
 and the path goes through a slot, as DOM 2.9 has it, and a listener at a
