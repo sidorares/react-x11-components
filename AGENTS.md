@@ -4565,7 +4565,18 @@ elements a change reaches and all they hold are more than it takes
 above them, a parent before its children, and on below an element only
 where its style moved. A `:root:has(…)` puts the root among what a
 `<script>` put in the `<head>` reaches, and each was a build of the whole
-document on Next.js. Three things are load-bearing. **A
+document on Next.js. And what only redraws is restyled in place however
+many elements it reaches (`onlyRedraws`), elements alike styled once as a
+build styles them (`Cascade.restyleSharing`, over the build's own
+`_styleToShare`): past that limit the first change of a length, the paint
+order or a movement still builds, as does more than a redraw of the `<html>`
+or the `<body>` at any count, but for lengths. Their background and scheme
+are the canvas's, so the whole element is repainted where `canvasPaint`
+moved. So **anything new a `HoverChange` says that a layout or the paint
+order has to follow joins `onlyRedraws`, anything new the canvas is painted
+by joins `canvasPaint`, and anything new that makes a style an element's
+alone is asked in `_styleToShare`**, which a restyle and a build both go by.
+Three things are load-bearing. **A
 pseudo-class css-select knows is in `PSEUDO_READS` with what it reads**:
 one missing there reads nothing, which is right only for one css-select
 refuses, since that drops the rule. **An attribute anything but the
@@ -14261,7 +14272,13 @@ only where the property inherits, so `height: inherit` under a parent whose
 height ran kept the height it started at, after the end too. A frame
 restyles in place up to an eighth of the document, as a viewport restyle
 does (`_makeFrame`): a scroll-driven custom property on a list of 320
-reached every child, and 300 was a rebuild of every box of the page. One
+reached every child, and 300 was a rebuild of every box of the page. Past
+that it goes on in place only where all that runs changes what a paint reads
+(`onlyPaints`), which a fade between two colours is, and elements that had
+one style and fade in step share the one they come to, so what is in them is
+styled once (`restyleSharing`, `alikeDrawn`): **anything new a style notes
+beside its fields that a child reads joins `alikeDrawn`**, as where it is
+heading does (`settledOf`). One
 whose ink is out of the pane, that hands nothing on and that changes only
 what is drawn there (`drawsInPlace`) waits until a scroll brings it back.
 **Out of the pane, not of no area in it**: an empty `<div>`'s ink has

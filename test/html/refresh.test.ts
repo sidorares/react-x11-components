@@ -65,6 +65,8 @@ import {
   view,
   withForeignObjects,
 } from './harness.js';
+import { holdClock } from '../held-clock.js';
+import { animationClock } from '../../src/html/animation-clock.js';
 
 afterEach(cleanup);
 
@@ -188,6 +190,313 @@ metric(
     assert.ok(damage.length > 0 && !damage.includes(el), 'all of it repainted');
     const drawn = await snapshot(result, el);
     assert.strictEqual(bytesApart(drawn, await rebuilt(result, el)), 0);
+  },
+);
+
+/** More elements than a restyle in place takes of a change that is more than
+ *  a redraw. */
+const PAST_THE_CAP = 400;
+
+metric(
+  'a change that only redraws is restyled in place, however many elements it reaches',
+  async () => {
+    const paragraphs = Array.from(
+      { length: PAST_THE_CAP },
+      (_, i) => `<p>Paragraph ${i}</p>`,
+    ).join('');
+    const { result, node } = await render(
+      '<style>body{margin:0} p{margin:0;color:var(--ink,#000000)}' +
+        ' .on p{background:#ffff00} .dark{--ink:#0000ff}</style>' +
+        `<div id="list">${paragraphs}</div>`,
+      300,
+    );
+    const el = view(node);
+    await snapshot(result, el);
+    const list = byId(el, 'list');
+    // by a rule under a class, and by a custom property they all inherit
+    for (const [value, name] of [
+      ['on', 'a class'],
+      ['on dark', 'a custom property'],
+      ['', 'and neither'],
+    ]) {
+      const tree = treeOf(el);
+      const computed = await stylesComputed(el, async () => {
+        el.touchDocument([setClass(list, value)]);
+        await snapshot(result, el);
+      });
+      // the paragraphs alike are one style, however many there are
+      assert.ok(computed < 10, `${name}: ${computed} styles`);
+      assert.ok(treeOf(el) === tree, `${name}: the boxes were built again`);
+      const drawn = await snapshot(result, el);
+      assert.strictEqual(
+        bytesApart(drawn, await rebuilt(result, el)),
+        0,
+        `${name}: not as a build draws it`,
+      );
+    }
+  },
+);
+
+metric(
+  'a theme switched on the <html> or the <body> is restyled in place, canvas and controls and all',
+  async () => {
+    const rows = Array.from(
+      { length: PAST_THE_CAP },
+      (_, i) => `<p>Paragraph ${i}</p>`,
+    ).join('');
+    const { result, node } = await render(
+      '<!doctype html><html><head><style>' +
+        ':root{--bg:#ffffff;--fg:#111111;--line:#cccccc}' +
+        '.dark{--bg:#101010;--fg:#eeeeee;--line:#555555}' +
+        // the margin is canvas alone, which no box's repaint reaches
+        'body{margin:12px;background:var(--bg);color:var(--fg)}' +
+        'p{margin:0;border-top:1px solid var(--line)}' +
+        // a canvas taken from the root in place of the body's, and back
+        'html.green{background:#00aa00}' +
+        'body.blue{background:#0000aa}' +
+        '.scheme{color-scheme:dark}' +
+        '.sys{background:Canvas;color:CanvasText}' +
+        '</style></head><body>' +
+        '<input value="typed"> <input type="checkbox" checked> ' +
+        '<select><option>one</option></select> <button>press</button>' +
+        '<div style="height:40px;overflow:scroll"><div style="height:90px">scrolled</div></div>' +
+        `<div id="list">${rows}</div></body></html>`,
+      300,
+    );
+    const el = view(node);
+    await snapshot(result, el);
+    const body = byId(el, 'list').parent as unknown as Element;
+    const html = body.parent as unknown as Element;
+    for (const [target, value, name] of [
+      [html, 'dark', 'variables on the root'],
+      [html, 'dark green', 'a canvas the root takes from the body'],
+      [html, 'dark', 'and gives back'],
+      [body, 'blue', 'the body’s background'],
+      [html, 'scheme', 'a color-scheme'],
+      [body, 'sys', 'system colours in that scheme'],
+      [html, '', 'and the light one'],
+    ] as const) {
+      const tree = treeOf(el);
+      const computed = await stylesComputed(el, async () => {
+        el.touchDocument([setClass(target, value)]);
+        await snapshot(result, el);
+      });
+      assert.ok(computed > 0, `${name}: nothing restyled`);
+      assert.ok(treeOf(el) === tree, `${name}: the boxes were built again`);
+      const drawn = await snapshot(result, el);
+      assert.strictEqual(
+        bytesApart(drawn, await rebuilt(result, el)),
+        0,
+        `${name}: not as a build draws it`,
+      );
+    }
+  },
+);
+
+metric(
+  'a theme that fades its colours is restyled in place, frame by frame, and every element of it runs',
+  async (t) => {
+    const clock = holdClock(t, animationClock);
+    const rows = Array.from(
+      { length: PAST_THE_CAP },
+      (_, i) => `<p${i ? '' : ' id="first"'}>Paragraph ${i}</p>`,
+    ).join('');
+    const { result, node } = await render(
+      '<!doctype html><html><head><style>' +
+        ':root{--fg:#111111} .dark{--fg:#dd0000} body{margin:0}' +
+        'p{margin:0;color:var(--fg);transition:color 160ms linear}' +
+        '</style></head><body>' +
+        rows +
+        '</body></html>',
+      300,
+    );
+    const el = view(node);
+    const was = await snapshot(result, el);
+    const tree = treeOf(el);
+    const body = byId(el, 'first').parent as unknown as Element;
+    const html = body.parent as unknown as Element;
+    el.touchDocument([setClass(html, 'dark')]);
+    await snapshot(result, el);
+    assert.ok(treeOf(el) === tree, 'the boxes were built again');
+    for (let i = 0; i < 5; i++) await clock.frame();
+    const between = await snapshot(result, el);
+    assert.ok(treeOf(el) === tree, 'a frame built the boxes again');
+    assert.strictEqual(
+      bytesApart(between, await rebuilt(result, el)),
+      0,
+      'a frame is not as a build draws it',
+    );
+    await clock.finish();
+    const after = await snapshot(result, el);
+    assert.ok(bytesApart(between, was) > 0, 'nothing ran');
+    assert.ok(bytesApart(between, after) > 0, 'it went there at once');
+    assert.strictEqual(bytesApart(after, await rebuilt(result, el)), 0);
+  },
+);
+
+metric(
+  'rows fading in step share what they hold, and rows heading apart do not',
+  async (t) => {
+    const clock = holdClock(t, animationClock);
+    const rows = Array.from(
+      { length: PAST_THE_CAP },
+      (_, i) =>
+        `<p${i ? '' : ' id="first"'}>row <b>bold</b> <span>late</span></p>`,
+    ).join('');
+    const { result, node } = await render(
+      '<!doctype html><html><head><style>' +
+        'body{margin:0} p{margin:0;color:#111111;transition:color 160ms linear}' +
+        // one still on its way once its row has arrived
+        'span{transition:color 320ms linear}' +
+        // every row one way first, and then half of them another
+        '.dark p{color:#dd0000} .dark.two p:nth-child(odd){color:#00aa00}' +
+        '</style></head><body>' +
+        rows +
+        '</body></html>',
+      300,
+    );
+    const el = view(node);
+    await snapshot(result, el);
+    const body = byId(el, 'first').parent as unknown as Element;
+    const html = body.parent as unknown as Element;
+    // the first row, alone among the odd ones by its `id`, and another odd
+    // one, which is like every other row until the change
+    const [own, , like] = body.children.filter(
+      (n): n is Element => (n as Element).name === 'p',
+    );
+    const span = (p: Element): string =>
+      el.computedStyle(
+        p.children.find((n) => (n as Element).name === 'span') as Element,
+      )!.color as string;
+    el.touchDocument([setClass(html, 'dark')]);
+    await snapshot(result, el);
+    for (let i = 0; i < 4; i++) await clock.frame();
+    await snapshot(result, el);
+    // between two frames, where the rows still look alike and head apart
+    clock.pass(8);
+    el.touchDocument([setClass(html, 'dark two')]);
+    await snapshot(result, el);
+    for (let step = 0; step < 4; step++) {
+      const tree = treeOf(el);
+      for (let i = 0; i < 4; i++) await clock.frame();
+      const drawn = await snapshot(result, el);
+      assert.ok(
+        treeOf(el) === tree,
+        `step ${step}: the boxes were built again`,
+      );
+      assert.strictEqual(span(like), span(own), `step ${step}: led astray`);
+      assert.strictEqual(
+        bytesApart(drawn, await rebuilt(result, el)),
+        0,
+        `step ${step}: not as a build draws it`,
+      );
+    }
+  },
+);
+
+metric(
+  'what only inheritance reaches is styled once for the elements alike, and each for itself where its style is its own',
+  async () => {
+    const rows = Array.from({ length: PAST_THE_CAP }, (_, i) => {
+      // alike until the change: then one reads its own attribute, and one
+      // where it stands
+      const id = i === 0 ? ' id="first"' : '';
+      if (i < 3)
+        return `<p${id} class="own" data-c="#${i}${i}ff00">own ${i}</p>`;
+      if (i < 6) return `<p class="nth">counted ${i}</p>`;
+      return `<p>row <b>${i % 2 ? 'odd' : 'even'}</b></p>`;
+    }).join('');
+    const { result, node } = await render(
+      '<!doctype html><html><head><style>' +
+        ':root{--fg:#111111;--odd:#0000aa;--g:0;--pick:#123456}' +
+        '.dark{--fg:#dd0000;--odd:#00aa00;--g:160;--pick:initial}' +
+        'body{margin:0;color:var(--fg)} p{margin:0}' +
+        'p:nth-child(odd){color:var(--odd)}' +
+        '.own{color:var(--pick, attr(data-c type(<color>)))}' +
+        // counted only once the property is gone
+        '.nth{color:var(--pick, rgb(calc(sibling-index() * 40) var(--g) 0))}' +
+        '</style></head><body>' +
+        rows +
+        '</body></html>',
+      300,
+    );
+    const el = view(node);
+    await snapshot(result, el);
+    const body = byId(el, 'first').parent as unknown as Element;
+    const html = body.parent as unknown as Element;
+    for (const value of ['dark', '', 'dark']) {
+      const tree = treeOf(el);
+      const computed = await stylesComputed(el, async () => {
+        el.touchDocument([setClass(html, value)]);
+        await snapshot(result, el);
+      });
+      assert.ok(treeOf(el) === tree, 'the boxes were built again');
+      // the rows alike are one style, however many
+      assert.ok(computed < 60, `${computed} styles worked out`);
+      const drawn = await snapshot(result, el);
+      assert.strictEqual(bytesApart(drawn, await rebuilt(result, el)), 0);
+    }
+  },
+);
+
+metric(
+  'a property set on the root of a page whose elements are each their own is restyled in place too',
+  async () => {
+    const rows = Array.from(
+      { length: PAST_THE_CAP },
+      (_, i) => `<p id="p${i}">Paragraph ${i}</p>`,
+    ).join('');
+    const { result, node } = await render(
+      '<!doctype html><html><head><style>' +
+        ':root{--fg:#111111} .dark{--fg:#dd0000}' +
+        'body{margin:0} p{margin:0;color:var(--fg)}' +
+        '</style></head><body>' +
+        rows +
+        '</body></html>',
+      300,
+    );
+    const el = view(node);
+    await snapshot(result, el);
+    const body = byId(el, 'p0').parent as unknown as Element;
+    const html = body.parent as unknown as Element;
+    const tree = treeOf(el);
+    el.touchDocument([setClass(html, 'dark')]);
+    const drawn = await snapshot(result, el);
+    assert.ok(treeOf(el) === tree, 'the boxes were built again');
+    assert.strictEqual(bytesApart(drawn, await rebuilt(result, el)), 0);
+  },
+);
+
+metric(
+  'past what a restyle in place takes, a change that is more than a redraw builds',
+  async () => {
+    const paragraphs = Array.from(
+      { length: PAST_THE_CAP },
+      (_, i) => `<p>Paragraph ${i}</p>`,
+    ).join('');
+    const { result, node } = await render(
+      '<!doctype html><style>body{margin:0} p{margin:0}' +
+        // every one moves; or every one is recoloured and the last of them
+        // that shows moves too; or the canvas is recoloured with them
+        ' .wide p{padding-left:8px}' +
+        ' .late p{color:#ff0000} .late p:nth-child(8){padding-left:8px}' +
+        ' body.canvas{background:#00ff00} .canvas p{color:#ff0000}</style>' +
+        `<body><div id="list">${paragraphs}</div></body>`,
+      300,
+    );
+    const el = view(node);
+    await snapshot(result, el);
+    const list = byId(el, 'list');
+    const body = list.parent as unknown as Element;
+    for (const [target, value, name] of [
+      [list, 'wide', 'lengths on all'],
+      [list, 'late', 'a length on one, after recolouring'],
+      [body, 'canvas', 'the canvas'],
+    ] as const) {
+      await toldAsBuilt(result, el, [setClass(target, value)], name);
+      el.touchDocument([setClass(target, '')]);
+      await snapshot(result, el);
+    }
   },
 );
 

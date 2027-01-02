@@ -337,6 +337,7 @@ import type {
   MatchedRule,
   MetricFace,
   OwnScrollbars,
+  RestyleSharing,
   ScrollButton,
   ShadowSheets,
   SiblingPair,
@@ -20786,6 +20787,7 @@ export class HtmlViewNode extends Node {
     limit = HOVER_RESTYLE_LIMIT,
     from: ReadonlySet<Element> | null = null,
     lengths = 0,
+    redrawnPast = false,
   ): boolean {
     const ended: Element[] = [];
     const done = this._restyleBoxes(
@@ -20796,6 +20798,7 @@ export class HtmlViewNode extends Node {
       from,
       lengths,
       ended,
+      redrawnPast,
     );
     if (!done) for (const el of ended) this._unapplied.add(el);
     return done;
@@ -20874,6 +20877,13 @@ export class HtmlViewNode extends Node {
     lengths: number,
     /** Noted with each element a style worked out here ended a run of. */
     ended: Element[],
+    /** Past `limit`, go on for as long as what changes is only drawn again
+     *  (`onlyRedraws`): a class that recolours a list's rows is styles and
+     *  ink however many there are, where a build of a thousand of them cost
+     *  five times as much, and grew faster than the rows. Elements alike
+     *  are styled once, as a build styles them
+     *  (`Cascade.restyleSharing`). */
+    redrawnPast: boolean,
   ): boolean {
     this._geometry += 1;
     this._resizedInPlace = [];
@@ -20882,7 +20892,8 @@ export class HtmlViewNode extends Node {
     const layouts = this._layouts;
     if (!cascade || !tree || !layouts) return false;
     if (this._stale !== Stale.Nothing || this._laidOutWidth < 0) return false;
-    if ((from ?? given).size > limit) return false;
+    let over = (from ?? given).size > limit;
+    if (over && !redrawnPast) return false;
     // what a `<foreignObject>` holds is a tree of its own, which nothing
     // here restyles: a change in it builds the boxes
     if (tree.foreign && inForeignObject(tree.foreign, from ?? given)) {
@@ -20911,6 +20922,12 @@ export class HtmlViewNode extends Node {
      *  of it (`childrenReadNoneOf`). */
     const unreadByChildren = new Set<Element>();
     const changed = new Map<Element, ComputedStyle>();
+    /** Whether anything found is more than drawn again: past `limit`, that
+     *  is a build's (`redrawnPast`). */
+    let remade = false;
+    // past `limit`, elements alike are one style, as a build has them
+    const sharing: RestyleSharing | null =
+      redrawnPast && from ? cascade.restyleSharing() : null;
     // the ones whose ink is what it was: only their custom properties
     // changed, which the elements under them read
     const quiet = new Set<Element>();
@@ -21000,12 +21017,16 @@ export class HtmlViewNode extends Node {
           !cascade.readsAContainer(el)
         );
       if (parentMoved || flipped(el)) {
+        const under = slotStyleAbove(
+          cascade,
+          el,
+          parentStyle,
+          this._drawnPicker,
+        );
         const made = this._endingRuns(el, '', ended, () =>
-          cascade.styleFor(
-            el,
-            slotStyleAbove(cascade, el, parentStyle, this._drawnPicker),
-            kept.inFlex,
-          ),
+          sharing
+            ? sharing.styleFor(el, parent, under, kept.inFlex, kept.style)
+            : cascade.styleFor(el, under, kept.inFlex),
         );
         const diff = hoverChange(kept.style, made, lengths);
         // under `display: none` before and after, a change of any kind
@@ -21019,6 +21040,17 @@ export class HtmlViewNode extends Node {
         else if (diff) {
           style = made;
           changed.set(el, made);
+          if (!onlyRedraws(diff)) {
+            remade = true;
+            // and more than a redraw of an `<html>` or a `<body>` is a
+            // build's at any count, but for lengths, which move nothing on
+            // the canvas: Next.js's `body` is `max-width` in `vw`
+            const tag = tagOf(el);
+            if (!diff.lengths && (tag === 'html' || tag === 'body')) {
+              refused = true;
+            }
+          }
+          if (over && remade) refused = true;
           if (childrenReadNoneOf(kept.style, made)) unreadByChildren.add(el);
           // what is laid out next lays it out at these lengths: where it
           // moves is the layout's to say, and only what else changed is ink
@@ -21064,7 +21096,10 @@ export class HtmlViewNode extends Node {
         const visit = (el: Element, parentChanged: boolean): void => {
           if (parentChanged || from.has(el)) {
             grown.add(el);
-            if (grown.size > limit) refused = true;
+            if (grown.size > limit) {
+              over = true;
+              if (!redrawnPast || remade) refused = true;
+            }
           }
           if (refused) return;
           const style = styleOf(el);
@@ -21094,6 +21129,7 @@ export class HtmlViewNode extends Node {
       }
     } finally {
       cascade.stylesOf = builtStyles;
+      sharing?.end();
     }
     // The drawings the move reached. What the rules give the shapes in one
     // is no box's style (`BoxTree.shapeStyler`), so it is asked for again:
@@ -21129,12 +21165,25 @@ export class HtmlViewNode extends Node {
       this._repaintInk(redraw());
       return true;
     }
+    // Whether the root element or the body changed, whose background and
+    // scheme the canvas is painted from, all of the element
+    let grounded = false;
     for (const el of changed.keys()) {
       const tag = tagOf(el);
-      // their backgrounds are the canvas's, which lengths do not change:
-      // Next.js's `body` is `max-width` in `vw`
-      if ((tag === 'html' || tag === 'body') && !resized.has(el)) return false;
+      if (tag !== 'html' && tag !== 'body') continue;
+      // a fragment's `<html>` is implied, and styled by a build alone,
+      // which a change of its body may reach (`:root:has()`), and in quirks
+      // mode a table reads its `<body>`'s colour from however far down
+      // (`_quirkColor`), where this follows what inherits
+      if (
+        (tree.impliedHtml || tree.impliedRoot || tree.quirks) &&
+        !resized.has(el)
+      ) {
+        return false;
+      }
+      grounded = true;
     }
+    const canvasWas = grounded ? canvasPaint(tree) : null;
 
     // The boxes, each under its parent: what a box takes depends on what
     // the box it is in took.
@@ -21764,6 +21813,13 @@ export class HtmlViewNode extends Node {
     // which areas are visible, and where the watched ones are
     this._reportStops();
     if (reoffer) this.spritesChanged();
+    // the canvas is all of the element, which no box's ink says: claimed as
+    // the element, which a document with nothing in it, no pixels tall, is
+    // painted by too, and what reads behind a box is read again
+    if (canvasWas && !sameCanvasPaint(canvasWas, tree)) {
+      this._filtered?.staleAll();
+      this.invalidate(false, this, 'content');
+    }
     // A lifted element only followed to where its layer has it changes no
     // height a reader sees: its own restyle, when it is given back, does.
     if (relayout && !this._followingLifted) {
@@ -24736,6 +24792,7 @@ export class HtmlViewNode extends Node {
     tree: BoxTree,
     element: Element,
     pseudos: readonly string[],
+    stays: (field: string) => boolean = drawsInPlace,
   ): boolean {
     for (const pseudo of pseudos) {
       // a `::backdrop` or a marker is not found by its element's ink
@@ -24747,11 +24804,11 @@ export class HtmlViewNode extends Node {
             : null;
       if (!style) return false;
       for (const field of animatedFieldsOf(style) ?? []) {
-        if (!drawsInPlace(field)) return false;
+        if (!stays(field)) return false;
       }
       const transits = this._timeline.transitsOf(element, pseudo);
       for (const field of transits?.keys() ?? []) {
-        if (!drawsInPlace(field)) return false;
+        if (!stays(field)) return false;
       }
     }
     return true;
@@ -24771,12 +24828,18 @@ export class HtmlViewNode extends Node {
     own: Set<Element>;
     generated: boolean;
     markers: Set<Element>;
+    /** Whether all that runs on them changes only what a paint reads
+     *  (`PAINT_ONLY`), as a fade between two colours does. */
+    recolours: boolean;
   } {
     const reach = new Set<Element>();
     const own = new Set<Element>();
     const markers = new Set<Element>();
     let generated = false;
-    if (!this._animating()) return { reach, own, generated, markers };
+    let recolours = true;
+    if (!this._animating()) {
+      return { reach, own, generated, markers, recolours };
+    }
     // what a frame tells the page comes of its frames, so where a page
     // hears CSS events nothing out of the viewport is skipped, as nothing
     // that draws nothing is (`_drawsNothing`)
@@ -24844,6 +24907,7 @@ export class HtmlViewNode extends Node {
       }
       this._unsampled.delete(element);
       generated ||= pseudo;
+      recolours &&= this._animatesInPlace(tree, element, targets, onlyPaints);
       own.add(element);
       // and, where what changes is not inherited, the children that take
       // a property of theirs as `inherit` (`INHERITS_EXPLICITLY`), down
@@ -24869,7 +24933,7 @@ export class HtmlViewNode extends Node {
         }
       }
     }
-    return { reach, own, generated, markers };
+    return { reach, own, generated, markers, recolours };
   }
 
   /** Where the document and its pane were as a page's frame last asked
@@ -26513,7 +26577,8 @@ export class HtmlViewNode extends Node {
     if (this._anchoredTimeline.live().length) this._invalidate(Stale.Layout);
     const claims = this._claims;
     const size = [this._documentWidth, this._documentHeight];
-    const { reach, own, generated, markers } = this._animationReach(tree);
+    const { reach, own, generated, markers, recolours } =
+      this._animationReach(tree);
     // and what was left at the frame before an end it had worked out
     // (`_unapplied`), which nothing runs on to bring here
     for (const el of this._unapplied) {
@@ -26564,6 +26629,10 @@ export class HtmlViewNode extends Node {
             // of it built them again, and painted and compared what the
             // build made
             BOX_LENGTHS | INDENT_LENGTHS,
+            // and however many it fades, where all that runs is colours:
+            // one that also moves a box builds past `limit`, and found so
+            // before the rest are styled for it
+            recolours,
           )
         ) {
           // the pane's scroll blit in this frame keeps what it can, and a
@@ -28632,6 +28701,8 @@ export class HtmlViewNode extends Node {
           // a box's lengths, and not a text's size: a root's is every
           // `rem`'s, which a build follows (`_rootMoved`)
           BOX_LENGTHS,
+          // and however many a change that only redraws reaches
+          true,
         )
       ) {
         // a change of lengths alone keeps the boxes, and is laid out again
@@ -41369,6 +41440,12 @@ function drawsInPlace(field: string): boolean {
   return field === 'opacity' || field === 'visibility' || PAINT_ONLY.has(field);
 }
 
+/** Whether an animation of `field` changes only what a paint reads, which a
+ *  restyle in place takes of any number of elements (`onlyRedraws`). */
+function onlyPaints(field: string): boolean {
+  return PAINT_ONLY.has(field);
+}
+
 /** Whether nothing of `box`'s ink is in `shown`. Out, and not only sharing
  *  no area with it: a box of no height in view, an empty `<div>`, has ink
  *  of no area, and taken for one out of it, no frame sampled it and a
@@ -42038,6 +42115,12 @@ const PAINT_ONLY = new Set([
   // drawn only where an editing host's caret is (`_paintCaret`)
   'caretColor',
   'caretTextColor',
+  // the colours it picks are in their own fields by now, and what is left of
+  // it is read as a box is painted or a widget, a player or a frame reported
+  // (`sameRects`): a theme's switch sets it on the `<html>`, which hands it
+  // to every element
+  'colorScheme',
+  'colorSchemeKeywords',
   // what `getComputedStyle` reads a colour field in, which draws nothing
   ...COLOR_SOURCE_FIELDS,
   // and the images and families as written, whose drawing is the fields
@@ -42132,6 +42215,55 @@ interface HoverChange {
    *  move among its context's layers only where the box is a stacking
    *  context both times (`takesInPlace`). */
   stacks: boolean;
+}
+
+/** What a paint takes of the canvas, all of the element and no box's ink:
+ *  the background it has from the root element or the body, and the scheme
+ *  under it. */
+function canvasPaint(tree: BoxTree) {
+  const canvas = canvasBackground(tree);
+  return {
+    source: canvas?.source ?? null,
+    style: canvas?.style ?? null,
+    scheme: rootScheme(tree),
+  };
+}
+
+/** Whether the canvas is painted as `was` has it. */
+function sameCanvasPaint(
+  was: ReturnType<typeof canvasPaint>,
+  tree: BoxTree,
+): boolean {
+  const now = canvasPaint(tree);
+  if (was.source !== now.source || was.scheme !== now.scheme) return false;
+  const a = was.style as unknown as Record<string, unknown> | null;
+  const b = now.style as unknown as Record<string, unknown> | null;
+  if (!a || !b) return a === b;
+  // the background, the colour its `currentColor` is, and whether it shows
+  return Object.keys(b).every(
+    (key) =>
+      !(
+        key.startsWith('background') ||
+        key === 'color' ||
+        key === 'visibility'
+      ) || sameValue(a[key], b[key]),
+  );
+}
+
+/** Whether a change is one of what is drawn and of custom properties
+ *  alone: nothing a layout follows, and nothing asked of the paint order or
+ *  of a box one at a time. How far a box's ink reaches may move, which one
+ *  walk settles at the end. */
+function onlyRedraws(diff: HoverChange): boolean {
+  return (
+    !diff.lengths &&
+    !diff.order &&
+    !diff.move &&
+    !diff.fade &&
+    !diff.lends &&
+    !diff.wills &&
+    !diff.stacks
+  );
 }
 
 /** A `HoverChange` of nothing yet, which `hoverChange` copies and fills. */
