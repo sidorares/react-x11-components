@@ -1071,7 +1071,7 @@ function Tab(props: {
           return {
             kind: 'script' as const,
             bytes: Buffer.from(
-              /^\/webxr\//.test(new URL(doc.baseUrl).pathname)
+              /^\/webxr\/|-xr-session\./.test(new URL(doc.baseUrl).pathname)
                 ? `${REPORTER}\n${XR_TEST}`
                 : REPORTER,
             ),

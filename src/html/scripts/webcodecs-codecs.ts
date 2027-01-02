@@ -46,6 +46,10 @@ export interface WebCodecsCodecsDeps {
     partsOf(value: unknown): Record<string, unknown>;
     make(parts: Record<string, unknown>): unknown;
     serializable(value: unknown): boolean;
+    /** A dictionary's `transfer` read and checked, and its buffers detached
+     *  once what they made is made. */
+    transferList(list: unknown, where: string): ArrayBuffer[];
+    detachAll(list: ArrayBuffer[]): void;
   };
 }
 
@@ -2477,6 +2481,7 @@ export function installWebCodecsCodecs(
           throw fail(where, 'The provided data has been detached.');
         }
         bytes = new Uint8Array(buffer.bytes);
+        if (!bytes.length) throw fail(where, 'The provided data is empty.');
       } else if (source.locked) {
         throw fail(where, 'The provided stream is locked.');
       }
@@ -2491,6 +2496,7 @@ export function installWebCodecsCodecs(
           `The type provided ('${type}') is not a valid MIME type.`,
         );
       }
+      D.data.detachAll(D.data.transferList(opts.transfer, where));
       let resolveCompleted: Any;
       let rejectCompleted: Any;
       const completed = new P((ok: Any, no: Any) => {

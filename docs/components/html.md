@@ -2678,6 +2678,11 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   uploaded to the display as it is first drawn and freed by `destroy()`
   alone, so a canvas that changes at every frame, as a WebGL stage does, made
   one of its whole size each frame and kept every one.
+  A uniform reads back as the page set it, and `texSubImage2D` and
+  `copyTexImage2D` hold to the format an image was made with, which desktop
+  GL does not.
+  `drawingBufferToneMapping()` is held for the page and changes nothing that
+  is drawn.
 - **WebCodecs' data is a page's and its dedicated worker's**
   (`src/html/scripts/webcodecs.ts`): `VideoFrame`, `AudioData`,
   `EncodedVideoChunk`, `EncodedAudioChunk` and `VideoColorSpace`.
