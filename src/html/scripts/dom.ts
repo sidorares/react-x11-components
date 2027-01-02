@@ -66238,6 +66238,8 @@ export function installDom(
      *  which a `javascript:` URL whose task has yet to run gives way to
      *  where one starts after it (`navigateToJavascript`). */
     leftFor?: number;
+    /** How many of those were to an `about:blank`, which is in at once. */
+    leftForBlank?: number;
     /** Whether focus moved while a navigation was under way (HTML,
      *  "focus changed during ongoing navigation"): an intercepted end
      *  then leaves the focus where it is. */
@@ -68175,6 +68177,7 @@ export function installDom(
       if (!s.ctx.active() || s.ctx.owner() !== owner) return;
       if ((s.leftFor ?? 0) !== left) return;
       const planned = plannedNavigations.get(s);
+      const blanks = s.leftForBlank ?? 0;
       const value = s.ctx.evaluate?.(javascriptSource(url));
       // a form submission the script planned for this navigable goes ahead,
       // and its result is no document (WPT's jsurl-form-submit): replacing
@@ -68184,6 +68187,9 @@ export function installDom(
       if (
         typeof value === 'string' &&
         !submits &&
+        // nor one over an `about:blank` the script went to, which is the
+        // document by then (WPT's javascript-url-reentrant-navigation)
+        (s.leftForBlank ?? 0) === blanks &&
         s.ctx.active() &&
         s.ctx.replaceWith
       ) {
@@ -68279,6 +68285,9 @@ export function installDom(
     // and the `javascript:` URL it was sent to before, whose task has yet
     // to run (`navigateToJavascript`)
     if (!fragment) s.leftFor = (s.leftFor ?? 0) + 1;
+    if (!fragment && /^about:blank(?=[?#]|$)/i.test(url)) {
+      s.leftForBlank = (s.leftForBlank ?? 0) + 1;
+    }
     // a fragment navigation no `navigate()` started — `location`'s, a
     // link's — keeps the Navigation API state the entry it leaves has
     // (HTML 7.4.2.2, "navigate": a null state is the active entry's)

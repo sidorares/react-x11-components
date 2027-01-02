@@ -6848,7 +6848,11 @@ class Builder {
         tag === 'iframe'
           ? frameSizingIntrinsic(el, style, scale)
           : { width: 300 * scale, height: 150 * scale };
-      box.intrinsic = { ...natural, missing: 0, ratio: 0 };
+      // a video with no frame has no size of its own, which shows where the
+      // page gives it a ratio: it is as wide as its room (CSS Sizing 4, 5.1;
+      // WPT's video-intrinsic-width-height), where an `<iframe>` is 300
+      const missing = tag === 'video' && style.aspectRatio !== null ? 3 : 0;
+      box.intrinsic = { ...natural, missing, ratio: 0 };
       return;
     }
 

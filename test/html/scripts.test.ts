@@ -36942,6 +36942,39 @@ test("a frame's first javascript: URL runs with the frame for its frameElement, 
   );
 });
 
+test("an about:blank a frame's first javascript: URL goes to stands, and the string it comes to makes no document", async () => {
+  // WPT's javascript-url-reentrant-navigation: the `about:blank` is in
+  // before the URL's script is over, and the frame hears one `load`
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      'var loads = 0; const f = document.createElement("iframe");' +
+      'f.onload = function () {' +
+      // a second would come before another frame's string has loaded
+      '  if (loads++) return;' +
+      '  const g = document.createElement("iframe");' +
+      '  g.onload = function () {' +
+      '    if (g.contentDocument.body.textContent !== "then") return;' +
+      '    document.getElementById("out").textContent = [loads, f.contentWindow.location.href, f.contentDocument.body.textContent].join("|");' +
+      '  };' +
+      '  g.src = "javascript:\'then\'"; document.body.append(g);' +
+      '};' +
+      'window.go = function () { f.contentWindow.location.href = "about:blank?there"; };' +
+      'f.src = "javascript:(parent.go(), \'<p>over</p>\')";' +
+      'document.body.append(f);' +
+      '</script>',
+    {},
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    '1|about:blank?there|',
+    logs.join('\n'),
+  );
+});
+
 test("an iframe's javascript: src waits while it has a srcdoc, and runs in a task once the srcdoc is taken away", async () => {
   // HTML 4.8.5: the srcdoc is what an iframe with one shows, and its `src`
   // is not navigated to (WPT's iframe_javascript_url_remove_srcdoc)

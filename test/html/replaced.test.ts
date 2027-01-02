@@ -7043,6 +7043,23 @@ test("a ratio of the page's makes a replaced box's natural height of its natural
   assert.deepStrictEqual(sizeOf('own'), [40, 10]);
 });
 
+test('a video with no frame is as wide as its room under a ratio of the page\u2019s, and 300 by 150 with none', async () => {
+  // WPT's video-intrinsic-width-height: no size of its own, so a ratio alone
+  const { node } = await render(
+    '<style>body{margin:0;width:500px}video{display:block}</style>' +
+      '<video id="plain"></video>' +
+      '<video id="hint" width="100" height="100" style="width:auto;height:auto"></video>' +
+      '<video id="held" style="aspect-ratio:1;max-height:80px"></video>' +
+      '<iframe id="frame" style="display:block;border:0;aspect-ratio:1"></iframe>',
+  );
+  const el = view(node);
+  const sizeOf = (id: string) => [boxOf(el, id).width, boxOf(el, id).height];
+  assert.deepStrictEqual(sizeOf('plain'), [300, 150]);
+  assert.deepStrictEqual(sizeOf('hint'), [500, 500]);
+  assert.deepStrictEqual(sizeOf('held'), [80, 80]);
+  assert.deepStrictEqual(sizeOf('frame'), [300, 300]);
+});
+
 test('aspect-ratio: a ratio, auto, or both', async () => {
   const { node } = await render(
     '<div id="a" style="aspect-ratio:16 / 9"></div>' +
