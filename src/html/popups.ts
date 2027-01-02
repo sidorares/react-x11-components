@@ -60,6 +60,11 @@ export interface HtmlNavigationSource {
    *  answers the navigation with it (`HtmlNetwork.document`). Absent for
    *  any other URL, and for a blob URL that names nothing. */
   readonly blob?: { readonly type: string; readonly bytes: Uint8Array };
+  /** It is the document's own `location.reload()`, asked for as what first
+   *  sent the window there was (HTML 7.4.3): `Sec-Fetch-Site` says that
+   *  document's site, and its cookies are strict ones all the same, as every
+   *  browser sends them. */
+  readonly reload?: boolean;
 }
 
 export interface HtmlPopup {

@@ -119,8 +119,8 @@ async function tab(
       out.asked.push(`navigate ${how} ${url}`);
       if (how !== 'tab') load(url);
     },
-    reload: () => {
-      out.asked.push('reload');
+    reload: (source) => {
+      out.asked.push(source ? `reload from ${source.origin}` : 'reload');
       load(shownUrl);
     },
     go: (delta) => {
@@ -416,6 +416,25 @@ test('a step the host takes by itself keeps what the controls of the document it
   const forward = doc.session.go(1)!;
   await doc.show(forward.url);
   assert.equal((await logged(doc, 'field ', 4))[3], '/b.html typed in b');
+});
+
+test('a page reloads its window as what first sent the window there, and as nothing where nothing did', async () => {
+  const t = await tab({ 'a.html': '<p>a' }, `${SITE}a.html`, {
+    sentBy: { [`${SITE}a.html`]: { origin: 'https://b.test', user: true } },
+  });
+  t.run('location.reload()');
+  const typed = await tab({ 'a.html': '<p>a' }, `${SITE}a.html`);
+  typed.run('location.reload()');
+  for (const [at, want] of [
+    [t, 'reload from https://b.test'],
+    [typed, 'reload'],
+  ] as const) {
+    const end = Date.now() + 5000;
+    while (!at.asked.length && Date.now() < end) {
+      await act(() => new Promise((r) => setTimeout(r, 5)));
+    }
+    assert.deepEqual(at.asked, [want]);
+  }
 });
 
 test("a reload puts back what the document's controls held, whether the page or the host reloads it", async () => {

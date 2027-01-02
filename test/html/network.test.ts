@@ -2041,6 +2041,7 @@ test('a network with no jar keeps no cookies, and follows redirects itself for w
 });
 
 test('a Strict cookie stays home from a link on another site, and goes with one typed', async (t) => {
+  const asked: unknown[][] = [];
   const server = createServer((req, res) => {
     if (req.url === '/set') {
       res.writeHead(200, {
@@ -2049,6 +2050,7 @@ test('a Strict cookie stays home from a link on another site, and goes with one 
       res.end();
       return;
     }
+    asked.push([req.headers['sec-fetch-site'], req.headers['sec-fetch-user']]);
     res.writeHead(200, { 'content-type': 'text/plain' });
     res.end(req.headers.cookie ?? '-');
   });
@@ -2080,6 +2082,14 @@ test('a Strict cookie stays home from a link on another site, and goes with one 
     'lax=1',
     'a link from another site',
   );
+  // and a page's own reload of what such a link brought, which still says
+  // where the window was sent from (WPT's fetch/metadata/window-open and
+  // cookies/samesite's *-reload)
+  const again = await network.html(`${origin}/page`, {
+    source: { origin: 'https://news.example', user: false, reload: true },
+  });
+  assert.equal(again.source, 'strict=1; lax=1', 'a reload');
+  assert.deepEqual(asked.at(-1), ['cross-site', undefined]);
 });
 
 test('the User-Agent can be set, and the next request carries the new one', async (t) => {

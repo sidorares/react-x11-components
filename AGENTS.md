@@ -10355,9 +10355,10 @@ scroll at a document's load does not yet.
   its document's `sentBy` (`HtmlSessionEntry.source`, by the document
   beside `initiators`, `user` false), and a host's `go` hands it to the
   navigation, or a traversal says `Sec-Fetch-Site: none`. **A host's
-  `reload` does not**: a reload is the document's own, and asked for as
-  from the cross-site document that first sent the window there it took
-  the document's strict cookies off (WPT's cookies/samesite/*-reload).
+  `reload` is handed that one marked `reload`**, and hands it on: a reload
+  is the document's own, so its cookies are strict ones whoever first sent
+  the window there (WPT's cookies/samesite/*-reload), while `Sec-Fetch-Site`
+  says that document's site.
 - **What a document had under way as it went into the back-forward cache is
   settled at the freeze** (`__freeze`): the navigation that took it away is
   left pending, never to settle, as `__unload` leaves it, so a `pushState`

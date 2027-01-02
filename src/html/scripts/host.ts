@@ -2309,7 +2309,7 @@ export interface HostSeams {
    *  its history has one entry, which is what lets a page close a window no
    *  script opened. Answers whether it closes. */
   close?(alone: boolean): boolean | void;
-  reload(): void;
+  reload(source: HtmlNavigationSource | null): void;
   go(delta: number): void;
   /** A page that is being left asked to be confirmed first (HTML 7.4.2.4,
    *  "prompt to unload"): whether to leave it. Absent, it is left. */
@@ -21932,7 +21932,8 @@ export class DomHost {
     [
       'reload',
       function (op, a, b, c, d) {
-        this._seams.reload();
+        const sent = this.arrival?.session.current?.source;
+        this._seams.reload(sent ? { ...sent, reload: true } : null);
         return null;
       },
     ],

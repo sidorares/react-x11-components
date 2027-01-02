@@ -704,8 +704,10 @@ export interface HtmlScripts {
    * reads. Default: nothing.
    */
   close?: (alone: boolean) => boolean | void;
-  /** `location.reload()`. Default: nothing. */
-  reload?: () => void;
+  /** `location.reload()`, and the document that first sent the window here,
+   *  which the document is asked for again as from
+   *  (`HtmlNetwork.document`): null where none did. Default: nothing. */
+  reload?: (source: HtmlNavigationSource | null) => void;
   /** `history.go`, `back` and `forward`, past the page's own
    *  `pushState` steps — or, with a `session`, to an entry of another
    *  document's, `delta` entries from the current one, which the host

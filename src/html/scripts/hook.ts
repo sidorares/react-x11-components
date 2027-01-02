@@ -516,7 +516,7 @@ export function useScripts(
     navigate: (to, how, post, name, source) =>
       latest.current.navigate(to, how, post, name, source),
     prefetch: (request) => latest.current.prefetch?.(request),
-    reload: () => latest.current.reload(),
+    reload: (source) => latest.current.reload(source),
     go: (delta) => latest.current.go(delta),
     promptToUnload: () => latest.current.promptToUnload?.() ?? true,
     log: (level, text) => latest.current.log(level, text),

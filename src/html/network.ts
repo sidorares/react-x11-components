@@ -3321,7 +3321,8 @@ export class HtmlNetwork {
           origin: originOf(url),
           site: url,
           topLevel: true,
-          initiator,
+          // a reload is the document's own, whatever sent the window there
+          initiator: options.reload ? null : initiator,
         },
         false,
         redirects,
@@ -4218,6 +4219,7 @@ export class HtmlNetwork {
         prefetched: from.prefetched,
         referrer: from.referrer,
         referrerPolicy: from.referrerPolicy,
+        reload: from.reload,
         ...(from.blob && { blob: from.blob }),
       }),
     });
