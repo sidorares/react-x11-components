@@ -9680,6 +9680,63 @@ export function declaredShadow(
   };
 }
 
+/** The elements whose content HTML's parser reads as text, whatever it
+ *  holds (HTML 13.4, the fragment case): `<noscript>` among them where
+ *  scripts run, as they do in a document this host serves. */
+const RAW_CONTENT = new Set([
+  'script',
+  'style',
+  'xmp',
+  'iframe',
+  'noembed',
+  'noframes',
+  'noscript',
+  'plaintext',
+]);
+
+/** Markup read in an element whose content is text and nothing else, in the
+ *  tokenizer state it gives, with no start tag of it for an end tag to match
+ *  and a NULL in it U+FFFD (HTML 13.4); null for any other element. */
+export function textIn(name: string, markup: string): string | null {
+  if (RAW_CONTENT.has(name)) return markup.replace(/\0/g, '\ufffd');
+  if (name !== 'textarea' && name !== 'title') return null;
+  const text = markup.replace(/<(?=\/)/g, '&lt;').replace(/\0/g, '\ufffd');
+  const held = parseFragment(`<${name}>${text}</${name}>`).find(
+    (k) => k instanceof Element && k.name === name,
+  );
+  return held ? childTextOf(held as Element) : '';
+}
+
+/** `streamingFragment` in such an element: a text as it comes, less the
+ *  start of a character reference a write was cut in. */
+function streamingText(name: string): ReturnType<typeof streamingFragment> {
+  let rest = '';
+  const give = (
+    markup: string,
+    put: (piece: StreamedPiece) => boolean | void,
+  ): void => {
+    const data = textIn(name, markup);
+    if (data) put({ made: [new Text(data)], grown: [] });
+  };
+  const end = (put: (piece: StreamedPiece) => boolean | void): boolean => {
+    give(rest, put);
+    rest = '';
+    return true;
+  };
+  return {
+    write(html, put) {
+      const text = rest + html;
+      const cut = text.search(/&#?[0-9a-z]*$/i);
+      const at = cut < 0 || RAW_CONTENT.has(name) ? text.length : cut;
+      rest = text.slice(at);
+      give(text.slice(0, at), put);
+    },
+    resume() {},
+    end,
+    abort: end,
+  };
+}
+
 /** What a stream's parser made of a piece of its markup. */
 export interface StreamedPiece {
   /** Each node made since the last, in the order the parser put it there: one
@@ -9711,6 +9768,9 @@ export function streamingFragment(
   resume(put: (piece: StreamedPiece) => boolean): void;
   abort(put: (piece: StreamedPiece) => void): void;
 } {
+  if (context && !isForeign(context) && textIn(context.name, '') !== null) {
+    return streamingText(context.name);
+  }
   const { parser, handler } = createParser(declarative);
   handler.patching = patching !== false;
   if (typeof patching === 'function') handler.isDefined = patching;

@@ -304,6 +304,7 @@ import {
   imageUrlOf,
   unendedScript,
   blocksParser,
+  textIn,
 } from '../dom.js';
 import { markerPlace } from '../marker-stand-ins.js';
 import { scrollMarkerState } from '../scroll-marker-state.js';
@@ -4942,20 +4943,6 @@ function originOf(url: string): string {
     return '';
   }
 }
-
-/** The elements whose content HTML's parser reads as text, whatever it
- *  holds (HTML 13.4, the fragment case): `<noscript>` among them where
- *  scripts run, as they do in a document this host serves. */
-const RAW_TEXT = new Set([
-  'script',
-  'style',
-  'xmp',
-  'iframe',
-  'noembed',
-  'noframes',
-  'noscript',
-  'plaintext',
-]);
 
 /**
  * A sheet's text as CSSOM's list of rules, each its text (CSS Syntax 3,
@@ -31139,19 +31126,8 @@ export class DomHost {
     }
     const name =
       context instanceof Element && !isForeign(context) ? context.name : '';
-    // the tokenizer starts in the element's own state, with no start tag of
-    // it for an end tag to match, and a NULL in it is U+FFFD (HTML 13.4)
-    if (RAW_TEXT.has(name)) {
-      return markup ? [new Text(markup.replace(/\0/g, '\ufffd'))] : [];
-    }
-    if (name === 'textarea' || name === 'title') {
-      const text = markup.replace(/<(?=\/)/g, '&lt;');
-      const held = parseFragment(`<${name}>${text}</${name}>`).find(
-        (k) => k instanceof Element && k.name === name,
-      );
-      const data = held ? DomUtils.textContent(held) : '';
-      return data ? [new Text(data)] : [];
-    }
+    const data = textIn(name, markup);
+    if (data !== null) return data ? [new Text(data)] : [];
     return this._parse(
       markup,
       declarative,

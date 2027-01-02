@@ -277,3 +277,20 @@ test('markup beside a child of a shadow root is read in its host, and a copy of 
     ['x<b></b>y', 0],
   );
 });
+
+test('a stream into a textarea or a style is text, its character references read across two writes', async () => {
+  const out = await run(
+    '<textarea id="box"></textarea><style id="sheet"></style>',
+    `const w = box.streamHTML().getWriter();
+     await w.write('a<b>&a');
+     await w.write('mp;</b>\\0');
+     const text = box.firstChild;
+     const before = text.data;
+     await w.close();
+     const s = sheet.streamAppendHTML().getWriter();
+     await s.write('i > b { --x: "&amp;" }');
+     await s.close();
+     return [before, box.childNodes.length, box.firstChild === text, sheet.textContent];`,
+  );
+  assert.deepEqual(out, ['a<b>&</b>\ufffd', 1, true, 'i > b { --x: "&amp;" }']);
+});
