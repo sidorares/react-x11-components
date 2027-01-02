@@ -228,6 +228,24 @@ test('HttpOnly: no script reads one, sets one or overwrites one', () => {
   assert.equal(j.documentCookie('https://example.com/', null), 'theme=light');
 });
 
+test('a cookie that names no SameSite is Lax where the jar is told so', () => {
+  const j = jar({ laxByDefault: true });
+  const url = 'https://example.com/';
+  j.store(url, ['unsaid=1', 'none=2; SameSite=None; Secure'], HTTP);
+  j.store(url, ['other=3'], CROSS);
+  const sent = (context: Partial<CookieContext>) =>
+    j.header(url, { ...CROSS, ...context });
+  assert.equal(j.header(url, SUB), 'unsaid=1; none=2');
+  assert.equal(sent({}), 'none=2');
+  assert.equal(sent({ topLevel: true }), 'unsaid=1; none=2');
+  assert.equal(sent({ topLevel: true, method: 'POST' }), 'none=2');
+  // and a copy of the jar on another thread is told the same
+  assert.deepEqual(jar({ laxByDefault: true, thirdParty: false }).policy, {
+    thirdParty: false,
+    laxByDefault: true,
+  });
+});
+
 test('SameSite: held back from another site, as each enforcement says', () => {
   const j = jar();
   j.store(
