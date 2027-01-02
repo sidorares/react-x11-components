@@ -41761,7 +41761,7 @@ export function installDom(
      *  user's activation. Asked for `types`, it answers a handle to what
      *  they name of its origin's own storage (Extending the Storage Access
      *  API to Non-Cookie Storage), and the cookies only where they do. */
-    requestStorageAccess(types?: Any): Any {
+    requestStorageAccess(types: Any = undefined): Any {
       if (!(this instanceof Document)) {
         return Promise.reject(new TypeError('Illegal invocation'));
       }

@@ -539,6 +539,7 @@ scripted(
       source:
         '<p id="out"></p><script>var r = [];' +
         "r.push(Object.getOwnPropertyDescriptor(Document.prototype, 'requestStorageAccess').enumerable);" +
+        'r.push(document.requestStorageAccess.length);' +
         "r.push(document.createElement('iframe').sandbox.supports('allow-storage-access-by-user-activation'));" +
         'document.hasStorageAccess().then(function (has) { r.push(has); return document.requestStorageAccess(); })' +
         ".then(function (v) { r.push(String(v)); return document.implementation.createHTMLDocument('').requestStorageAccess(); })" +
@@ -548,7 +549,7 @@ scripted(
     });
     assert.equal(
       await until(page, 'out', (t) => t.length > 0),
-      'true true true undefined InvalidStateError',
+      'true 0 true true undefined InvalidStateError',
     );
   },
 );
