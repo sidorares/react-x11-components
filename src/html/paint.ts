@@ -11256,6 +11256,50 @@ function paintColumnPieces(
       ctx.restore();
     }
   }
+  if (!rules || !box.style.grid || box.style.gridLanes) return;
+  const all = pastPieces(box, pieces);
+  for (let k = pieces.length; k < all.length; k += 1) {
+    pieceGapRules(ctx, box, all, k, rules, options);
+  }
+}
+
+/** A broken grid's pieces, and those its rows would have past its last: a
+ *  grid of a height of its own ends where that does, as a forced break uses
+ *  it up, and its rows go on in the columns after with the rules between
+ *  them (WPT's css-gaps/grid/subgrid/fragmentation/
+ *  subgrid-gap-decorations-fragmentation-016). */
+function pastPieces(box: Box, pieces: readonly ColumnPiece[]): ColumnPiece[] {
+  const all = [...pieces];
+  for (;;) {
+    const last = all[all.length - 1];
+    let next: ColumnPiece | null = null;
+    for (const item of box.children) {
+      const own = item.outOfFlow ? undefined : COLUMN_PIECES.get(item);
+      if (!own) continue;
+      // the item's piece in the column after the last, by how far it is from
+      // the one it has in that
+      const i = own.findIndex(
+        (p) => p.x + 0.5 >= last.x && p.x < last.x + last.width,
+      );
+      const from = own[i];
+      const to = own[i + 1];
+      if (i < 0 || !to || from.y + 0.5 < last.y) continue;
+      const y = Math.min(next?.y ?? Infinity, to.y);
+      next = {
+        x: last.x + to.x - from.x,
+        y,
+        width: last.width,
+        height: Math.max(
+          (next ? next.y + next.height : 0) - y,
+          to.y + to.height - y,
+        ),
+        wholeY: last.wholeY + to.wholeY - from.wholeY,
+        wholeHeight: last.wholeHeight,
+      };
+    }
+    if (!next || all.length > pieces.length + 1000) return all;
+    all.push(next);
+  }
 }
 
 /** How far down a piece of a multicol container its row of columns goes,
@@ -11269,8 +11313,8 @@ function columnsFoot(
   rules: { x: number; y: number; frame?: FlexFrame },
 ): number {
   let foot = piece.y + piece.height;
-  // and a flex box's items run on past its last
-  if (rules.frame) {
+  // and a flex box's items run on past its last, and a grid's rows
+  if (rules.frame || (box.style.grid && !box.style.gridLanes)) {
     const last = COLUMN_PIECES.get(box)?.at(-1);
     if (piece !== last) return foot;
     for (const item of box.children) {
