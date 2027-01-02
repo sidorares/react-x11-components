@@ -9787,6 +9787,7 @@ export function streamingFragment(
     parser.readIn(undefined, 'template', null);
   }
   const { root } = handler;
+  const foreign = !!context && namespaceIn(context) !== undefined;
   let made: ChildNode[] = [];
   handler.inserted = made;
   /** The input read no further yet: what may be a script's end cut short,
@@ -9805,6 +9806,8 @@ export function streamingFragment(
     const kids = root.children;
     const out = kids.splice(0, kids.length - (held ? 1 : 0));
     for (const kid of out) {
+      // which a walk up from it says no more, before a sanitizer asks
+      if (foreign && kid instanceof Element) kid.namespace ??= namespaceOf(kid);
       kid.parent = null;
       kid.prev = null;
       kid.next = null;

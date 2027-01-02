@@ -76409,14 +76409,16 @@ export function installDom(
         call('streamHtmlResume', n);
       } catch (error) {
         // but one a script it ran aborted has ended already
-        if (heldStreams.has(n)) fail(error).catch(() => {});
+        if (heldStreams.has(n)) {
+          fail(error).catch(() => {});
+          streamInternals.errorWritable(stream, error);
+        }
       }
       upgradeParsed(document);
     });
     const fail = (error: Any): Any => {
       failed = error;
       heldStreams.delete(n);
-      if (stream) streamInternals.errorWritable(stream, error);
       call('streamHtmlAbort', n);
       return Promise.reject(error);
     };

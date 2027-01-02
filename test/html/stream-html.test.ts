@@ -294,3 +294,23 @@ test('a stream into a textarea or a style is text, its character references read
   );
   assert.deepEqual(out, ['a<b>&</b>\ufffd', 1, true, 'i > b { --x: "&amp;" }']);
 });
+
+test('a stream into a drawing is SVG’s to its sanitizer, and an abort while a write fails is the abort’s', async () => {
+  const out = await run(
+    '<svg id="box"></svg><p id="p"></p>',
+    `const w = box.streamHTML().getWriter();
+     await w.write('<rect width="1"/>');
+     await w.close();
+     const u = p.streamHTMLUnsafe().getWriter();
+     await u.write('a');
+     const write = u.write(Symbol('no')).catch((e) => e.name);
+     const abort = u.abort('mine');
+     return [box.firstChild.namespaceURI, await write, (await abort) ?? 'done', await u.closed.catch((e) => e)];`,
+  );
+  assert.deepEqual(out, [
+    'http://www.w3.org/2000/svg',
+    'TypeError',
+    'done',
+    'mine',
+  ]);
+});
