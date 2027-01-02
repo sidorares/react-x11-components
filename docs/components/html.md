@@ -9051,6 +9051,14 @@ counts it: its height is not pushed on by what the break left at the column's
 foot, down to the height its content needs, and what follows it starts that
 much higher.
 A row flex box's items are not taken so yet.
+A grid's rows are set down the columns one at a time, as Blink sets them: each
+starts where the one before it ends, a row with a length for its height is as
+tall as that whatever a break left in it, one its content sizes grows by what
+a break pushed on in its items, and an item that fills its rows ends where
+they do.
+Grid lanes in rows break as a grid's rows do.
+What stands between two items of a flex box, the room `justify-content` or a
+gap leaves, is dropped where a break falls in it.
 The columns balance, and CSS leaves how to the user agent; this does as Blink
 does — the content's height shared out between the columns, no less than the
 tallest thing that cannot break, then as much taller as lets the next line or
