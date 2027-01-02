@@ -459,9 +459,11 @@ export function contentCandidatesOf(
           const r = seams.drawn(
             {
               x: text.drawX + l.x,
-              y: text.drawY + l.y,
+              // its glyphs' box, as a range's rect of it is, and not the
+              // engine's line, whose leading the block spaces otherwise
+              y: text.drawY + l.baseline - l.ascent,
               width: l.width,
-              height: l.height,
+              height: l.ascent + l.descent,
             },
             box,
           );

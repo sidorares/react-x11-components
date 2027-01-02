@@ -21,6 +21,11 @@ interface Shown {
   node: Element | ChildNode | null;
   /** What of it the viewport shows; of no area where it shows none. */
   seen: Rect;
+  /** All of it, and how far the scrolls around it have it from its start:
+   *  a shift is judged as though the later scroll had been there before. */
+  whole: Rect;
+  scrollX: number;
+  scrollY: number;
   /** Its starting point in the viewport, and as layout alone has it, with
    *  no scroll and no transform. */
   x: number;
@@ -121,6 +126,9 @@ export function shownBoxes(
     dy: number;
     turned: boolean;
     held: boolean;
+    /** How far the scrolls around it have it from its start. */
+    sx: number;
+    sy: number;
   }
   const visit = (box: Box, at: Around): Rect | null => {
     const style = box.style;
@@ -128,14 +136,17 @@ export function shownBoxes(
     const held = at.held || fixedToViewport(box);
     const base = held ? { x: 0, y: 0 } : view;
     const inline = box.kind === 'inline' || box.kind === 'text';
-    let { dx, dy } = at;
+    let { dx, dy, sx, sy } = at;
+    if (held && !at.held) sx = sy = 0;
     const escapes =
       !inline && (style.position === 'absolute' || style.position === 'fixed');
     if (escapes) {
       // a scroll it is positioned outside of moves nothing of it
-      const [sx, sy] = scrolledBy(box);
-      let x = -sx;
-      let y = -sy;
+      const by = scrolledBy(box);
+      let x = -by[0];
+      let y = -by[1];
+      sx = by[0] + (held ? 0 : view.x);
+      sy = by[1] + (held ? 0 : view.y);
       for (let up = box.parent; up; up = up.parent) {
         const [tx, ty] = translationOf(up);
         x += tx;
@@ -185,6 +196,8 @@ export function shownBoxes(
       dy: dy - scroll[1],
       turned,
       held,
+      sx: sx + scroll[0],
+      sy: sy + scroll[1],
     };
     const own: Rect = {
       x: box.x,
@@ -197,8 +210,8 @@ export function shownBoxes(
     for (const child of box.children) {
       const its = visit(child, inner);
       const p = child.style.position;
-      if (its && !edge && p !== 'absolute' && p !== 'fixed') {
-        reach = around(reach, its);
+      if (its && p !== 'absolute' && p !== 'fixed') {
+        reach = around(reach, edge ? cut(edge, its) : its);
       }
     }
     for (const line of box.lines ?? []) {
@@ -209,19 +222,32 @@ export function shownBoxes(
         if (!of || !l || !node || of.style.visibility !== 'visible') continue;
         const n = lines.get(node) ?? 0;
         lines.set(node, n + 1);
+        // a text shows as the line boxes it is on (2.1, "visual
+        // representation"), and starts where its own start is
         const r: Rect = {
-          x: text.drawX + l.x,
-          y: text.drawY + l.y,
-          width: l.width,
-          height: l.height,
+          x: box.contentX,
+          y: line.y,
+          width: box.contentWidth,
+          height: line.height,
         };
-        const from = starts(r, style.direction === 'rtl');
+        const from = starts(
+          {
+            x: text.drawX + l.x,
+            y: text.drawY + l.y,
+            width: l.width,
+            height: l.height,
+          },
+          style.direction === 'rtl',
+        );
         // a scroll of the block's own moves its lines and not the block
         from.laidX += scroll[0];
         from.laidY += scroll[1];
         note(node, String(n), {
           node,
           seen: cut(clip, place(r)),
+          whole: place(r),
+          scrollX: inner.sx,
+          scrollY: inner.sy,
           ...from,
           held,
         });
@@ -229,10 +255,13 @@ export function shownBoxes(
     }
     if (inline) return null;
     const named = box.el ?? GENERATED_FROM.get(box);
-    if (named && style.visibility === 'visible') {
+    if (named && style.visibility === 'visible' && !drawsNothing(box)) {
       note(named, box.el ? '' : (box.pseudo ?? '?'), {
         node: box.el,
         seen: cut(mine, place(reach)),
+        whole: place(reach),
+        scrollX: sx,
+        scrollY: sy,
         ...starts(own, style.direction === 'rtl'),
         held: held || style.position === 'sticky',
       });
@@ -245,8 +274,28 @@ export function shownBoxes(
     dy: 0,
     turned: false,
     held: false,
+    sx: view.x,
+    sy: view.y,
   });
   return out;
+}
+
+/** Whether a box holds nothing and paints nothing: nobody sees it move. Just
+ *  the simplest case, as Chromium has it. */
+function drawsNothing(box: Box): boolean {
+  const s = box.style;
+  return (
+    box.replaced === 'none' &&
+    !box.children.length &&
+    !box.lines?.length &&
+    !box.marker &&
+    !s.backgroundColor &&
+    !s.backgroundImage &&
+    !s.backgroundImages &&
+    !s.boxShadow?.length &&
+    !(s.outlineWidth && s.outlineStyle !== 'none') &&
+    !(box.borderTop + box.borderRight + box.borderBottom + box.borderLeft)
+  );
 }
 
 /** The area rectangles cover between them. */
@@ -294,8 +343,8 @@ export function shiftBetween(
     for (const [name, now] of named) {
       const old = was.get(name);
       if (!old || old.held !== now.held) continue;
-      const across = Math.abs(now.x - old.x);
-      const down = Math.abs(now.y - old.y);
+      let across = Math.abs(now.x - old.x);
+      let down = Math.abs(now.y - old.y);
       if (across < least && down < least) continue;
       if (
         Math.abs(now.laidX - old.laidX) < least &&
@@ -303,16 +352,31 @@ export function shiftBetween(
       ) {
         continue;
       }
-      const a = areaOf(old.seen);
+      // where it would have been had it been scrolled as it is now: a scroll
+      // in the same frame is no part of how far layout moved it
+      const sx = old.scrollX - now.scrollX;
+      const sy = old.scrollY - now.scrollY;
+      let from = old.seen;
+      if (sx || sy) {
+        across = Math.abs(now.x - old.x - sx);
+        down = Math.abs(now.y - old.y - sy);
+        if (across < least && down < least) continue;
+        const { x, y, width, height } = old.whole;
+        from = cut(
+          { ...view, x: 0, y: 0 },
+          { x: x + sx, y: y + sy, width, height },
+        );
+      }
+      const a = areaOf(from);
       const b = areaOf(now.seen);
       if (!a && !b) continue;
       // into the viewport or out of it along the line is a slide, as a
       // carousel's is, and no shift
       if ((!a || !b) && down < least) continue;
-      if (a) rects.push(old.seen);
+      if (a) rects.push(from);
       if (b) rects.push(now.seen);
       furthest = Math.max(furthest, across, down);
-      attribute(sources, { node: now.node, from: old.seen, to: now.seen });
+      attribute(sources, { node: now.node, from, to: now.seen });
     }
   }
   if (!rects.length) return null;
@@ -322,6 +386,10 @@ export function shiftBetween(
     Math.min(1, furthest / longer);
   return value > 0 ? { value, sources } : null;
 }
+
+/** How much of the viewport a box that moved covered, before and after. */
+const impactOf = (one: LayoutShift['sources'][number]): number =>
+  covered([one.from, one.to]);
 
 /** A box that moved, among the five that moved the most (2.6, "report the
  *  layout shift sources"): not one inside another, nor less than each. */
@@ -338,13 +406,11 @@ function attribute(
       sources[i] = one;
       return;
     }
-    const smallest = around(sources[least].from, sources[least].to);
-    if (areaOf(it) < areaOf(smallest)) least = i;
+    if (impactOf(sources[i]) < impactOf(sources[least])) least = i;
   }
   if (sources.length < 5) {
     sources.push(one);
     return;
   }
-  const smallest = around(sources[least].from, sources[least].to);
-  if (areaOf(all) > areaOf(smallest)) sources[least] = one;
+  if (impactOf(one) > impactOf(sources[least])) sources[least] = one;
 }

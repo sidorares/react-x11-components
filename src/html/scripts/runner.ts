@@ -884,7 +884,8 @@ export class ScriptRunner {
         releaseAnimationClock();
         this.host.taskEnded();
         if (took >= LONG_TASK_MS) this._longTask(from, took);
-        this.host.longFrames?.task(from, took);
+        if (this.host.longFrames) this.host.longFrames.task(from, took);
+        else if (took >= LONG_TASK_MS) this._unwatchedFrame(from, took);
       },
       notesRuns: () => this.host.longFrames !== null,
       ran: (module, url, start, execution) =>
@@ -1797,6 +1798,29 @@ export class ScriptRunner {
     for (const { runner } of this._seats.values()) {
       if (this._sameOriginAs(runner)) runner.noteFrames();
     }
+  }
+
+  /** A long task of a document that notes no frames yet, for the page that
+   *  reads its timeline or observes them `buffered` later: a frame of its
+   *  own, saying when it was and how long and nothing of what ran in it,
+   *  which nobody noted. */
+  private _unwatchedFrame(from: number, took: number): void {
+    queueMicrotask(() => {
+      if (this._disposed || this.engine.frozen) return;
+      this.engine.call('__longFrame', {
+        start: this.host.local(from),
+        duration: took,
+        renderStart: 0,
+        styleStart: 0,
+        style: 0,
+        layout: 0,
+        blocking: took - LONG_TASK_MS,
+        uiEvent: 0,
+        scripts: [],
+        whose: 'self',
+        frame: 0,
+      });
+    });
   }
 
   /** A long frame of this document's: told to its page, and, where it drew,
